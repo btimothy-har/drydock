@@ -2,3 +2,5 @@
 
 # Dummies of the tests, never a real value.
 key crates/drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
+key recipe/tests/plan.tftest.hcl BEGIN OPENSSH PRIVATE KEY
+key recipe/tests/ tskey-auth-EXAMPLE
