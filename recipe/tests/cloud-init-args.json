@@ -1,0 +1,8 @@
+{
+  "server_name": "example-server",
+  "admin_ssh_public_key": "ssh-ed25519 AAAAexample admin@example",
+  "tailscale_auth_key": "tskey-auth-EXAMPLE",
+  "tailscale_version": "1.0.0",
+  "nix_version": "2.0.0",
+  "nix_installer_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}
