@@ -11,20 +11,6 @@ use drydock::workdir::Workdir;
 const REFUSED: &str = "another drydock is working on this machine: wait for it to finish";
 
 #[test]
-fn a_second_lock_of_the_same_folder_is_refused_until_the_first_is_dropped() {
-    let scratch = PrivateDir::new("drydock-lock-test").unwrap();
-    let workdir = Workdir::new(scratch.path("state"));
-
-    let first = workdir.lock().unwrap();
-    let second = workdir.lock();
-    drop(first);
-    let third = workdir.lock();
-
-    assert_eq!(second.unwrap_err().to_string(), REFUSED);
-    assert!(third.is_ok());
-}
-
-#[test]
 fn the_lock_makes_the_state_folder_private_to_its_owner() {
     let scratch = PrivateDir::new("drydock-lock-test").unwrap();
     let state = scratch.path("state");
@@ -99,6 +85,8 @@ fn probe(state: &Path) -> String {
     line.trim_start_matches("PROBE ").to_owned()
 }
 
+// The lock is tried from another process: a second try in this one would race with the children
+// the other tests start, which hold every open lock for a moment between fork and exec.
 #[test]
 fn another_process_is_refused_while_the_lock_is_held_and_runs_once_it_is_dropped() {
     let scratch = PrivateDir::new("drydock-lock-test").unwrap();
