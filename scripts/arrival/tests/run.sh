@@ -88,20 +88,6 @@ echo '// my edit' >>"$tree/nest/src/model/mod.rs"
 check "an edited changed file passes and --changes shows its diff" \
   contains "$(check_in --changes)" '+// my edit'
 
-fresh later
-cat >"$tree/scripts/arrival/manifests/a2.list" <<LIST
-pin $pin
-changed nest-core/src/lib.rs drydock-core/src/lib.rs
-new extra.txt
-new scripts/arrival/manifests/a2.list
-LIST
-echo '// edited in the next arrival' >>"$tree/drydock-core/src/lib.rs"
-echo x >"$tree/extra.txt"
-check "a later manifest replaces an earlier copy entry" \
-  test -z "$(cd "$tree" && scripts/arrival/arrival-check a2)"
-check "the earlier manifest alone still names the edited file" \
-  contains "$(check_in || true)" 'differs from its source: drydock-core/src/lib.rs'
-
 fresh tree_only
 echo '// edited' >>"$tree/drydock-core/src/lib.rs"
 check "--tree-only reads no source and checks only the file lists" \

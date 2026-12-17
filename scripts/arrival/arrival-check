@@ -54,10 +54,10 @@ while IFS=$'\t' read -r kind src dst pin; do
     echo "=== changed: $dst"
     diff -u --label "source $src" --label "$dst" "$scratch" "$dst" || true
   fi
-done < <(effective "$manifest")
+done < <(entries "$manifest")
 
 # A deleted file still in the index is missing above; list what is there or about to be.
-listed=$(effective "$manifest" | cut -f3 | sort)
+listed=$(entries "$manifest" | cut -f3 | sort)
 present=$(git ls-files --cached --others --exclude-standard | sort -u)
 while IFS= read -r extra; do
   [ -n "$extra" ] && fail "in no manifest: $extra"
