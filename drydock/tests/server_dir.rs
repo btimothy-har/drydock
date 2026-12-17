@@ -8,7 +8,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use drydock::private::PrivateDir;
-use drydock::recipe::RecipeHash;
 use drydock::store::{MemoryStore, StateFile, Store, Want, Write};
 use drydock::workdir::Workdir;
 use drydock_core::types::ServerName;
@@ -150,24 +149,65 @@ fn the_folder_is_gone_with_the_files_of_tofu_after_a_plan() {
 }
 
 #[test]
-fn a_recipe_hash_is_64_lower_case_hex_digits_and_names_a_folder_of_the_state_folder() {
-    let hash = "0123456789abcdef".repeat(4);
+fn a_write_for_another_server_is_refused_and_leaves_the_folder_and_the_store_as_they_were() {
     let scratch = PrivateDir::new("drydock-server-test").unwrap();
+    let folder = workdir(&scratch).server(&orchard()).unwrap();
+    folder.put_state(&state()).unwrap();
+    let store = loaded_store();
+    let pear = ServerName::try_from("pear".to_owned()).unwrap();
+    let for_pear = Write {
+        server: pear.clone(),
+        ..a_write()
+    };
 
-    let parsed = RecipeHash::parse(&hash).unwrap();
+    let refused = folder.write_through(&store, for_pear);
 
-    assert_eq!(
-        workdir(&scratch).recipe_dir(&parsed),
-        scratch.path(&format!("state/recipe/{hash}"))
+    assert!(refused.is_err());
+    assert!(
+        scratch
+            .path("state/servers/orchard/terraform.tfstate")
+            .is_file()
     );
-    for (case, text) in [
-        ("a path", "../../etc".to_owned()),
-        ("too short", hash[1..].to_owned()),
-        ("too long", format!("{hash}0")),
-        ("upper case", hash.to_uppercase()),
-        ("not hex", "g".repeat(64)),
-        ("empty", String::new()),
-    ] {
-        assert!(RecipeHash::parse(&text).is_err(), "{case}");
+    assert!(
+        !store
+            .load(&Want::default())
+            .unwrap()
+            .servers
+            .contains_key(&pear)
+    );
+}
+
+#[test]
+fn a_server_folder_made_earlier_with_wider_modes_is_made_private() {
+    let scratch = PrivateDir::new("drydock-server-test").unwrap();
+    for folder in ["state", "state/servers", "state/servers/orchard"] {
+        fs::create_dir(scratch.path(folder)).unwrap();
+        fs::set_permissions(scratch.path(folder), fs::Permissions::from_mode(0o755)).unwrap();
     }
+
+    workdir(&scratch).server(&orchard()).unwrap();
+
+    assert_eq!(mode(&scratch.path("state/servers")), 0o700);
+    assert_eq!(mode(&scratch.path("state/servers/orchard")), 0o700);
+}
+
+#[test]
+fn a_server_folder_that_is_a_link_is_refused() {
+    let scratch = PrivateDir::new("drydock-server-test").unwrap();
+    fs::create_dir_all(scratch.path("state/servers")).unwrap();
+    fs::create_dir(scratch.path("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(
+        scratch.path("elsewhere"),
+        scratch.path("state/servers/orchard"),
+    )
+    .unwrap();
+
+    let refused = workdir(&scratch).server(&orchard());
+
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("state/servers/orchard")
+    );
 }

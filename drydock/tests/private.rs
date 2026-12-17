@@ -22,6 +22,11 @@ fn a_private_folder_is_made_in_the_temporary_folder_for_its_owner_alone_and_hold
     let name = folder.file_name().unwrap().to_string_lossy();
     let random = name.strip_prefix("drydock-private-test-").unwrap();
     assert_eq!(random.len(), 12);
+    assert!(
+        random
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    );
     assert_eq!(mode(folder), 0o700);
     assert_eq!(mode(&file), 0o600);
     assert_eq!(fs::read(&file).unwrap(), b"plain");
@@ -56,12 +61,19 @@ fn only_an_old_folder_of_the_same_prefix_is_removed_as_stale() {
     let old = left_behind(&prefix, "oldoldoldold", day * 2);
     let young = left_behind(&prefix, "youngyoungyo", Duration::from_secs(60));
     let foreign = left_behind(&other, "oldoldoldold", day * 2);
+    let longer = left_behind(&format!("{prefix}0"), "oldoldoldold", day * 2);
     let dir = PrivateDir::new(&prefix).unwrap();
 
     dir.remove_stale();
 
-    let survivors = (old.exists(), young.exists(), foreign.exists());
+    let survivors = (
+        old.exists(),
+        young.exists(),
+        foreign.exists(),
+        longer.exists(),
+    );
     fs::remove_dir_all(&young).unwrap();
     fs::remove_dir_all(&foreign).unwrap();
-    assert_eq!(survivors, (false, true, true));
+    fs::remove_dir_all(&longer).unwrap();
+    assert_eq!(survivors, (false, true, true, true));
 }

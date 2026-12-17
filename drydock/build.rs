@@ -1,12 +1,16 @@
-//! Embeds the OpenTofu recipe: the top-level files of `../provision` that tofu reads. Its tests,
-//! its pins, its checks and its notes stay in the repository, not in the binary.
+//! Embeds the OpenTofu recipe: the top-level files of `../provision` that tofu reads (the
+//! configuration, its templates, `pins.json` and the provider lock). Its tests, its checks and
+//! its notes stay in the repository, not in the binary.
 
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 
 fn is_recipe_file(name: &str) -> bool {
-    name.ends_with(".tf") || name.ends_with(".tftpl") || name == ".terraform.lock.hcl"
+    name.ends_with(".tf")
+        || name.ends_with(".tftpl")
+        || name == "pins.json"
+        || name == ".terraform.lock.hcl"
 }
 
 fn main() {

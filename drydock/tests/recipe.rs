@@ -8,12 +8,13 @@ use drydock::private::PrivateDir;
 use drydock::recipe::{self, RecipeHash};
 use drydock::workdir::Workdir;
 
-const RECIPE_FILES: [&str; 9] = [
+const RECIPE_FILES: [&str; 10] = [
     ".terraform.lock.hcl",
     "apps.tf",
     "cloud-init.yaml.tftpl",
     "main.tf",
     "outputs.tf",
+    "pins.json",
     "public.tf",
     "services.tf",
     "variables.tf",
@@ -87,13 +88,76 @@ fn the_recipe_is_unpacked_private_into_the_folder_of_its_hash_and_unpacking_agai
 
     assert_eq!(
         folder,
-        scratch.path(&format!("state/recipe/{}", recipe::hash().as_str()))
+        scratch.path(&format!(
+            "state/recipe/{}",
+            RecipeHash::of(recipe::files()).as_str()
+        ))
     );
     assert_eq!(again, folder);
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&folder), 0o700);
+    assert_eq!(mode(folder.parent().unwrap()), 0o700);
     for (name, bytes) in recipe::files() {
         assert_eq!(&fs::read(folder.join(name)).unwrap(), bytes, "{name}");
         assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
+    }
+}
+
+#[test]
+fn the_embedded_recipe_holds_every_file_its_configuration_reads() {
+    let names: Vec<&str> = recipe::files().iter().map(|(name, _)| *name).collect();
+    let mut reads = Vec::new();
+    for (reader, bytes) in recipe::files()
+        .iter()
+        .filter(|(name, _)| name.ends_with(".tf"))
+    {
+        for piece in String::from_utf8_lossy(bytes)
+            .split("${path.module}/")
+            .skip(1)
+        {
+            reads.push((*reader, piece.split('"').next().unwrap().to_owned()));
+        }
+    }
+
+    assert!(!reads.is_empty());
+    for (reader, file) in reads {
+        assert!(names.contains(&file.as_str()), "{reader} reads {file}");
+    }
+}
+
+#[test]
+fn the_embedded_recipe_keeps_no_state_encryption_passphrase_or_git_identity() {
+    for (name, bytes) in recipe::files() {
+        let text = String::from_utf8_lossy(bytes);
+        for needle in [
+            "encryption {",
+            "key_provider",
+            "state_passphrase",
+            "programs.git",
+        ] {
+            assert!(!text.contains(needle), "{name} holds {needle}");
+        }
+    }
+}
+
+#[test]
+fn a_recipe_hash_is_64_lower_case_hex_digits_and_names_a_folder_of_the_state_folder() {
+    let hash = "0123456789abcdef".repeat(4);
+
+    let parsed = RecipeHash::parse(&hash).unwrap();
+
+    assert_eq!(
+        Workdir::new("state").recipe_dir(&parsed),
+        Path::new(&format!("state/recipe/{hash}"))
+    );
+    for (case, text) in [
+        ("a path", "../../etc".to_owned()),
+        ("too short", hash[1..].to_owned()),
+        ("too long", format!("{hash}0")),
+        ("upper case", hash.to_uppercase()),
+        ("not hex", "g".repeat(64)),
+        ("empty", String::new()),
+    ] {
+        assert!(RecipeHash::parse(&text).is_err(), "{case}");
     }
 }

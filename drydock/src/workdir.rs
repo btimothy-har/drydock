@@ -2,9 +2,9 @@
 //! lock that keeps two drydocks apart, the unpacked recipe and, for the length of one action, a
 //! server's plain OpenTofu state.
 
-use std::fs::{self, DirBuilder, File, TryLockError};
+use std::fs::{self, DirBuilder, File, Permissions, TryLockError};
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use drydock_core::error::{Error, Result};
@@ -40,38 +40,38 @@ impl Workdir {
     /// ends. It never waits: another drydock holding it is an error. The state folder is made
     /// for its owner alone.
     pub fn lock(&self) -> Result<Lock> {
-        let io = |e: std::io::Error| Error::failure(e.to_string());
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.root)
-            .map_err(io)?;
+        private_folder(&self.root)?;
+        let path = self.root.join("lock");
         let file = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
-            .open(self.root.join("lock"))
-            .map_err(io)?;
+            .open(&path)
+            .map_err(|e| Error::failure(format!("cannot open {}: {e}", path.display())))?;
         match file.try_lock() {
             Ok(()) => Ok(Lock { _file: file }),
             Err(TryLockError::WouldBlock) => Err(Error::failure(
                 "another drydock is working on this machine: wait for it to finish",
             )),
-            Err(TryLockError::Error(e)) => Err(io(e)),
+            Err(TryLockError::Error(e)) => Err(Error::failure(format!(
+                "cannot lock {}: {e}",
+                path.display()
+            ))),
         }
     }
 
     /// The folder of a server's plain state, made for its owner alone. It is the only place a
     /// state file, OpenTofu's backup of it, its plan file and the record beside them may exist.
     pub fn server(&self, server: &ServerName) -> Result<ServerDir> {
-        let path = self.root.join("servers").join(server.as_str());
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&path)
-            .map_err(|e| Error::failure(format!("cannot make {}: {e}", path.display())))?;
-        Ok(ServerDir { path })
+        let servers = self.root.join("servers");
+        let path = servers.join(server.as_str());
+        private_folder(&servers)?;
+        private_folder(&path)?;
+        Ok(ServerDir {
+            server: server.clone(),
+            path,
+        })
     }
 
     /// Where the recipe whose files hash to `hash` is unpacked.
@@ -80,7 +80,7 @@ impl Workdir {
     }
 
     /// Writes the embedded recipe to the folder of its hash and returns it. Every file is
-    /// written again, so one changed or left half-done by an earlier run is put right.
+    /// written again, so one changed or left half-done by an earlier run is restored.
     pub fn unpack_recipe(&self) -> Result<PathBuf> {
         let folder = self.recipe_dir(&recipe::hash());
         for (name, bytes) in recipe::files() {
@@ -90,6 +90,25 @@ impl Workdir {
     }
 }
 
+/// Makes `path` for its owner alone, and makes it so when it already exists with wider modes.
+/// A link is refused: the state would go where it points, and clearing the folder would leave
+/// it there.
+fn private_folder(path: &Path) -> Result<()> {
+    let fail = |e: std::io::Error| Error::failure(format!("cannot make {}: {e}", path.display()));
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .map_err(fail)?;
+    if !fs::symlink_metadata(path).map_err(fail)?.is_dir() {
+        return Err(Error::failure(format!(
+            "{} is a link, not a folder: the plain state must not leave the state folder",
+            path.display()
+        )));
+    }
+    fs::set_permissions(path, Permissions::from_mode(0o700)).map_err(fail)
+}
+
 const STATE_FILE: &str = "terraform.tfstate";
 const RECORD_FILE: &str = "record.json";
 
@@ -97,6 +116,7 @@ const RECORD_FILE: &str = "record.json";
 /// that was killed: the folder goes once the store holds the state, or when a plan ends.
 #[derive(Debug)]
 pub struct ServerDir {
+    server: ServerName,
     path: PathBuf,
 }
 
@@ -129,8 +149,15 @@ impl ServerDir {
             .transpose()
     }
 
-    /// Writes to the store and, only when it holds the write, removes the folder.
+    /// Writes to the store and, only when it holds the write, removes the folder. A write for
+    /// another server is refused: it would clear the recovery material of this one.
     pub fn write_through(self, store: &dyn Store, write: Write) -> Result<()> {
+        if write.server != self.server {
+            return Err(Error::failure(format!(
+                "the write is for {}, not for {}: its folder is left as it is",
+                write.server, self.server
+            )));
+        }
         store.write(write)?;
         self.clear()
     }
