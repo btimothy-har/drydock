@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: tests/scan/run.sh
+      # The tree, and every commit the branch holds that main does not.
+      - run: scripts/scan "origin/${DEFAULT}"
+        env:
+          DEFAULT: ${{ github.event.repository.default_branch }}
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck -x -P SCRIPTDIR scripts/scan scripts/check-crate-age.sh scripts/arrival/lib.sh scripts/arrival/arrival-check scripts/arrival/arrival-copy scripts/arrival/tests/run.sh tests/crate-age/run.sh tests/scan/run.sh
+      - run: scripts/arrival/tests/run.sh
+      - run: scripts/arrival/arrival-check --tree-only a1
+      - run: tests/crate-age/run.sh
+      # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
+      - run: scripts/check-crate-age.sh drydock/Cargo.lock
+      - run: scripts/check-crate-age.sh drydock-core/Cargo.lock
+
+  rust:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        crate: [drydock-core, drydock]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo fmt --check
+        working-directory: ${{ matrix.crate }}
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: ${{ matrix.crate }}
+      - run: cargo test --locked
+        working-directory: ${{ matrix.crate }}

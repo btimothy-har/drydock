@@ -1,0 +1,8 @@
+# A hit the scan lets through: <rule> <path prefix, or * for any> <text the hit holds>.
+#
+# The copy tooling names the source tool by nature; it is removed with the last arrival.
+old-name scripts/arrival/ *
+
+# Dummies of the tests, never a real value.
+key drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
+tailnet drydock/tests/fixtures/settings.json example-tailnet.ts.net
