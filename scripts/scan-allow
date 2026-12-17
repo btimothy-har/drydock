@@ -5,6 +5,7 @@ old-name scripts/arrival/ *
 
 # Dummies of the tests, never a real value.
 key drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
+key provision/tests/plan.tftest.hcl BEGIN OPENSSH PRIVATE KEY
 
 # Dummies of the tests the copied commits held and later commits changed, never a real value.
 key drydock-core/tests/child_env.rs AGE-SECRET-KEY-1
