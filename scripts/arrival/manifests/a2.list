@@ -8,6 +8,8 @@ changed nest/src/op/server.rs
 changed nest/tests/op.rs
 changed nest/tests/op_server.rs
 changed nest/tests/common/mod.rs
+new drydock-core/src/process/program.rs
+new drydock-core/tests/input_file.rs
 new drydock/src/op/items.rs
 new drydock/src/store/memory.rs
 new drydock/src/store/one_password.rs
