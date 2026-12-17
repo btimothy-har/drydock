@@ -44,6 +44,8 @@ jobs:
       matrix:
         crate: [drydock-core, drydock]
     steps:
+      # The runner's stable Rust, not a pinned one: a new release that fails a lint is the
+      # signal to fix or bump.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo fmt --check
         working-directory: ${{ matrix.crate }}
