@@ -1,0 +1,31 @@
+# Arrival (a), third piece: the private folder and the OpenTofu recipe.
+#
+# Not brought: provision/op.env, which read the state passphrase and the build vault's tokens
+# for `op run`; the recipe has no passphrase and this tool has no such mode. Nor
+# provision/README.md: this tree keeps one README, at the top.
+pin c43f6ee33ea3bed06d3ac612b6aac91744499a48
+copy nest/src/encrypted/private.rs crates/drydock/src/private.rs
+changed provision/.gitignore recipe/.gitignore
+copy provision/.terraform.lock.hcl recipe/.terraform.lock.hcl
+copy provision/apps.tf recipe/apps.tf
+copy provision/check-pins.sh recipe/check-pins.sh
+changed provision/check.sh recipe/check.sh
+changed provision/cloud-init.yaml.tftpl recipe/cloud-init.yaml.tftpl
+copy provision/main.tf recipe/main.tf
+copy provision/outputs.tf recipe/outputs.tf
+copy provision/pins.json recipe/pins.json
+copy provision/public.tf recipe/public.tf
+copy provision/services.tf recipe/services.tf
+copy provision/tests/cloud-init-args.json recipe/tests/cloud-init-args.json
+changed provision/tests/plan.tftest.hcl recipe/tests/plan.tftest.hcl
+changed provision/tests/public.tftest.hcl recipe/tests/public.tftest.hcl
+changed provision/tests/services.tftest.hcl recipe/tests/services.tftest.hcl
+changed provision/variables.tf recipe/variables.tf
+changed provision/versions.tf recipe/versions.tf
+new crates/drydock/build.rs
+new crates/drydock/src/recipe.rs
+new crates/drydock/tests/private.rs
+new crates/drydock/tests/recipe.rs
+new crates/drydock/tests/server_dir.rs
+new crates/drydock/tests/workdir_lock.rs
+new dev/arrival/manifests/a3.list

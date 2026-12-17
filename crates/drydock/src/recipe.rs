@@ -1,4 +1,4 @@
-//! The OpenTofu recipe the binary carries: the recipe files of `provision/`, embedded when it
+//! The OpenTofu recipe the binary carries: the recipe files of `recipe/`, embedded when it
 //! is built, and the name that tells one version of them from another.
 
 use drydock_core::error::{Error, Result};

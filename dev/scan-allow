@@ -1,12 +1,21 @@
 # A hit the scan lets through: <rule> <path prefix, or * for any> <text the hit holds>.
 #
 # The copy tooling names the source tool by nature; it is removed with the last arrival.
-old-name scripts/arrival/ *
+old-name dev/arrival/ *
 
 # Dummies of the tests, never a real value.
+key crates/drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
+key recipe/tests/plan.tftest.hcl BEGIN OPENSSH PRIVATE KEY
+key recipe/tests/ tskey-auth-EXAMPLE
+tailnet crates/drydock/tests/fixtures/settings.json example-tailnet.ts.net
+
+# The same under the paths the history still holds, from before the folders moved; the scan
+# reads the lines of every commit, and a commit names the path it had then.
+old-name scripts/arrival/ *
 key drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
 key provision/tests/plan.tftest.hcl BEGIN OPENSSH PRIVATE KEY
 key provision/tests/ tskey-auth-EXAMPLE
+tailnet drydock/tests/fixtures/settings.json example-tailnet.ts.net
 
 # Dummies of the tests the copied commits held and later commits changed, never a real value.
 key drydock-core/tests/child_env.rs AGE-SECRET-KEY-1
@@ -15,4 +24,3 @@ key drydock/tests/common/mod.rs AGE-SECRET-KEY-1
 key drydock/tests/common/mod.rs BEGIN OPENSSH PRIVATE KEY
 key drydock/tests/op.rs AGE-SECRET-KEY-1
 key drydock/tests/support/mod.rs AGE-SECRET-KEY-1
-tailnet drydock/tests/fixtures/settings.json example-tailnet.ts.net

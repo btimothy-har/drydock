@@ -15,34 +15,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - run: tests/scan/run.sh
+      - run: dev/tests/scan/run.sh
       # The tree, and the commits this push or pull request brings; a branch's first push, or a
       # base this clone lacks, reads every commit the default branch does not hold.
       - run: |
           base=$BASE
           if [ -z "${base//0/}" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=origin/$DEFAULT; fi
-          scripts/scan "$base"
+          dev/scan "$base"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           DEFAULT: ${{ github.event.repository.default_branch }}
 
-  scripts:
+  dev:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck -x -P SCRIPTDIR scripts/scan scripts/check-crate-age.sh scripts/arrival/lib.sh scripts/arrival/arrival-check scripts/arrival/arrival-copy scripts/arrival/tests/run.sh tests/crate-age/run.sh tests/scan/run.sh provision/check.sh provision/check-pins.sh
-      - run: scripts/arrival/tests/run.sh
-      - run: scripts/arrival/arrival-check --tree-only a3
-      - run: tests/crate-age/run.sh
+      - run: shellcheck -x -P SCRIPTDIR dev/scan dev/check-crate-age.sh dev/arrival/lib.sh dev/arrival/arrival-check dev/arrival/arrival-copy dev/arrival/tests/run.sh dev/tests/crate-age/run.sh dev/tests/scan/run.sh recipe/check.sh recipe/check-pins.sh
+      - run: dev/arrival/tests/run.sh
+      - run: dev/arrival/arrival-check --tree-only a3
+      - run: dev/tests/crate-age/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
-      - run: scripts/check-crate-age.sh drydock/Cargo.lock
-      - run: scripts/check-crate-age.sh drydock-core/Cargo.lock
+      - run: dev/check-crate-age.sh crates/drydock/Cargo.lock
+      - run: dev/check-crate-age.sh crates/drydock-core/Cargo.lock
 
   rust:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        crate: [drydock-core, drydock]
+        crate: [crates/drydock-core, crates/drydock]
     steps:
       # The runner's stable Rust, not a pinned one: a new release that fails a lint is the
       # signal to fix or bump.

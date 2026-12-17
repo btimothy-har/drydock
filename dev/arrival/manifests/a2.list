@@ -1,0 +1,20 @@
+# Arrival (a), second piece: the 1Password wrapper and its tests.
+#
+# Not brought: nest/tests/held_item.rs (tests the screen's item holder, a later arrival) and
+# nest/tests/from_environment.rs (tests the `op run` modes, which this tool has not).
+pin c43f6ee33ea3bed06d3ac612b6aac91744499a48
+changed nest/src/op.rs crates/drydock/src/op.rs
+changed nest/src/op/server.rs crates/drydock/src/op/server.rs
+changed nest/tests/op.rs crates/drydock/tests/op.rs
+changed nest/tests/op_server.rs crates/drydock/tests/op_server.rs
+changed nest/tests/common/mod.rs crates/drydock/tests/common/mod.rs
+new crates/drydock-core/src/process/program.rs
+new crates/drydock-core/tests/input_file.rs
+new crates/drydock/src/op/items.rs
+new crates/drydock/src/store/memory.rs
+new crates/drydock/src/store/one_password.rs
+new crates/drydock/tests/common/vault.rs
+new crates/drydock/tests/one_password_store.rs
+new crates/drydock/tests/state_file.rs
+new crates/drydock/tests/store.rs
+new dev/arrival/manifests/a2.list

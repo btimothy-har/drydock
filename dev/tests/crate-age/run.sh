@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs scripts/check-crate-age.sh against fake lock files and a stand-in curl. No network.
+# Runs dev/check-crate-age.sh against fake lock files and a stand-in curl. No network.
 set -euo pipefail
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
@@ -43,7 +43,7 @@ check() { # description, expected exit code, expected output, crates...
   local description=$1 want_code=$2 want_output=$3 code=0 output
   shift 3
   write_lock "$@"
-  output=$(CURL="$dir/curl" "$repo/scripts/check-crate-age.sh" "$dir/Cargo.lock" 2>&1) || code=$?
+  output=$(CURL="$dir/curl" "$repo/dev/check-crate-age.sh" "$dir/Cargo.lock" 2>&1) || code=$?
   if [ "$code" != "$want_code" ] || [ "$output" != "$want_output" ]; then
     printf 'FAIL: %s\n  want exit %s, output: %s\n  got  exit %s, output: %s\n' \
       "$description" "$want_code" "$want_output" "$code" "$output" >&2

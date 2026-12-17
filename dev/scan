@@ -5,10 +5,11 @@
 # base also the author, committer and message of every commit in <base>..HEAD and the lines each
 # of them adds. Prints nothing and exits 0 when clean.
 #
-#   scripts/scan [<base>]
+#   dev/scan [<base>]
 #
-# An allowed hit is a line of scripts/scan-allow: <rule> <path prefix or *> <text the hit holds>.
-# This file and the allow-list hold the patterns, so they are not read.
+# An allowed hit is a line of dev/scan-allow: <rule> <path prefix or *> <text the hit holds>.
+# This file and the allow-list hold the patterns, so they are not read (under their earlier
+# names too, which the history still holds).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +21,7 @@ trap 'rm -f "$hits"' EXIT
 rule() {
   local name=$1 flags=$2 pattern=$3 found status=0 commit
   # grep ends 1 when nothing matches; anything above that is a failure, not a clean tree.
-  found=$(git grep --untracked --exclude-standard -noIE ${flags:+"$flags"} -e "$pattern" -- . ':!scripts/scan' ':!scripts/scan-allow') || status=$?
+  found=$(git grep --untracked --exclude-standard -noIE ${flags:+"$flags"} -e "$pattern" -- . ':!dev/scan' ':!dev/scan-allow') || status=$?
   [ "$status" -le 1 ] || exit 2
   if [ -n "$found" ]; then
     awk -F: -v rule="$name" '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); print rule "\t" $1 "\t" $2 "\t" text }' <<<"$found" >>"$hits"
@@ -50,7 +51,7 @@ if [ -n "$base" ]; then
   # Every line a commit adds, as "commit, path, text": a value added and removed again later is
   # still in the history that would be published.
   for commit in $commits; do
-    git show --format= --no-ext-diff -U0 "$commit" -- . ':!scripts/scan' ':!scripts/scan-allow' |
+    git show --format= --no-ext-diff -U0 "$commit" -- . ':!dev/scan' ':!dev/scan-allow' ':!scripts/scan' ':!scripts/scan-allow' |
       awk -v commit="${commit:0:10}" '/^\+\+\+ / { path = substr($0, 7); next } /^\+/ { print commit "\t" path "\t" substr($0, 2) }' >>"$added"
   done
 fi
@@ -88,4 +89,4 @@ awk -F'\t' -v fine="$fine" '
     bad = 1
   }
   END { exit bad }
-' scripts/scan-allow "$hits"
+' dev/scan-allow "$hits"

@@ -4,8 +4,8 @@
 # exits 0 when the arrival is clean. A reviewer reads that empty output, then the diff of
 # the `changed` files, which --changes prints.
 #
-#   ARRIVAL_SOURCE=<source checkout> scripts/arrival/arrival-check [--changes] <manifest>
-#   scripts/arrival/arrival-check --tree-only <manifest>    # no source: only the file lists
+#   ARRIVAL_SOURCE=<source checkout> dev/arrival/arrival-check [--changes] <manifest>
+#   dev/arrival/arrival-check --tree-only <manifest>    # no source: only the file lists
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"

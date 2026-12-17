@@ -1,0 +1,60 @@
+# Arrival (a), first piece: the shared crate, the data model and the crate-age check.
+#
+# Not brought: nest-core/tests/child_env.rs, the test of `op run` handing the operator item to
+# the environment; this tool has no such mode.
+pin c43f6ee33ea3bed06d3ac612b6aac91744499a48
+copy nest-core/.gitignore crates/drydock-core/.gitignore
+copy nest-core/Cargo.lock crates/drydock-core/Cargo.lock
+changed nest-core/Cargo.toml crates/drydock-core/Cargo.toml
+copy nest-core/src/cli.rs crates/drydock-core/src/cli.rs
+copy nest-core/src/error.rs crates/drydock-core/src/error.rs
+copy nest-core/src/files.rs crates/drydock-core/src/files.rs
+copy nest-core/src/lib.rs crates/drydock-core/src/lib.rs
+copy nest-core/src/paths.rs crates/drydock-core/src/paths.rs
+changed nest-core/src/process.rs crates/drydock-core/src/process.rs
+copy nest-core/src/request.rs crates/drydock-core/src/request.rs
+copy nest-core/src/sha256.rs crates/drydock-core/src/sha256.rs
+copy nest-core/src/state.rs crates/drydock-core/src/state.rs
+copy nest-core/src/types.rs crates/drydock-core/src/types.rs
+copy nest-core/tests/build_script.rs crates/drydock-core/tests/build_script.rs
+copy nest-core/tests/cancel.rs crates/drydock-core/tests/cancel.rs
+changed nest-core/tests/child_group.rs crates/drydock-core/tests/child_group.rs
+changed nest-core/tests/common/mod.rs crates/drydock-core/tests/common/mod.rs
+copy nest-core/tests/cli.rs crates/drydock-core/tests/cli.rs
+copy nest-core/tests/fixtures/outcome.json crates/drydock-core/tests/fixtures/outcome.json
+copy nest-core/tests/fixtures/request.json crates/drydock-core/tests/fixtures/request.json
+copy nest-core/tests/fixtures/state.json crates/drydock-core/tests/fixtures/state.json
+copy nest-core/tests/form_body.rs crates/drydock-core/tests/form_body.rs
+copy nest-core/tests/persist.rs crates/drydock-core/tests/persist.rs
+changed nest-core/tests/process.rs crates/drydock-core/tests/process.rs
+changed nest-core/tests/real_op.rs crates/drydock-core/tests/real_op.rs
+copy nest-core/tests/request.rs crates/drydock-core/tests/request.rs
+copy nest-core/tests/secret_template.rs crates/drydock-core/tests/secret_template.rs
+copy nest-core/tests/sha256.rs crates/drydock-core/tests/sha256.rs
+copy nest-core/tests/types.rs crates/drydock-core/tests/types.rs
+copy scripts/check-crate-age.sh dev/check-crate-age.sh
+changed tests/crate-age/run.sh dev/tests/crate-age/run.sh
+copy nest/.gitignore crates/drydock/.gitignore
+changed nest/Cargo.toml crates/drydock/Cargo.toml
+changed nest/src/encrypted/mod.rs crates/drydock/src/model/mod.rs
+copy nest/tests/encrypted_types.rs crates/drydock/tests/model_types.rs
+copy nest/tests/fixtures/settings.json crates/drydock/tests/fixtures/settings.json
+copy nest/tests/fixtures/server.json crates/drydock/tests/fixtures/server.json
+changed nest/tests/support/mod.rs crates/drydock/tests/support/mod.rs
+new .github/workflows/ci.yml
+new .gitignore
+new LICENSE
+new README.md
+new crates/drydock/Cargo.lock
+new crates/drydock/src/lib.rs
+new crates/drydock/src/store.rs
+new crates/drydock/src/workdir.rs
+new dev/arrival/arrival-check
+new dev/arrival/arrival-copy
+new dev/arrival/lib.sh
+new dev/arrival/manifests/a1.list
+new dev/arrival/rename.pl
+new dev/arrival/tests/run.sh
+new dev/scan
+new dev/scan-allow
+new dev/tests/scan/run.sh

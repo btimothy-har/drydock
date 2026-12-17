@@ -34,33 +34,33 @@ pin=$(git_ -C "$source_repo" rev-parse HEAD)
 # A fresh tree holding the tooling and one manifest.
 fresh() {
   tree=$work/tree-$1
-  mkdir -p "$tree/scripts" "$tree/scripts/arrival/manifests"
-  cp "$here"/{lib.sh,rename.pl,arrival-copy,arrival-check} "$tree/scripts/arrival/"
-  cat >"$tree/scripts/arrival/manifests/a1.list" <<LIST
+  mkdir -p "$tree/dev" "$tree/dev/arrival/manifests"
+  cp "$here"/{lib.sh,rename.pl,arrival-copy,arrival-check} "$tree/dev/arrival/"
+  cat >"$tree/dev/arrival/manifests/a1.list" <<LIST
 pin $pin
 copy nest-core/src/lib.rs
 copy nest-core/run.sh
 changed nest/src/encrypted/mod.rs nest/src/model/mod.rs
-new scripts/arrival/arrival-copy
-new scripts/arrival/arrival-check
-new scripts/arrival/lib.sh
-new scripts/arrival/rename.pl
-new scripts/arrival/manifests/a1.list
+new dev/arrival/arrival-copy
+new dev/arrival/arrival-check
+new dev/arrival/lib.sh
+new dev/arrival/rename.pl
+new dev/arrival/manifests/a1.list
 LIST
   git_ -C "$tree" init -q
   export ARRIVAL_SOURCE=$source_repo
-  (cd "$tree" && scripts/arrival/arrival-copy a1 >/dev/null)
+  (cd "$tree" && dev/arrival/arrival-copy a1 >/dev/null)
 }
-check_in() { (cd "$tree" && scripts/arrival/arrival-check "$@" a1); }
+check_in() { (cd "$tree" && dev/arrival/arrival-check "$@" a1); }
 # The check ran clean: exit 0 and no output. --tree-only gets no source.
 # shellcheck disable=SC2329 # run by `check`
 clean() { local out; out=$(check_in "$@" 2>&1) && [ -z "$out" ]; }
 # shellcheck disable=SC2329 # run by `check`
-clean_tree_only() { local out; out=$(cd "$tree" && env -u ARRIVAL_SOURCE scripts/arrival/arrival-check --tree-only a1 2>&1) && [ -z "$out" ]; }
+clean_tree_only() { local out; out=$(cd "$tree" && env -u ARRIVAL_SOURCE dev/arrival/arrival-check --tree-only a1 2>&1) && [ -z "$out" ]; }
 # The check failed with exit 1 or more and said this.
 # shellcheck disable=SC2329 # run by `check`
 fails_saying() { local out; ! out=$(check_in 2>&1) && contains "$out" "$1"; }
-copy_in() { (cd "$tree" && scripts/arrival/arrival-copy a1 >/dev/null 2>&1); }
+copy_in() { (cd "$tree" && dev/arrival/arrival-copy a1 >/dev/null 2>&1); }
 
 fresh clean
 check "a copied arrival checks clean: no output, exit 0" clean
@@ -98,37 +98,37 @@ check "a copy that gained an executable bit fails the check and is named" \
 fresh changed
 echo '// my edit' >>"$tree/nest/src/model/mod.rs"
 check "an edited changed file passes, and --changes shows its diff" \
-  bash -c "out=\$(cd '$tree' && scripts/arrival/arrival-check --changes a1) && grep -qF -- '+// my edit' <<<\"\$out\""
+  bash -c "out=\$(cd '$tree' && dev/arrival/arrival-check --changes a1) && grep -qF -- '+// my edit' <<<\"\$out\""
 copy_in
 check "copying again leaves an edited changed file as it is" \
   contains "$(cat "$tree/nest/src/model/mod.rs")" '// my edit'
 
 # The next arrival: its manifest lists its own files and one a1 had as a copy, now changed.
 fresh later
-cat >"$tree/scripts/arrival/manifests/a2.list" <<LIST
+cat >"$tree/dev/arrival/manifests/a2.list" <<LIST
 pin $pin
 changed nest-core/src/lib.rs drydock-core/src/lib.rs
 new extra.txt
-new scripts/arrival/manifests/a2.list
+new dev/arrival/manifests/a2.list
 LIST
 echo '// edited in the next arrival' >>"$tree/drydock-core/src/lib.rs"
 echo x >"$tree/extra.txt"
 check "the files of a later arrival are those of its manifest and the ones before it, a later entry replacing an earlier" \
-  bash -c "out=\$(cd '$tree' && scripts/arrival/arrival-check a2) && [ -z \"\$out\" ]"
+  bash -c "out=\$(cd '$tree' && dev/arrival/arrival-check a2) && [ -z \"\$out\" ]"
 check "the earlier manifest alone still names the file the next arrival edited" \
   fails_saying 'differs from its source: drydock-core/src/lib.rs'
 
 fresh later_edit
-printf 'pin %s\nnew scripts/arrival/manifests/a2.list\n' "$pin" >"$tree/scripts/arrival/manifests/a2.list"
+printf 'pin %s\nnew dev/arrival/manifests/a2.list\n' "$pin" >"$tree/dev/arrival/manifests/a2.list"
 echo '// edited' >>"$tree/drydock-core/run.sh"
 check "a file of an earlier arrival that the later manifest does not mention is still checked" \
-  bash -c "out=\$(cd '$tree' && scripts/arrival/arrival-check a2 2>&1); [ \$? -ne 0 ] && grep -qF 'differs from its source: drydock-core/run.sh' <<<\"\$out\""
+  bash -c "out=\$(cd '$tree' && dev/arrival/arrival-check a2 2>&1); [ \$? -ne 0 ] && grep -qF 'differs from its source: drydock-core/run.sh' <<<\"\$out\""
 
 fresh later_copy
-printf 'pin %s\nchanged nest-core/src/lib.rs drydock-core/src/lib.rs\nnew scripts/arrival/manifests/a2.list\n' "$pin" >"$tree/scripts/arrival/manifests/a2.list"
+printf 'pin %s\nchanged nest-core/src/lib.rs drydock-core/src/lib.rs\nnew dev/arrival/manifests/a2.list\n' "$pin" >"$tree/dev/arrival/manifests/a2.list"
 echo '// edited in the next arrival' >>"$tree/drydock-core/src/lib.rs"
 rm "$tree/drydock-core/run.sh"
-(cd "$tree" && scripts/arrival/arrival-copy a2 >/dev/null)
+(cd "$tree" && dev/arrival/arrival-copy a2 >/dev/null)
 check "copying a later arrival brings back the files of the ones before it and leaves a changed file as it is" \
   bash -c "test -x '$tree/drydock-core/run.sh' && grep -qF '// edited in the next arrival' '$tree/drydock-core/src/lib.rs'"
 
@@ -136,7 +136,7 @@ fresh tree_only
 echo '// edited' >>"$tree/drydock-core/src/lib.rs"
 check "--tree-only reads no source and checks only the file lists" clean_tree_only
 
-manifest=scripts/arrival/manifests/a1.list
+manifest=dev/arrival/manifests/a1.list
 fresh no_commit
 printf 'pin %s\ncopy nest-core/run.sh\n' 0000000000000000000000000000000000000000 >"$tree/$manifest"
 check "a pin the source does not have stops the check" fails_saying 'the source has no commit'
@@ -144,7 +144,7 @@ check "a pin the source does not have stops the check" fails_saying 'the source 
 fresh no_pin
 printf 'copy nest-core/run.sh\n' >"$tree/$manifest"
 check "a copy before any pin stops the check" fails_saying 'no pin before the first copy'
-check "a manifest error stops the copy with a failure" bash -c "! ( cd '$tree' && scripts/arrival/arrival-copy a1 >/dev/null 2>&1 )"
+check "a manifest error stops the copy with a failure" bash -c "! ( cd '$tree' && dev/arrival/arrival-copy a1 >/dev/null 2>&1 )"
 
 fresh unknown_word
 printf 'pin %s\nbogus x\n' "$pin" >"$tree/$manifest"

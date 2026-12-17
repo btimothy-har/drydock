@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs scripts/scan over scratch repositories: each kind of hit is found and named, what is
+# Runs dev/scan over scratch repositories: each kind of hit is found and named, what is
 # allowed is let through, and commit authors, committers and messages are read.
 set -euo pipefail
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
@@ -24,9 +24,9 @@ ticket=$(printf 'ticket #%s' 123)
 fresh() { # name, then the lines of the one file
   local dir=$work/$1
   shift
-  mkdir -p "$dir/scripts"
-  cp "$repo/scripts/scan" "$dir/scripts/scan"
-  printf '# allowed hits\n' >"$dir/scripts/scan-allow"
+  mkdir -p "$dir/dev"
+  cp "$repo/dev/scan" "$dir/dev/scan"
+  printf '# allowed hits\n' >"$dir/dev/scan-allow"
   printf '%s\n' "$@" >"$dir/file.txt"
   git -C "$dir" init -q
   git -C "$dir" add -A
@@ -35,7 +35,7 @@ fresh() { # name, then the lines of the one file
 # Runs the scan, leaving its output in $work/out and its exit status in $status.
 scan_in() {
   status=0
-  (cd "$tree" && scripts/scan "$@" >"$work/out" 2>&1) || status=$?
+  (cd "$tree" && dev/scan "$@" >"$work/out" 2>&1) || status=$?
 }
 commit_in() { # a message, then the environment of the commit
   local message=$1
@@ -80,18 +80,18 @@ verdict "words around the name, the noreply address, example.test and documentat
   "$([ "$status" = 0 ] && quiet; echo $?)"
 
 fresh allowed "see $home/x"
-printf 'home-path file.txt %s\n' "$home" >>"$tree/scripts/scan-allow"
+printf 'home-path file.txt %s\n' "$home" >>"$tree/dev/scan-allow"
 scan_in
 verdict "a hit on the allow-list passes" "$([ "$status" = 0 ] && quiet; echo $?)"
 
 fresh wildcard "see $home/x"
-printf 'home-path * *\n' >>"$tree/scripts/scan-allow"
+printf 'home-path * *\n' >>"$tree/dev/scan-allow"
 scan_in
 verdict "an allow-list line with * for the path and the text passes any hit of its rule" \
   "$([ "$status" = 0 ] && quiet; echo $?)"
 
 fresh empty "see $home/x"
-: >"$tree/scripts/scan-allow"
+: >"$tree/dev/scan-allow"
 scan_in
 verdict "an empty allow-list lets no hit through" "$([ "$status" = 1 ] && names home-path; echo $?)"
 

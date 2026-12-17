@@ -2,7 +2,7 @@
 # Brings the files of one arrival over from the source repository, renamed. The only way a
 # file is copied. A `changed` file that already exists is left as it is.
 #
-#   ARRIVAL_SOURCE=<source checkout> scripts/arrival/arrival-copy <manifest>
+#   ARRIVAL_SOURCE=<source checkout> dev/arrival/arrival-copy <manifest>
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"

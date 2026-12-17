@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves provision/ without an account: validates, tests with mocked providers, and checks
+# Proves recipe/ without an account: validates, tests with mocked providers, and checks
 # the cloud-init template. Needs tofu, cloud-init, jq and nix-instantiate on PATH and the public
 # plugin registry; creates nothing and calls no provider API.
 set -euo pipefail

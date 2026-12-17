@@ -21,8 +21,8 @@ const RECIPE_FILES: [&str; 10] = [
     "versions.tf",
 ];
 
-fn provision() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../provision")
+fn recipe_folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../recipe")
 }
 
 #[test]
@@ -32,9 +32,13 @@ fn the_embedded_recipe_is_the_recipe_files_of_the_folder_byte_for_byte_and_nothi
     let names: Vec<&str> = embedded.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, RECIPE_FILES);
     for (name, bytes) in embedded {
-        assert_eq!(fs::read(provision().join(name)).unwrap(), *bytes, "{name}");
+        assert_eq!(
+            fs::read(recipe_folder().join(name)).unwrap(),
+            *bytes,
+            "{name}"
+        );
     }
-    let left_out: Vec<String> = fs::read_dir(provision())
+    let left_out: Vec<String> = fs::read_dir(recipe_folder())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.ends_with(".tf") || name.ends_with(".tftpl"))
