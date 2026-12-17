@@ -59,6 +59,8 @@ hits=(
   "an age identity|key|$(printf 'AGE-SECRET-KEY-%s' 1QQQQ)"
   "a fine-grained token|key|$(printf 'github_%s' pat_11AAAA)"
   "a classic token|key|$(printf 'gh%s' p_0123456789012345678901)"
+  "a 1Password service-account token|key|$(printf 'ops%s' _0123456789abcdefghijklmnop)"
+  "a Tailscale key|key|$(printf 'tskey%s' -auth-0123456789)"
   "an address|address|host $address"
   "a tailnet name|tailnet|on $tailnet"
   "a ticket number|ticket|for $ticket"
