@@ -22,16 +22,16 @@ The existing network, the OS image and the Cloudflare zones are looked up (`data
 
 ## Pins
 
-`pins.json` lists everything fetched from outside the nixpkgs lock: three provider plugins, the Tailscale package and the Nix installer, each with an exact version, the release date and where it was read. The plugin versions are also in `versions.tf`, and `.terraform.lock.hcl` holds their hashes. `check-pins.sh` fails when a pin is under 5 days old (the release day counts as ending at 23:59 UTC), has no valid date, or when a provider in `pins.json` is not pinned to that version in `versions.tf`. To move a pin, change `pins.json` (date from the vendor's release record), `versions.tf` and the lock (`tofu providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=darwin_amd64`). The installer's hash is `sha256sum` of the versioned install script.
+`pins.json` lists everything the recipe fetches from outside the machine: three provider plugins, the Tailscale package and the Nix installer, each with an exact version, the release date and where it was read. `main.tf` reads it, so it is part of the recipe `drydock` embeds, and a change takes effect after a rebuild. The plugin versions are also in `versions.tf`, and `.terraform.lock.hcl` holds their hashes. `check-pins.sh` fails when a pin is under 5 days old (the release day counts as ending at 23:59 UTC), has no valid date, or when a provider in `pins.json` is not pinned to that version in `versions.tf`. To move a pin, change `pins.json` (date from the vendor's release record), `versions.tf` and the lock (`tofu providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=darwin_amd64`). The installer's hash is `sha256sum` of the versioned install script.
 `check-pins.sh` also fails when `versions.tf` uses a provider that `pins.json` does not list. The Tailscale package is held (`apt-mark hold tailscale`), so `apt upgrade` never moves it past its pin. To move the pin on a running server, bump it in `pins.json` and then on the server run `sudo apt-get update && sudo apt-mark unhold tailscale && sudo apt-get install tailscale=<version>; sudo apt-mark hold tailscale` (the template only runs at first boot, and changes to `user_data` are ignored for an existing server).
 
 ## Checking it without an account
 
 ```
-nix shell --inputs-from . nixpkgs#opentofu nixpkgs#cloud-init nixpkgs#jq -c provision/check.sh
+nix shell nixpkgs#opentofu nixpkgs#cloud-init nixpkgs#jq -c provision/check.sh
 ```
 
-It validates the configuration, runs `tofu test` with every provider mocked, checks that the managed resources are exactly the six above, and checks the rendered cloud-init against its schema, for secrets, for Podman, for the firewall rule, for closed SSH passwords and root, for the Tailscale hold, and that the staged `local.nix` parses and gives `drydock` the `server` role. `--inputs-from .` (from the repository root) takes OpenTofu from the nixpkgs that `flake.lock` pins. cloud-init is Linux only in nixpkgs; CI runs it on Linux. Nothing is created and no provider is called.
+It validates the configuration, runs `tofu test` with every provider mocked, checks that the managed resources are exactly the six above, and checks the rendered cloud-init against its schema, for secrets, for Podman, for the firewall rule, for closed SSH passwords and root, for the Tailscale hold, and that the staged `local.nix` parses and gives `drydock` the `server` role. It needs `tofu`, `cloud-init`, `jq` and `nix-instantiate` on the PATH. cloud-init is Linux only in nixpkgs, and CI does not run this check: run it on Linux before changing the template. Nothing is created and no provider is called.
 
 ## What only you do
 
@@ -41,25 +41,25 @@ It validates the configuration, runs `tofu test` with every provider mocked, che
 
 ## Running it
 
-Run OpenTofu directly (`tofu`), with the credentials in the environment and nowhere else. Each server has its own state file in its own state folder, so name it on every command with `-state`: a plan against another server's state changes that server.
+Run OpenTofu directly (`tofu`), with the credentials in the environment and nowhere else. Each server has its own state file, so name it on every command with `-state`: a plan against another server's state changes that server, and a command without `-state` writes a plain state into this folder.
 
 ```
 export VULTR_API_KEY=... TAILSCALE_OAUTH_CLIENT_ID=... TAILSCALE_OAUTH_CLIENT_SECRET=... CLOUDFLARE_API_TOKEN=...
 export TAILSCALE_TAILNET=-    # "-" is the tailnet of the OAuth client itself; or name it
 export TF_VAR_admin_ssh_public_key="ssh-ed25519 ..."
-state=${XDG_STATE_HOME:-$HOME/.local/state}/drydock/servers/<server name>
-mkdir -p "$state"
+state=${XDG_STATE_HOME:-$HOME/.local/state}/drydock/by-hand/<server name>
+(umask 077; mkdir -p "$state")
 cd provision
-alias tf='nix shell --inputs-from .. nixpkgs#opentofu -c tofu'
+alias tf='nix shell nixpkgs#opentofu -c tofu'
 tf init
 tf plan -state="$state/terraform.tfstate" -var-file=<label>.tfvars
 ```
 
-Read the plan, then `tf apply -state="$state/terraform.tfstate" -var-file=<label>.tfvars`. The state is plain and never committed. It lives only in the state folder of the server, `$XDG_STATE_HOME/drydock/servers/<server name>/`, with the `terraform.tfstate.backup` that tofu leaves beside it; delete both once the state is stored in 1Password. `provision/.gitignore` keeps every `*.tfstate*`, `*.tfplan`, `.terraform/` and `*.tfvars` out of git, so none of them makes the checkout unclean for `drydock apply`.
+Read the plan, then `tf apply -state="$state/terraform.tfstate" -var-file=<label>.tfvars`. The state is plain and never committed. It lives only in that folder, `$XDG_STATE_HOME/drydock/by-hand/<server name>/`, which only you can enter, with the `terraform.tfstate.backup` that tofu leaves beside it; delete both once the state is stored in 1Password. Do not use `servers/<server name>/` of the same folder: `drydock` keeps a server's recovery material there and removes it after a plan. `provision/.gitignore` keeps every `*.tfstate*`, `*.tfplan`, `.terraform/` and `*.tfvars` out of git.
 
 ## Applying a server
 
-The Mac side that read a server's 1Password record and ran `drydock apply` is being rebuilt (see `drydock/README.md`); until it is, `drydock` has no commands. What stays is the server's own program, `drydock-server`, which a server builds from `.#drydock-server` of the staged tree.
+`drydock` has no commands yet: the Mac side that reads a server's 1Password record and applies this recipe is being rebuilt. Until it is, the by-hand route above is the way to run this.
 
 Known limits:
 
@@ -72,4 +72,4 @@ The Tailscale key is one use and expires after an hour, so rebuilding the instan
 
 ## What a real server must still prove
 
-The first server (13 Dec, up to its first boot) showed that Vultr accepts the plan and the OS name, that Tailscale accepts `--auth-key=file:`, and that the pinned Tailscale and Nix versions install on the image and Tailscale is held. A real server must still prove: the firewall leaves the server reachable over the tailnet; the server has no global IPv6 address except on the Tailscale interface (`ip -6 addr show scope global` lists only `tailscale0`; a link-local `fe80::` address is expected on the others and is dropped), so nothing needs the IPv6 or ICMP rules the firewall lacks; sshd refuses passwords and root (`sshd -T | grep -E 'permitrootlogin|passwordauthentication'` shows `no`).
+Seen on a real server up to its first boot: Vultr accepts the plan and the OS name, Tailscale accepts `--auth-key=file:`, and the pinned Tailscale and Nix versions install on the image and Tailscale is held. Still to prove on a real server: the firewall leaves the server reachable over the tailnet; the server has no global IPv6 address except on the Tailscale interface (`ip -6 addr show scope global` lists only `tailscale0`; a link-local `fe80::` address is expected on the others and is dropped), so nothing needs the IPv6 or ICMP rules the firewall lacks; sshd refuses passwords and root (`sshd -T | grep -E 'permitrootlogin|passwordauthentication'` shows `no`).

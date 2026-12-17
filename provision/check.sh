@@ -53,7 +53,7 @@ if [ "$(grep -c 'tskey-' "$rendered")" != 1 ]; then
   echo "user_data must hold the Tailscale key once and no other secret" >&2
   exit 1
 fi
-if grep -Eiq 'api[_-]?(key|token)|OP_SERVICE_ACCOUNT_TOKEN|tunnel[_-]?(token|secret)' "$rendered"; then
+if grep -Eiq 'passphrase|api[_-]?(key|token)|OP_SERVICE_ACCOUNT_TOKEN|tunnel[_-]?(token|secret)' "$rendered"; then
   echo "user_data mentions a secret it must not hold" >&2
   exit 1
 fi
