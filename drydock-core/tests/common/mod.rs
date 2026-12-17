@@ -165,11 +165,16 @@ pub fn gone(pid: &str) -> bool {
 const NO_OP: &str = "/nonexistent/the-rig-never-runs-the-real-op";
 
 pub fn mac_running(var: &'static str, script: PathBuf) -> Runner {
+    mac_running_all(&[(var, script)])
+}
+
+pub fn mac_running_all(programs: &[(&'static str, PathBuf)]) -> Runner {
+    let programs = programs.to_vec();
     Runner::mac_with(move |name| {
-        if name == var {
-            Some(OsString::from(&script))
-        } else {
-            (name == Program::Op.env_var()).then(|| OsString::from(NO_OP))
-        }
+        programs
+            .iter()
+            .find(|(var, _)| *var == name)
+            .map(|(_, script)| OsString::from(script))
+            .or_else(|| (name == Program::Op.env_var()).then(|| OsString::from(NO_OP)))
     })
 }

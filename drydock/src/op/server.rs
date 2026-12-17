@@ -1,14 +1,12 @@
 //! What 1Password holds for one server's secrets: its vault, its read-only service account, the
-//! token item in vault `drydock` and each app's item. The names are fixed here, so every piece
+//! token item in the vault and each app's item. The names are fixed here, so every piece
 //! that reads or deletes these objects finds them by the same words.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
 use drydock_core::types::{AppName, ItemTitle, SecretName, ServerName, VaultName};
 
-use super::{
-    Field, OPERATOR_ITEM, OPERATOR_VAULT, OpClient, OpMode, not_there, succeeded, titles_of,
-};
+use super::{Field, OPERATOR_ITEM, OpClient, not_there, succeeded, titles_of};
 
 const TOKEN_FIELD: &str = "token";
 
@@ -20,7 +18,7 @@ pub fn token_title(server: &ServerName) -> ItemTitle {
     ItemTitle::try_from(format!("srv-{server} token")).expect("a prefixed name is plain text")
 }
 
-/// The item that holds the private half of an app's login key, in vault `drydock`.
+/// The item that holds the private half of an app's login key, in the vault.
 pub fn login_key_title(server: &ServerName, app: &AppName) -> ItemTitle {
     ItemTitle::try_from(format!("login key {server} {app}")).expect("a prefixed name is plain text")
 }
@@ -57,15 +55,9 @@ pub struct Standing {
     pub token_item: bool,
     /// The titles in the server's vault.
     pub items: Vec<String>,
-    /// The apps among those `holdings` was asked about whose login key item is in vault `drydock`;
+    /// The apps among those `holdings` was asked about whose login key item is in the vault;
     /// `standing` asks about none.
     pub login_keys: Vec<AppName>,
-}
-
-fn cannot_read(server: &ServerName) -> Error {
-    Error::failure(format!(
-        "DRYDOCK_OP_MODE=writes cannot tell what 1Password holds for {server}: run without it"
-    ))
 }
 
 impl OpClient {
@@ -88,12 +80,9 @@ impl OpClient {
                 login_keys: Vec::new(),
             });
         };
-        if self.mode == OpMode::Writes {
-            return Err(cannot_read(server));
-        }
         let items = self.titles(vault.as_str())?;
-        // The operator item is in vault `drydock`, so it is there once drydock has started.
-        let drydock = self.titles(OPERATOR_VAULT)?.unwrap_or_default();
+        // The operator item is in the vault, so it is there once drydock has started.
+        let drydock = self.titles(self.vault())?.unwrap_or_default();
         let token_item = drydock.contains(&token_title(server).as_str().to_owned());
         match (items, token_item) {
             (None, true) => Err(Error::failure(format!(
@@ -114,16 +103,14 @@ impl OpClient {
     /// with another 1Password account selected everything would read as gone, and the files
     /// would forget what is still there.
     pub fn holdings(&self, server: &ServerName, apps: &[AppName]) -> Result<Standing> {
-        if self.mode == OpMode::Writes {
-            return Err(cannot_read(server));
-        }
         let items = self.titles(vault_name(server).as_str())?;
         let drydock = self
-            .titles(OPERATOR_VAULT)?
+            .titles(self.vault())?
             .filter(|titles| titles.iter().any(|t| t == OPERATOR_ITEM))
             .ok_or_else(|| {
                 Error::failure(format!(
-                    "1Password does not list the item \"{OPERATOR_ITEM}\" in vault {OPERATOR_VAULT}: drydock may be reading another 1Password account; nothing was deleted"
+                    "1Password does not list the item \"{OPERATOR_ITEM}\" in vault {}: drydock may be reading another 1Password account; nothing was deleted",
+                    self.vault()
                 ))
             })?;
         // `op item delete <title>` cannot choose between two items of one title.
@@ -131,7 +118,8 @@ impl OpClient {
             0 => Ok(false),
             1 => Ok(true),
             _ => Err(Error::failure(format!(
-                "vault {OPERATOR_VAULT} holds two items titled \"{title}\": delete one in 1Password, then run this again"
+                "vault {} holds two items titled \"{title}\": delete one in 1Password, then run this again",
+                self.vault()
             ))),
         };
         let token_item = held(token_title(server).as_str())?;
@@ -150,12 +138,12 @@ impl OpClient {
     }
 
     pub fn delete_token(&self, server: &ServerName) -> Result<()> {
-        let deleted = self.delete_item(OPERATOR_VAULT, token_title(server).as_str());
+        let deleted = self.delete_item(self.vault(), token_title(server).as_str());
         self.done_if_gone(server, &[], deleted, |held| !held.token_item)
     }
 
     pub fn delete_login_key(&self, server: &ServerName, app: &AppName) -> Result<()> {
-        let deleted = self.delete_item(OPERATOR_VAULT, login_key_title(server, app).as_str());
+        let deleted = self.delete_item(self.vault(), login_key_title(server, app).as_str());
         let apps = [app.clone()];
         self.done_if_gone(server, &apps, deleted, |held| held.login_keys.is_empty())
     }
@@ -198,7 +186,7 @@ impl OpClient {
             label: TOKEN_FIELD,
             value: Some(token),
         };
-        self.create_item(OPERATOR_VAULT, token_title(server).as_str(), &[field])
+        self.create_item(self.vault(), token_title(server).as_str(), &[field])
     }
 
     /// The app's item, every field empty: its owner types the values in 1Password's own app.

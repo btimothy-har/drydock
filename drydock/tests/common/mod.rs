@@ -2,13 +2,11 @@
 #![allow(dead_code)]
 
 use std::cell::Cell;
-use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use drydock::op::{OpClient, OpMode, Wait};
-use drydock::screen::FirstStart;
+use drydock::op::{OpClient, Wait};
 use drydock_core::process::{Runner, Secret};
 
 #[path = "../../../drydock-core/tests/common/mod.rs"]
@@ -115,21 +113,20 @@ impl FakeOp {
         FakeOp { standins }
     }
 
-    pub fn client(&self, mode: OpMode, wait: Wait, env: &[(&str, &str)]) -> OpClient {
+    pub fn client(&self, wait: Wait, env: &[(&str, &str)]) -> OpClient {
         let env: Vec<(String, String)> = env
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         OpClient::new(
             standins::mac_running("DRYDOCK_OP", self.standins.dir.join("op")),
-            mode,
             wait,
             move |name| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.into()),
         )
     }
 
     pub fn child(&self) -> OpClient {
-        self.client(OpMode::Child, NO_WAIT, &[])
+        self.client(NO_WAIT, &[])
     }
 
     /// The stand-in program, for `DRYDOCK_OP`.
@@ -186,10 +183,6 @@ impl FakeOp {
     }
 }
 
-// The stand-in `age-keygen`: writes its argument count and what TMPDIR holds beside itself,
-// then prints an identity file.
-pub const AGE_KEYGEN: &str = "#!/bin/sh\nd=${0%/*}\nprintf '%s\\n' \"$#\" >\"$d/age.argc\"\nls -A \"${TMPDIR:-/tmp}\" >\"$d/age.tmp\"\nprintf '# created: 2026-01-01T00:00:00Z\\n# public key: age1qqq\\nAGE-SECRET-KEY-1TESTKEY\\n'\n";
-
 // Writes its arguments, the folder's mode, what the folder and TMPDIR hold beside itself, then
 // the key where `-f` says.
 pub const SSH_KEYGEN: &str = r#"#!/bin/sh
@@ -204,35 +197,12 @@ printf 'ssh-ed25519 AAAA drydock-admin\n' >"$f.pub"
 ls -A "$dir" >"$d/ssh.entries"
 "#;
 
-pub fn first() -> FirstStart {
-    let secret = |text: &str| Secret::text(text.to_owned()).unwrap();
-    FirstStart {
-        vultr_api_key: secret("vk1"),
-        vultr_network: "orchard-net".to_owned(),
-        tailscale_client_id: "tsid".to_owned(),
-        tailscale_client_secret: secret("tss"),
-    }
-}
-
-/// A Mac runner that starts the programs named by `DRYDOCK_<NAME>` variables from these paths.
+/// A Mac runner that starts the programs named by `DRYDOCK_<NAME>` variables from these paths,
+/// and never the real `op`.
 pub fn runner_of(programs: &[(&'static str, &Path)]) -> Runner {
     let programs: Vec<_> = programs
         .iter()
-        .map(|(var, path)| (*var, OsString::from(path)))
+        .map(|(var, path)| (*var, path.to_path_buf()))
         .collect();
-    Runner::mac_with(move |name| {
-        programs
-            .iter()
-            .find(|(var, _)| *var == name)
-            .map(|(_, path)| path.clone())
-    })
-}
-
-pub fn runner(age: &Path, ssh: &Path) -> Runner {
-    let (age, ssh) = (OsString::from(age), OsString::from(ssh));
-    Runner::mac_with(move |name| match name {
-        "DRYDOCK_AGE_KEYGEN" => Some(age.clone()),
-        "DRYDOCK_SSH_KEYGEN" => Some(ssh.clone()),
-        _ => None,
-    })
+    standins::mac_running_all(&programs)
 }

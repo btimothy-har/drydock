@@ -5,29 +5,23 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{FakeOp, NO_WAIT, stepping, wait};
-use drydock::op::{Field, OpClient, OpMode, STDIN_TEMPLATE_FLAGS};
+use drydock::op::{Field, OpClient, STDIN_TEMPLATE_FLAGS};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
+use drydock_core::types::ServerName;
 use serde_json::json;
 
-const ITEM: &str = r#"{"id":"x","title":"drydock operator","fields":[{"label":"file key","value":"AGE-SECRET-KEY-1ABC"},{"label":"vultr api key","value":"vk123"},{"label":"state passphrase","value":""},{"label":"notes"}]}"#;
-const OLD_ITEM: &str = r#"{"id":"x","title":"drydock operator","fields":[{"label":"file key","value":"AGE-SECRET-KEY-1ABC"},{"label":"admin key","value":"OLD-PRIVATE"},{"label":"admin public key","value":"ssh-ed25519 OLDPUB"}]}"#;
-const SSH_ITEM: &str = r#"{"id":"s","title":"drydock admin key","fields":[{"id":"private_key","type":"SSHKEY","label":"private key","value":"PKCS8-PRIVATE","ssh_formats":{"openssh":{"value":"OPENSSH-PRIVATE"}}},{"id":"public_key","type":"STRING","label":"public key","value":"ssh-ed25519 NEWPUB"}]}"#;
-const SSH_ITEM_PLAIN: &str = r#"{"id":"s","title":"drydock admin key","fields":[{"label":"private key","value":"PLAIN-PRIVATE"},{"label":"public key","value":"ssh-ed25519 NEWPUB"}]}"#;
-const SSH_ITEM_NO_PUBLIC: &str = r#"{"id":"s","title":"drydock admin key","fields":[{"label":"private key","value":"PLAIN-PRIVATE"}]}"#;
-const NO_SSH_ITEM: &str = "[ERROR] \"drydock admin key\" isn't an item in the \"drydock\" vault.\n";
-const NOT_AN_ITEM: &str = "[ERROR] \"drydock operator\" isn't an item in the \"drydock\" vault.\n";
+const ITEM: &str = r#"{"id":"x","title":"operator","fields":[{"label":"vultr api key","value":"vk123"},{"label":"tailscale client id","value":""},{"label":"notes"}]}"#;
+const OLD_ITEM: &str = r#"{"id":"x","title":"operator","fields":[{"label":"vultr api key","value":"vk123"},{"label":"admin key","value":"OLD-PRIVATE"},{"label":"admin public key","value":"ssh-ed25519 OLDPUB"}]}"#;
+const SSH_ITEM: &str = r#"{"id":"s","title":"admin key","fields":[{"id":"private_key","type":"SSHKEY","label":"private key","value":"PKCS8-PRIVATE","ssh_formats":{"openssh":{"value":"OPENSSH-PRIVATE"}}},{"id":"public_key","type":"STRING","label":"public key","value":"ssh-ed25519 NEWPUB"}]}"#;
+const SSH_ITEM_PLAIN: &str = r#"{"id":"s","title":"admin key","fields":[{"label":"private key","value":"PLAIN-PRIVATE"},{"label":"public key","value":"ssh-ed25519 NEWPUB"}]}"#;
+const SSH_ITEM_NO_PUBLIC: &str =
+    r#"{"id":"s","title":"admin key","fields":[{"label":"private key","value":"PLAIN-PRIVATE"}]}"#;
+const NO_SSH_ITEM: &str = "[ERROR] \"admin key\" isn't an item in the \"drydock\" vault.\n";
+const NOT_AN_ITEM: &str = "[ERROR] \"operator\" isn't an item in the \"drydock\" vault.\n";
 const NOT_A_VAULT: &str = "[ERROR] \"drydock\" isn't a vault in this account.\n";
 const TIMEOUT: &str = "[ERROR] authorization timeout\n";
 const LIST: &str = r#"[{"id":"a","title":"tally"},{"id":"b","title":"lantern"}]"#;
-const KEY: (&str, &str) = ("DRYDOCK_OPERATOR_FILE_KEY", "AGE-SECRET-KEY-1ABC");
-const ADMIN: (&str, &str) = ("DRYDOCK_OPERATOR_ADMIN_KEY", "");
-const PUBLIC: (&str, &str) = (
-    "DRYDOCK_OPERATOR_ADMIN_PUBLIC_KEY",
-    "ssh-ed25519 AAAA drydock-admin",
-);
-const EMPTY: (&str, &str) = ("DRYDOCK_OPERATOR_FILE_KEY", "");
-const TS: (&str, &str) = ("DRYDOCK_OPERATOR_TAILSCALE_CLIENT_SECRET", "ts-s3cret");
 
 type Act = fn(&OpClient) -> Result<()>;
 
@@ -53,43 +47,56 @@ fn the_operator_item_is_read_by_its_fixed_name_then_the_ssh_key_item_and_keeps_t
 
     assert_eq!(
         op.argv(1).unwrap(),
-        words("item|get|drydock operator|--vault|drydock|--format|json")
+        words("item|get|operator|--vault|drydock|--format|json")
     );
     assert_eq!(
         op.argv(2).unwrap(),
-        words("item|get|drydock admin key|--vault|drydock|--format|json")
+        words("item|get|admin key|--vault|drydock|--format|json")
     );
     assert_eq!(op.stdin(1), "");
     assert_eq!(client.calls(), 2);
-    assert_eq!(op.reveal(item.file_key().unwrap()), "AGE-SECRET-KEY-1ABC");
     assert_eq!(op.reveal(item.field("vultr api key").unwrap()), "vk123");
-    assert!(item.field("state passphrase").is_err());
     assert!(item.field("notes").is_err());
 }
 
 #[test]
-fn only_a_child_client_over_an_old_item_without_the_ssh_key_item_could_bring_its_key_over() {
+fn an_old_item_without_the_ssh_key_item_could_bring_its_key_over_and_a_new_style_one_could_not() {
     let op = FakeOp::new(&[
         (OLD_ITEM, "", 0),
         ("", NO_SSH_ITEM, 1),
         (ITEM, "", 0),
         ("", NO_SSH_ITEM, 1),
     ]);
-    let child = op.child();
-    let old = child.operator_item(|_| {}).unwrap().unwrap();
-    let new_style = child.operator_item(|_| {}).unwrap().unwrap();
-    let others: Vec<bool> = [OpMode::Run, OpMode::Writes]
-        .into_iter()
-        .map(|mode| {
-            let client = op.client(mode, NO_WAIT, &[KEY, ("DRYDOCK_OPERATOR_ADMIN_KEY", "OLD")]);
-            let item = client.operator_item(|_| {}).unwrap().unwrap();
-            client.can_bring_over_admin_key(&item)
-        })
-        .collect();
+    let client = op.child();
+    let old = client.operator_item(|_| {}).unwrap().unwrap();
+    let new_style = client.operator_item(|_| {}).unwrap().unwrap();
 
-    assert!(child.can_bring_over_admin_key(&old));
-    assert!(!child.can_bring_over_admin_key(&new_style));
-    assert_eq!(others, [false, false]);
+    assert!(client.can_bring_over_admin_key(&old));
+    assert!(!client.can_bring_over_admin_key(&new_style));
+}
+
+#[test]
+fn the_vault_is_drydock_unless_drydock_vault_names_another() {
+    let rows = [
+        ("no variable", &[][..], "drydock"),
+        ("an empty variable", &[("DRYDOCK_VAULT", "")][..], "drydock"),
+        ("a name", &[("DRYDOCK_VAULT", "harbor")][..], "harbor"),
+    ];
+    for (case, env, want) in rows {
+        let op = FakeOp::new(&[(LIST, "", 0), (r#"[{"title":"operator"}]"#, "", 0)]);
+        let client = op.client(NO_WAIT, env);
+
+        client
+            .holdings(&ServerName::try_from("orchard".to_owned()).unwrap(), &[])
+            .unwrap();
+
+        assert_eq!(client.vault(), want, "{case}");
+        assert_eq!(
+            op.argv(2).unwrap(),
+            words(&format!("item|list|--vault|{want}|--format|json")),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -153,7 +160,7 @@ fn an_ssh_key_item_without_one_of_its_keys_is_refused_by_name() {
 
     assert_eq!(
         error.message,
-        "the item \"drydock admin key\" has no private key and public key"
+        "the item \"admin key\" has no private key and public key"
     );
 }
 
@@ -173,13 +180,13 @@ fn op_makes_the_ssh_key_item_and_the_program_reads_the_key_back_into_the_item() 
 
     assert_eq!(
         op.argv(3).unwrap(),
-        words("item|get|drydock admin key|--vault|drydock|--format|json"),
+        words("item|get|admin key|--vault|drydock|--format|json"),
         "it looks first"
     );
     assert_eq!(
         op.argv(4).unwrap(),
         words(
-            "item|create|--category|ssh|--title|drydock admin key|--vault|drydock|--ssh-generate-key|ed25519"
+            "item|create|--category|ssh|--title|admin key|--vault|drydock|--ssh-generate-key|ed25519"
         )
     );
     assert_eq!(op.stdin(4), "");
@@ -206,7 +213,7 @@ fn an_ssh_key_item_that_op_made_but_cannot_be_read_back_is_said_so() {
 
     assert_eq!(
         error.message,
-        "op made the item \"drydock admin key\" but cannot read it back"
+        "op made the item \"admin key\" but cannot read it back"
     );
 }
 
@@ -228,7 +235,7 @@ fn a_second_try_after_a_failed_read_back_reads_the_ssh_key_item_and_makes_no_oth
 
     assert_eq!(
         op.argv(6).unwrap(),
-        words("item|get|drydock admin key|--vault|drydock|--format|json")
+        words("item|get|admin key|--vault|drydock|--format|json")
     );
     assert!(op.argv(7).is_none());
     assert_eq!(
@@ -271,13 +278,16 @@ fn an_operator_item_that_op_says_is_not_there_is_none() {
 
 #[test]
 fn an_item_with_one_label_twice_is_refused_without_naming_a_value() {
-    let twice = r#"{"fields":[{"label":"file key","value":"AGE-SECRET-KEY-1OLD"},{"label":"file key","value":"AGE-SECRET-KEY-1NEW"}]}"#;
+    let twice = r#"{"fields":[{"label":"vultr api key","value":"vk1"},{"label":"vultr api key","value":"vk2"}]}"#;
     let op = FakeOp::new(&[(twice, "", 0)]);
 
     let error = op.child().operator_item(|_| {}).err().unwrap();
 
     assert_eq!(error.code, 1);
-    assert_eq!(error.message, "the item has two fields named \"file key\"");
+    assert_eq!(
+        error.message,
+        "the item has two fields named \"vultr api key\""
+    );
 }
 
 #[test]
@@ -302,34 +312,20 @@ fn any_other_failure_names_the_call_and_the_line_op_gave_and_is_not_asked_again(
 }
 
 #[test]
-fn a_vault_is_looked_up_with_op_in_every_mode_and_a_missing_one_is_told_from_a_failure() {
+fn a_vault_is_looked_up_with_op_and_a_missing_one_is_told_from_a_failure() {
     let rows = [
-        ("a vault op gets", OpMode::Child, "", 0, "true"),
-        (
-            "a vault op says is not there",
-            OpMode::Child,
-            NOT_A_VAULT,
-            1,
-            "false",
-        ),
-        (
-            "the mode that trusts the files",
-            OpMode::Writes,
-            "",
-            0,
-            "true",
-        ),
+        ("a vault op gets", "", 0, "true"),
+        ("a vault op says is not there", NOT_A_VAULT, 1, "false"),
         (
             "another failure",
-            OpMode::Child,
             "[ERROR] network down\n",
             1,
             "op vault get failed: [ERROR] network down",
         ),
     ];
-    for (case, mode, stderr, status, want) in rows {
+    for (case, stderr, status, want) in rows {
         let op = FakeOp::new(&[("{}", stderr, status)]);
-        let client = op.client(mode, NO_WAIT, &[]);
+        let client = op.child();
 
         let found = client.vault_exists("drydock");
 
@@ -348,94 +344,51 @@ fn a_vault_is_looked_up_with_op_in_every_mode_and_a_missing_one_is_told_from_a_f
 }
 
 #[test]
-fn another_item_of_the_vault_is_read_the_same_way_in_every_mode() {
-    for mode in [OpMode::Child, OpMode::Run, OpMode::Writes] {
-        let op = FakeOp::new(&[(ITEM, "", 0), ("", NOT_AN_ITEM, 1)]);
-        let client = op.client(mode, NO_WAIT, &[]);
+fn another_item_of_the_vault_is_read_by_its_title() {
+    let op = FakeOp::new(&[(ITEM, "", 0), ("", NOT_AN_ITEM, 1)]);
+    let client = op.child();
 
-        let found = client.item("drydock cloudflare").unwrap();
-        let missing = client.item("drydock cloudflare").unwrap();
+    let found = client.item("drydock cloudflare").unwrap();
+    let missing = client.item("drydock cloudflare").unwrap();
 
-        let args = words("item|get|drydock cloudflare|--vault|drydock|--format|json");
-        assert_eq!(op.argv(1).unwrap(), args, "{mode:?}");
-        assert!(found.is_some() && missing.is_none(), "{mode:?}");
-    }
+    let args = words("item|get|drydock cloudflare|--vault|drydock|--format|json");
+    assert_eq!(op.argv(1).unwrap(), args);
+    assert!(found.is_some() && missing.is_none());
 }
 
-#[test]
-fn launched_under_op_run_the_operator_item_comes_from_the_environment_with_no_call() {
-    let rows = [
-        ("run", OpMode::Run, &[KEY, ADMIN, TS][..], true),
-        ("writes", OpMode::Writes, &[KEY, TS][..], true),
-        ("no file key", OpMode::Run, &[][..], false),
-        ("empty file key", OpMode::Run, &[EMPTY][..], false),
-    ];
-    for (case, mode, env, present) in rows {
-        let op = FakeOp::new(&[("", "", 0)]);
-        let client = op.client(mode, NO_WAIT, env);
-
-        let item = client.operator_item(|_| {}).unwrap();
-
-        let seen = item.map(|i| {
-            (
-                op.reveal(i.file_key().unwrap()),
-                op.reveal(i.field("tailscale client secret").unwrap()),
-                i.field("admin key").is_err(),
-            )
-        });
-        let want = present.then(|| {
-            (
-                "AGE-SECRET-KEY-1ABC".to_owned(),
-                "ts-s3cret".to_owned(),
-                true,
-            )
-        });
-        assert_eq!((seen, client.calls()), (want, 0), "{case}");
-    }
-}
-
-const ITEM_MISSING: &str = "the item \"drydock admin key\" in vault drydock is missing: restore it in 1Password (servers made with its key accept only that key), or, when no server was made, make it as an SSH Key item with an ed25519 key; then run this again";
+const ITEM_MISSING: &str = "the item \"admin key\" in vault drydock is missing: restore it in 1Password (servers made with its key accept only that key), or, when no server was made, make it as an SSH Key item with an ed25519 key; then run this again";
 
 #[test]
-fn the_admin_public_key_is_a_field_of_the_item_and_an_item_without_it_says_the_ssh_key_item_is_missing()
- {
-    let op = FakeOp::new(&[("", "", 0)]);
-    let read = |env: &[(&str, &str)]| {
-        let client = op.client(OpMode::Run, NO_WAIT, env);
-        client.operator_item(|_| {}).unwrap().unwrap()
-    };
+fn an_item_without_the_ssh_key_item_says_the_admin_keys_are_missing_with_it() {
+    let op = FakeOp::new(&[(ITEM, "", 0), ("", NO_SSH_ITEM, 1)]);
 
-    let (with, without) = (read(&[KEY, PUBLIC]), read(&[KEY]));
+    let item = op.child().operator_item(|_| {}).unwrap().unwrap();
 
-    let key = with.field("admin public key").unwrap();
-    assert_eq!(op.reveal(key), "ssh-ed25519 AAAA drydock-admin");
     let missing = [
         ("admin key", ITEM_MISSING),
         ("admin public key", ITEM_MISSING),
-        ("vultr api key", "the item has no field \"vultr api key\""),
+        (
+            "tailscale client id",
+            "the item has no field \"tailscale client id\"",
+        ),
     ];
     for (label, said) in missing {
-        assert_eq!(without.field(label).err().unwrap().message, said, "{label}");
+        assert_eq!(item.field(label).err().unwrap().message, said, "{label}");
     }
 }
 
 #[test]
-fn listing_a_vault_asks_for_titles_unless_the_mode_trusts_the_files() {
-    let rows = [
-        (OpMode::Child, Some(titles()), 1),
-        (OpMode::Run, Some(titles()), 1),
-        (OpMode::Writes, None, 0),
-    ];
-    let args = words("item|list|--vault|orchard|--format|json");
-    for (mode, want, calls) in rows {
-        let op = FakeOp::new(&[(LIST, "", 0)]);
-        let client = op.client(mode, NO_WAIT, &[]);
+fn listing_a_vault_asks_for_its_titles() {
+    let op = FakeOp::new(&[(LIST, "", 0)]);
+    let client = op.child();
 
-        assert_eq!(client.items("orchard").unwrap(), want, "{mode:?}");
+    assert_eq!(client.items("orchard").unwrap(), titles());
 
-        assert_eq!(client.calls(), calls, "{mode:?}");
-        assert!(op.argv(1).is_none_or(|a| a == args));
-    }
+    assert_eq!(client.calls(), 1);
+    assert_eq!(
+        op.argv(1).unwrap(),
+        words("item|list|--vault|orchard|--format|json")
+    );
 }
 
 #[test]
@@ -450,26 +403,6 @@ fn a_listing_that_is_not_a_list_of_titles_is_an_error() {
 }
 
 #[test]
-fn the_setting_picks_one_of_three_modes_and_refuses_any_other_value() {
-    let accepted = [
-        (None, OpMode::Child),
-        (Some("child"), OpMode::Child),
-        (Some("run"), OpMode::Run),
-        (Some("writes"), OpMode::Writes),
-    ];
-    for (setting, mode) in accepted {
-        assert_eq!(OpMode::parse(setting).unwrap(), mode, "{setting:?}");
-    }
-    for setting in ["write", ""] {
-        let error = OpMode::parse(Some(setting)).unwrap_err();
-
-        assert_eq!(error.code, 2);
-        let want = format!("DRYDOCK_OP_MODE must be child, run or writes, not \"{setting}\"");
-        assert_eq!(error.message, want);
-    }
-}
-
-#[test]
 fn an_unanswered_prompt_is_asked_again_after_the_pause_and_the_wait_is_told_the_time_left() {
     let op = FakeOp::new(&[
         ("", TIMEOUT, 1),
@@ -478,7 +411,7 @@ fn an_unanswered_prompt_is_asked_again_after_the_pause_and_the_wait_is_told_the_
         ("", NO_SSH_ITEM, 1),
     ]);
     let client = op
-        .client(OpMode::Child, wait(60_000, 50), &[])
+        .client(wait(60_000, 50), &[])
         .with_clock(stepping(10_000));
     let mut left = Vec::new();
     let started = Instant::now();
@@ -494,7 +427,7 @@ fn an_unanswered_prompt_is_asked_again_after_the_pause_and_the_wait_is_told_the_
 #[test]
 fn when_the_window_has_passed_the_error_says_no_one_approved_and_names_op_account() {
     let op = FakeOp::new(&[("", TIMEOUT, 1)]);
-    let client = op.client(OpMode::Child, wait(0, 0), &[]);
+    let client = op.client(wait(0, 0), &[]);
     let mut told = false;
 
     let error = client.operator_item(|_| told = true).err().unwrap();
@@ -508,9 +441,7 @@ fn when_the_window_has_passed_the_error_says_no_one_approved_and_names_op_accoun
 #[test]
 fn a_window_that_runs_out_after_repeats_ends_the_waiting() {
     let op = FakeOp::new(&[("", TIMEOUT, 1)]);
-    let client = op
-        .client(OpMode::Child, wait(300, 0), &[])
-        .with_clock(stepping(100));
+    let client = op.client(wait(300, 0), &[]).with_clock(stepping(100));
 
     let error = client.operator_item(|_| {}).err().unwrap();
 

@@ -1,6 +1,7 @@
 //! The one place that runs 1Password's command line. A credential reaches `op` only on its
 //! standard input: arguments are the fixed words of each call and the names a caller gives.
 
+pub mod items;
 pub mod server;
 
 use std::collections::BTreeMap;
@@ -15,12 +16,11 @@ use serde_json::{Value, json};
 
 const TIMEOUT: &str = "authorization timeout";
 
-pub const OPERATOR_VAULT: &str = "drydock";
-pub const OPERATOR_ITEM: &str = "drydock operator";
-pub const FILE_KEY: &str = "file key";
+pub const DEFAULT_VAULT: &str = "drydock";
+pub const OPERATOR_ITEM: &str = "operator";
 /// The item that holds the admin login key. 1Password makes the key (`op` cannot import one),
 /// and its SSH agent offers it to the person's own ssh.
-pub const SSH_KEY_ITEM: &str = "drydock admin key";
+pub const SSH_KEY_ITEM: &str = "admin key";
 /// The labels the admin key pair answers to, as the engine asks for them. An operator item made
 /// before the SSH Key item holds them as fields of its own.
 pub const ADMIN_KEY: &str = "admin key";
@@ -30,37 +30,11 @@ pub const ADMIN_PUBLIC_KEY: &str = "admin public key";
 /// input. None while a piped template is assumed to work; `["--template", "-"]` is the
 /// fallback if the real `op` needs it.
 pub const STDIN_TEMPLATE_FLAGS: &[&str] = &[];
-pub const OPERATOR_FIELDS: [&str; 5] = [
-    FILE_KEY,
-    "state passphrase",
+pub const OPERATOR_FIELDS: [&str; 3] = [
     "vultr api key",
     "tailscale client id",
     "tailscale client secret",
 ];
-
-/// How the program gets what it needs from 1Password, chosen by `DRYDOCK_OP_MODE`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpMode {
-    /// Child `op` calls, the operator item read by one of them.
-    Child,
-    /// Started under `op run`: the operator item arrives in the environment.
-    Run,
-    /// As `Run`, and plans trust the files' names instead of listing vaults.
-    Writes,
-}
-
-impl OpMode {
-    pub fn parse(setting: Option<&str>) -> Result<OpMode> {
-        match setting {
-            None | Some("child") => Ok(OpMode::Child),
-            Some("run") => Ok(OpMode::Run),
-            Some("writes") => Ok(OpMode::Writes),
-            Some(other) => Err(Error::usage(format!(
-                "DRYDOCK_OP_MODE must be child, run or writes, not \"{other}\""
-            ))),
-        }
-    }
-}
 
 pub struct Wait {
     pub window: Duration,
@@ -78,6 +52,8 @@ impl Default for Wait {
 
 /// The fields of a 1Password item that have a value, by label.
 pub struct Item {
+    // The vault the item was read from, for the error that names its SSH Key item.
+    vault: String,
     fields: BTreeMap<String, Secret>,
     // The fields typed `STRING` (not hidden in 1Password), also as text: values that are names, not secrets.
     text: BTreeMap<String, String>,
@@ -90,7 +66,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn from_op(stdout: &[u8]) -> Result<Item> {
+    fn from_op(stdout: &[u8], vault: &str) -> Result<Item> {
         let answer: Value = serde_json::from_slice(stdout)
             .map_err(|_| Error::failure("op item get did not print an item"))?;
         let mut fields = BTreeMap::new();
@@ -103,7 +79,7 @@ impl Item {
             let Ok(secret) = Secret::text(value.to_owned()) else {
                 continue;
             };
-            // The item keeps old file keys after a rotation: which one is meant must not be a guess.
+            // Which of two fields of one label is meant must not be a guess.
             if fields.insert(label.to_owned(), secret).is_some() {
                 return Err(Error::failure(format!(
                     "the item has two fields named \"{label}\""
@@ -114,27 +90,9 @@ impl Item {
             }
         }
         Ok(Item {
+            vault: vault.to_owned(),
             fields,
             text,
-            admin: OnceLock::new(),
-            made: OnceLock::new(),
-        })
-    }
-
-    // As `op run` passes it in, one variable per field; without the file key there is no item.
-    fn from_env(env: &Lookup) -> Option<Item> {
-        let fields: BTreeMap<String, Secret> = OPERATOR_FIELDS
-            .iter()
-            .chain(&[ADMIN_KEY, ADMIN_PUBLIC_KEY])
-            .filter_map(|label| {
-                let name = format!("DRYDOCK_OPERATOR_{}", label.to_uppercase().replace(' ', "_"));
-                let value = env(&name)?.into_string().ok()?;
-                Some(((*label).to_owned(), Secret::text(value).ok()?))
-            })
-            .collect();
-        fields.contains_key(FILE_KEY).then_some(Item {
-            fields,
-            text: BTreeMap::new(),
             admin: OnceLock::new(),
             made: OnceLock::new(),
         })
@@ -150,9 +108,10 @@ impl Item {
         held.or_else(|| self.fields.get(label)).ok_or_else(|| {
             if matches!(label, ADMIN_KEY | ADMIN_PUBLIC_KEY) {
                 Error::failure(format!(
-                    "the item \"{SSH_KEY_ITEM}\" in vault {OPERATOR_VAULT} is missing: restore it in \
+                    "the item \"{SSH_KEY_ITEM}\" in vault {} is missing: restore it in \
                      1Password (servers made with its key accept only that key), or, when no server \
-                     was made, make it as an SSH Key item with an ed25519 key; then run this again"
+                     was made, make it as an SSH Key item with an ed25519 key; then run this again",
+                    self.vault
                 ))
             } else {
                 Error::failure(format!("the item has no field \"{label}\""))
@@ -174,19 +133,12 @@ impl Item {
             .remove(label)
             .ok_or_else(|| Error::failure(format!("the item has no field \"{label}\"")))
     }
-
-    /// The `age` identity that opens the encrypted files.
-    pub fn file_key(&self) -> Result<&Secret> {
-        self.field(FILE_KEY)
-    }
 }
 
 pub struct Field<'a> {
     pub label: &'a str,
     pub value: Option<&'a Secret>,
 }
-
-type Lookup = Box<dyn Fn(&str) -> Option<OsString>>;
 
 // 1Password approves a terminal session and lets the approval lapse after ten idle minutes.
 const APPROVAL_LAPSE: Duration = Duration::from_secs(10 * 60);
@@ -248,19 +200,18 @@ impl Approvals {
 
 pub struct OpClient {
     runner: Runner,
-    mode: OpMode,
+    vault: String,
     wait: Wait,
-    env: Lookup,
     now: Box<dyn Fn() -> Instant>,
     approvals: Approvals,
 }
 
-// `args` start with the noun and verb, which name the call in an error.
+// `args` start with the noun and verb (or the verb alone), which name the call in an error.
 fn succeeded(args: &[&str], out: Output) -> Result<Output> {
     if out.status == 0 {
         return Ok(out);
     }
-    let name = format!("op {} {}", args[0], args[1]);
+    let name = format!("op {}", args[..args.len().min(2)].join(" "));
     let stderr = String::from_utf8_lossy(&out.stderr);
     Err(Error::failure(
         match stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
@@ -270,8 +221,7 @@ fn succeeded(args: &[&str], out: Output) -> Result<Output> {
     ))
 }
 
-// What `op` says when the item, or the vault `drydock` that holds it, is missing. Both mean the
-// first start; the wordings are unverified until `op` has been run for real.
+// What `op` says when the item, or the vault that holds it, is missing. Both mean the
 fn not_there(stderr: &[u8]) -> bool {
     let stderr = String::from_utf8_lossy(stderr);
     ["isn't an item", "isn't a vault"]
@@ -290,32 +240,35 @@ fn titles_of(stdout: &[u8]) -> Result<Vec<String>> {
 }
 
 impl OpClient {
-    /// The client of the real program: `op` on this Mac, the mode from `DRYDOCK_OP_MODE`, the
-    /// real environment.
-    pub fn from_environment() -> Result<OpClient> {
-        let setting = std::env::var_os("DRYDOCK_OP_MODE").map(|v| v.to_string_lossy().into_owned());
-        Ok(OpClient::new(
-            Runner::mac(),
-            OpMode::parse(setting.as_deref())?,
-            Wait::default(),
-            |name| std::env::var_os(name),
-        ))
+    /// The client of the real program: `op` on this Mac and the real environment.
+    pub fn from_environment() -> OpClient {
+        OpClient::new(Runner::mac(), Wait::default(), |name| {
+            std::env::var_os(name)
+        })
     }
 
+    /// The vault is fixed here: `DRYDOCK_VAULT` when it is set and not empty, else `DEFAULT_VAULT`.
     pub fn new(
         runner: Runner,
-        mode: OpMode,
         wait: Wait,
         env: impl Fn(&str) -> Option<OsString> + 'static,
     ) -> OpClient {
+        let vault = env("DRYDOCK_VAULT")
+            .and_then(|name| name.into_string().ok())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_VAULT.to_owned());
         OpClient {
             runner,
-            mode,
+            vault,
             wait,
-            env: Box::new(env),
             now: Box::new(Instant::now),
             approvals: Approvals::default(),
         }
+    }
+
+    /// The vault that holds the operator item and the items drydock keeps for itself.
+    pub fn vault(&self) -> &str {
+        &self.vault
     }
 
     /// Reads the time from `now` instead of the system clock, so a test steps the wait itself.
@@ -375,7 +328,7 @@ impl OpClient {
             "get",
             title,
             "--vault",
-            OPERATOR_VAULT,
+            &self.vault,
             "--format",
             "json",
         ];
@@ -388,7 +341,9 @@ impl OpClient {
 
     fn read_item(&self, title: &str, waiting: &mut dyn FnMut(Duration)) -> Result<Option<Item>> {
         let stdout = self.get_item(title, waiting)?;
-        stdout.map(|stdout| Item::from_op(&stdout)).transpose()
+        stdout
+            .map(|stdout| Item::from_op(&stdout, &self.vault))
+            .transpose()
     }
 
     // The key pair of the SSH Key item: the private key in its OpenSSH form when `op` gives it
@@ -433,30 +388,22 @@ impl OpClient {
         Ok(())
     }
 
-    /// The operator item: one call in `Child` mode, then one for the SSH Key item that holds
-    /// the admin key, the environment otherwise. `None` before the first start. `waiting` is
-    /// told the time left before each repeat of a call that no one has approved yet.
+    /// The operator item, then the SSH Key item that holds the admin key. `None` before the
+    /// first start. `waiting` is told the time left before each repeat of a call that no one
+    /// has approved yet.
     pub fn operator_item(&self, mut waiting: impl FnMut(Duration)) -> Result<Option<Item>> {
-        match self.mode {
-            OpMode::Child => {
-                let item = self.read_item(OPERATOR_ITEM, &mut waiting)?;
-                if let Some(item) = &item {
-                    self.adopt_admin_key(item)?;
-                }
-                Ok(item)
-            }
-            OpMode::Run | OpMode::Writes => Ok(Item::from_env(&self.env)),
+        let item = self.read_item(OPERATOR_ITEM, &mut waiting)?;
+        if let Some(item) = &item {
+            self.adopt_admin_key(item)?;
         }
+        Ok(item)
     }
 
-    /// Whether `item` holds an admin key of its own with no SSH Key item behind it, and this
-    /// client could make one: only a child run can, since under `op run` the environment is
-    /// the item's only word. An item with no key of its own and no SSH Key item has lost it,
-    /// which no step can make good before a plan has the public key.
+    /// Whether `item` holds an admin key of its own with no SSH Key item behind it, so that one
+    /// could be made. An item with no key of its own and no SSH Key item has lost it, which no
+    /// step can make good before a plan has the public key.
     pub fn can_bring_over_admin_key(&self, item: &Item) -> bool {
-        self.mode == OpMode::Child
-            && item.admin.get().is_none()
-            && item.fields.contains_key(ADMIN_KEY)
+        item.admin.get().is_none() && item.fields.contains_key(ADMIN_KEY)
     }
 
     /// Reads the SSH Key item into `item`, making it first when there is none (1Password
@@ -488,7 +435,7 @@ impl OpClient {
             "--title",
             SSH_KEY_ITEM,
             "--vault",
-            OPERATOR_VAULT,
+            &self.vault,
             "--ssh-generate-key",
             "ed25519",
         ])
@@ -499,16 +446,13 @@ impl OpClient {
         self.read_item(title, &mut |_| {})
     }
 
-    /// The titles in a vault, never their values. `None` when the mode trusts the files' names.
-    pub fn items(&self, vault: &str) -> Result<Option<Vec<String>>> {
-        if self.mode == OpMode::Writes {
-            return Ok(None);
-        }
+    /// The titles in a vault, never their values.
+    pub fn items(&self, vault: &str) -> Result<Vec<String>> {
         let out = self.checked(&["item", "list", "--vault", vault, "--format", "json"])?;
-        titles_of(&out.stdout).map(Some)
+        titles_of(&out.stdout)
     }
 
-    /// Whether the vault is there. It comes before a write, so no mode skips the call.
+    /// Whether the vault is there.
     pub fn vault_exists(&self, name: &str) -> Result<bool> {
         let args = ["vault", "get", name, "--format", "json"];
         let out = self.call(&args, &mut |_| {})?;
