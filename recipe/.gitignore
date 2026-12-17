@@ -1,0 +1,7 @@
+.terraform/
+# Your own values: the account, network and server names.
+*.tfvars
+# State and plan files are plain: they stay in the state folder and are deleted once the state
+# is stored in 1Password, never committed.
+*.tfstate*
+*.tfplan

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Proves nothing else changed. Prints a line for every file that differs from its renamed
+# source (a `copy`), is missing, or is in the tree but in no manifest; prints nothing and
+# exits 0 when the arrival is clean. A reviewer reads that empty output, then the diff of
+# the `changed` files, which --changes prints.
+#
+#   ARRIVAL_SOURCE=<source checkout> dev/arrival/arrival-check [--changes] <manifest>
+#   dev/arrival/arrival-check --tree-only <manifest>    # no source: only the file lists
+set -euo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+changes=0 tree_only=0
+while [[ ${1:-} == --* ]]; do
+  case "$1" in
+    --changes) changes=1 ;;
+    --tree-only) tree_only=1 ;;
+    *) die "unknown option $1" ;;
+  esac
+  shift
+done
+[ $# -eq 1 ] || die "usage: arrival-check [--changes] [--tree-only] <manifest>"
+manifest=$(manifest_path "$1")
+cd "$ROOT"
+
+failed=0
+fail() {
+  echo "$*"
+  failed=1
+}
+scratch=$(mktemp)
+trap 'rm -f "$scratch"' EXIT
+
+while IFS=$'\t' read -r kind src dst pin; do
+  if [ ! -e "$dst" ]; then
+    fail "missing: $dst"
+    continue
+  fi
+  [ "$kind" = new ] && continue
+  [ "$tree_only" = 1 ] && continue
+  git -C "$(source_repo)" cat-file -e "$pin^{commit}" 2>/dev/null || die "the source has no commit $pin"
+  renamed_blob "$pin" "$src" >"$scratch"
+  if [ "$kind" = copy ]; then
+    cmp -s "$scratch" "$dst" || {
+      fail "differs from its source: $dst"
+      diff -u --label "source $src" --label "$dst" "$scratch" "$dst" || true
+    }
+    if is_executable_in_source "$pin" "$src"; then
+      [ -x "$dst" ] || fail "not executable like its source: $dst"
+    else
+      [ ! -x "$dst" ] || fail "executable, its source is not: $dst"
+    fi
+  elif [ "$changes" = 1 ]; then
+    echo "=== changed: $dst"
+    diff -u --label "source $src" --label "$dst" "$scratch" "$dst" || true
+  fi
+done < <(effective "$manifest")
+
+# A deleted file still in the index is missing above; list what is there or about to be.
+listed=$(effective "$manifest" | cut -f3 | sort)
+present=$(git ls-files --cached --others --exclude-standard | sort -u)
+while IFS= read -r extra; do
+  [ -n "$extra" ] && fail "in no manifest: $extra"
+done < <(comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$present"))
+
+exit "$failed"

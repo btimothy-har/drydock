@@ -1,0 +1,38 @@
+[
+  {
+    "name": "vultr",
+    "kind": "provider",
+    "version": "2.34.0",
+    "released": "2026-12-01",
+    "source": "https://github.com/vultr/terraform-provider-vultr/releases/tag/v2.34.0"
+  },
+  {
+    "name": "cloudflare",
+    "kind": "provider",
+    "version": "5.30.0",
+    "released": "2026-12-05",
+    "source": "https://github.com/cloudflare/terraform-provider-cloudflare/releases/tag/v5.30.0"
+  },
+  {
+    "name": "tailscale",
+    "kind": "provider",
+    "version": "0.30.0",
+    "released": "2026-11-13",
+    "source": "https://github.com/tailscale/terraform-provider-tailscale/releases/tag/v0.30.0"
+  },
+  {
+    "name": "tailscale_package",
+    "kind": "package",
+    "version": "1.106.4",
+    "released": "2026-12-04",
+    "source": "https://github.com/tailscale/tailscale/releases/tag/v1.106.4"
+  },
+  {
+    "name": "nix_installer",
+    "kind": "installer",
+    "version": "2.35.6",
+    "released": "2026-11-10",
+    "source": "https://releases.nixos.org/nix/nix-2.35.6/install",
+    "sha256": "6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e"
+  }
+]

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Brings the files of one arrival over from the source repository, renamed. The only way a
+# file is copied. A `changed` file that already exists is left as it is.
+#
+#   ARRIVAL_SOURCE=<source checkout> dev/arrival/arrival-copy <manifest>
+set -euo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+[ $# -eq 1 ] || die "usage: arrival-copy <manifest>"
+manifest=$(manifest_path "$1")
+cd "$ROOT"
+
+# Read first, so a manifest error stops the copy instead of ending the list quietly.
+list=$(effective "$manifest")
+
+while IFS=$'\t' read -r kind src dst pin; do
+  [ "$kind" = new ] && continue
+  if [ "$kind" = changed ] && [ -e "$dst" ]; then
+    continue
+  fi
+  git -C "$(source_repo)" cat-file -e "$pin^{commit}" 2>/dev/null || die "the source has no commit $pin"
+  mkdir -p "$(dirname "$dst")"
+  renamed_blob "$pin" "$src" >"$dst"
+  if is_executable_in_source "$pin" "$src"; then chmod +x "$dst"; else chmod -x "$dst"; fi
+  echo "$kind $dst"
+done <<<"$list"
