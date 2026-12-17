@@ -29,6 +29,9 @@ use crate::types::{
 const OP_TOKEN_ENV: &str = "OP_SERVICE_ACCOUNT_TOKEN";
 const TF_WORKSPACE_ENV: &str = "TF_WORKSPACE";
 
+/// Where a child reads the file `Cmd::input_file` gives it.
+pub const INPUT_FILE: &str = "/dev/fd/3";
+
 // What a `tofu` child may be given in its environment (variables and the vendors'
 // credentials), and every inherited name it never inherits, so
 // an ambient `TF_CLI_ARGS`, `TF_DATA_DIR` or credential of the owner's shell cannot steer it.
@@ -234,6 +237,8 @@ enum Stdin {
     Template(Secret),
     Null,
     Bytes(Vec<u8>),
+    // Read by the child at `INPUT_FILE`; its standard input is empty.
+    File(Secret),
     Secret(Secret),
 }
 
@@ -306,6 +311,14 @@ impl Cmd {
     /// Feeds the secret as one line: its bytes and a newline.
     pub fn stdin_secret(mut self, s: Secret) -> Cmd {
         self.stdin = Stdin::Secret(s);
+        self
+    }
+
+    /// Gives the child the secret as a file it reads at `INPUT_FILE`, byte for byte: `op` takes
+    /// the content of an attachment from a path, and a path is the one way that keeps it off its
+    /// standard input (where `op item edit` reads a template) and out of a file on disk.
+    pub fn input_file(mut self, s: Secret) -> Cmd {
+        self.stdin = Stdin::File(s);
         self
     }
 
@@ -647,7 +660,17 @@ impl Runner {
                         "the 1Password token is only given to op on the server",
                     ));
                 }
-                let mut command = Command::new(self.program(c.program));
+                // std cannot hand a child a pipe on a descriptor of its own, so `sh` moves the
+                // standard input to descriptor 3 (the child reads it at `INPUT_FILE`) and runs
+                // the program with an empty standard input.
+                let mut command = if matches!(c.stdin, Stdin::File(_)) {
+                    let mut sh = Command::new(self.program(Program::Sh));
+                    sh.args(["-c", r#"exec "$@" 3<&0 </dev/null"#, "sh"])
+                        .arg(self.program(c.program));
+                    sh
+                } else {
+                    Command::new(self.program(c.program))
+                };
                 if c.program == Program::Tofu {
                     for (name, _) in std::env::vars_os() {
                         let bytes = name.as_encoded_bytes();
@@ -670,6 +693,9 @@ impl Runner {
                 Ok(command)
             }
             Side::Server(lookup) => {
+                if matches!(c.stdin, Stdin::File(_)) {
+                    return Err(Error::failure("an input file is only given on the Mac"));
+                }
                 if c.workspace.is_some() {
                     return Err(Error::failure(
                         "the workspace is only given to tofu on the Mac",
@@ -734,7 +760,7 @@ impl Runner {
         let input = match c.stdin {
             Stdin::Null => None,
             Stdin::Bytes(bytes) => Some(bytes),
-            Stdin::Template(secret) => Some(secret.0),
+            Stdin::Template(secret) | Stdin::File(secret) => Some(secret.0),
             Stdin::Secret(mut secret) => {
                 secret.0.push(b'\n');
                 Some(secret.0)
