@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs dev/scan over scratch repositories: each kind of hit is found and named, what is
-# allowed is let through, and commit authors, committers and messages are read.
+# allowed is let through, and the messages of commits and the lines they add are read, not
+# their authors.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -102,21 +103,9 @@ verdict "a file that is not added yet is read" "$([ "$status" = 1 ] && names hom
 
 fresh authors "clean"
 commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
-commit_in second GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_EMAIL=t@example.test
+commit_in second GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_EMAIL="$email"
 scan_in HEAD~1
-verdict "a commit author's email is found" "$([ "$status" = 1 ] && names email; echo $?)"
-
-fresh committers "clean"
-commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
-commit_in second GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL="$email"
-scan_in HEAD~1
-verdict "a commit committer's email is found" "$([ "$status" = 1 ] && names email; echo $?)"
-
-fresh github "clean"
-commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
-commit_in merge GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=noreply@github.com
-scan_in HEAD~1
-verdict "a commit committed by GitHub's own address passes in silence" "$([ "$status" = 0 ] && quiet; echo $?)"
+verdict "the email of a commit's author and committer is not a hit" "$([ "$status" = 0 ] && quiet; echo $?)"
 
 fresh messages "clean"
 commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test

@@ -3,6 +3,11 @@
 # The copy tooling names the source tool by nature; it is removed with the last arrival.
 old-name dev/arrival/ *
 
+# GitHub's own address, in the message and the test of one commit that a later commit took out
+# again; nothing personal.
+email commit noreply@github.com
+email dev/tests/scan/run.sh noreply@github.com
+
 # Dummies of the tests, never a real value.
 key crates/drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
 key recipe/tests/plan.tftest.hcl BEGIN OPENSSH PRIVATE KEY
