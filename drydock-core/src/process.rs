@@ -150,7 +150,8 @@ impl Secret {
     }
 
     /// Any non-empty text, such as a field of a 1Password item. Like every `Secret` it reaches
-    /// a child only on standard input, in the environment or in a private file.
+    /// a child only on standard input, as the file at `INPUT_FILE`, in the environment or in a
+    /// private file.
     pub fn text(value: String) -> Result<Secret> {
         if value.is_empty() {
             return Err(Error::failure("a secret text must not be empty"));
@@ -314,11 +315,12 @@ impl Cmd {
         self
     }
 
-    /// Gives the child the secret as a file it reads at `INPUT_FILE`, byte for byte: `op` takes
-    /// the content of an attachment from a path, and a path is the one way that keeps it off its
-    /// standard input (where `op item edit` reads a template) and out of a file on disk.
-    pub fn input_file(mut self, s: Secret) -> Cmd {
-        self.stdin = Stdin::File(s);
+    /// Gives the child a copy of the secret as a file it reads at `INPUT_FILE`, byte for byte:
+    /// `op` takes the content of an attachment from a path, and a path is the one way that
+    /// keeps it off its standard input (where `op item edit` reads a template) and out of a
+    /// file on disk.
+    pub fn input_file(mut self, s: &Secret) -> Cmd {
+        self.stdin = Stdin::File(Secret(s.0.clone()));
         self
     }
 
@@ -756,6 +758,7 @@ impl Runner {
             cannot_run()
         })?;
 
+        let wrapped = matches!(c.stdin, Stdin::File(_));
         // Written on a thread so a child that prints a lot before it reads cannot deadlock us.
         let input = match c.stdin {
             Stdin::Null => None,
@@ -779,6 +782,10 @@ impl Runner {
         if let Some(writer) = writer {
             let _ = writer.join();
         }
+        // `sh` starts, so a program it cannot start shows as its status, not as a failed spawn.
+        if wrapped && matches!(output.status.code(), Some(126 | 127)) {
+            return Err(cannot_run());
+        }
         let (stdout, stderr) = match &c.detached {
             Some((out, err)) => (read_and_remove(out)?, read_and_remove(err)?),
             None => (output.stdout, output.stderr),
@@ -794,6 +801,9 @@ impl Runner {
     /// not kept and it takes no input. Before `shield` it stays in drydock's process group, so a
     /// signal the terminal sends to the group reaches it too.
     pub fn hold(&self, c: Cmd) -> Result<Held> {
+        if matches!(c.stdin, Stdin::File(_)) {
+            return Err(Error::failure("a held program takes no input file"));
+        }
         if self.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
             return Err(cancelled());
         }
