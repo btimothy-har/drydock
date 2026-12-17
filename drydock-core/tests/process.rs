@@ -64,7 +64,7 @@ fn a_secret_given_as_a_file_reaches_the_child_at_its_path_byte_for_byte_and_stdi
     let standins = Standins::new();
     let op = standins.script(
         "op",
-        "#!/bin/sh\nd=${0%/*}\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >\"$d/argv\"\ncat \"$1\" >\"$d/file\"\ncat >\"$d/stdin\"\n",
+        "#!/bin/sh\nd=${0%/*}\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >\"$d/argv\"\ncat >\"$d/stdin\"\ncat \"$1\" >\"$d/file\"\n",
     );
     let state = "{\"serial\": 1}\n\n  no newline at the end";
 
