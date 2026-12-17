@@ -1,6 +1,6 @@
 # drydock
 
-drydock is a Rust tool for running a personal cloud: it deploys new virtual machines and the apps on them. I built it for my own infrastructure.
+drydock is a Rust tool for running a personal cloud: it deploys new virtual machines and the apps on them. It was built for my personal stack, but anyone is welcome to use or fork drydock.
 
 - **Private by default.** A VM is not exposed to the internet; it is reachable only inside a tailnet.
 - **One account per app.** Each app runs under its own user account on the VM.
