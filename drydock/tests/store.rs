@@ -251,6 +251,7 @@ fn nothing_is_written_before_the_store_is_loaded() {
         let refused = [
             store.save_settings(&settings()).unwrap_err(),
             store.write(record).unwrap_err(),
+            store.forget(&name("orchard")).unwrap_err(),
         ];
 
         for refusal in refused {

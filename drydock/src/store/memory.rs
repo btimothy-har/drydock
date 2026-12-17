@@ -107,7 +107,11 @@ impl Store for MemoryStore {
     }
 
     fn forget(&self, server: &ServerName) -> Result<()> {
-        self.held().servers.remove(server);
+        let mut held = self.held();
+        if !held.loaded {
+            return Err(Error::failure(LOAD_BEFORE_WRITING));
+        }
+        held.servers.remove(server);
         Ok(())
     }
 }

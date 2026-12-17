@@ -23,6 +23,10 @@ by_title() {
   done
   return 1
 }
+# The item an edit or a delete names, by id or by title as the real `op` takes it.
+find_item() {
+  if [ -f "$v/$1/title" ]; then printf '%s' "$v/$1"; else by_title "$1"; fi
+}
 bump() { echo $(($(cat "$1/version") + 1)) >"$1/version"; }
 
 # Sets or deletes one field of the item in $1 as the assignment $2 says.
@@ -101,15 +105,16 @@ case "$1 $2" in
         --category) echo "$2" >"$dir/category"; shift 2 ;;
         --title) echo "$2" >"$dir/title"; shift 2 ;;
         --tags) echo "$2" >"$dir/tags"; shift 2 ;;
-        --vault) shift 2 ;;
+        --vault|--format) shift 2 ;;
         --*) fail "unknown option $1" ;;
         *) assign "$dir" "$1"; shift ;;
       esac
-    done ;;
+    done
+    show "$dir" ;;
   "item edit")
     [ -s "$d/stdin.$n" ] && fail "item edit read a template from standard input"
     title=$3; shift 3
-    dir=$(by_title "$title") || fail "\"$title\" isn't an item"
+    dir=$(find_item "$title") || fail "\"$title\" isn't an item"
     while [ $# -gt 0 ]; do
       case $1 in
         --vault) shift 2 ;;
@@ -119,7 +124,7 @@ case "$1 $2" in
     done
     bump "$dir" ;;
   "item delete")
-    dir=$(by_title "$3") || fail "\"$3\" isn't an item in the \"drydock\" vault"
+    dir=$(find_item "$3") || fail "\"$3\" isn't an item in the \"drydock\" vault"
     rm -r "$dir" ;;
   "inject ")
     while IFS= read -r line; do

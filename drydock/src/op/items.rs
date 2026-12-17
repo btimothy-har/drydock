@@ -110,14 +110,15 @@ impl OpClient {
     }
 
     /// Makes an item of `category` titled `title`, tagged `TAG`, with the fields
-    /// `assignments` change. `state`, when there is one, is attached as `STATE_FIELD`.
+    /// `assignments` change, and returns its id. `state`, when there is one, is attached as
+    /// `STATE_FIELD`.
     pub fn create_own_item(
         &self,
         category: &str,
         title: &str,
         assignments: &[Assign],
         state: Option<&Secret>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let args = [
             "item",
             "create",
@@ -129,28 +130,36 @@ impl OpClient {
             self.vault(),
             "--tags",
             TAG,
+            "--format",
+            "json",
         ];
-        self.write_item(&args, assignments, state)
+        let printed = self.write_item(&args, assignments, state)?;
+        serde_json::from_slice::<Value>(&printed)
+            .ok()
+            .and_then(|made| made["id"].as_str().map(str::to_owned))
+            .ok_or_else(|| Error::failure("op item create did not print the item it made"))
     }
 
-    /// Changes the item titled `title` as `assignments` say, and replaces its attachment
-    /// `STATE_FIELD` when `state` is given.
+    /// Changes the item with the id `id` as `assignments` say, and replaces its attachment
+    /// `STATE_FIELD` when `state` is given. An id, never a title: a title may be an item the
+    /// owner made.
     pub fn edit_own_item(
         &self,
-        title: &str,
+        id: &str,
         assignments: &[Assign],
         state: Option<&Secret>,
     ) -> Result<()> {
-        let args = ["item", "edit", title, "--vault", self.vault()];
-        self.write_item(&args, assignments, state)
+        let args = ["item", "edit", id, "--vault", self.vault()];
+        self.write_item(&args, assignments, state).map(drop)
     }
 
+    // What the call printed.
     fn write_item(
         &self,
         args: &[&str],
         assignments: &[Assign],
         state: Option<&Secret>,
-    ) -> Result<()> {
+    ) -> Result<Vec<u8>> {
         let attach = format!("{STATE_FIELD}[file]={INPUT_FILE}");
         let cmd = || {
             let cmd = Cmd::new(Program::Op)
@@ -162,12 +171,12 @@ impl OpClient {
             })
         };
         let out = self.call_with(&cmd, &mut |_| {})?;
-        succeeded(args, out).map(drop)
+        succeeded(args, out).map(|out| out.stdout)
     }
 
-    /// Removes the item titled `title`; one that is not there is as good as removed.
-    pub fn remove_own_item(&self, title: &str) -> Result<()> {
-        let args = ["item", "delete", title, "--vault", self.vault()];
+    /// Removes the item with the id `id`; one that is not there is as good as removed.
+    pub fn remove_own_item(&self, id: &str) -> Result<()> {
+        let args = ["item", "delete", id, "--vault", self.vault()];
         let out = self.call(&args, &mut |_| {})?;
         if out.status != 0 && not_there(&out.stderr) {
             return Ok(());

@@ -43,6 +43,8 @@ pub trait Store {
     fn save_settings(&self, settings: &Settings) -> Result<()>;
 
     /// Removes the server's row, its state with it. A row that is not there is not an error.
+    /// Like `write`, only after a load, and only a row the store itself loaded or wrote: an item
+    /// of the same title that the load did not see as drydock's own is left alone.
     fn forget(&self, server: &ServerName) -> Result<()>;
 }
 

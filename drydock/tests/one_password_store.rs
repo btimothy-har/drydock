@@ -7,7 +7,7 @@ mod support;
 mod vault;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::{FakeOp, NO_WAIT, runner_of};
@@ -49,6 +49,35 @@ fn write(rig: &Rig, record: drydock::model::ServerFile, state: Option<StateFile>
             state,
         })
         .unwrap();
+}
+
+fn vault_dir(rig: &Rig) -> PathBuf {
+    rig.fake.path().parent().unwrap().join("vault")
+}
+
+// The id the stand-in gave the item titled `title`: the name of its folder.
+fn id_of(rig: &Rig, title: &str) -> String {
+    fs::read_dir(vault_dir(rig))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|dir| fs::read_to_string(dir.join("title")).is_ok_and(|t| t.trim() == title))
+        .map(|dir| dir.file_name().unwrap().to_string_lossy().into_owned())
+        .unwrap()
+}
+
+// An item the owner made by hand under the id `id`, which no load of the rig saw.
+fn plant(rig: &Rig, id: &str, title: &str, tag: &str) {
+    let dir = vault_dir(rig).join(id);
+    fs::create_dir_all(&dir).unwrap();
+    for (file, text) in [
+        ("title", title),
+        ("category", "Server"),
+        ("tags", tag),
+        ("version", "1"),
+        ("fields", ""),
+    ] {
+        fs::write(dir.join(file), format!("{text}\n")).unwrap();
+    }
 }
 
 impl Rig {
@@ -127,7 +156,7 @@ fn a_server_is_made_with_its_url_its_tag_typed_text_fields_and_its_state_as_a_fi
 
     let argv = rig.argv(made);
     assert_eq!(
-        argv[..10],
+        argv[..12],
         [
             "item",
             "create",
@@ -138,14 +167,16 @@ fn a_server_is_made_with_its_url_its_tag_typed_text_fields_and_its_state_as_a_fi
             "--vault",
             "drydock",
             "--tags",
-            "drydock"
+            "drydock",
+            "--format",
+            "json"
         ]
     );
     assert_eq!(
-        argv[10],
+        argv[12],
         format!("URL=orchard.{}", settings().tailnet.as_str())
     );
-    let (attached, typed) = argv[11..].split_last().unwrap();
+    let (attached, typed) = argv[13..].split_last().unwrap();
     assert_eq!(attached, "state[file]=/dev/fd/3");
     assert!(typed.iter().all(|a| a.contains("[text]=")), "{typed:?}");
     assert!(typed.contains(&"machine.region[text]=sgp".to_owned()));
@@ -168,7 +199,13 @@ fn an_edit_replaces_the_state_by_a_file_and_never_puts_anything_on_standard_inpu
     let argv = rig.argv(edited);
     assert_eq!(
         argv[..5],
-        ["item", "edit", "server orchard", "--vault", "drydock"]
+        [
+            "item",
+            "edit",
+            id_of(&rig, "server orchard").as_str(),
+            "--vault",
+            "drydock"
+        ]
     );
     assert_eq!(argv.last().unwrap(), "state[file]=/dev/fd/3");
     assert!(argv.contains(&"machine.state serial[text]=6".to_owned()));
@@ -275,8 +312,14 @@ fn a_store_opened_on_a_vault_edits_what_it_holds_and_makes_no_second_copy() {
         })
         .unwrap();
 
-    assert_eq!(rig.argv(at + 3)[..3], ["item", "edit", "settings"]);
-    assert_eq!(rig.argv(at + 4)[..3], ["item", "edit", "server orchard"]);
+    assert_eq!(
+        rig.argv(at + 3)[..3],
+        ["item", "edit", id_of(&rig, "settings").as_str()]
+    );
+    assert_eq!(
+        rig.argv(at + 4)[..3],
+        ["item", "edit", id_of(&rig, "server orchard").as_str()]
+    );
     assert_eq!(rig.argv(at + 5)[..2], ["item", "create"]);
     let held = later.load(&Want::default()).unwrap();
     assert_eq!(
@@ -475,5 +518,81 @@ fn a_state_that_holds_the_separator_of_the_read_is_refused_not_cut_short() {
     assert_eq!(
         refused.to_string(),
         "op inject did not print the files asked for"
+    );
+}
+
+#[test]
+fn an_item_is_edited_by_its_id_whatever_an_untagged_item_of_its_title_is() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    let id = id_of(&rig, "server orchard");
+    // Sorts before the item drydock made, so a lookup by title finds it first.
+    plant(&rig, "a0", "server orchard", "other");
+    rig.store.load(&Want::default()).unwrap();
+    let edited = rig.calls() + 1;
+    let mut smaller = server();
+    smaller.apps.pop_first();
+
+    write(&rig, smaller, None);
+
+    assert_eq!(rig.argv(edited)[2], id);
+    let planted = vault_dir(&rig).join("a0");
+    assert_eq!(fs::read_to_string(planted.join("version")).unwrap(), "1\n");
+    assert_eq!(fs::read_to_string(planted.join("fields")).unwrap(), "\n");
+    let held = rig.store.load(&Want::default()).unwrap();
+    assert_eq!(held.servers[&orchard()].version, 2);
+}
+
+#[test]
+fn a_forgotten_server_is_deleted_by_its_id_and_an_untagged_item_of_its_title_stays() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    let id = id_of(&rig, "server orchard");
+    plant(&rig, "a0", "server orchard", "other");
+    rig.store.load(&Want::default()).unwrap();
+    let deleted = rig.calls() + 1;
+
+    rig.store.forget(&orchard()).unwrap();
+
+    assert_eq!(rig.argv(deleted)[..3], ["item", "delete", id.as_str()]);
+    assert!(vault_dir(&rig).join("a0").exists());
+    assert!(!vault_dir(&rig).join(&id).exists());
+}
+
+#[test]
+fn forgetting_a_server_the_load_did_not_see_as_drydocks_deletes_nothing() {
+    for tag in ["other", "drydock"] {
+        let rig = rig();
+        plant(&rig, "a0", "server vine", tag);
+        let calls = rig.calls();
+
+        rig.store.forget(&vine()).unwrap();
+
+        assert_eq!(rig.calls(), calls, "tag {tag}");
+        assert!(vault_dir(&rig).join("a0").exists(), "tag {tag}");
+    }
+}
+
+#[test]
+fn a_field_the_model_refuses_is_named_in_the_error_and_its_value_never_is() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    by_hand(
+        &rig,
+        &[
+            "item",
+            "edit",
+            "server orchard",
+            "--vault",
+            "drydock",
+            "machine.host key[text]=hunter2-pasted-in-the-wrong-field",
+        ],
+    );
+
+    let refused = rig.store.load(&Want::default()).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "the item server orchard cannot be read: the field host key of machine is not valid"
     );
 }

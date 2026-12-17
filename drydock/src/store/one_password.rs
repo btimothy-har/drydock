@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::types::ServerName;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{
@@ -68,12 +69,18 @@ const APP_SECTION: &str = "app ";
 type Fields = BTreeMap<(String, String), String>;
 
 // What the last load saw of the vault, which a write needs: the settings (the tailnet names a
-// server's URL) and the fields of drydock's own each item holds (so an edit deletes those the
-// record no longer has and a write knows an item exists).
+// server's URL) and, for each item drydock made, its id and the fields of drydock's own it holds
+// (so an edit deletes those the record no longer has and a write knows an item exists). An item
+// is only ever changed by that id: a title may be an item the owner made.
 #[derive(Default)]
 struct Known {
     settings: Option<Settings>,
-    items: BTreeMap<String, BTreeSet<(String, String)>>,
+    items: BTreeMap<String, Own>,
+}
+
+struct Own {
+    id: String,
+    fields: BTreeSet<(String, String)>,
 }
 
 pub struct OnePasswordStore {
@@ -122,8 +129,8 @@ impl OnePasswordStore {
             .collect();
         let secret = state.map(StateFile::secret);
         let mut next: BTreeSet<_> = fields.keys().cloned().collect();
-        if let Some(held) = known.items.get(title) {
-            for key in held.iter().filter(|key| !fields.contains_key(*key)) {
+        let id = if let Some(held) = known.items.get(title) {
+            for key in held.fields.iter().filter(|key| !fields.contains_key(*key)) {
                 // The marks of the state outlive a write that carries none.
                 if is_mark(key) {
                     next.insert(key.clone());
@@ -134,15 +141,18 @@ impl OnePasswordStore {
                     });
                 }
             }
-            self.op.edit_own_item(title, &assigns, secret.as_ref())?;
+            self.op.edit_own_item(&held.id, &assigns, secret.as_ref())?;
+            held.id.clone()
         } else {
             if let Some(url) = url {
                 assigns.insert(0, Assign::Url(url));
             }
             self.op
-                .create_own_item(category, title, &assigns, secret.as_ref())?;
-        }
-        known.items.insert(title.to_owned(), next);
+                .create_own_item(category, title, &assigns, secret.as_ref())?
+        };
+        known
+            .items
+            .insert(title.to_owned(), Own { id, fields: next });
         Ok(())
     }
 }
@@ -259,10 +269,31 @@ fn unreadable(title: &str, why: impl std::fmt::Display) -> Error {
     Error::failure(format!("the item {title} cannot be read: {why}"))
 }
 
+// What an item reads as. The message of serde quotes the value a field holds when the model
+// refuses it, which can be a secret pasted in the wrong field, so the error says which field
+// was refused and never the message.
+fn read_item<T: DeserializeOwned>(item: &Item, what: &str, value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|refused| {
+        let message = refused.to_string();
+        let field = item
+            .fields
+            .iter()
+            .filter(|((section, label), _)| owned(section, label))
+            .find(|(_, text)| message.contains(&format!("{text:?}")));
+        match field {
+            Some(((section, label), _)) => unreadable(
+                &item.title,
+                format!("the field {label} of {section} is not valid"),
+            ),
+            None => unreadable(&item.title, format!("its fields do not make {what}")),
+        }
+    })
+}
+
 fn settings_of(item: &Item) -> Result<Settings> {
     let mut value = json!({});
     inflate(&item.fields, SETTINGS_TITLE, &SETTINGS, &mut value)?;
-    serde_json::from_value(value).map_err(|e| unreadable(&item.title, e))
+    read_item(item, "the settings", value)
 }
 
 fn record_of(item: &Item) -> Result<ServerFile> {
@@ -281,7 +312,7 @@ fn record_of(item: &Item) -> Result<ServerFile> {
             &mut value["apps"][app],
         )?;
     }
-    serde_json::from_value(value).map_err(|e| unreadable(&item.title, e))
+    read_item(item, "a server record", value)
 }
 
 fn mark<'a>(item: &'a Item, label: &str) -> Result<&'a String> {
@@ -306,12 +337,16 @@ impl Store for OnePasswordStore {
             let item = item_of(value).ok_or_else(|| {
                 Error::failure("op item get printed an item without a title, an id and a version")
             })?;
-            let owned = item.fields.keys().filter(|(s, l)| owned(s, l)).cloned();
-            if known
-                .items
-                .insert(item.title.clone(), owned.collect())
-                .is_some()
-            {
+            let own = Own {
+                id: item.id.clone(),
+                fields: item
+                    .fields
+                    .keys()
+                    .filter(|(s, l)| owned(s, l))
+                    .cloned()
+                    .collect(),
+            };
+            if known.items.insert(item.title.clone(), own).is_some() {
                 return Err(Error::failure(format!(
                     "vault {} holds two items titled \"{}\": delete one in 1Password, then run this again",
                     self.op.vault(),
@@ -421,9 +456,13 @@ impl Store for OnePasswordStore {
     }
 
     fn forget(&self, server: &ServerName) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
         let title = format!("{SERVER_PREFIX}{server}");
-        self.op.remove_own_item(&title)?;
-        if let Some(known) = self.known().as_mut() {
+        if let Some(own) = known.items.get(&title) {
+            self.op.remove_own_item(&own.id)?;
             known.items.remove(&title);
         }
         Ok(())
