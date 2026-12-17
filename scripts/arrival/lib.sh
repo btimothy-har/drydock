@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by arrival-copy and arrival-check. Sourced, not run.
 #
 # A manifest (manifests/<name>.list) names every file of one arrival:
@@ -9,6 +10,7 @@
 # a file replaces the earlier entry.
 
 ARRIVAL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck disable=SC2034 # read by the scripts that source this file
 ROOT=$(cd "$ARRIVAL_DIR/../.." && pwd)
 
 die() {

@@ -1,46 +1,62 @@
 # Arrival (a), first piece: the shared crate, the data model and the crate-age check.
+#
+# Not brought: nest-core/tests/child_env.rs, the test of `op run` handing the operator item to
+# the environment; this tool has no such mode.
 pin c43f6ee33ea3bed06d3ac612b6aac91744499a48
 copy nest-core/.gitignore
 copy nest-core/Cargo.lock
-copy nest-core/Cargo.toml
+changed nest-core/Cargo.toml
 copy nest-core/src/cli.rs
 copy nest-core/src/error.rs
 copy nest-core/src/files.rs
 copy nest-core/src/lib.rs
 copy nest-core/src/paths.rs
-copy nest-core/src/process.rs
+changed nest-core/src/process.rs
 copy nest-core/src/request.rs
 copy nest-core/src/sha256.rs
 copy nest-core/src/state.rs
 copy nest-core/src/types.rs
 copy nest-core/tests/build_script.rs
 copy nest-core/tests/cancel.rs
-copy nest-core/tests/child_env.rs
-copy nest-core/tests/child_group.rs
+changed nest-core/tests/child_group.rs
+changed nest-core/tests/common/mod.rs
 copy nest-core/tests/cli.rs
-copy nest-core/tests/common/mod.rs
 copy nest-core/tests/fixtures/outcome.json
 copy nest-core/tests/fixtures/request.json
 copy nest-core/tests/fixtures/state.json
 copy nest-core/tests/form_body.rs
 copy nest-core/tests/persist.rs
-copy nest-core/tests/process.rs
-copy nest-core/tests/real_op.rs
+changed nest-core/tests/process.rs
+changed nest-core/tests/real_op.rs
 copy nest-core/tests/request.rs
 copy nest-core/tests/secret_template.rs
 copy nest-core/tests/sha256.rs
 copy nest-core/tests/types.rs
 copy scripts/check-crate-age.sh
 copy tests/crate-age/run.sh
-copy nest/src/encrypted/mod.rs drydock/src/model/mod.rs
+copy nest/.gitignore
+changed nest/Cargo.toml
+changed nest/src/encrypted/mod.rs drydock/src/model/mod.rs
 copy nest/tests/encrypted_types.rs drydock/tests/model_types.rs
 copy nest/tests/fixtures/settings.json
 copy nest/tests/fixtures/server.json
-copy nest/tests/support/mod.rs
+changed nest/tests/support/mod.rs
+new .github/dependabot.yml
+new .github/workflows/ci.yml
+new .gitignore
+new LICENSE
 new README.md
+new drydock/Cargo.lock
+new drydock/src/lib.rs
+new drydock/src/store.rs
+new drydock/src/workdir.rs
+new drydock/tests/state_file.rs
 new scripts/arrival/arrival-check
 new scripts/arrival/arrival-copy
 new scripts/arrival/lib.sh
+new scripts/arrival/manifests/a1.list
 new scripts/arrival/rename.pl
 new scripts/arrival/tests/run.sh
-new scripts/arrival/manifests/a1.list
+new scripts/scan
+new scripts/scan-allow
+new tests/scan/run.sh

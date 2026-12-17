@@ -90,8 +90,10 @@ impl Standins {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         // Two test modules may each include this file, and each counts from 0.
         let module = module_path!().replace("::", "-");
-        let dir =
-            std::env::temp_dir().join(format!("drydock-standins-{}-{module}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "drydock-standins-{}-{module}-{n}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).unwrap();
         for tool in SYSTEM_TOOLS {
             std::os::unix::fs::symlink(system_tool(tool), dir.join(tool)).unwrap();
@@ -158,6 +160,16 @@ pub fn gone(pid: &str) -> bool {
         .success()
 }
 
+// A name no file has: the rig answers it for `op` unless a test gives a stand-in, so a child
+// the rig starts never resolves the real `op` on the PATH.
+const NO_OP: &str = "/nonexistent/the-rig-never-runs-the-real-op";
+
 pub fn mac_running(var: &'static str, script: PathBuf) -> Runner {
-    Runner::mac_with(move |name| (name == var).then(|| OsString::from(&script)))
+    Runner::mac_with(move |name| {
+        if name == var {
+            Some(OsString::from(&script))
+        } else {
+            (name == "DRYDOCK_OP").then(|| OsString::from(NO_OP))
+        }
+    })
 }

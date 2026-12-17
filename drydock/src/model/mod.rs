@@ -1,11 +1,7 @@
-//! The settings and a server's record: the parts of the bundle (`files`) that `age` encrypts
-//! whole. A name, port, key or vendor word is a type that cannot
-//! be built from a value breaking its rule, so a loaded part is valid for those by
-//! construction; `check` is what a save also asks of what no type can know alone.
-
-pub mod age;
-pub mod files;
-pub(crate) mod private;
+//! The settings and a server's record, the data a program keeps for its owner. A name, port,
+//! key or vendor word is a type that cannot be built from a value breaking its rule, so a
+//! loaded part is valid for those by construction; `check` is what a save also asks of what
+//! no type can know alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
@@ -131,12 +127,6 @@ where
 
 fn apps<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<BTreeMap<AppName, App>, D::Error> {
     no_repeats(d, "app")
-}
-
-pub(crate) fn servers<'de, D: Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<BTreeMap<ServerName, files::Part>, D::Error> {
-    no_repeats(d, "server")
 }
 
 impl Settings {

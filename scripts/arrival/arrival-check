@@ -7,6 +7,7 @@
 #   ARRIVAL_SOURCE=<source checkout> scripts/arrival/arrival-check [--changes] <manifest>
 #   scripts/arrival/arrival-check --tree-only <manifest>    # no source: only the file lists
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 changes=0 tree_only=0

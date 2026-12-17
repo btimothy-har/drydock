@@ -102,7 +102,7 @@ fn a_child_with_no_stdin_set_reads_nothing() {
 fn the_debug_output_of_a_secret_and_of_a_command_holding_it_hides_the_value() {
     let cmd = Cmd::new(Program::Op).stdin_secret(token());
     let env = Cmd::new(Program::Tofu)
-        .env_secret("TF_VAR_state_passphrase_x", &token())
+        .env_secret("TF_VAR_example_x", &token())
         .unwrap();
 
     assert_eq!(format!("{:?}", token()), "Secret(..)");
@@ -159,8 +159,6 @@ fn a_line_read_is_a_token_or_none_for_an_empty_line_and_for_the_end_of_input() {
 fn a_token_for_any_program_but_op_is_refused() {
     let others = [
         Program::Ssh,
-        Program::Git,
-        Program::Gh,
         Program::Nix,
         Program::Curl,
         Program::Cloudflared,
@@ -175,8 +173,6 @@ fn a_token_for_any_program_but_op_is_refused() {
         Program::ApparmorParser,
         Program::Id,
         Program::Tofu,
-        Program::Age,
-        Program::AgeKeygen,
         Program::SshKeygen,
         Program::SshAgent,
         Program::SshAdd,
@@ -330,9 +326,12 @@ fn a_detached_child_that_cannot_be_started_leaves_no_file() {
     let standins = Standins::new();
     let (out, err) = (standins.dir.join("out"), standins.dir.join("err"));
 
-    let error = mac_running("DRYDOCK_TOFU", PathBuf::from("/nonexistent/drydock-test/tofu"))
-        .run(Cmd::new(Program::Tofu).detached(out.clone(), err.clone()))
-        .unwrap_err();
+    let error = mac_running(
+        "DRYDOCK_TOFU",
+        PathBuf::from("/nonexistent/drydock-test/tofu"),
+    )
+    .run(Cmd::new(Program::Tofu).detached(out.clone(), err.clone()))
+    .unwrap_err();
 
     assert_eq!(error, Error::failure("cannot run tofu"));
     assert!(!out.exists() && !err.exists());
@@ -717,7 +716,11 @@ fn a_command_with_a_workspace_gives_it_to_the_mac_child_and_only_that_child() {
     let without = standins.recorded("environment").unwrap();
 
     assert!(with.lines().any(|l| l == "TF_WORKSPACE=drydock-test-label"));
-    assert!(!without.lines().any(|l| l == "TF_WORKSPACE=drydock-test-label"));
+    assert!(
+        !without
+            .lines()
+            .any(|l| l == "TF_WORKSPACE=drydock-test-label")
+    );
 }
 
 #[test]
@@ -771,15 +774,15 @@ fn a_server_child_gets_the_path_given_with_nix_after_it() {
 #[test]
 fn one_secret_can_be_given_on_standard_input_again_and_again() {
     let standins = Standins::new();
-    let age = standins.script("age", RECORD);
-    let runner = mac_running("DRYDOCK_AGE", age);
-    let identity = Secret::token("AGE-SECRET-KEY-1ABC".to_owned()).unwrap();
+    let tofu = standins.script("tofu", RECORD);
+    let runner = mac_running("DRYDOCK_TOFU", tofu);
+    let secret = Secret::token("TOKEN-1ABC".to_owned()).unwrap();
 
     for _ in 0..2 {
         runner
-            .run(Cmd::new(Program::Age).stdin_secret_ref(&identity))
+            .run(Cmd::new(Program::Tofu).stdin_secret_ref(&secret))
             .unwrap();
-        assert_eq!(standins.recorded("stdin").unwrap(), "AGE-SECRET-KEY-1ABC");
+        assert_eq!(standins.recorded("stdin").unwrap(), "TOKEN-1ABC");
     }
 }
 
@@ -826,17 +829,17 @@ fn an_attached_program_that_cannot_start_or_is_given_input_or_a_token_is_refused
 #[test]
 fn a_child_runs_in_the_folder_it_was_given_on_either_side() {
     let standins = Standins::new();
-    let git = standins.script("git", "#!/bin/sh\npwd -P\n");
+    let tofu = standins.script("tofu", "#!/bin/sh\npwd -P\n");
     let work = standins.dir.join("work");
     fs::create_dir(&work).unwrap();
     let want = fs::canonicalize(&work).unwrap();
 
     for (side, runner) in [
-        ("Mac", mac_running("DRYDOCK_GIT", git)),
+        ("Mac", mac_running("DRYDOCK_TOFU", tofu)),
         ("server", standins.server()),
     ] {
         let out = runner
-            .run(Cmd::new(Program::Git).current_dir(&work))
+            .run(Cmd::new(Program::Tofu).current_dir(&work))
             .unwrap();
 
         assert_eq!(
@@ -847,55 +850,13 @@ fn a_child_runs_in_the_folder_it_was_given_on_either_side() {
     }
 }
 
-// The environment is the test process's own, so the check runs in a copy of this test started
-// with every repository variable set.
-const REPO_VARIABLES: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_NAMESPACE",
-    "GH_REPO",
-];
-
-#[test]
-fn a_child_given_a_folder_ignores_the_repository_variables_drydock_was_started_with() {
-    if std::env::var_os("DRYDOCK_TEST_REPO_ENV_CHECK").is_some() {
-        let standins = Standins::new();
-        let pattern = REPO_VARIABLES.join("|");
-        let script = format!("#!/bin/sh\nenv | grep -E '^({pattern})=' | cut -d= -f1\n");
-        let git = standins.script("git", &script);
-        let out = mac_running("DRYDOCK_GIT", git)
-            .run(Cmd::new(Program::Git).current_dir(&standins.dir))
-            .unwrap();
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), "");
-        return;
-    }
-
-    let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
-    copy.args([
-        "--exact",
-        "a_child_given_a_folder_ignores_the_repository_variables_drydock_was_started_with",
-        "--test-threads=1",
-    ])
-    .env("DRYDOCK_TEST_REPO_ENV_CHECK", "1");
-    for name in REPO_VARIABLES {
-        copy.env(name, "/nonexistent");
-    }
-    let copy = copy.output().unwrap();
-    let stdout = String::from_utf8_lossy(&copy.stdout);
-    assert!(copy.status.success(), "{stdout}");
-    assert!(stdout.contains("1 passed"), "{stdout}");
-}
-
 #[test]
 fn a_tofu_child_gets_its_environment_secrets_and_no_argument_or_input_holds_them() {
     let standins = Standins::new();
     let tofu = standins.script("tofu", RECORD);
     let cmd = Cmd::new(Program::Tofu)
         .arg("plan")
-        .env_secret("TF_VAR_drydock_test_passphrase", &token())
+        .env_secret("TF_VAR_drydock_test_secret", &token())
         .unwrap()
         .env_secret("VULTR_DRYDOCK_TEST_KEY", &token())
         .unwrap()
@@ -907,7 +868,7 @@ fn a_tofu_child_gets_its_environment_secrets_and_no_argument_or_input_holds_them
     let env = standins.recorded("environment").unwrap();
     assert!(
         env.lines()
-            .any(|l| l == format!("TF_VAR_drydock_test_passphrase={TOKEN}"))
+            .any(|l| l == format!("TF_VAR_drydock_test_secret={TOKEN}"))
     );
     assert!(
         env.lines()
@@ -932,7 +893,10 @@ fn an_agent_child_gets_its_socket_and_no_other_program_takes_it() {
     mac_running("DRYDOCK_SSH_ADD", add).run(cmd).unwrap();
 
     let env = standins.recorded("environment").unwrap();
-    assert!(env.lines().any(|l| l == "SSH_AUTH_SOCK=/tmp/drydock-agent/a"));
+    assert!(
+        env.lines()
+            .any(|l| l == "SSH_AUTH_SOCK=/tmp/drydock-agent/a")
+    );
     for program in [Program::Ssh, Program::SshAgent] {
         let refused = Cmd::new(program)
             .agent(Path::new("/tmp/drydock-agent/a"))

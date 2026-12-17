@@ -4,6 +4,7 @@
 #
 #   ARRIVAL_SOURCE=<source checkout> scripts/arrival/arrival-copy <manifest>
 set -euo pipefail
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 [ $# -eq 1 ] || die "usage: arrival-copy <manifest>"

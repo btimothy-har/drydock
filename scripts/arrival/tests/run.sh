@@ -15,6 +15,7 @@ check() { # description, then a command that must succeed
   shift
   if "$@"; then echo "ok   $what"; else echo "FAIL $what"; failures=$((failures + 1)); fi
 }
+# shellcheck disable=SC2329 # run by `check`
 contains() { grep -qF -- "$2" <<<"$1"; }
 
 # The source: one file using each way the word appears, one executable, one in `encrypted/`.

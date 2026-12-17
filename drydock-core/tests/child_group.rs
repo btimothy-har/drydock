@@ -25,7 +25,6 @@ fn once_shielded_every_child_but_op_runs_in_a_group_of_its_own_and_before_that_n
         ("DRYDOCK_OP", Program::Op, true, true),
         ("DRYDOCK_TOFU", Program::Tofu, true, false),
         ("DRYDOCK_SSH", Program::Ssh, true, false),
-        ("DRYDOCK_GIT", Program::Git, true, false),
     ];
     let drydocks = group_of(&std::process::id().to_string());
     assert!(!drydocks.is_empty());
@@ -41,7 +40,11 @@ fn once_shielded_every_child_but_op_runs_in_a_group_of_its_own_and_before_that_n
         runner.run(Cmd::new(program)).unwrap();
 
         let child = standins.recorded("seen").unwrap().trim().to_owned();
-        assert_eq!(child == drydocks, in_drydocks_group, "{var} shielded {shielded}");
+        assert_eq!(
+            child == drydocks,
+            in_drydocks_group,
+            "{var} shielded {shielded}"
+        );
     }
 }
 
@@ -62,29 +65,4 @@ fn a_held_child_is_shielded_like_a_run_one() {
     let child = standins.recorded("seen").unwrap().trim().to_owned();
     assert_ne!(child, group_of(&std::process::id().to_string()));
     drop(held);
-}
-
-#[test]
-fn git_is_told_never_to_ask_on_the_terminal_only_once_shielded() {
-    // A child not shielded sees what drydock itself was started with, which a person may have set.
-    let ambient = std::env::var("GIT_TERMINAL_PROMPT").unwrap_or_default();
-    for (shielded, seen) in [(false, format!("{ambient}\n")), (true, "0\n".to_owned())] {
-        let standins = Standins::new();
-        let git = standins.script(
-            "git",
-            "#!/bin/sh\necho \"$GIT_TERMINAL_PROMPT\" >\"${0%/*}/seen\"\n",
-        );
-        let runner = mac_running("DRYDOCK_GIT", git);
-        if shielded {
-            runner.shield();
-        }
-
-        runner.run(Cmd::new(Program::Git)).unwrap();
-
-        assert_eq!(
-            standins.recorded("seen").unwrap(),
-            seen,
-            "shielded {shielded}"
-        );
-    }
 }

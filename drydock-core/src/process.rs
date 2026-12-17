@@ -28,10 +28,9 @@ use crate::types::{
 
 const OP_TOKEN_ENV: &str = "OP_SERVICE_ACCOUNT_TOKEN";
 const TF_WORKSPACE_ENV: &str = "TF_WORKSPACE";
-const REAL_OP_ENV: &str = "DRYDOCK_REAL_OP";
 
-// What a `tofu` child may be given in its environment (the passphrase of the state's
-// encryption and the vendors' credentials), and every inherited name it never inherits, so
+// What a `tofu` child may be given in its environment (variables and the vendors'
+// credentials), and every inherited name it never inherits, so
 // an ambient `TF_CLI_ARGS`, `TF_DATA_DIR` or credential of the owner's shell cannot steer it.
 const TOFU_GIVEN: [&str; 4] = ["TF_VAR_", "VULTR_", "TAILSCALE_", "CLOUDFLARE_"];
 const TOFU_DROPPED: [&str; 4] = ["TF_", "VULTR_", "TAILSCALE_", "CLOUDFLARE_"];
@@ -39,24 +38,11 @@ const TOFU_DROPPED: [&str; 4] = ["TF_", "VULTR_", "TAILSCALE_", "CLOUDFLARE_"];
 // What a server child inherits from the current process; every other variable is dropped.
 const SERVER_ENV: [&str; 4] = ["PATH", "HOME", "XDG_RUNTIME_DIR", "LANG"];
 
-/// What makes git or gh use a repository other than the one in the working folder.
-pub const REPO_ENV: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_NAMESPACE",
-    "GH_REPO",
-];
-
 /// The programs drydock starts. On the Mac each can be replaced through its `DRYDOCK_*` variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
     Op,
     Ssh,
-    Git,
-    Gh,
     Nix,
     Curl,
     Cloudflared,
@@ -71,8 +57,6 @@ pub enum Program {
     ApparmorParser,
     Id,
     Tofu,
-    Age,
-    AgeKeygen,
     SshKeygen,
     SshAgent,
     SshAdd,
@@ -84,8 +68,6 @@ impl Program {
         match self {
             Program::Op => "op",
             Program::Ssh => "ssh",
-            Program::Git => "git",
-            Program::Gh => "gh",
             Program::Nix => "nix",
             Program::Curl => "curl",
             Program::Cloudflared => "cloudflared",
@@ -100,8 +82,6 @@ impl Program {
             Program::ApparmorParser => "apparmor_parser",
             Program::Id => "id",
             Program::Tofu => "tofu",
-            Program::Age => "age",
-            Program::AgeKeygen => "age-keygen",
             Program::SshKeygen => "ssh-keygen",
             Program::SshAgent => "ssh-agent",
             Program::SshAdd => "ssh-add",
@@ -113,8 +93,6 @@ impl Program {
         match self {
             Program::Op => "DRYDOCK_OP",
             Program::Ssh => "DRYDOCK_SSH",
-            Program::Git => "DRYDOCK_GIT",
-            Program::Gh => "DRYDOCK_GH",
             Program::Nix => "DRYDOCK_NIX",
             Program::Curl => "DRYDOCK_CURL",
             Program::Cloudflared => "DRYDOCK_CLOUDFLARED",
@@ -129,8 +107,6 @@ impl Program {
             Program::ApparmorParser => "DRYDOCK_APPARMOR_PARSER",
             Program::Id => "DRYDOCK_ID",
             Program::Tofu => "DRYDOCK_TOFU",
-            Program::Age => "DRYDOCK_AGE",
-            Program::AgeKeygen => "DRYDOCK_AGE_KEYGEN",
             Program::SshKeygen => "DRYDOCK_SSH_KEYGEN",
             Program::SshAgent => "DRYDOCK_SSH_AGENT",
             Program::SshAdd => "DRYDOCK_SSH_ADD",
@@ -391,7 +367,7 @@ impl Cmd {
         self
     }
 
-    /// Runs the program in `dir` (git and gh find their repository from it).
+    /// Runs the program in `dir`.
     pub fn current_dir(mut self, dir: impl AsRef<Path>) -> Cmd {
         self.dir = Some(dir.as_ref().to_owned());
         self
@@ -609,8 +585,7 @@ impl Runner {
     /// a plain command calls it once its run begins, never before, so a Ctrl-C earlier ends what
     /// drydock started along with drydock. `op` is the exception: it may talk to the terminal (sign-in,
     /// approval), which a program outside the terminal's foreground group cannot do without being
-    /// stopped unseen, so a Ctrl-C during a call to it reaches it as always. For the same reason
-    /// git is told never to ask on the terminal.
+    /// stopped unseen, so a Ctrl-C during a call to it reaches it as always.
     pub fn shield(&self) {
         self.shielded.store(true, Ordering::SeqCst);
     }
@@ -620,9 +595,6 @@ impl Runner {
             && c.program != Program::Op
         {
             command.process_group(0);
-            if c.program == Program::Git {
-                command.env("GIT_TERMINAL_PROMPT", "0");
-            }
         }
     }
 
@@ -669,30 +641,13 @@ impl Runner {
 
     fn command(&self, c: &Cmd) -> Result<Command> {
         match &self.side {
-            Side::Mac(lookup) => {
-                // The real `op` prompts its owner, so a person must ask for it: the way
-                // they start the program sets the variable, never the program or a test.
-                let override_set = lookup(Program::Op.env_var()).is_some_and(|v| !v.is_empty());
-                if c.program == Program::Op
-                    && !override_set
-                    && lookup(REAL_OP_ENV).as_deref() != Some(OsStr::new("1"))
-                {
-                    return Err(Error::failure(
-                        "the real op is not run without DRYDOCK_REAL_OP=1",
-                    ));
-                }
+            Side::Mac(_) => {
                 if c.op_token.is_some() {
                     return Err(Error::failure(
                         "the 1Password token is only given to op on the server",
                     ));
                 }
                 let mut command = Command::new(self.program(c.program));
-                // Under `op run` the operator item is in our environment; no child needs it.
-                for (name, _) in std::env::vars_os() {
-                    if name.as_encoded_bytes().starts_with(b"DRYDOCK_OPERATOR_") {
-                        command.env_remove(name);
-                    }
-                }
                 if c.program == Program::Tofu {
                     for (name, _) in std::env::vars_os() {
                         let bytes = name.as_encoded_bytes();
@@ -711,12 +666,6 @@ impl Runner {
                 }
                 if let Some(workspace) = &c.workspace {
                     command.env(TF_WORKSPACE_ENV, workspace);
-                }
-                // A child given a folder finds its repository there, whatever drydock was started with.
-                if c.dir.is_some() {
-                    for name in REPO_ENV {
-                        command.env_remove(name);
-                    }
                 }
                 Ok(command)
             }
