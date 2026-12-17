@@ -1,6 +1,8 @@
-//! The one place that runs 1Password's command line. A credential reaches `op` only on its
-//! standard input or, for an attachment, as the file at `INPUT_FILE`: arguments are the fixed
-//! words of each call and the names a caller gives.
+//! The one place that runs 1Password's command line. A secret is never in an argument or in the
+//! environment: arguments are the fixed words of each call and the names a caller gives. The
+//! state of a server reaches `op` only as the file at `INPUT_FILE` (`/dev/fd/3`). A credential
+//! reaches it only in the standard-input template of `op item create`, never on the standard
+//! input of `op item edit`, which reads a template there and wipes the fields it does not name.
 
 pub mod items;
 pub mod server;
