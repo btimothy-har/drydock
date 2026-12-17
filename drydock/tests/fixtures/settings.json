@@ -1,0 +1,21 @@
+{
+  "tailnet": "example-tailnet.ts.net",
+  "tags": {
+    "server": "tag:drydock-server",
+    "app": "tag:drydock-app"
+  },
+  "vultr": {
+    "network": "private-net",
+    "os": "Ubuntu 26.04 LTS x64"
+  },
+  "defaults": {
+    "region": "sgp",
+    "size": "vc2-1c-2gb"
+  },
+  "cloudflare": {
+    "account": "acct0000example",
+    "domains": [
+      "example.test"
+    ]
+  }
+}
