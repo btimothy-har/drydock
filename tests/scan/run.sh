@@ -43,6 +43,7 @@ commit_in() { # a message, then the environment of the commit
   env "$@" git -C "$tree" -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m "$message"
 }
 quiet() { [ ! -s "$work/out" ]; }
+status_is() { if [ "$status" = "$1" ]; then echo 0; else echo 1; fi; }
 names() { grep -q -- ": $1: " "$work/out"; }
 
 # description, rule, the line the file holds
@@ -117,11 +118,11 @@ verdict "a commit message with the old name is found" "$([ "$status" = 1 ] && na
 
 fresh base "clean"
 scan_in no-such-base
-verdict "a base that does not resolve fails the scan" "$([ "$status" = 2 ]; echo $?)"
+verdict "a base that does not resolve fails the scan" "$(status_is 2)"
 
 fresh broken "clean"
 printf 'garbage\n' >"$tree/.git/HEAD"
 scan_in
-verdict "a repository git cannot read fails the scan, it is not clean" "$([ "$status" = 2 ]; echo $?)"
+verdict "a repository git cannot read fails the scan, it is not clean" "$(status_is 2)"
 
 exit "$failures"
