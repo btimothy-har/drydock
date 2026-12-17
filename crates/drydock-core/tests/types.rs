@@ -1,0 +1,230 @@
+//! The contracts' types, read through the library as a program would read a file.
+
+use drydock_core::paths::Paths;
+use drydock_core::state::State;
+use drydock_core::types::{AdminUser, HostAddress, StageDir, WorkspaceLabel};
+use serde_json::{Value, json};
+
+const STATE: &str = include_str!("fixtures/state.json");
+
+type Edit = fn(&mut Value);
+
+fn edited(fixture: &str, edit: Edit) -> String {
+    let mut value: Value = serde_json::from_str(fixture).unwrap();
+    edit(&mut value);
+    value.to_string()
+}
+
+fn refusal_of_state(json: &str) -> String {
+    State::parse(json).unwrap_err().message
+}
+
+#[test]
+fn the_good_state_parses_with_its_retired_app() {
+    let state = State::parse(STATE).unwrap();
+
+    assert_eq!(state.cloudflare_hash.unwrap().as_str().len(), 71);
+    assert_eq!(
+        state.tunnel_applied.unwrap(),
+        "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-cloudflared-2026.1.0/bin/cloudflared\n[Unit]\nDescription=drydock tunnel\n"
+    );
+    assert_eq!(state.vault.unwrap().as_str(), "srv-orchard");
+    assert_eq!(state.apps["alpha"].private[0].name.as_str(), "hearth");
+    assert_eq!(state.apps["alpha"].private[0].port.to_string(), "18002");
+    assert!(state.apps["old"].retired);
+    assert_eq!(state.apps["zulu"].uid.to_string(), "20002");
+}
+
+#[test]
+fn a_state_with_a_null_cloudflare_hash_parses() {
+    let json = edited(STATE, |v| v["cloudflare_hash"] = Value::Null);
+
+    assert_eq!(State::parse(&json).unwrap().cloudflare_hash, None);
+}
+
+#[test]
+fn a_state_without_the_tunnel_memo_parses_as_none_and_is_written_with_a_null() {
+    let json = edited(STATE, |v| {
+        v.as_object_mut().unwrap().remove("tunnel_applied");
+    });
+
+    let state = State::parse(&json).unwrap();
+
+    assert_eq!(state.tunnel_applied, None);
+    let written: Value = serde_json::from_str(&state.to_json().unwrap()).unwrap();
+    assert_eq!(written["tunnel_applied"], Value::Null);
+}
+
+#[test]
+fn the_good_state_is_written_back_byte_for_byte() {
+    assert_eq!(State::parse(STATE).unwrap().to_json().unwrap(), STATE);
+}
+
+#[test]
+fn a_vault_or_item_name_with_a_control_character_is_refused() {
+    let cases: [(&str, Edit, &str); 6] = [
+        (
+            "a newline in the vault",
+            |v| v["vault"] = json!("srv\norchard"),
+            "vault",
+        ),
+        (
+            "a NUL in the vault",
+            |v| v["vault"] = json!("srv\u{0}orchard"),
+            "vault",
+        ),
+        (
+            "a delete character in the vault",
+            |v| v["vault"] = json!("srv\u{7f}"),
+            "vault",
+        ),
+        (
+            "a newline in an item title",
+            |v| v["apps"]["alpha"]["secrets_item"] = json!("app\nalpha"),
+            "item title",
+        ),
+        (
+            "a tab in an item title",
+            |v| v["apps"]["alpha"]["secrets_item"] = json!("app\talpha"),
+            "item title",
+        ),
+        (
+            "an empty item title",
+            |v| v["apps"]["alpha"]["secrets_item"] = json!(""),
+            "item title",
+        ),
+    ];
+
+    for (case, edit, named) in cases {
+        let message = refusal_of_state(&edited(STATE, edit));
+        assert!(message.contains(named), "{case}: {message}");
+    }
+}
+
+#[test]
+fn a_state_breaking_a_rule_is_refused() {
+    let cases: [(&str, Edit, &str); 7] = [
+        (
+            "a version other than 1",
+            |v| v["version"] = json!(2),
+            "version 2: only 1 is known",
+        ),
+        (
+            "a missing cloudflare hash",
+            |v| {
+                v.as_object_mut().unwrap().remove("cloudflare_hash");
+            },
+            "missing field `cloudflare_hash`",
+        ),
+        (
+            "a missing vault",
+            |v| {
+                v.as_object_mut().unwrap().remove("vault");
+            },
+            "missing field `vault`",
+        ),
+        (
+            "a missing secrets item",
+            |v| {
+                v["apps"]["alpha"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("secrets_item");
+            },
+            "missing field `secrets_item`",
+        ),
+        (
+            "a user id below the app range",
+            |v| v["apps"]["alpha"]["uid"] = json!(19999),
+            "uid 19999 must be 20000-59999",
+        ),
+        (
+            "an unknown key in a route",
+            |v| v["apps"]["alpha"]["private"][0]["z"] = json!(1),
+            "unknown field `z`",
+        ),
+        (
+            "a commit in capitals",
+            |v| v["drydock_commit"] = json!("3F2A9C1000000000000000000000000000000000"),
+            r#"commit "3F2A9C1000000000000000000000000000000000""#,
+        ),
+    ];
+
+    for (case, edit, refusal) in cases {
+        let message = refusal_of_state(&edited(STATE, edit));
+        assert!(message.contains(refusal), "{case}: {message}");
+    }
+}
+
+#[test]
+fn a_stage_folder_must_be_an_absolute_path_without_parent_parts() {
+    let cases = [
+        ("/var/lib/drydock/stage", true),
+        ("/var/lib/drydock/stage/1.2_a-b", true),
+        ("/", false),
+        ("var/lib/drydock", false),
+        ("/var/../etc", false),
+        ("/var/lib drydock", false),
+        ("/var/lib/drydock\n", false),
+    ];
+
+    for (dir, accepted) in cases {
+        assert_eq!(
+            StageDir::try_from(dir.to_string()).is_ok(),
+            accepted,
+            "{dir:?}"
+        );
+    }
+}
+
+#[test]
+fn every_server_path_sits_under_the_root() {
+    let paths = Paths::new("/scratch/root");
+
+    assert_eq!(
+        paths.state_file().to_str(),
+        Some("/scratch/root/var/lib/drydock/state.json")
+    );
+    assert_eq!(
+        paths.op_env().to_str(),
+        Some("/scratch/root/home/drydock/.config/drydock/op.env")
+    );
+    assert_eq!(
+        paths.journal().to_str(),
+        Some("/scratch/root/var/lib/drydock/journal")
+    );
+    assert_eq!(
+        paths.nix_bin().to_str(),
+        Some("/scratch/root/nix/var/nix/profiles/default/bin/nix")
+    );
+}
+
+#[test]
+fn a_workspace_label_is_a_short_lowercase_folder_name() {
+    let long = "a".repeat(32);
+    for ok in ["s1", "0a", "a-b", &long[..31]] {
+        assert!(WorkspaceLabel::try_from(ok.to_owned()).is_ok(), "{ok}");
+    }
+    for bad in ["S1", "-a", "", "a b", "a/b", "..", long.as_str()] {
+        let error = WorkspaceLabel::try_from(bad.to_owned()).unwrap_err();
+        assert_eq!(
+            error,
+            format!("workspace label {bad:?} must match [a-z0-9][a-z0-9-]{{0,30}}"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_host_ssh_would_misread_and_an_admin_in_capitals_are_refused() {
+    let host = |text: &str| serde_json::from_value::<HostAddress>(json!(text)).unwrap_err();
+    let admin = |text: &str| serde_json::from_value::<AdminUser>(json!(text)).unwrap_err();
+
+    assert!(host("-v").to_string().contains(r#"server host "-v""#));
+    assert!(
+        host("srv one")
+            .to_string()
+            .contains(r#"server host "srv one""#)
+    );
+    assert!(admin("Admin").to_string().contains(r#"admin user "Admin""#));
+}
