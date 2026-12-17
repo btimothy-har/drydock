@@ -1,26 +1,38 @@
 # drydock
 
-drydock creates servers from your Mac and runs apps on them. A server is a small virtual machine that joins your private network; each app on it gets its own account and files and is reached on a private address or, when you choose, a public one. Everything drydock knows about a server is kept in your own 1Password vault.
+drydock is a Rust tool for running a personal cloud: it deploys new virtual machines and the apps on them. I built it for my own infrastructure.
 
-## Status
+- **Private by default.** A VM is not exposed to the internet; it is reachable only inside a tailnet.
+- **One account per app.** Each app runs under its own user account on the VM.
+- **Public only when you choose.** Public access to an app goes through a Cloudflare Tunnel.
+- **Nothing in git.** All secrets and server configuration are kept in 1Password.
 
-drydock is under construction and has no usable command yet. What exists is the groundwork: the data model, the store in 1Password, the working folder with its lock, and the OpenTofu recipe that creates a server, embedded in the program.
+> Early development: the commands are still landing.
 
-## What it will need
+## Stack
 
-On a Mac: OpenTofu, the 1Password command-line client, `ssh` and `curl`. Accounts at Vultr and Tailscale, and at Cloudflare for public addresses.
+| | |
+|---|---|
+| Vultr | virtual machines |
+| Tailscale | private network, and each app's private address |
+| Cloudflare Tunnels | public access to an app |
+| 1Password | secrets, server configuration and infrastructure state |
+| OpenTofu | infrastructure as code |
+| Nix | replicable base server configuration |
+| Podman | containerisation |
 
-## Where its data lives
+On your Mac, drydock needs OpenTofu, the 1Password command-line client, ssh and curl.
 
-In a vault of your 1Password account: one item per server, holding its settings and OpenTofu's state. Nothing is kept in git. While a command runs, the state is in a private folder under `$XDG_STATE_HOME/drydock/` that only you can enter, and it is removed once the state is stored in the vault.
+## Where data lives
+
+Nothing is kept in git. Server configuration and infrastructure state are stored in 1Password, one item per server. While a command runs, the state sits in a private folder on your Mac (`$XDG_STATE_HOME/drydock/`) and is removed once it is stored in 1Password.
 
 ## Layout
 
-- `crates/drydock-core/`: code shared by the programs (running processes, checked names and types).
-- `crates/drydock/`: the program that runs on your Mac.
-- `recipe/`: what creates a server: OpenTofu and cloud-init.
-- `dev/`: the repository's own checks (the scan for secrets and personal data, the age check of dependencies) and their tests.
-- `LICENSE`: MIT.
+- `crates/drydock/`: the program you run on your Mac
+- `crates/drydock-core/`: code shared with the server program
+- `recipe/`: what creates a server: OpenTofu and cloud-init
+- `dev/`: the repository's own checks and their tests
 
 ## Licence
 
