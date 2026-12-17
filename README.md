@@ -14,7 +14,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 | | |
 |---|---|
 | Vultr | virtual machines |
-| Tailscale | private network, and each app's private address |
+| Tailscale | private network |
 | Cloudflare Tunnels | public access to an app |
 | 1Password | secrets, server configuration and infrastructure state |
 | OpenTofu | infrastructure as code |
