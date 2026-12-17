@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck -x -P SCRIPTDIR scripts/scan scripts/check-crate-age.sh scripts/arrival/lib.sh scripts/arrival/arrival-check scripts/arrival/arrival-copy scripts/arrival/tests/run.sh tests/crate-age/run.sh tests/scan/run.sh
       - run: scripts/arrival/tests/run.sh
-      - run: scripts/arrival/arrival-check --tree-only a1
+      - run: scripts/arrival/arrival-check --tree-only a2
       - run: tests/crate-age/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
       - run: scripts/check-crate-age.sh drydock/Cargo.lock

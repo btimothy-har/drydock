@@ -1,0 +1,214 @@
+//! What every `Store` does, asked of each implementation: the same scenarios run on the
+//! in-memory store and on the 1Password store over the stateful stand-in `op`.
+
+mod common;
+mod support;
+#[path = "common/vault.rs"]
+mod vault;
+
+use std::collections::BTreeSet;
+
+use common::FakeOp;
+use drydock::store::{MemoryStore, OnePasswordStore, StateFile, Store, Want, Write};
+use drydock_core::types::ServerName;
+use support::{server, settings};
+use vault::VAULT_OP;
+
+fn name(name: &str) -> ServerName {
+    ServerName::try_from(name.to_owned()).unwrap()
+}
+
+// Spread over lines, with no final newline: the bytes must come back exactly as given.
+fn state(serial: u64, lineage: &str) -> StateFile {
+    let text =
+        format!("{{\n  \"serial\": {serial},\n  \"lineage\": \"{lineage}\",\n  \"x\":  [1,2]\n}}");
+    StateFile::parse(text.into_bytes()).unwrap()
+}
+
+fn wanting(names: &[&str]) -> Want {
+    Want {
+        states: names.iter().map(|n| name(n)).collect::<BTreeSet<_>>(),
+    }
+}
+
+fn each_store(scenario: impl Fn(&dyn Store)) {
+    scenario(&MemoryStore::new());
+    let vault = FakeOp::new(&[]);
+    vault.script("op", VAULT_OP);
+    scenario(&OnePasswordStore::new(vault.child()));
+}
+
+#[test]
+fn a_store_that_was_never_written_holds_no_settings_and_no_server() {
+    each_store(|store| {
+        let held = store.load(&wanting(&[])).unwrap();
+
+        assert!(held.settings.is_none());
+        assert!(held.servers.is_empty());
+    });
+}
+
+#[test]
+fn a_server_cannot_be_written_before_the_settings_are_saved() {
+    each_store(|store| {
+        let refused = store
+            .write(Write {
+                server: name("orchard"),
+                record: server(),
+                state: Some(state(1, "abc")),
+            })
+            .unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            "the settings are saved before a server is written"
+        );
+    });
+}
+
+#[test]
+fn saved_settings_are_loaded_as_saved() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+
+        let held = store.load(&wanting(&[])).unwrap();
+
+        assert_eq!(held.settings, Some(settings()));
+    });
+}
+
+#[test]
+fn a_server_written_with_its_state_loads_with_its_record_marks_and_version() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+        store
+            .write(Write {
+                server: name("orchard"),
+                record: server(),
+                state: Some(state(7, "abc")),
+            })
+            .unwrap();
+
+        let held = store.load(&wanting(&[])).unwrap();
+
+        let row = &held.servers[&name("orchard")];
+        assert_eq!(row.record, server());
+        assert_eq!((row.state_serial, row.state_lineage.as_str()), (7, "abc"));
+        assert_eq!(row.version, 1);
+    });
+}
+
+#[test]
+fn the_state_comes_back_byte_for_byte_and_only_for_the_servers_wanted() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+        for server_name in ["orchard", "vine"] {
+            store
+                .write(Write {
+                    server: name(server_name),
+                    record: server(),
+                    state: Some(state(3, server_name)),
+                })
+                .unwrap();
+        }
+
+        let held = store.load(&wanting(&["vine"])).unwrap();
+
+        assert!(held.servers[&name("orchard")].state.is_none());
+        assert_eq!(
+            held.servers[&name("vine")].state.as_ref().unwrap().bytes(),
+            state(3, "vine").bytes()
+        );
+    });
+}
+
+#[test]
+fn a_write_without_a_state_changes_the_record_and_keeps_the_state() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+        let mut smaller = server();
+        smaller.apps.pop_first();
+        for (record, state) in [(server(), Some(state(4, "kept"))), (smaller.clone(), None)] {
+            store
+                .write(Write {
+                    server: name("orchard"),
+                    record,
+                    state,
+                })
+                .unwrap();
+        }
+
+        let held = store.load(&wanting(&["orchard"])).unwrap();
+
+        let row = &held.servers[&name("orchard")];
+        assert_eq!(row.record, smaller);
+        assert_eq!(
+            row.state.as_ref().unwrap().bytes(),
+            state(4, "kept").bytes()
+        );
+        assert_eq!(row.version, 2);
+    });
+}
+
+#[test]
+fn a_write_with_a_state_replaces_it_and_its_marks() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+        for serial in [1, 2] {
+            store
+                .write(Write {
+                    server: name("orchard"),
+                    record: server(),
+                    state: Some(state(serial, "abc")),
+                })
+                .unwrap();
+        }
+
+        let held = store.load(&wanting(&["orchard"])).unwrap();
+
+        let row = &held.servers[&name("orchard")];
+        assert_eq!(row.state_serial, 2);
+        assert_eq!(row.state.as_ref().unwrap().bytes(), state(2, "abc").bytes());
+        assert_eq!(row.version, 2);
+    });
+}
+
+#[test]
+fn the_first_write_of_a_server_must_carry_its_state() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+
+        let refused = store
+            .write(Write {
+                server: name("orchard"),
+                record: server(),
+                state: None,
+            })
+            .unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            "the first write of a server carries its state"
+        );
+        assert!(store.load(&wanting(&[])).unwrap().servers.is_empty());
+    });
+}
+
+#[test]
+fn a_forgotten_server_is_gone_and_forgetting_one_that_is_not_there_is_no_error() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+        store
+            .write(Write {
+                server: name("orchard"),
+                record: server(),
+                state: Some(state(1, "abc")),
+            })
+            .unwrap();
+
+        store.forget(&name("orchard")).unwrap();
+        store.forget(&name("orchard")).unwrap();
+
+        assert!(store.load(&wanting(&[])).unwrap().servers.is_empty());
+    });
+}

@@ -1,5 +1,7 @@
 //! The fixtures of the model's tests and the builders that read and edit them.
 
+#![allow(dead_code)]
+
 use drydock::model::{ServerFile, Settings};
 use serde_json::Value;
 
