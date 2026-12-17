@@ -41,7 +41,6 @@ copy nest/tests/encrypted_types.rs drydock/tests/model_types.rs
 copy nest/tests/fixtures/settings.json
 copy nest/tests/fixtures/server.json
 changed nest/tests/support/mod.rs
-new .github/dependabot.yml
 new .github/workflows/ci.yml
 new .gitignore
 new LICENSE
@@ -50,7 +49,6 @@ new drydock/Cargo.lock
 new drydock/src/lib.rs
 new drydock/src/store.rs
 new drydock/src/workdir.rs
-new drydock/tests/state_file.rs
 new scripts/arrival/arrival-check
 new scripts/arrival/arrival-copy
 new scripts/arrival/lib.sh
