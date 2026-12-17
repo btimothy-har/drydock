@@ -1,0 +1,11 @@
+# Arrival (a), second piece: the 1Password wrapper and its tests.
+#
+# Not brought: nest/tests/held_item.rs (tests the screen's item holder, a later arrival) and
+# nest/tests/from_environment.rs (tests the `op run` modes, which this tool has not).
+pin c43f6ee33ea3bed06d3ac612b6aac91744499a48
+copy nest/src/op.rs
+copy nest/src/op/server.rs
+copy nest/tests/op.rs
+copy nest/tests/op_server.rs
+copy nest/tests/common/mod.rs
+new scripts/arrival/manifests/a2.list
