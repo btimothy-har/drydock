@@ -119,4 +119,9 @@ fresh base "clean"
 scan_in no-such-base
 verdict "a base that does not resolve fails the scan" "$([ "$status" = 2 ]; echo $?)"
 
+fresh broken "clean"
+printf 'garbage\n' >"$tree/.git/HEAD"
+scan_in
+verdict "a repository git cannot read fails the scan, it is not clean" "$([ "$status" = 2 ]; echo $?)"
+
 exit "$failures"
