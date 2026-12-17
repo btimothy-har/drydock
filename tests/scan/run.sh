@@ -116,6 +116,16 @@ commit_in "moves the $old over" GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EM
 scan_in HEAD~1
 verdict "a commit message with the old name is found" "$([ "$status" = 1 ] && names old-name; echo $?)"
 
+fresh removed "clean"
+commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+printf 'see %s/x\n' "$home" >"$tree/later.txt"
+git -C "$tree" add later.txt
+commit_in adds GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+git -C "$tree" rm -q later.txt
+commit_in removes GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+scan_in HEAD~2
+verdict "a value one commit adds and a later commit removes is found" "$([ "$status" = 1 ] && names home-path; echo $?)"
+
 fresh base "clean"
 scan_in no-such-base
 verdict "a base that does not resolve fails the scan" "$(status_is 2)"
