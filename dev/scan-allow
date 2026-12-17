@@ -1,1 +1,4 @@
 # A hit the scan lets through: <rule> <path prefix, or * for any> <text the hit holds>.
+
+# Dummies of the tests, never a real value.
+key crates/drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
