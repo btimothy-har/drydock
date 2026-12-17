@@ -18,7 +18,6 @@ mock_provider "tailscale" {
 mock_provider "cloudflare" {}
 
 variables {
-  state_passphrase      = "a-passphrase-of-16+"
   server_name           = "orchard"
   region                = "example-region"
   plan                  = "example-plan"

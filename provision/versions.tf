@@ -17,23 +17,4 @@ terraform {
       version = "0.30.0"
     }
   }
-
-  # The state is committed, so it is encrypted. The passphrase comes from the
-  # environment (TF_VAR_state_passphrase), never from a file.
-  encryption {
-    key_provider "pbkdf2" "state" {
-      passphrase = var.state_passphrase
-    }
-    method "aes_gcm" "state" {
-      keys = key_provider.pbkdf2.state
-    }
-    state {
-      method   = method.aes_gcm.state
-      enforced = true
-    }
-    plan {
-      method   = method.aes_gcm.state
-      enforced = true
-    }
-  }
 }

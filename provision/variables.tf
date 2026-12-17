@@ -1,14 +1,3 @@
-variable "state_passphrase" {
-  description = "Passphrase of the state encryption; set TF_VAR_state_passphrase from the environment."
-  type        = string
-  sensitive   = true
-
-  validation {
-    condition     = length(var.state_passphrase) >= 16
-    error_message = "The state passphrase must be at least 16 characters."
-  }
-}
-
 variable "server_name" {
   description = "Name of the server: instance label and hostname, and Tailscale host name."
   type        = string
@@ -40,7 +29,7 @@ variable "network_description" {
 }
 
 variable "admin_ssh_public_key" {
-  description = "Public SSH key of the admin user on the server; set TF_VAR_admin_ssh_public_key from the environment (op.env reads it from 1Password)."
+  description = "Public SSH key of the admin user on the server; set TF_VAR_admin_ssh_public_key from the environment."
   type        = string
 
   validation {

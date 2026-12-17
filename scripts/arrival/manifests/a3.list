@@ -4,12 +4,12 @@
 # for `op run`; the recipe has no passphrase and this tool has no such mode.
 pin c43f6ee33ea3bed06d3ac612b6aac91744499a48
 copy nest/src/encrypted/private.rs drydock/src/private.rs
-copy provision/.gitignore
+changed provision/.gitignore
 copy provision/.terraform.lock.hcl
-copy provision/README.md
+changed provision/README.md
 copy provision/apps.tf
 copy provision/check-pins.sh
-copy provision/check.sh
+changed provision/check.sh
 changed provision/cloud-init.yaml.tftpl
 copy provision/main.tf
 copy provision/outputs.tf
@@ -17,9 +17,15 @@ copy provision/pins.json
 copy provision/public.tf
 copy provision/services.tf
 copy provision/tests/cloud-init-args.json
-copy provision/tests/plan.tftest.hcl
-copy provision/tests/public.tftest.hcl
-copy provision/tests/services.tftest.hcl
-copy provision/variables.tf
-copy provision/versions.tf
+changed provision/tests/plan.tftest.hcl
+changed provision/tests/public.tftest.hcl
+changed provision/tests/services.tftest.hcl
+changed provision/variables.tf
+changed provision/versions.tf
+new drydock/build.rs
+new drydock/src/recipe.rs
+new drydock/tests/private.rs
+new drydock/tests/recipe.rs
+new drydock/tests/server_dir.rs
+new drydock/tests/workdir_lock.rs
 new scripts/arrival/manifests/a3.list

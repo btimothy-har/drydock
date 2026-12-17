@@ -16,7 +16,6 @@ mock_provider "tailscale" {
 }
 
 variables {
-  state_passphrase     = "a-passphrase-of-16+"
   server_name          = "example-server"
   region               = "example-region"
   plan                 = "example-plan"

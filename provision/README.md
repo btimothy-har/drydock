@@ -2,7 +2,7 @@
 
 OpenTofu and cloud-init for a new server's machine: a private-only Vultr instance on the existing network and a one-off Tailscale auth key, plus a Tailscale Service for each private app and a Cloudflare tunnel for the public ones. It creates the server and leaves it ready for `drydock apply`; it does not apply drydock and puts no 1Password token on the server.
 
-`drydock` (the Mac program) runs this description for one server at a time, with its state in `.drydock/state/<server name>.tfstate` and its credentials in the environment; the `tf` function below is the by-hand way.
+`drydock` (the Mac program) runs this description for one server at a time, with its state in the server's state folder, `$XDG_STATE_HOME/drydock/servers/<server name>/`, and its credentials in the environment; the `tf` alias below is the by-hand way.
 
 Nothing here names a real account, network, vault or host. You give those as variables and environment.
 
@@ -35,26 +35,27 @@ It validates the configuration, runs `tofu test` with every provider mocked, che
 
 ## What only you do
 
-1. In 1Password: the build vault holding the Vultr token and the Tailscale OAuth client (scope `auth_keys` write, restricted to the shared tag), an item whose `password` is the state passphrase (at least 16 characters), and an SSH key item with the admin's public key (field `public_key`). Services and the tunnel need more than this: the OAuth client needs a scope for Services (the name is still to be confirmed against a real tailnet) and the app tag among its tags, and the tunnel needs a Cloudflare API token (tunnel, DNS and zone read) in `CLOUDFLARE_API_TOKEN`. `op.env` carries neither: drydock supplies them, so this by-hand route covers the machine only.
+1. The credentials, as environment variables: the Vultr API key, the Tailscale OAuth client (scope `auth_keys` write, restricted to the shared tag), and the admin's SSH public key. Services and the tunnel need more than this: the OAuth client needs a scope for Services (the name is still to be confirmed against a real tailnet) and the app tag among its tags, and the tunnel needs a Cloudflare API token (tunnel, DNS and zone read) in `CLOUDFLARE_API_TOKEN`. `drydock` supplies these itself, so this by-hand route covers the machine only.
 2. In the Tailscale console: the tag and its access rules. After the first boot, approve the host of each new Service by hand (the provider cannot). `apps` is set only by `drydock` (`TF_VAR_apps`), so a by-hand run defines no Service: define them in the console.
-3. The values, in a `<label>.tfvars` of your own (ignored by git): `server_name`, `region`, `plan`, `os_name`, `network_description`, `tailscale_tag`; optionally `backups_schedule`, and (which `drydock` also supplies: `tailscale_app_tag` from its settings, `cloudflare_account_id` from the Cloudflare item). The admin's public key is not a value: it is read from the SSH key item in the build vault (`ADMIN_KEY_ITEM`).
+3. The values, in a `<label>.tfvars` of your own (ignored by git): `server_name`, `region`, `plan`, `os_name`, `network_description`, `tailscale_tag`; optionally `backups_schedule`, and (which `drydock` also supplies: `tailscale_app_tag` from its settings, `cloudflare_account_id` from the Cloudflare item). The admin's public key is not a value: set it as `TF_VAR_admin_ssh_public_key` in the environment.
 
 ## Running it
 
-Set the names of your vault and items and your tailnet, then run OpenTofu under `op run`, which hands the secrets to it as environment variables only. Each server has its own state in its own workspace. Name the workspace with a short label that is not the server's name (`s1`): the label is a folder name in git.
+Run OpenTofu directly (`tofu`), with the credentials in the environment and nowhere else. Each server has its own state file in its own state folder, so name it on every command with `-state`: a plan against another server's state changes that server.
 
 ```
-export BUILD_VAULT=... VULTR_ITEM=... TAILSCALE_ITEM=... STATE_ITEM=... ADMIN_KEY_ITEM=...
+export VULTR_API_KEY=... TAILSCALE_OAUTH_CLIENT_ID=... TAILSCALE_OAUTH_CLIENT_SECRET=... CLOUDFLARE_API_TOKEN=...
 export TAILSCALE_TAILNET=-    # "-" is the tailnet of the OAuth client itself; or name it
+export TF_VAR_admin_ssh_public_key="ssh-ed25519 ..."
+state=${XDG_STATE_HOME:-$HOME/.local/state}/drydock/servers/<server name>
+mkdir -p "$state"
 cd provision
-tf() { nix shell --inputs-from .. nixpkgs#opentofu -c op run --env-file=op.env -- tofu "$@"; }
+alias tf='nix shell --inputs-from .. nixpkgs#opentofu -c tofu'
 tf init
-tf workspace new <label>      # later: tf workspace select <label>
-tf workspace show             # check it before every plan: a plan in another server's workspace changes that server
-tf plan -var-file=<label>.tfvars
+tf plan -state="$state/terraform.tfstate" -var-file=<label>.tfvars
 ```
 
-Read the plan, then `tf apply -var-file=<label>.tfvars`. The state is encrypted with the passphrase and lives in `terraform.tfstate.d/<label>/`; do not commit it (drydock keeps the state inside `servers/drydock.age`, and CI fails on a committed state file), and never an unencrypted state or plan file (`versions.tf` refuses to write one). The `terraform.tfstate.backup` that tofu leaves beside it is encrypted the same way and git-ignored (`provision/.gitignore` keeps every `*.tfstate*` out), so it does not make the checkout unclean for `drydock apply`. The field names in `op.env` (`credential`, `client_id`, `client_secret`, `password`, `public_key`) are the ones the first server's trial used: match them to your items if yours differ.
+Read the plan, then `tf apply -state="$state/terraform.tfstate" -var-file=<label>.tfvars`. The state is plain and never committed. It lives only in the state folder of the server, `$XDG_STATE_HOME/drydock/servers/<server name>/`, with the `terraform.tfstate.backup` that tofu leaves beside it; delete both once the state is stored in 1Password. `provision/.gitignore` keeps every `*.tfstate*`, `*.tfplan`, `.terraform/` and `*.tfvars` out of git, so none of them makes the checkout unclean for `drydock apply`.
 
 ## Applying a server
 
@@ -67,7 +68,7 @@ Known limits:
 
 ## If the first boot fails
 
-The Tailscale key is one use and expires after an hour, so rebuilding the instance needs a new one: `tf apply -var-file=<label>.tfvars -replace=tailscale_tailnet_key.join -replace=vultr_instance.server`. The host firewall is only enabled once the server has joined the tailnet, so a failed join leaves it reachable on the private network; if it is not, use Vultr's console and `/var/log/cloud-init-output.log`. A change to `user_data` (a new pin, an edited template) is ignored for a server that exists, since cloud-init only reads it at first boot.
+The Tailscale key is one use and expires after an hour, so rebuilding the instance needs a new one: `tf apply -state="$state/terraform.tfstate" -var-file=<label>.tfvars -replace=tailscale_tailnet_key.join -replace=vultr_instance.server`. The host firewall is only enabled once the server has joined the tailnet, so a failed join leaves it reachable on the private network; if it is not, use Vultr's console and `/var/log/cloud-init-output.log`. A change to `user_data` (a new pin, an edited template) is ignored for a server that exists, since cloud-init only reads it at first boot.
 
 ## What a real server must still prove
 
