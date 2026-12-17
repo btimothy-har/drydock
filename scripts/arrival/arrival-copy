@@ -11,6 +11,9 @@ set -euo pipefail
 manifest=$(manifest_path "$1")
 cd "$ROOT"
 
+# Read first, so a manifest error stops the copy instead of ending the list quietly.
+list=$(entries "$manifest")
+
 while IFS=$'\t' read -r kind src dst pin; do
   [ "$kind" = new ] && continue
   if [ "$kind" = changed ] && [ -e "$dst" ]; then
@@ -21,4 +24,4 @@ while IFS=$'\t' read -r kind src dst pin; do
   renamed_blob "$pin" "$src" >"$dst"
   if is_executable_in_source "$pin" "$src"; then chmod +x "$dst"; else chmod -x "$dst"; fi
   echo "$kind $dst"
-done < <(entries "$manifest")
+done <<<"$list"

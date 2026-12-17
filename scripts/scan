@@ -18,17 +18,26 @@ trap 'rm -f "$hits"' EXIT
 
 # rule <name> <grep flags> <pattern>: appends "name, where, line, text" for every match.
 rule() {
-  local name=$1 flags=$2 pattern=$3 commit
-  git grep --untracked --exclude-standard -noIE ${flags:+"$flags"} -e "$pattern" -- . ':!scripts/scan' ':!scripts/scan-allow' |
-    awk -F: -v rule="$name" '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); print rule "\t" $1 "\t" $2 "\t" text }' >>"$hits" || true
-  [ -n "$base" ] || return 0
-  for commit in $(git rev-list "$base..HEAD"); do
-    git log -1 --format='%an <%ae>%n%B' "$commit" | grep -noE ${flags:+"$flags"} -e "$pattern" |
+  local name=$1 flags=$2 pattern=$3 found status=0 commit
+  # grep ends 1 when nothing matches; anything above that is a failure, not a clean tree.
+  found=$(git grep --untracked --exclude-standard -noIE ${flags:+"$flags"} -e "$pattern" -- . ':!scripts/scan' ':!scripts/scan-allow') || status=$?
+  [ "$status" -le 1 ] || exit 2
+  if [ -n "$found" ]; then
+    awk -F: -v rule="$name" '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); print rule "\t" $1 "\t" $2 "\t" text }' <<<"$found" >>"$hits"
+  fi
+  for commit in $commits; do
+    git log -1 --format='%an <%ae>%n%cn <%ce>%n%B' "$commit" | grep -noE ${flags:+"$flags"} -e "$pattern" |
       awk -F: -v rule="$name" -v commit="commit ${commit:0:10}" '{ text = $0; sub(/^[0-9]+:/, "", text); print rule "\t" commit "\t" $1 "\t" text }' >>"$hits" || true
   done
 }
 
+commits=
+if [ -n "$base" ]; then commits=$(git rev-list "$base..HEAD") || exit 2; fi
+
+# The source tool's name is spelled so that this file does not hold it; the second rule is the
+# CamelCase joins (a lowercase join cannot be told from a word).
 rule old-name -i '(^|[^A-Za-z])ne[s]ts?([^A-Za-z]|$)'
+rule old-name '' 'Ne[s]t[A-Z]'
 rule email '' '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+'
 rule home-path '' '/Users/[A-Za-z0-9._-]+'
 rule key '' '-----BEGIN [A-Z ]*PRIVATE KEY-----|AGE-SECRET-KEY-1|github_pat_|gh[pousr]_[A-Za-z0-9]{20,}'
@@ -42,7 +51,7 @@ fine='(@|\.)example\.test$|@users\.noreply\.github\.com$|^(127\.0\.0\.1|0\.0\.0\
 
 # The allow-list is the first file, the hits the second.
 awk -F'\t' -v fine="$fine" '
-  FNR == NR {
+  FILENAME == ARGV[1] {
     if ($0 ~ /^#/ || $0 ~ /^$/) next
     n++
     split($0, w, " ")

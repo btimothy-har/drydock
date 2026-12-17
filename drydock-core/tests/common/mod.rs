@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use drydock_core::process::Runner;
+use drydock_core::process::{Program, Runner};
 
 // Writes the arguments, one per line, the environment and the first line of standard input
 // beside the script. `env` is linked into the stand-ins' folder, which is a server child's
@@ -169,7 +169,7 @@ pub fn mac_running(var: &'static str, script: PathBuf) -> Runner {
         if name == var {
             Some(OsString::from(&script))
         } else {
-            (name == "DRYDOCK_OP").then(|| OsString::from(NO_OP))
+            (name == Program::Op.env_var()).then(|| OsString::from(NO_OP))
         }
     })
 }

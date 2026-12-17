@@ -51,8 +51,8 @@ pub struct Cloudflare {
     pub domains: Vec<Zone>,
 }
 
-/// One server, named by its key in the bundle. `region`, `size` and `image` are what it was
-/// made with, so changing the defaults never reaches an existing server.
+/// One server's record, kept under its name in the store. `region`, `size` and `image` are what
+/// it was made with, so changing the defaults never reaches an existing server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerFile {

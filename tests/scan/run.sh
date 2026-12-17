@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs scripts/scan over scratch repositories: each kind of hit is found, what is allowed is
-# let through, and commit authors and messages are read.
+# Runs scripts/scan over scratch repositories: each kind of hit is found and named, what is
+# allowed is let through, and commit authors, committers and messages are read.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -9,15 +9,14 @@ trap 'rm -rf "$work"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 
 failures=0
-verdict() { # description, expected exit status, actual exit status
-  if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $3, wanted $2)"; failures=$((failures + 1)); fi
+verdict() { # description, whether it held (0 = yes)
+  if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
 }
 
 # What the scan looks for is built from pieces, so this file is clean for the scan itself.
-old=$(printf 'ne%s' st)
+old=$(printf 'ne%s' st) Old=$(printf 'Ne%s' st) OLD=$(printf 'NE%s' ST)
 home=$(printf '/Us%s/someone' ers)
 email=$(printf 'someone@%s.org' mail)
-key=$(printf -- '-----BEGIN OPENSSH PRIVATE %s-----' KEY)
 address=$(printf '10.1.2.%s' 3)
 tailnet=$(printf 'my-net.ts.%s' net)
 ticket=$(printf 'ticket #%s' 123)
@@ -33,48 +32,91 @@ fresh() { # name, then the lines of the one file
   git -C "$dir" add -A
   tree=$dir
 }
-scan_in() { (cd "$tree" && scripts/scan "$@" >"$work/out" 2>&1); }
-
-rows=(
-  "the old name|the $old is here"
-  "a home path|see $home/x"
-  "an email|write to $email"
-  "a private key header|$key"
-  "an address|host $address"
-  "a tailnet name|on $tailnet"
-  "a ticket number|for $ticket"
-)
-for row in "${rows[@]}"; do
-  fresh hit "${row#*|}"
+# Runs the scan, leaving its output in $work/out and its exit status in $status.
+scan_in() {
   status=0
-  scan_in || status=$?
-  verdict "${row%%|*} is found" 1 "$status"
+  (cd "$tree" && scripts/scan "$@" >"$work/out" 2>&1) || status=$?
+}
+commit_in() { # a message, then the environment of the commit
+  local message=$1
+  shift
+  env "$@" git -C "$tree" -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m "$message"
+}
+quiet() { [ ! -s "$work/out" ]; }
+names() { grep -q -- ": $1: " "$work/out"; }
+
+# description, rule, the line the file holds
+hits=(
+  "the old name|old-name|the $old is here"
+  "the old name capitalised|old-name|the $Old is here"
+  "the old name in capitals with an underscore|old-name|${OLD}_OP is set"
+  "the old name joined by an underscore|old-name|${old}_core::x"
+  "the old name joined in CamelCase|old-name|use ${Old}Store"
+  "a home path|home-path|see $home/x"
+  "an email|email|write to $email"
+  "a private key header|key|$(printf -- '-----BEGIN OPENSSH PRIVATE %s-----' KEY)"
+  "an age identity|key|$(printf 'AGE-SECRET-KEY-%s' 1QQQQ)"
+  "a fine-grained token|key|$(printf 'github_%s' pat_11AAAA)"
+  "a classic token|key|$(printf 'gh%s' p_0123456789012345678901)"
+  "an address|address|host $address"
+  "a tailnet name|tailnet|on $tailnet"
+  "a ticket number|ticket|for $ticket"
+)
+for row in "${hits[@]}"; do
+  IFS='|' read -r what rule line <<<"$row"
+  fresh hit "$line"
+  scan_in
+  verdict "$what is found and named" "$([ "$status" = 1 ] && names "$rule"; echo $?)"
 done
 
 fresh fine "nested and nesting stay" "the owner is 62061780+x@users.noreply.github.com" \
-  "docs use admin@srv.example.test and 192.0.2.7 and 127.0.0.1"
-status=0
-scan_in || status=$?
-verdict "words around the name, the noreply address, example.test and documentation addresses pass" 0 "$status"
+  "docs use admin@srv.example.test and t@example.test and 192.0.2.7 and 127.0.0.1" \
+  "and 0.0.0.0 and 198.51.100.1 and 203.0.113.1"
+scan_in
+verdict "words around the name, the noreply address, example.test and documentation addresses pass in silence" \
+  "$([ "$status" = 0 ] && quiet; echo $?)"
 
 fresh allowed "see $home/x"
 printf 'home-path file.txt %s\n' "$home" >>"$tree/scripts/scan-allow"
-status=0
-scan_in || status=$?
-verdict "a hit on the allow-list passes" 0 "$status"
+scan_in
+verdict "a hit on the allow-list passes" "$([ "$status" = 0 ] && quiet; echo $?)"
 
-fresh commits "clean"
-git -C "$tree" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -q -m "first"
-git -C "$tree" -c user.name=t -c user.email="$email" -c commit.gpgsign=false commit -q --allow-empty -m "second"
-status=0
-scan_in HEAD~1 || status=$?
-verdict "a commit author's email is found" 1 "$status"
+fresh wildcard "see $home/x"
+printf 'home-path * *\n' >>"$tree/scripts/scan-allow"
+scan_in
+verdict "an allow-list line with * for the path and the text passes any hit of its rule" \
+  "$([ "$status" = 0 ] && quiet; echo $?)"
+
+fresh empty "see $home/x"
+: >"$tree/scripts/scan-allow"
+scan_in
+verdict "an empty allow-list lets no hit through" "$([ "$status" = 1 ] && names home-path; echo $?)"
+
+fresh late "clean"
+printf 'see %s/x\n' "$home" >"$tree/late.txt"
+scan_in
+verdict "a file that is not added yet is read" "$([ "$status" = 1 ] && names home-path; echo $?)"
+
+fresh authors "clean"
+commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+commit_in second GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_EMAIL=t@example.test
+scan_in HEAD~1
+verdict "a commit author's email is found" "$([ "$status" = 1 ] && names email; echo $?)"
+
+fresh committers "clean"
+commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+commit_in second GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL="$email"
+scan_in HEAD~1
+verdict "a commit committer's email is found" "$([ "$status" = 1 ] && names email; echo $?)"
 
 fresh messages "clean"
-git -C "$tree" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -q -m "first"
-git -C "$tree" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -q --allow-empty -m "moves the $old over"
-status=0
-scan_in HEAD~1 || status=$?
-verdict "a commit message with the old name is found" 1 "$status"
+commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+commit_in "moves the $old over" GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+scan_in HEAD~1
+verdict "a commit message with the old name is found" "$([ "$status" = 1 ] && names old-name; echo $?)"
+
+fresh base "clean"
+scan_in no-such-base
+verdict "a base that does not resolve fails the scan" "$([ "$status" = 2 ]; echo $?)"
 
 exit "$failures"

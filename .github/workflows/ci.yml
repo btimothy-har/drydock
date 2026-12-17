@@ -16,9 +16,14 @@ jobs:
         with:
           fetch-depth: 0
       - run: tests/scan/run.sh
-      # The tree, and every commit the branch holds that main does not.
-      - run: scripts/scan "origin/${DEFAULT}"
+      # The tree, and the commits this push or pull request brings; a branch's first push, or a
+      # base this clone lacks, reads every commit the default branch does not hold.
+      - run: |
+          base=$BASE
+          if [ -z "${base//0/}" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=origin/$DEFAULT; fi
+          scripts/scan "$base"
         env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           DEFAULT: ${{ github.event.repository.default_branch }}
 
   scripts:

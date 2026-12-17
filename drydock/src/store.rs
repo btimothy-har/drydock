@@ -15,7 +15,7 @@ pub trait Store {
     fn load(&self, want: &Want) -> Result<Snapshot>;
 
     /// Makes the server's row the one in `write`: its record, and its state when the write
-    /// carries one. A row that is not there yet is made.
+    /// carries one. A row that is not there yet is made, and its first write carries a state.
     fn write(&self, write: Write) -> Result<()>;
 
     /// Removes the server's row, its state with it. A row that is not there is not an error.

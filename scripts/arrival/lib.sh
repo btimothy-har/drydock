@@ -50,9 +50,8 @@ is_executable_in_source() { # pin src
   [ "$(git -C "$(source_repo)" ls-tree "$1" -- "$2" | cut -c1-6)" = 100755 ]
 }
 
-manifest_path() { # name or path
-  local m=$1
-  [ -f "$m" ] || m="$ARRIVAL_DIR/manifests/$1.list"
+manifest_path() { # name
+  local m="$ARRIVAL_DIR/manifests/$1.list"
   [ -f "$m" ] || die "no manifest $1"
-  (cd "$(dirname "$m")" && printf '%s/%s' "$(pwd)" "$(basename "$m")")
+  printf '%s' "$m"
 }
