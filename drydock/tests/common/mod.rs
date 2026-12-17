@@ -30,33 +30,6 @@ cat "$d/err.$n" >&2
 exit $(cat "$d/status.$n")
 "#;
 
-// Run number n writes its arguments (one per line) to `curl-argv.n` and its standard input to
-// `curl-stdin.n`; it answers with the body and the status given for the call its URL names:
-// `vpcs`, `os`, `regions`, `plans`, `token`, `devices` or `remove`.
-const CURL: &str = r#"#!/bin/sh
-d=${0%/*}
-n=$(cat "$d/curl-count" 2>/dev/null || echo 0)
-n=$((n+1))
-echo $n >"$d/curl-count"
-for a in "$@"; do printf '%s\n' "$a"; url=$a; done >"$d/curl-argv.$n"
-cat >"$d/curl-stdin.$n"
-case $url in
-*/v2/vpcs*) k=vpcs ;;
-*/v2/os*) k=os ;;
-*/v2/regions*) k=regions ;;
-*/v2/plans*) k=plans ;;
-*/oauth/token) k=token ;;
-*/devices) k=devices ;;
-*/v2/device/*) k=remove ;;
-*/zones?name=*) z=${url#*name=}; k=zone-${z%%&*} ;;
-esac
-cat "$d/curl-out.$k"
-exit $(cat "$d/curl-status.$k")
-"#;
-
-// Writes its process id to `pid` beside itself and waits: a program a quit must kill.
-pub const HANGS: &str = "#!/bin/sh\necho $$ >\"${0%/*}/pid\"\nexec sleep 30\n";
-
 pub const NO_WAIT: Wait = wait(60_000, 0);
 
 pub const fn wait(window_ms: u64, pause_ms: u64) -> Wait {
@@ -75,16 +48,6 @@ pub fn stepping(step_ms: u64) -> impl Fn() -> Instant {
         reads.set(reads.get() + 1);
         base + Duration::from_millis(step_ms * reads.get())
     }
-}
-
-/// Waits for `ready`, failing the test when it does not come.
-pub fn wait_until(what: &str, ready: impl FnMut() -> bool) {
-    standins::wait_until(what, ready);
-}
-
-/// Whether the process `pid` no longer exists.
-pub fn gone(pid: &str) -> bool {
-    standins::gone(pid)
 }
 
 pub struct FakeOp {
@@ -144,26 +107,6 @@ impl FakeOp {
         self.standins.recorded(file)
     }
 
-    /// A stand-in `curl` that answers each call as `answers` says: (call, body, exit status).
-    pub fn curl(&self, answers: &[(&str, &str, i32)]) -> std::path::PathBuf {
-        for (call, body, status) in answers {
-            fs::write(self.standins.dir.join(format!("curl-out.{call}")), body).unwrap();
-            fs::write(
-                self.standins.dir.join(format!("curl-status.{call}")),
-                status.to_string(),
-            )
-            .unwrap();
-        }
-        self.script("curl", CURL)
-    }
-
-    /// The arguments and the standard input of curl run `n` (from 1); `None` when there was no such run.
-    pub fn curl_run(&self, n: u32) -> Option<(Vec<String>, String)> {
-        let argv = self.standins.recorded(&format!("curl-argv.{n}"))?;
-        let stdin = self.standins.recorded(&format!("curl-stdin.{n}")).unwrap();
-        Some((argv.lines().map(str::to_owned).collect(), stdin))
-    }
-
     /// The arguments of call `n` (from 1); `None` when there was no such call.
     pub fn argv(&self, n: u32) -> Option<Vec<String>> {
         self.standins
@@ -182,20 +125,6 @@ impl FakeOp {
         fs::read_to_string(path).unwrap()
     }
 }
-
-// Writes its arguments, the folder's mode, what the folder and TMPDIR hold beside itself, then
-// the key where `-f` says.
-pub const SSH_KEYGEN: &str = r#"#!/bin/sh
-d=${0%/*}
-for a in "$@"; do printf '%s\n' "$a"; done >"$d/ssh.argv"
-while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
-dir=${f%/*}
-ls -ld "$dir" >"$d/ssh.mode"
-ls -A "${TMPDIR:-/tmp}" >"$d/ssh.tmp"
-printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n' >"$f"
-printf 'ssh-ed25519 AAAA drydock-admin\n' >"$f.pub"
-ls -A "$dir" >"$d/ssh.entries"
-"#;
 
 /// A Mac runner that starts the programs named by `DRYDOCK_<NAME>` variables from these paths,
 /// and never the real `op`.
