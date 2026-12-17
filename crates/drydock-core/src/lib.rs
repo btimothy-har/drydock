@@ -1,0 +1,6 @@
+//! What both programs use: the contracts' types, the paths, the process runner, the state
+//! file. Nothing here is the business of one side alone.
+
+pub mod cli;
+pub mod error;
+pub mod paths;
