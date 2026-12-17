@@ -103,6 +103,27 @@ copy_in
 check "copying again leaves an edited changed file as it is" \
   contains "$(cat "$tree/nest/src/model/mod.rs")" '// my edit'
 
+# The next arrival: its manifest lists its own files and one a1 had as a copy, now changed.
+fresh later
+cat >"$tree/scripts/arrival/manifests/a2.list" <<LIST
+pin $pin
+changed nest-core/src/lib.rs drydock-core/src/lib.rs
+new extra.txt
+new scripts/arrival/manifests/a2.list
+LIST
+echo '// edited in the next arrival' >>"$tree/drydock-core/src/lib.rs"
+echo x >"$tree/extra.txt"
+check "the files of a later arrival are those of its manifest and the ones before it, a later entry replacing an earlier" \
+  bash -c "out=\$(cd '$tree' && scripts/arrival/arrival-check a2) && [ -z \"\$out\" ]"
+check "the earlier manifest alone still names the file the next arrival edited" \
+  fails_saying 'differs from its source: drydock-core/src/lib.rs'
+
+fresh later_edit
+printf 'pin %s\nnew scripts/arrival/manifests/a2.list\n' "$pin" >"$tree/scripts/arrival/manifests/a2.list"
+echo '// edited' >>"$tree/drydock-core/run.sh"
+check "a file of an earlier arrival that the later manifest does not mention is still checked" \
+  bash -c "! (cd '$tree' && scripts/arrival/arrival-check a2 >/dev/null 2>&1)"
+
 fresh tree_only
 echo '// edited' >>"$tree/drydock-core/src/lib.rs"
 check "--tree-only reads no source and checks only the file lists" clean_tree_only

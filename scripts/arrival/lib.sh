@@ -6,7 +6,8 @@
 #   copy <src> [<dst>]          dst must equal rename(src at the pin), byte for byte
 #   changed <src> [<dst>]       dst starts as that copy and is edited; the check shows the diff
 #   new <path>                  a file with no source
-# <dst> defaults to rename -p of <src>.
+# <dst> defaults to rename -p of <src>. Manifests apply in name order: an arrival is the files
+# of its own manifest and of the ones before it.
 
 ARRIVAL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC2034 # read by the scripts that source this file
@@ -34,6 +35,17 @@ entries() {
       *) die "$1: unknown word \"$kind\"" ;;
     esac
   done <"$1"
+}
+
+# The entries of every manifest up to and including $1, a later one replacing an earlier one
+# that names the same file: the files of an arrival are those of all the arrivals before it.
+effective() {
+  local list
+  for list in "$ARRIVAL_DIR"/manifests/*.list; do
+    entries "$list"
+    [ "$list" = "$1" ] && break
+  done | awk -F'\t' '{ line[$3] = $0; if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 } }
+    END { for (i = 1; i <= n; i++) print line[order[i]] }'
 }
 
 source_repo() {
