@@ -5,5 +5,7 @@ pub mod cli;
 pub mod error;
 pub mod files;
 pub mod paths;
+pub mod request;
 pub mod sha256;
+pub mod state;
 pub mod types;

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "vault": "srv-orchard",
+  "drydock_commit": "3f2a9c1000000000000000000000000000000000",
+  "cloudflare_hash": "sha256:abababababababababababababababababababababababababababababababab",
+  "tunnel_applied": "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-cloudflared-2026.1.0/bin/cloudflared\n[Unit]\nDescription=drydock tunnel\n",
+  "apps": {
+    "alpha": {
+      "uid": 20000,
+      "secrets_item": "app-alpha",
+      "private": [
+        {
+          "name": "hearth",
+          "port": 18002
+        }
+      ],
+      "retired": false
+    },
+    "old": {
+      "uid": 20001,
+      "secrets_item": null,
+      "private": [],
+      "retired": true
+    },
+    "zulu": {
+      "uid": 20002,
+      "secrets_item": "app-zulu",
+      "private": [
+        {
+          "name": "zulu-admin",
+          "port": 18011
+        }
+      ],
+      "retired": false
+    }
+  }
+}
