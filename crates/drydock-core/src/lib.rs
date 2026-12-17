@@ -3,5 +3,6 @@
 
 pub mod cli;
 pub mod error;
+pub mod files;
 pub mod paths;
 pub mod types;
