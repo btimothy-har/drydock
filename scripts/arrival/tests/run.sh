@@ -122,7 +122,15 @@ fresh later_edit
 printf 'pin %s\nnew scripts/arrival/manifests/a2.list\n' "$pin" >"$tree/scripts/arrival/manifests/a2.list"
 echo '// edited' >>"$tree/drydock-core/run.sh"
 check "a file of an earlier arrival that the later manifest does not mention is still checked" \
-  bash -c "! (cd '$tree' && scripts/arrival/arrival-check a2 >/dev/null 2>&1)"
+  bash -c "out=\$(cd '$tree' && scripts/arrival/arrival-check a2 2>&1); [ \$? -ne 0 ] && grep -qF 'differs from its source: drydock-core/run.sh' <<<\"\$out\""
+
+fresh later_copy
+printf 'pin %s\nchanged nest-core/src/lib.rs drydock-core/src/lib.rs\nnew scripts/arrival/manifests/a2.list\n' "$pin" >"$tree/scripts/arrival/manifests/a2.list"
+echo '// edited in the next arrival' >>"$tree/drydock-core/src/lib.rs"
+rm "$tree/drydock-core/run.sh"
+(cd "$tree" && scripts/arrival/arrival-copy a2 >/dev/null)
+check "copying a later arrival brings back the files of the ones before it and leaves a changed file as it is" \
+  bash -c "test -x '$tree/drydock-core/run.sh' && grep -qF '// edited in the next arrival' '$tree/drydock-core/src/lib.rs'"
 
 fresh tree_only
 echo '// edited' >>"$tree/drydock-core/src/lib.rs"
