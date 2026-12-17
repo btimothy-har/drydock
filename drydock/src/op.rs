@@ -1,5 +1,6 @@
 //! The one place that runs 1Password's command line. A credential reaches `op` only on its
-//! standard input: arguments are the fixed words of each call and the names a caller gives.
+//! standard input or, for an attachment, as the file at `INPUT_FILE`: arguments are the fixed
+//! words of each call and the names a caller gives.
 
 pub mod items;
 pub mod server;
@@ -221,7 +222,8 @@ fn succeeded(args: &[&str], out: Output) -> Result<Output> {
     ))
 }
 
-// What `op` says when the item, or the vault that holds it, is missing. Both mean the
+// What `op` says when the item, or the vault that holds it, is missing. Both mean the first
+// start (or an item already gone); the wordings are unverified until `op` has been run for real.
 fn not_there(stderr: &[u8]) -> bool {
     let stderr = String::from_utf8_lossy(stderr);
     ["isn't an item", "isn't a vault"]

@@ -66,8 +66,18 @@ show() {
   printf '],"files":[]}\n'
 }
 
+# The vault every call names; `vault-name` beside the stand-in changes it from `drydock`.
+want_vault=$(cat "$d/vault-name" 2>/dev/null || echo drydock)
+given=; prev=
+for a in "$@"; do [ "$prev" = --vault ] && given=$a; prev=$a; done
+case "$1 $2" in
+  "item get"|"inject ") ;;
+  *) [ "$given" = "$want_vault" ] || fail "\"$given\" isn't a vault in this account" ;;
+esac
+
 case "$1 $2" in
   "item list")
+    [ -f "$d/no-vault" ] && fail "\"$want_vault\" isn't a vault in this account"
     printf '['
     sep=
     for dir in "$v"/*/; do
@@ -91,7 +101,7 @@ case "$1 $2" in
         --category) echo "$2" >"$dir/category"; shift 2 ;;
         --title) echo "$2" >"$dir/title"; shift 2 ;;
         --tags) echo "$2" >"$dir/tags"; shift 2 ;;
-        --vault) [ "$2" = drydock ] || fail "$2 isn't a vault"; shift 2 ;;
+        --vault) shift 2 ;;
         --*) fail "unknown option $1" ;;
         *) assign "$dir" "$1"; shift ;;
       esac
@@ -116,6 +126,7 @@ case "$1 $2" in
       case $line in
         "{{ op://"*" }}")
           ref=${line#"{{ op://"}; ref=${ref% \}\}}
+          [ "${ref%%/*}" = "$want_vault" ] || fail "\"${ref%%/*}\" isn't a vault in this account"
           id=$(printf '%s' "$ref" | cut -d/ -f2); field=$(printf '%s' "$ref" | cut -d/ -f3)
           [ -f "$v/$id/$field" ] || fail "\"$field\" isn't a field of $id"
           cat "$v/$id/$field"; printf '\n' ;;

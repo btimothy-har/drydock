@@ -25,6 +25,9 @@ const FIRST_WRITE_NEEDS_A_STATE: &str = "the first write of a server carries its
 /// 1Password a server's URL names the tailnet, which only the settings hold.
 const SETTINGS_BEFORE_SERVERS: &str = "the settings are saved before a server is written";
 
+/// What both stores say to a write before the first load.
+const LOAD_BEFORE_WRITING: &str = "load the store before writing to it";
+
 pub trait Store {
     /// Everything the store holds: the settings and every server's row. The state file of a
     /// server is fetched only for the servers in `want`.
@@ -32,9 +35,11 @@ pub trait Store {
 
     /// Makes the server's row the one in `write`: its record, and its state when the write
     /// carries one. A row that is not there yet is made, and its first write carries a state.
+    /// A store is loaded before it is written: what it knows of the rows comes from the load.
     fn write(&self, write: Write) -> Result<()>;
 
-    /// Makes `settings` the settings the store holds, the first start's write included.
+    /// Makes `settings` the settings the store holds, the first start's write included. Like
+    /// `write`, only after a load.
     fn save_settings(&self, settings: &Settings) -> Result<()>;
 
     /// Removes the server's row, its state with it. A row that is not there is not an error.

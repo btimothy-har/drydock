@@ -11,16 +11,15 @@ use drydock_core::types::ServerName;
 use serde_json::{Value, json};
 
 use super::{
-    FIRST_WRITE_NEEDS_A_STATE, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store,
-    Want, Write,
+    FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot,
+    StateFile, Store, Want, Write,
 };
 use crate::model::{ServerFile, Settings};
 use crate::op::OpClient;
+use crate::op::items::{Assign, TAG};
 
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
-const TAG: &str = "drydock";
-const STATE_FIELD: &str = "state";
 const MACHINE: &str = "machine";
 const SERIAL: &str = "state serial";
 const LINEAGE: &str = "state lineage";
@@ -68,69 +67,103 @@ const APP_SECTION: &str = "app ";
 /// A text field of an item: `(section, label)` and its value.
 type Fields = BTreeMap<(String, String), String>;
 
+// What the last load saw of the vault, which a write needs: the settings (the tailnet names a
+// server's URL) and the fields of drydock's own each item holds (so an edit deletes those the
+// record no longer has and a write knows an item exists).
 #[derive(Default)]
 struct Known {
-    // What a write needs of the last load or save: the settings (the tailnet names a server's
-    // URL) and the fields each item holds (so an edit deletes those the record no longer has).
     settings: Option<Settings>,
     items: BTreeMap<String, BTreeSet<(String, String)>>,
 }
 
 pub struct OnePasswordStore {
     op: OpClient,
-    known: Mutex<Known>,
+    // `None` until the first load.
+    known: Mutex<Option<Known>>,
+}
+
+struct Put<'a> {
+    title: &'a str,
+    category: &'a str,
+    fields: &'a Fields,
+    // Set for an item that is made, never for one that is edited.
+    url: Option<&'a str>,
+    state: Option<&'a StateFile>,
 }
 
 impl OnePasswordStore {
     pub fn new(op: OpClient) -> OnePasswordStore {
         OnePasswordStore {
             op,
-            known: Mutex::new(Known::default()),
+            known: Mutex::new(None),
         }
     }
 
-    fn known(&self) -> MutexGuard<'_, Known> {
+    fn known(&self) -> MutexGuard<'_, Option<Known>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    // Writes `fields` to the item `title`: an edit when the last load or save saw the item, a
-    // creation (with the fields `create_with`) when it did not.
-    fn put(
-        &self,
-        title: &str,
-        category: &str,
-        fields: &Fields,
-        create_with: &[String],
-        state: Option<&StateFile>,
-    ) -> Result<()> {
-        let mut assignments: Vec<String> = fields
+    // Writes `fields` to the item: an edit when the last load saw it, a creation when it did not.
+    fn put(&self, known: &mut Known, put: Put) -> Result<()> {
+        let Put {
+            title,
+            category,
+            fields,
+            url,
+            state,
+        } = put;
+        let mut assigns: Vec<Assign> = fields
             .iter()
-            .map(|((section, label), text)| format!("{section}.{label}[text]={text}"))
+            .map(|((section, label), value)| Assign::Text {
+                section,
+                label,
+                value,
+            })
             .collect();
-        let file = state.map(|state| move || state.secret());
-        let file = file.as_ref().map(|f| f as &dyn Fn() -> _);
-        let held = self.known().items.get(title).cloned();
+        let secret = state.map(StateFile::secret);
         let mut next: BTreeSet<_> = fields.keys().cloned().collect();
-        if let Some(held) = held {
-            // The marks of the state outlive a write that carries none.
-            let gone = held
-                .iter()
-                .filter(|key| !fields.contains_key(*key) && !is_mark(key));
-            assignments.extend(gone.map(|(section, label)| format!("{section}.{label}[delete]")));
-            next.extend(held.into_iter().filter(is_mark));
-            self.op.edit_record(title, &assignments, file)?;
+        if let Some(held) = known.items.get(title) {
+            for key in held.iter().filter(|key| !fields.contains_key(*key)) {
+                // The marks of the state outlive a write that carries none.
+                if is_mark(key) {
+                    next.insert(key.clone());
+                } else {
+                    assigns.push(Assign::Delete {
+                        section: &key.0,
+                        label: &key.1,
+                    });
+                }
+            }
+            self.op.edit_own_item(title, &assigns, secret.as_ref())?;
         } else {
-            let mut all = create_with.to_vec();
-            all.append(&mut assignments);
-            self.op.create_record(category, title, &all, file)?;
+            if let Some(url) = url {
+                assigns.insert(0, Assign::Url(url));
+            }
+            self.op
+                .create_own_item(category, title, &assigns, secret.as_ref())?;
         }
-        self.known().items.insert(title.to_owned(), next);
+        known.items.insert(title.to_owned(), next);
         Ok(())
     }
 }
 
 fn is_mark((section, label): &(String, String)) -> bool {
     section == MACHINE && (label == SERIAL || label == LINEAGE)
+}
+
+// The fields drydock writes: only these are deleted from an item, whatever an owner added.
+fn owned(section: &str, label: &str) -> bool {
+    let rows: &[Row] = if section == SETTINGS_TITLE {
+        &SETTINGS
+    } else if section == MACHINE {
+        &MACHINE_ROWS
+    } else if section.starts_with(APP_SECTION) {
+        &APP_ROWS
+    } else {
+        return false;
+    };
+    rows.iter().any(|(name, _, _)| *name == label)
+        || is_mark(&(section.to_owned(), label.to_owned()))
 }
 
 fn flatten(section: &str, value: &Value, rows: &[Row], out: &mut Fields) {
@@ -259,25 +292,34 @@ fn mark<'a>(item: &'a Item, label: &str) -> Result<&'a String> {
 
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
-        let listed: Vec<Value> = self.op.list_items()?.into_iter().filter(ours).collect();
+        let listed: Vec<Value> = self.op.list_own_items()?.into_iter().filter(ours).collect();
         let items = if listed.is_empty() {
             Vec::new()
         } else {
-            self.op.get_items(&listed)?
+            self.op.get_own_items(&listed)?
         };
 
-        let mut settings = None;
-        let mut servers = BTreeMap::new();
         let mut known = Known::default();
+        let mut ids = BTreeMap::new();
+        let mut servers = BTreeMap::new();
         for value in &items {
             let item = item_of(value).ok_or_else(|| {
                 Error::failure("op item get printed an item without a title, an id and a version")
             })?;
-            known
+            let owned = item.fields.keys().filter(|(s, l)| owned(s, l)).cloned();
+            if known
                 .items
-                .insert(item.title.clone(), item.fields.keys().cloned().collect());
+                .insert(item.title.clone(), owned.collect())
+                .is_some()
+            {
+                return Err(Error::failure(format!(
+                    "vault {} holds two items titled \"{}\": delete one in 1Password, then run this again",
+                    self.op.vault(),
+                    item.title
+                )));
+            }
             if item.title == SETTINGS_TITLE {
-                settings = Some(settings_of(&item)?);
+                known.settings = Some(settings_of(&item)?);
                 continue;
             }
             let name = item.title.strip_prefix(SERVER_PREFIX).unwrap_or_default();
@@ -292,83 +334,98 @@ impl Store for OnePasswordStore {
                 version: item.version,
                 state: None,
             };
-            servers.insert((name, item.id), row);
+            ids.insert(name.clone(), item.id);
+            servers.insert(name, row);
         }
 
-        let wanted: Vec<&(ServerName, String)> = servers
-            .keys()
-            .filter(|(name, _)| want.states.contains(name))
+        let wanted: Vec<_> = servers
+            .iter_mut()
+            .filter(|(name, _)| want.states.contains(*name))
             .collect();
-        let ids: Vec<&str> = wanted.iter().map(|(_, id)| id.as_str()).collect();
-        let files = if ids.is_empty() {
-            Vec::new()
-        } else {
-            self.op.read_files(&ids, STATE_FIELD)?
-        };
-        let mut states: BTreeMap<ServerName, StateFile> = BTreeMap::new();
-        for ((name, _), bytes) in wanted.into_iter().zip(files) {
-            states.insert(name.clone(), StateFile::parse(bytes)?);
+        if !wanted.is_empty() {
+            let wanted_ids: Vec<&str> =
+                wanted.iter().map(|(name, _)| ids[*name].as_str()).collect();
+            let files = self.op.read_state_files(&wanted_ids)?;
+            for ((name, row), bytes) in wanted.into_iter().zip(files) {
+                let state = StateFile::parse(bytes)?;
+                // An empty or older attachment than the marks the item holds is no state.
+                if (state.serial(), state.lineage()) != (row.state_serial, &*row.state_lineage) {
+                    return Err(Error::failure(format!(
+                        "the state file of {name} is not the one its item records"
+                    )));
+                }
+                row.state = Some(state);
+            }
         }
 
-        known.settings = settings.clone();
-        *self.known() = known;
-        Ok(Snapshot {
-            settings,
-            servers: servers
-                .into_iter()
-                .map(|((name, _), mut row)| {
-                    row.state = states.remove(&name);
-                    (name, row)
-                })
-                .collect(),
-        })
+        let settings = known.settings.clone();
+        *self.known() = Some(known);
+        Ok(Snapshot { settings, servers })
     }
 
     fn write(&self, write: Write) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
         let title = format!("{SERVER_PREFIX}{}", write.server);
+        let created = !known.items.contains_key(&title);
+        if created && write.state.is_none() {
+            return Err(Error::failure(FIRST_WRITE_NEEDS_A_STATE));
+        }
+        let url = match (&known.settings, created) {
+            (Some(settings), true) => Some(format!(
+                "{}.{}",
+                write.server.as_str(),
+                settings.tailnet.as_str()
+            )),
+            (None, true) => return Err(Error::failure(SETTINGS_BEFORE_SERVERS)),
+            (_, false) => None,
+        };
         let mut fields = server_fields(&write.record);
         if let Some(state) = &write.state {
             let machine = |label: &str| (MACHINE.to_owned(), label.to_owned());
             fields.insert(machine(SERIAL), state.serial().to_string());
             fields.insert(machine(LINEAGE), state.lineage().to_owned());
         }
-        let created = !self.known().items.contains_key(&title);
-        if created && write.state.is_none() {
-            return Err(Error::failure(FIRST_WRITE_NEEDS_A_STATE));
-        }
-        let mut create_with = Vec::new();
-        if created {
-            let known = self.known();
-            let settings = known
-                .settings
-                .as_ref()
-                .ok_or_else(|| Error::failure(SETTINGS_BEFORE_SERVERS))?;
-            create_with.push(format!(
-                "URL={}.{}",
-                write.server.as_str(),
-                settings.tailnet.as_str()
-            ));
-        }
         self.put(
-            &title,
-            "Server",
-            &fields,
-            &create_with,
-            write.state.as_ref(),
+            known,
+            Put {
+                title: &title,
+                category: "Server",
+                fields: &fields,
+                url: url.as_deref(),
+                state: write.state.as_ref(),
+            },
         )
     }
 
     fn save_settings(&self, settings: &Settings) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
         let fields = settings_fields(settings);
-        self.put(SETTINGS_TITLE, "Secure Note", &fields, &[], None)?;
-        self.known().settings = Some(settings.clone());
+        self.put(
+            known,
+            Put {
+                title: SETTINGS_TITLE,
+                category: "Secure Note",
+                fields: &fields,
+                url: None,
+                state: None,
+            },
+        )?;
+        known.settings = Some(settings.clone());
         Ok(())
     }
 
     fn forget(&self, server: &ServerName) -> Result<()> {
         let title = format!("{SERVER_PREFIX}{server}");
-        self.op.remove_record(&title)?;
-        self.known().items.remove(&title);
+        self.op.remove_own_item(&title)?;
+        if let Some(known) = self.known().as_mut() {
+            known.items.remove(&title);
+        }
         Ok(())
     }
 }

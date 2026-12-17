@@ -8,8 +8,8 @@ use drydock_core::error::{Error, Result};
 use drydock_core::types::ServerName;
 
 use super::{
-    FIRST_WRITE_NEEDS_A_STATE, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store,
-    Want, Write,
+    FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot,
+    StateFile, Store, Want, Write,
 };
 use crate::model::{ServerFile, Settings};
 
@@ -20,6 +20,7 @@ pub struct MemoryStore {
 
 #[derive(Default)]
 struct Held {
+    loaded: bool,
     settings: Option<Settings>,
     servers: BTreeMap<ServerName, Row>,
 }
@@ -42,7 +43,8 @@ impl MemoryStore {
 
 impl Store for MemoryStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
-        let held = self.held();
+        let mut held = self.held();
+        held.loaded = true;
         let servers = held
             .servers
             .iter()
@@ -65,6 +67,9 @@ impl Store for MemoryStore {
 
     fn write(&self, write: Write) -> Result<()> {
         let mut held = self.held();
+        if !held.loaded {
+            return Err(Error::failure(LOAD_BEFORE_WRITING));
+        }
         let settings_saved = held.settings.is_some();
         match (held.servers.get_mut(&write.server), write.state) {
             (Some(row), state) => {
@@ -93,7 +98,11 @@ impl Store for MemoryStore {
     }
 
     fn save_settings(&self, settings: &Settings) -> Result<()> {
-        self.held().settings = Some(settings.clone());
+        let mut held = self.held();
+        if !held.loaded {
+            return Err(Error::failure(LOAD_BEFORE_WRITING));
+        }
+        held.settings = Some(settings.clone());
         Ok(())
     }
 

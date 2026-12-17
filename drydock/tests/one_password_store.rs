@@ -6,7 +6,9 @@ mod support;
 #[path = "common/vault.rs"]
 mod vault;
 
+use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use common::{FakeOp, NO_WAIT, runner_of};
 use drydock::op::OpClient;
@@ -26,6 +28,7 @@ fn rig() -> Rig {
     let fake = FakeOp::new(&[]);
     fake.script("op", VAULT_OP);
     let store = OnePasswordStore::new(fake.child());
+    store.load(&Want::default()).unwrap();
     store.save_settings(&settings()).unwrap();
     Rig { fake, store }
 }
@@ -196,7 +199,7 @@ fn a_failed_read_of_the_state_files_names_the_call() {
     let rig = rig();
     write(&rig, server(), Some(state(STATE)));
     let vault = rig.fake.path().parent().unwrap().join("vault");
-    std::fs::remove_file(vault.join("i2/state")).unwrap();
+    std::fs::remove_file(vault.join("i3/state")).unwrap();
 
     let refused = rig
         .store
@@ -224,4 +227,253 @@ fn a_rig_that_names_no_op_cannot_start_the_real_one() {
         .unwrap_err();
 
     assert_eq!(refused.to_string(), "cannot run op");
+}
+
+fn vine() -> ServerName {
+    ServerName::try_from("vine".to_owned()).unwrap()
+}
+
+// What an owner does in 1Password: a call of the stand-in that no store made.
+fn by_hand(rig: &Rig, args: &[&str]) {
+    let out = Command::new(rig.fake.path()).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn wanting_orchard() -> Want {
+    Want {
+        states: [orchard()].into(),
+    }
+}
+
+#[test]
+fn a_store_opened_on_a_vault_edits_what_it_holds_and_makes_no_second_copy() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    let later = OnePasswordStore::new(rig.fake.child());
+    let at = rig.calls();
+    later.load(&Want::default()).unwrap();
+    let mut smaller = server();
+    smaller.apps.pop_first();
+
+    later.save_settings(&settings()).unwrap();
+    later
+        .write(Write {
+            server: orchard(),
+            record: smaller,
+            state: None,
+        })
+        .unwrap();
+    later
+        .write(Write {
+            server: vine(),
+            record: server(),
+            state: Some(state(&STATE.replace("abc", "def"))),
+        })
+        .unwrap();
+
+    assert_eq!(rig.argv(at + 3)[..3], ["item", "edit", "settings"]);
+    assert_eq!(rig.argv(at + 4)[..3], ["item", "edit", "server orchard"]);
+    assert_eq!(rig.argv(at + 5)[..2], ["item", "create"]);
+    let held = later.load(&Want::default()).unwrap();
+    assert_eq!(
+        held.servers.keys().collect::<Vec<_>>(),
+        [&orchard(), &vine()]
+    );
+    assert_eq!(held.servers[&orchard()].version, 2);
+}
+
+#[test]
+fn a_load_reads_only_the_items_drydock_made() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    let made = |title: &str, tag: &str| {
+        let args = ["item", "create", "--category", "Login", "--title", title];
+        by_hand(
+            &rig,
+            &[&args[..], &["--vault", "drydock", "--tags", tag]].concat(),
+        );
+    };
+    made("operator", "other");
+    made("server stray", "other");
+    made("srv-orchard token", "drydock");
+    let at = rig.calls();
+
+    let held = rig.store.load(&wanting_orchard()).unwrap();
+
+    assert_eq!(held.servers.len(), 1);
+    let asked = rig.stdin(at + 2);
+    assert!(asked.contains("server orchard") && asked.contains("settings"));
+    assert!(
+        !["operator", "stray", "token"]
+            .iter()
+            .any(|word| asked.contains(word))
+    );
+}
+
+#[test]
+fn a_vault_that_is_not_there_yet_loads_as_empty_in_one_call() {
+    let fake = FakeOp::new(&[]);
+    fake.script("op", VAULT_OP);
+    fs::write(fake.path().parent().unwrap().join("no-vault"), "").unwrap();
+
+    let held = OnePasswordStore::new(fake.child())
+        .load(&Want::default())
+        .unwrap();
+
+    assert!(held.settings.is_none() && held.servers.is_empty());
+    assert_eq!(fake.recorded("count").unwrap().trim(), "1");
+}
+
+#[test]
+fn the_vault_named_in_the_environment_is_the_one_every_call_uses() {
+    let fake = FakeOp::new(&[]);
+    fake.script("op", VAULT_OP);
+    fs::write(fake.path().parent().unwrap().join("vault-name"), "harbor").unwrap();
+    let store = OnePasswordStore::new(fake.client(NO_WAIT, &[("DRYDOCK_VAULT", "harbor")]));
+
+    store.load(&Want::default()).unwrap();
+    store.save_settings(&settings()).unwrap();
+    store
+        .write(Write {
+            server: orchard(),
+            record: server(),
+            state: Some(state(STATE)),
+        })
+        .unwrap();
+    let held = store.load(&wanting_orchard()).unwrap();
+
+    assert!(held.servers[&orchard()].state.is_some());
+}
+
+#[test]
+fn an_edit_deletes_only_the_fields_drydock_wrote_and_leaves_what_an_owner_added() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    by_hand(
+        &rig,
+        &[
+            "item",
+            "edit",
+            "server orchard",
+            "--vault",
+            "drydock",
+            "notes.owner[text]=keep",
+            "machine.notes[text]=keep too",
+        ],
+    );
+    let later = OnePasswordStore::new(rig.fake.child());
+    later.load(&Want::default()).unwrap();
+    let edited = rig.calls() + 1;
+    let mut smaller = server();
+    smaller.apps.pop_first();
+
+    later
+        .write(Write {
+            server: orchard(),
+            record: smaller,
+            state: None,
+        })
+        .unwrap();
+
+    let argv = rig.argv(edited);
+    assert!(argv.contains(&"app lantern.port[delete]".to_owned()));
+    assert!(!argv.iter().any(|a| a.contains("notes")), "{argv:?}");
+}
+
+#[test]
+fn two_items_of_one_title_are_refused_not_guessed_between() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    let args = ["item", "create", "--category", "Server", "--title"];
+    by_hand(
+        &rig,
+        &[
+            &args[..],
+            &["server orchard", "--vault", "drydock", "--tags", "drydock"],
+        ]
+        .concat(),
+    );
+
+    let refused = rig.store.load(&wanting_orchard()).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "vault drydock holds two items titled \"server orchard\": delete one in 1Password, then run this again"
+    );
+}
+
+#[test]
+fn an_item_changed_by_hand_into_one_that_cannot_be_read_is_refused_by_name() {
+    for (change, why) in [
+        (
+            "machine.state serial[text]=abc",
+            "its state serial is not a number",
+        ),
+        ("machine.state lineage[delete]", "it has no state lineage"),
+    ] {
+        let rig = rig();
+        write(&rig, server(), Some(state(STATE)));
+        by_hand(
+            &rig,
+            &[
+                "item",
+                "edit",
+                "server orchard",
+                "--vault",
+                "drydock",
+                change,
+            ],
+        );
+
+        let refused = rig.store.load(&Want::default()).unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            format!("the item server orchard cannot be read: {why}")
+        );
+    }
+}
+
+#[test]
+fn a_state_that_is_not_the_one_its_item_records_is_refused() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    by_hand(
+        &rig,
+        &[
+            "item",
+            "edit",
+            "server orchard",
+            "--vault",
+            "drydock",
+            "machine.state serial[text]=9",
+        ],
+    );
+
+    let refused = rig.store.load(&wanting_orchard()).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "the state file of orchard is not the one its item records"
+    );
+}
+
+#[test]
+fn a_state_that_holds_the_separator_of_the_read_is_refused_not_cut_short() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    let vault = rig.fake.path().parent().unwrap().join("vault");
+    // What the item now holds is not JSON text, which the separator byte can never be part of.
+    fs::write(vault.join("i3/state"), "{}\n\u{1e}1\n").unwrap();
+
+    let refused = rig.store.load(&wanting_orchard()).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "op inject did not print the files asked for"
+    );
 }

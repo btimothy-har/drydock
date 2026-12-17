@@ -18,10 +18,11 @@ fn name(name: &str) -> ServerName {
     ServerName::try_from(name.to_owned()).unwrap()
 }
 
-// Spread over lines, with no final newline: the bytes must come back exactly as given.
+// Spread over lines, with blank lines at the end: the bytes must come back exactly as given.
 fn state(serial: u64, lineage: &str) -> StateFile {
-    let text =
-        format!("{{\n  \"serial\": {serial},\n  \"lineage\": \"{lineage}\",\n  \"x\":  [1,2]\n}}");
+    let text = format!(
+        "{{\n  \"serial\": {serial},\n  \"lineage\": \"{lineage}\",\n  \"x\":  [1,2]\n}}\n\n"
+    );
     StateFile::parse(text.into_bytes()).unwrap()
 }
 
@@ -31,11 +32,24 @@ fn wanting(names: &[&str]) -> Want {
     }
 }
 
+// Each store is loaded first, as the engine always does before it writes.
 fn each_store(scenario: impl Fn(&dyn Store)) {
-    scenario(&MemoryStore::new());
+    each_store_with(true, scenario);
+}
+
+fn each_store_with(loaded: bool, scenario: impl Fn(&dyn Store)) {
     let vault = FakeOp::new(&[]);
     vault.script("op", VAULT_OP);
-    scenario(&OnePasswordStore::new(vault.child()));
+    let stores: [Box<dyn Store>; 2] = [
+        Box::new(MemoryStore::new()),
+        Box::new(OnePasswordStore::new(vault.child())),
+    ];
+    for store in stores {
+        if loaded {
+            store.load(&wanting(&[])).unwrap();
+        }
+        scenario(&*store);
+    }
 }
 
 #[test]
@@ -159,7 +173,7 @@ fn a_write_with_a_state_replaces_it_and_its_marks() {
                 .write(Write {
                     server: name("orchard"),
                     record: server(),
-                    state: Some(state(serial, "abc")),
+                    state: Some(state(serial, &format!("lineage-{serial}"))),
                 })
                 .unwrap();
         }
@@ -167,8 +181,14 @@ fn a_write_with_a_state_replaces_it_and_its_marks() {
         let held = store.load(&wanting(&["orchard"])).unwrap();
 
         let row = &held.servers[&name("orchard")];
-        assert_eq!(row.state_serial, 2);
-        assert_eq!(row.state.as_ref().unwrap().bytes(), state(2, "abc").bytes());
+        assert_eq!(
+            (row.state_serial, row.state_lineage.as_str()),
+            (2, "lineage-2")
+        );
+        assert_eq!(
+            row.state.as_ref().unwrap().bytes(),
+            state(2, "lineage-2").bytes()
+        );
         assert_eq!(row.version, 2);
     });
 }
@@ -195,7 +215,7 @@ fn the_first_write_of_a_server_must_carry_its_state() {
 }
 
 #[test]
-fn a_forgotten_server_is_gone_and_forgetting_one_that_is_not_there_is_no_error() {
+fn a_forgotten_server_is_gone() {
     each_store(|store| {
         store.save_settings(&settings()).unwrap();
         store
@@ -207,8 +227,34 @@ fn a_forgotten_server_is_gone_and_forgetting_one_that_is_not_there_is_no_error()
             .unwrap();
 
         store.forget(&name("orchard")).unwrap();
-        store.forget(&name("orchard")).unwrap();
 
         assert!(store.load(&wanting(&[])).unwrap().servers.is_empty());
+    });
+}
+
+#[test]
+fn forgetting_a_server_that_is_not_there_is_no_error() {
+    each_store(|store| {
+        store.forget(&name("orchard")).unwrap();
+    });
+}
+
+#[test]
+fn nothing_is_written_before_the_store_is_loaded() {
+    each_store_with(false, |store| {
+        let record = Write {
+            server: name("orchard"),
+            record: server(),
+            state: Some(state(1, "abc")),
+        };
+
+        let refused = [
+            store.save_settings(&settings()).unwrap_err(),
+            store.write(record).unwrap_err(),
+        ];
+
+        for refusal in refused {
+            assert_eq!(refusal.to_string(), "load the store before writing to it");
+        }
     });
 }
