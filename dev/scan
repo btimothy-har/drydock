@@ -71,8 +71,9 @@ rule ticket -i 'tickets? ?#?[0-9]+'
 # addresses of the loopback and the documentation ranges.
 fine='(@|\.)example\.test$|@users\.noreply\.github\.com$|^(127\.0\.0\.1|0\.0\.0\.0|192\.0\.2\.[0-9]+|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+)$'
 
-# The allow-list is the first file, the hits the second.
-awk -F'\t' -v fine="$fine" '
+# The allow-list is the first file, the hits the second. The pattern of the fine hits goes in the
+# environment: `awk -v` would read its backslashes as escapes, and GNU awk warns about `\.`.
+fine="$fine" awk -F'\t' '
   FILENAME == ARGV[1] {
     if ($0 ~ /^#/ || $0 ~ /^$/) next
     n++
@@ -82,7 +83,7 @@ awk -F'\t' -v fine="$fine" '
     next
   }
   {
-    if (($1 == "email" || $1 == "address") && $4 ~ fine) next
+    if (($1 == "email" || $1 == "address") && $4 ~ ENVIRON["fine"]) next
     for (i = 1; i <= n; i++)
       if (arule[i] == $1 && (apath[i] == "*" || index($2, apath[i]) == 1) && (atext[i] == "*" || index($4, atext[i]))) next
     print $2 ":" $3 ": " $1 ": " $4
