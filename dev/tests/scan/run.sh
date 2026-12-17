@@ -112,6 +112,12 @@ commit_in second GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL="$email"
 scan_in HEAD~1
 verdict "a commit committer's email is found" "$([ "$status" = 1 ] && names email; echo $?)"
 
+fresh github "clean"
+commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
+commit_in merge GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=noreply@github.com
+scan_in HEAD~1
+verdict "a commit committed by GitHub's own address passes in silence" "$([ "$status" = 0 ] && quiet; echo $?)"
+
 fresh messages "clean"
 commit_in first GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
 commit_in "moves the $old over" GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_EMAIL=t@example.test
