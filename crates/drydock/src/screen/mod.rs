@@ -26,6 +26,7 @@ use drydock_core::types::Port;
 use ratatui::Frame;
 
 use crate::agent_file::Change;
+use crate::cloudflare::{Answers, Outcome};
 use crate::engine::Action;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
@@ -42,8 +43,8 @@ use plan_run::{Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
 pub use work::{
-    create_action, create_worker, list_action, plan_action, plan_server, run_action, run_server,
-    unlock_action,
+    create_action, create_worker, keep_action, list_action, plan_action, plan_server, run_action,
+    run_server, unlock_action,
 };
 pub use workers::Workers;
 
@@ -93,6 +94,11 @@ pub enum Msg {
     ServerPlanned(Result<Plan>),
     /// One event of the run of the server's plan, as the engine reports it.
     Progress(Event),
+    /// What the worker of the Cloudflare page found when it checked the token: its line, once.
+    CloudflareChecked(Check),
+    /// How the keeping ended, heard once per submission and last: the check failed (its line was
+    /// sent before), the item was made or was there, or why it could not be made.
+    CloudflareKept(Result<Outcome>),
     /// How the run ended: the Home read again from the store, or why the run was refused before
     /// any step started (at most the preparing event came before it) or why the store could not
     /// be read back (after `Finished`).
@@ -131,6 +137,9 @@ pub enum Step {
     Stop,
     /// The caller reads this list from Vultr and answers with exactly one `Msg::Listed`.
     List(Wanted),
+    /// The caller checks and keeps the Cloudflare credential, and answers with at most one
+    /// `Msg::CloudflareChecked` and then exactly one `Msg::CloudflareKept`.
+    KeepCloudflare(Answers),
 }
 
 enum Unlock {

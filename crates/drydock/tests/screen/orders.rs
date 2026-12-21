@@ -570,6 +570,7 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         }
         Step::Stay => {}
         Step::List(_) => unreachable!("these orders never press the list key"),
+        Step::KeepCloudflare(_) => unreachable!("these orders never refuse for Cloudflare"),
     }
     // Ctrl-c quits, except on a run that is not over: there the first press asks whether to stop
     // and no press quits, since a step always finishes.

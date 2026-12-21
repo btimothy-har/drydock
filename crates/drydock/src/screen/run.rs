@@ -12,6 +12,7 @@ use crossterm::event::{self, Event, KeyEventKind};
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner};
 
+use crate::cloudflare::Answers;
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::op::{Approvals, Item, OpClient};
@@ -20,8 +21,8 @@ use crate::store::{OnePasswordStore, Store};
 use crate::workdir::Workdir;
 
 use super::{
-    HeldItem, Home, Msg, Screen, Step, Wanted, Workers, create_worker, list_action, plan_action,
-    plan_server, run_action, run_server, unlock_action,
+    HeldItem, Home, Msg, Screen, Step, Wanted, Workers, create_worker, keep_action, list_action,
+    plan_action, plan_server, run_action, run_server, unlock_action,
 };
 
 const TICK: Duration = Duration::from_millis(100);
@@ -157,6 +158,19 @@ fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wa
     });
 }
 
+// The credential is checked and kept off the screen's thread, as the first start is: curl and
+// 1Password take their time. A quit stops it.
+fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, answers: Answers) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let runner = Runner::mac().with_cancel(&cancel);
+        let op = client(&approvals, Some(&cancel));
+        keep_action(&runner, &op, answers, &mut |msg| {
+            let _ = tx.send(msg);
+        });
+    });
+}
+
 /// Runs the screen until the owner quits.
 pub fn run() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
@@ -231,6 +245,9 @@ pub fn run() -> Result<()> {
                 }
                 Step::Stop => stop.store(true, Ordering::Relaxed),
                 Step::List(wanted) => start_list(&mut workers, tx.clone(), held.clone(), wanted),
+                Step::KeepCloudflare(answers) => {
+                    start_cloudflare(&mut workers, tx.clone(), answers)
+                }
             }
         }
     }
