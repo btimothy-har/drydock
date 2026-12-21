@@ -233,10 +233,13 @@ fn a_cloudflare_token_that_cannot_be_one_ends_the_start_on_the_form_and_is_not_d
 
     assert!(is_stay(screen.key(ctrl('s'))));
 
-    let shown = text(&screen);
-    assert!(
-        shown.contains("The first start stopped: a token must be one or more of A-Za-z0-9._=+/-")
-    );
+    let shown = text(&screen)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(shown.contains(
+        "The first start stopped: Cloudflare API token: a token must be one or more of A-Za-z0-9._=+/-"
+    ));
     assert!(!shown.contains("not a token"));
 }
 

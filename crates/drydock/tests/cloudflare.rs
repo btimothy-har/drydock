@@ -135,7 +135,11 @@ fn a_list_of_several_pages_is_read_to_its_last_page() {
     let op = fresh();
     let zones = [
         ("zones-1", zone_list(&[("alpha.test", "acc123")], 2), 0),
-        ("zones-2", zone_list(&[("beta.test", "acc123")], 2), 0),
+        (
+            "zones-2",
+            zone_list(&[("Beta.test", "acc123"), ("alpha.test", "acc123")], 2),
+            0,
+        ),
     ];
 
     let (result, _) = kept(&op, op.child(), &zones);
@@ -365,7 +369,7 @@ fn with_no_item_the_plain_path_says_what_is_missing_and_starts_nothing() {
 
 #[test]
 fn an_item_that_lacks_a_field_or_holds_a_bad_domain_is_an_error_naming_what_to_do() {
-    let edit = "edit it in the 1Password app, or delete it there and add the address again";
+    let edit = "edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home";
     let mut bad_domain = all_fields();
     bad_domain[1].2 = "alpha.test Not-A-Name";
     let mut cases = vec![(

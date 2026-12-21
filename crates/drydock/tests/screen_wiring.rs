@@ -63,7 +63,7 @@ fn an_unlock_reads_the_cloudflare_item_into_home_and_an_item_that_cannot_be_used
     let whole = r#"{"title":"cloudflare","fields":[{"label":"cloudflare api token","type":"CONCEALED","value":"cf_TOKEN-0123.abc"},{"label":"domains","type":"STRING","value":"other.test example.test"},{"label":"account","type":"STRING","value":"acc123"}]}"#;
     let no_domains = r#"{"title":"cloudflare","fields":[]}"#;
     let none = "[ERROR] \"cloudflare\" isn't an item in the \"ops\" vault.\n";
-    let unusable = r#"the item "cloudflare" has no field "domains": edit it in the 1Password app, or delete it there and add the address again"#;
+    let unusable = r#"the item "cloudflare" has no field "domains": edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home"#;
     let zones = ["example.test", "other.test"].map(|name| Zone::try_from(name.to_owned()).unwrap());
     let table = [
         ("an item", (whole, "", 0), Cloudflare::Domains(zones.to_vec())),

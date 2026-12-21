@@ -1,8 +1,8 @@
-//! The Cloudflare credential: asked once at the first public address, its domains read from
-//! Cloudflare with the token (every zone the token can see), kept in its own 1Password item and
-//! read back from it. The token is a `Secret` all along: it reaches `curl` and `op` on standard
-//! input only. The lookup of a DNS record by name is the one read an add makes before it
-//! creates one.
+//! The Cloudflare credential: made by the first start or by the Cloudflare page (key c on Home),
+//! its domains read from Cloudflare with the token (every zone the token can see), kept in its
+//! own 1Password item and read back from it. The token is a `Secret` all along: it reaches
+//! `curl` and `op` on standard input only. The lookup of a DNS record by name is the one read an
+//! add makes before it creates one.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
@@ -21,7 +21,8 @@ const ACCOUNT_FIELD: &str = "account";
 
 const ZONES: &str = "https://api.cloudflare.com/client/v4/zones";
 const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
-const EDIT: &str = "edit it in the 1Password app, or delete it there and add the address again";
+const EDIT: &str =
+    "edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home";
 
 const NO_ZONE: &str = "the token sees no domain in Cloudflare: give it Zone Read permission for the domains to use, and check the zones it covers";
 const TWO_ACCOUNTS: &str = "the token sees domains in more than one Cloudflare account: limit the token to one account, in Cloudflare";
@@ -42,22 +43,28 @@ pub struct Credential {
     pub account: NonEmpty,
 }
 
-// Domains split on spaces and commas, lower-cased, sorted, without duplicates. An error says
-// which word, never its text: a token can be pasted into the wrong field.
-fn zones(text: &str) -> Option<std::result::Result<Vec<Zone>, usize>> {
-    let words = text
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|word| !word.is_empty());
+// Domains split on spaces and commas, lower-cased, sorted, without duplicates. An error never
+// holds a word's text: a token can be pasted into the wrong field.
+fn zones(text: &str) -> Result<Vec<Zone>> {
     let mut zones = Vec::new();
-    for (i, word) in words.enumerate() {
-        match Zone::try_from(word.to_lowercase()) {
-            Ok(zone) => zones.push(zone),
-            Err(_) => return Some(Err(i + 1)),
-        }
+    for word in text
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|word| !word.is_empty())
+    {
+        zones.push(Zone::try_from(word.to_lowercase()).map_err(|_| {
+            Error::failure(format!(
+                "the item \"{ITEM}\" has a domain that is not a name like example.test: edit it in the 1Password app"
+            ))
+        })?);
+    }
+    if zones.is_empty() {
+        return Err(Error::failure(format!(
+            "the item \"{ITEM}\" names no domain: {EDIT}"
+        )));
     }
     zones.sort();
     zones.dedup();
-    (!zones.is_empty()).then_some(Ok(zones))
+    Ok(zones)
 }
 
 impl Vendors<'_> {
@@ -124,16 +131,14 @@ impl Vendors<'_> {
             Some(found) => found["id"]
                 .as_str()
                 .ok_or_else(|| Error::failure(&refused))?,
-            None => return Err(unseen(zone)),
+            None => {
+                return Err(Error::failure(format!(
+                    "the token cannot see the domain {zone} in Cloudflare: check the token's zone and DNS permissions and its domain list"
+                )));
+            }
         };
         Ok(!list(format!("{ZONES}/{id}/dns_records?name={host}"))?.is_empty())
     }
-}
-
-fn unseen(domain: &Zone) -> Error {
-    Error::failure(format!(
-        "the token cannot see the domain {domain} in Cloudflare: check the token's zone and DNS permissions and its domain list"
-    ))
 }
 
 /// How `keep` ended; the domains are the item's.
@@ -207,8 +212,8 @@ pub fn keep(
     Ok(Outcome::Made(found.domains))
 }
 
-/// The kept credential: one `op` call, the second under the unlock's approval. `None` before
-/// the first public address.
+/// The kept credential: one `op` call, the second under the unlock's approval. `None` while the
+/// item is not made, by the first start or by the Cloudflare page (key c on Home).
 pub fn read(op: &OpClient) -> Result<Option<Credential>> {
     let Some(item) = op.item(ITEM)? else {
         return Ok(None);
@@ -219,19 +224,7 @@ pub fn read(op: &OpClient) -> Result<Option<Credential>> {
         ))
     };
     let domains = item.text(DOMAINS_FIELD).map_err(|_| lacks(DOMAINS_FIELD))?;
-    let domains = match zones(domains) {
-        Some(Ok(domains)) => domains,
-        None => {
-            return Err(Error::failure(format!(
-                "the item \"{ITEM}\" names no domain: {EDIT}"
-            )));
-        }
-        Some(Err(_)) => {
-            return Err(Error::failure(format!(
-                "the item \"{ITEM}\" has a domain that is not a name like example.test: edit it in the 1Password app"
-            )));
-        }
-    };
+    let domains = zones(domains)?;
     let account = item
         .text(ACCOUNT_FIELD)
         .ok()

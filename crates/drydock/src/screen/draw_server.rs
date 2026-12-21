@@ -39,7 +39,9 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
     let mut rows = vec![rule()];
     for (i, label) in new_app::LABELS.iter().enumerate() {
         let shown = match i {
-            0 | 1 => {
+            new_app::PRIVATE => form.private_shown(),
+            new_app::PUBLIC => form.public_shown(),
+            _ => {
                 let value = &form.values[i];
                 let skip = chars(value).saturating_sub(VALUE_WIDTH);
                 let mut shown: String = value.chars().skip(skip).collect();
@@ -48,8 +50,6 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
                 }
                 shown
             }
-            2 => form.private_shown(),
-            _ => form.public_shown(),
         };
         rows.push(format!("  {label:<14}{shown}"));
     }
@@ -58,6 +58,15 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
         rows.extend(indented(error));
     }
     rows
+}
+
+// Space is named only where it does something: on the switch and the choice.
+pub fn app_form_bar(form: &NewApp) -> &'static str {
+    if form.typing() {
+        "Tab next field   Enter review   Esc cancel"
+    } else {
+        "Tab next field   Space switch   Enter review   Esc cancel"
+    }
 }
 
 pub fn pick_header(pick: &Pick) -> String {

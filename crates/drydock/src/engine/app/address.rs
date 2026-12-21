@@ -30,7 +30,7 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
                 .filter(|n| held.private.as_ref() == Some(n))
             {
                 return Err(Error::failure(format!(
-                    "the private name {name} is already used by app {app} on {server}: choose another private name"
+                    "the private name {name} is already used by app {app} on {server}: choose another app name"
                 )));
             }
             if let Some(host) = wanted
@@ -39,7 +39,7 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
                 .filter(|h| held.public.as_ref() == Some(h))
             {
                 return Err(Error::failure(format!(
-                    "the host {host} is already used by app {app} on {server}: choose another host"
+                    "the host {host} is already used by app {app} on {server}: choose another app name or another domain"
                 )));
             }
         }
@@ -116,7 +116,7 @@ impl<'a> Engine<'a> {
             for name in services {
                 if client.has_service(name)? {
                     return Err(Error::failure(format!(
-                        "a Service named {name} already exists in Tailscale and is not one this server made: choose another private name, or delete that Service in Tailscale's console if nothing uses it"
+                        "a Service named {name} already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it"
                     )));
                 }
             }
@@ -133,7 +133,7 @@ impl<'a> Engine<'a> {
                     )?
                 {
                     return Err(Error::failure(format!(
-                        "a DNS record for {host} already exists in Cloudflare and is not one this server made: choose another host, or delete that record in the Cloudflare dashboard if nothing uses it"
+                        "a DNS record for {host} already exists in Cloudflare and is not one this server made: choose another app name or another domain, or delete that record in the Cloudflare dashboard if nothing uses it"
                     )));
                 }
             }

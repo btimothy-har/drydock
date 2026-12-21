@@ -197,7 +197,7 @@ enum Page {
     Run(Box<Run>),
     /// The offer to add the vault drydock to 1Password's SSH agent file, shown once.
     Agent(Agent),
-    /// The Cloudflare credential: the domains of the item, or the fields to set it up.
+    /// The Cloudflare credential: the domains of the item, or the ask for the token.
     Cloudflare(Box<CloudflarePage>),
 }
 

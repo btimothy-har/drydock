@@ -437,7 +437,7 @@ fn typing_fills_the_field_in_focus_and_tab_down_back_tab_and_up_move_it_round() 
 }
 
 #[test]
-fn private_is_on_to_begin_with_and_space_switches_it_off_and_on_where_it_is_in_focus() {
+fn private_is_on_to_begin_with_and_space_or_an_arrow_switches_it_off_where_it_is_in_focus() {
     let mut screen = form();
     assert_eq!(rows(&screen, 80, 24)[4], "  Private       [x]");
     tab(&mut screen);
@@ -447,17 +447,73 @@ fn private_is_on_to_begin_with_and_space_switches_it_off_and_on_where_it_is_in_f
         "  Private       [x]  (Space switches)"
     );
 
+    for (case, code) in [
+        ("space", press(' ')),
+        ("left", key(KeyCode::Left)),
+        ("right", key(KeyCode::Right)),
+    ] {
+        let mut screen = form();
+        tab(&mut screen);
+        tab(&mut screen);
+
+        screen.key(code);
+
+        assert_eq!(
+            rows(&screen, 80, 24)[4],
+            "  Private       [ ]  (Space switches)",
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn space_switches_private_back_on_where_it_is_in_focus() {
+    let mut screen = form();
+    tab(&mut screen);
+    tab(&mut screen);
     screen.key(press(' '));
-    assert_eq!(
-        rows(&screen, 80, 24)[4],
-        "  Private       [ ]  (Space switches)"
-    );
 
     screen.key(press(' '));
+
     assert_eq!(
         rows(&screen, 80, 24)[4],
         "  Private       [x]  (Space switches)"
     );
+}
+
+#[test]
+fn the_key_bar_names_space_only_where_the_focus_is_on_private_or_public() {
+    let names_space = "  Tab next field   Space switch   Enter review   Esc cancel";
+    let does_not = "  Tab next field   Enter review   Esc cancel";
+    let table = [
+        ("app name", 0, does_not),
+        ("port", 1, does_not),
+        ("private", 2, names_space),
+        ("public", 3, names_space),
+    ];
+    for (case, tabs, bar) in table {
+        let mut screen = form();
+        for _ in 0..tabs {
+            tab(&mut screen);
+        }
+
+        assert_eq!(rows(&screen, 80, 24)[23], bar, "{case}");
+    }
+}
+
+#[test]
+fn backspace_on_private_or_public_changes_nothing() {
+    for (case, tabs) in [("private", 2), ("public", 3)] {
+        let mut screen = form_with(&["example.test"]);
+        for _ in 0..tabs {
+            tab(&mut screen);
+        }
+        let before = text(&screen);
+
+        screen.key(key(KeyCode::Backspace));
+
+        assert_eq!(text(&screen), before, "{case}");
+    }
 }
 
 #[test]
@@ -531,7 +587,12 @@ fn with_no_domain_to_choose_from_public_is_off_and_hears_no_key() {
     }
     let before = text(&screen);
 
-    for code in [press(' '), key(KeyCode::Left), key(KeyCode::Right)] {
+    for code in [
+        press(' '),
+        key(KeyCode::Left),
+        key(KeyCode::Right),
+        key(KeyCode::Backspace),
+    ] {
         screen.key(code);
 
         assert_eq!(text(&screen), before);

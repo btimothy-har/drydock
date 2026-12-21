@@ -101,7 +101,8 @@ fn event_line(event: &Event, plan: &Plan, name: &ServerName, json: bool) -> Opti
     }
 }
 
-/// The plan as the plain command prints it: its rows, then each distinct undo sentence once.
+/// The plan as the plain command prints it: its rows, each with its `note:` footnote under it
+/// when it has one, then each distinct undo sentence once.
 pub fn plan_lines(plan: &Plan, name: &ServerName) -> String {
     let mut lines = vec![plan.title.clone()];
     let mut undo: Vec<&str> = Vec::new();

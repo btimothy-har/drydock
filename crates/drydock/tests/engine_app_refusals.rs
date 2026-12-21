@@ -167,13 +167,13 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "a private name another server's app holds",
             |apps| grove_holds(apps, "wiki", held_app(18080, Some("tally"), false)),
             tally(),
-            "the private name tally is already used by app wiki on grove: choose another private name",
+            "the private name tally is already used by app wiki on grove: choose another app name",
         ),
         (
             "a public host another server's app holds",
             |apps| grove_holds(apps, "blog", public_app("lantern.example.test", false)),
             lantern(),
-            "the host lantern.example.test is already used by app blog on grove: choose another host",
+            "the host lantern.example.test is already used by app blog on grove: choose another app name or another domain",
         ),
         (
             "a private name a Service of the tailnet holds",
@@ -186,7 +186,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 );
             },
             tally(),
-            "a Service named tally already exists in Tailscale and is not one this server made: choose another private name, or delete that Service in Tailscale's console if nothing uses it",
+            "a Service named tally already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it",
         ),
         (
             "a tailnet that will not list its Services",
@@ -201,7 +201,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "a host a DNS record holds",
             |apps| lantern_lookups(apps, Some(ZONE), Some(RECORD)),
             lantern(),
-            "a DNS record for lantern.example.test already exists in Cloudflare and is not one this server made: choose another host, or delete that record in the Cloudflare dashboard if nothing uses it",
+            "a DNS record for lantern.example.test already exists in Cloudflare and is not one this server made: choose another app name or another domain, or delete that record in the Cloudflare dashboard if nothing uses it",
         ),
         (
             "a zone that will not list its records",
