@@ -36,7 +36,7 @@ fn first(name: &str) -> Port {
     free_port(&server(name), []).unwrap()
 }
 
-fn tally() -> (&'static str, Port) {
+pub fn tally() -> (&'static str, Port) {
     ("tally", first("orchard"))
 }
 
@@ -56,7 +56,7 @@ fn servers(apps: &[(&str, Port)]) -> Vec<ServerRow> {
     ]
 }
 
-fn home_of(apps: &[(&str, Port)]) -> Home {
+pub fn home_of(apps: &[(&str, Port)]) -> Home {
     Home {
         servers: servers(apps),
         ..Home::default()
@@ -895,7 +895,7 @@ fn what_home_knows_of_the_cloudflare_item_is_still_known_after_a_run_reads_home_
     ran(&mut screen, 2, Ending::Done, home_of(&[]));
     screen.key(key(KeyCode::Enter));
 
-    screen.key(press('c'));
+    screen.key(press('a'));
 
-    assert!(text(&screen).contains("    example.test"));
+    assert_eq!(rows(&screen, 80, 24)[5], "  Public        off");
 }

@@ -8,7 +8,7 @@ use drydock::vendor::Check;
 use drydock_core::error::Error;
 use drydock_core::types::Zone;
 
-use super::apps::public_lantern;
+use super::apps::{home_of, public_lantern, tally};
 use super::home;
 use super::*;
 
@@ -44,13 +44,25 @@ fn on_home(cloudflare: Cloudflare) -> Screen {
 // The page of an item that is not set up, opened by `c`.
 fn asking() -> Screen {
     let mut screen = on_home(Cloudflare::NotSet);
-    assert!(is_stay(screen.key(press('c'))));
+    screen.key(press('c'));
+    screen.on(Msg::CloudflareRead(Cloudflare::NotSet));
     screen
 }
 
 // The page of an item that is kept, opened by `c`.
 fn listing() -> Screen {
-    let mut screen = on_home(Cloudflare::Domains(zones(&["example.test", "other.test"])));
+    let mut screen = on_home(Cloudflare::NotSet);
+    screen.key(press('c'));
+    screen.on(Msg::CloudflareRead(Cloudflare::Domains(zones(&[
+        "example.test",
+        "other.test",
+    ]))));
+    screen
+}
+
+// The page while the item is read again.
+fn reading() -> Screen {
+    let mut screen = on_home(Cloudflare::NotSet);
     screen.key(press('c'));
     screen
 }
@@ -185,9 +197,10 @@ fn c_on_home_opens_the_page_for_what_the_item_says() {
         ),
     ];
     for (case, cloudflare, want) in table {
-        let mut screen = on_home(cloudflare);
-
+        let mut screen = on_home(Cloudflare::NotSet);
         screen.key(press('c'));
+
+        screen.on(Msg::CloudflareRead(cloudflare));
 
         assert_eq!(text(&screen), want, "{case}");
     }
@@ -199,6 +212,7 @@ fn a_key_that_leaves_the_page_goes_back_to_home() {
         ("esc on the list", listing(), KeyCode::Esc),
         ("enter on the list", listing(), KeyCode::Enter),
         ("esc on the fields", asking(), KeyCode::Esc),
+        ("esc while the item is read", reading(), KeyCode::Esc),
         ("esc after the item was kept", made(), KeyCode::Esc),
         ("enter after the item was kept", made(), KeyCode::Enter),
         ("enter after the item was found", found(), KeyCode::Enter),
@@ -212,17 +226,47 @@ fn a_key_that_leaves_the_page_goes_back_to_home() {
 }
 
 #[test]
-fn what_the_page_kept_or_found_is_what_c_lists_afterwards() {
+fn c_reads_the_item_again_and_shows_that_it_does_until_the_answer() {
+    let mut screen = on_home(Cloudflare::Domains(zones(&["example.test"])));
+
+    let step = screen.key(press('c'));
+
+    assert!(matches!(step, Step::ReadCloudflare));
+    let rule = rule();
+    let reading = [HEADER, &rule, "  Reading the item from 1Password …"];
+    assert_eq!(text(&screen), page(&reading, "Esc back"));
+}
+
+#[test]
+fn the_add_form_offers_what_the_last_read_of_the_item_found() {
+    let hint = "  Public        off  (set up Cloudflare: c on Home)";
     let table = [
-        ("kept", made(), vec!["example.test"]),
-        ("found", found(), vec!["example.test", "other.test"]),
+        (
+            "an item made since",
+            Cloudflare::NotSet,
+            Cloudflare::Domains(zones(&["example.test"])),
+            false,
+        ),
+        (
+            "an item deleted since",
+            Cloudflare::Domains(zones(&["example.test"])),
+            Cloudflare::NotSet,
+            true,
+        ),
     ];
-    for (case, mut screen, domains) in table {
-        screen.key(key(KeyCode::Enter));
-
+    for (case, before, read, offers_setup) in table {
+        let mut screen = Screen::new(Home::default());
+        screen.on(Msg::Unlocked(Ok(Some(Home {
+            cloudflare: before,
+            ..home_of(&[tally()])
+        }))));
         screen.key(press('c'));
+        screen.on(Msg::CloudflareRead(read));
+        screen.key(key(KeyCode::Esc));
 
-        assert_eq!(text(&screen), listing_page(&domains), "{case}");
+        screen.key(press('a'));
+
+        assert_eq!(rows(&screen, 80, 24)[5] == hint, offers_setup, "{case}");
     }
 }
 

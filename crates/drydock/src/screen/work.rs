@@ -82,6 +82,12 @@ pub fn keep_action(runner: &Runner, op: &OpClient, token: Secret, send: &mut dyn
     send(Msg::CloudflareKept(kept));
 }
 
+/// Reads the Cloudflare item again, for a page that must show what 1Password holds now: exactly
+/// one `Msg::CloudflareRead`.
+pub fn read_cloudflare_action(op: &OpClient, send: &mut dyn FnMut(Msg)) {
+    send(Msg::CloudflareRead(Cloudflare::read(op)));
+}
+
 /// What a first start adds to `create_action`: once the Home is made, the offer of the agent file
 /// for the vault in use.
 pub fn create_worker(
