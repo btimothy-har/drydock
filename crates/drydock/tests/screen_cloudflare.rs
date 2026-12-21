@@ -14,36 +14,8 @@ const NOT_AN_ITEM: &str = "[ERROR] \"cloudflare\" isn't an item in the \"drydock
 const ZONE: &str = r#"{"success":true,"result":[{"id":"z1","account":{"id":"acc123"}}]}"#;
 
 #[test]
-fn a_good_token_is_told_checked_then_kept_once_with_the_token_on_standard_input() {
-    let op = FakeOp::new(&[("", NOT_AN_ITEM, 1), ("", "", 0)]);
-    let curl = op.curl(&[("zone-alpha.test", ZONE, 0)]);
-    let runner = runner_of(&[("DRYDOCK_CURL", &curl)]);
-    let answers = Answers::new(TOKEN.to_owned(), "alpha.test").unwrap();
-    let mut sent = Vec::new();
-
-    keep_action(&runner, &op.child(), answers, &mut |msg| sent.push(msg));
-
-    let [
-        Msg::CloudflareChecked(line),
-        Msg::CloudflareKept(Ok(Outcome::Made)),
-    ] = &sent[..]
-    else {
-        panic!(
-            "expected the line then the end, got {} messages",
-            sent.len()
-        );
-    };
-    let told = Check {
-        what: "Cloudflare",
-        outcome: Ok("token valid; 1 domain in your account".to_owned()),
-    };
-    assert_eq!(line, &told);
-    assert!(op.stdin(2).contains(TOKEN));
-}
-
-#[test]
 #[rustfmt::skip]
-fn a_submission_tells_its_check_lines_then_how_it_ended_once_and_writes_only_a_good_token() {
+fn a_submission_tells_its_check_lines_then_how_it_ended_once_and_asks_op_to_make_the_item_only_for_a_good_token() {
     let there = r#"{"title":"cloudflare","fields":[]}"#;
     let op_says_token = format!("[ERROR] template says {TOKEN}\n");
     let line = |outcome: Result<&str, &str>| Check {
@@ -53,8 +25,9 @@ fn a_submission_tells_its_check_lines_then_how_it_ended_once_and_writes_only_a_g
     let refused = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
     let not_made = Error::failure("1Password did not make the item \"cloudflare\": check 1Password and try again");
     // (case, what `op` answers in turn, what curl answers: body and status, the lines told, how it
-    // ended, whether an item was written)
+    // ended, whether `op` was asked to make the item)
     let table = [
+        ("a good token", vec![("", NOT_AN_ITEM, 1), ("", "", 0)], (ZONE, 0), vec![line(Ok("token valid; 1 domain in your account"))], Ok(Outcome::Made), true),
         ("a failed check", vec![("", NOT_AN_ITEM, 1)], ("", 22), vec![line(Err(refused))], Ok(Outcome::CheckFailed), false),
         ("an item already there", vec![(there, "", 0)], ("", 22), vec![], Ok(Outcome::AlreadyThere), false),
         ("an item that cannot be made", vec![("", NOT_AN_ITEM, 1), ("", &op_says_token, 1)], (ZONE, 0), vec![line(Ok("token valid; 1 domain in your account"))], Err(not_made), true),
