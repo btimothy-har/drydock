@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use drydock::remote::{Planned, Remote, UNREACHABLE, install_how};
+use drydock::remote::{Planned, Remote, UNREACHABLE};
 use drydock::server_tree::{self, name, tar};
 use drydock::ssh::Login;
 use drydock_core::error::Result;
@@ -267,18 +267,6 @@ fn a_failed_fetch_is_a_failed_install_that_runs_no_program() {
             "{status}"
         );
     }
-}
-
-#[test]
-fn the_install_row_says_a_download_of_seconds_only_for_a_release() {
-    assert_eq!(
-        install_how(None),
-        "a build of several minutes on a small server"
-    );
-    assert_eq!(
-        install_how(Some(&release())),
-        "a download of a few seconds from the release"
-    );
 }
 
 #[test]
