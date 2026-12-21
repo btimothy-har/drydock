@@ -4,6 +4,23 @@
 key crates/drydock-core/tests/process.rs BEGIN OPENSSH PRIVATE KEY
 key recipe/tests/plan.tftest.hcl BEGIN OPENSSH PRIVATE KEY
 key recipe/tests/ tskey-auth-EXAMPLE
+tailnet crates/drydock/tests/fixtures/settings.json example-tailnet.ts.net
+key crates/drydock/tests/ssh.rs ops_the_agent_and_removes_its_folder
+tailnet crates/drydock/tests/ssh.rs example.ts.net
+key crates/drydock/tests/tailscale.rs tskey-api-tok123
+key crates/drydock/tests/vendor.rs tskey-api-tok123
+key crates/drydock/tests/tofu.rs BEGIN OPENSSH PRIVATE KEY
+tailnet crates/drydock/tests/tailscale.rs example-tailnet.ts.net
+tailnet crates/drydock/tests/tailscale.rs other-tailnet.ts.net
+tailnet crates/drydock/tests/vendor.rs example-tailnet.ts.net
+tailnet crates/drydock/tests/vendor.rs b.ts.net
+tailnet crates/drydock/tests/vendor.rs d.ts.net
+tailnet crates/drydock/tests/vendor.rs other.ts.net
+email crates/drydock/tests/engine_ admin@orchard.example-tailnet.ts.net
+key crates/drydock/tests/engine_ tskey-api-tok123
+tailnet crates/drydock/tests/engine_ example-tailnet.ts.net
+key crates/drydock/tests/operator_ tskey-api-tok123
+tailnet crates/drydock/tests/operator_ example-tailnet.ts.net
 
 # The server's tests: test names that hold `ops_` after `st` (stops_the_apply, ...), which the
 # 1Password token rule cannot tell from a token's prefix (a token's `ops_` is followed by

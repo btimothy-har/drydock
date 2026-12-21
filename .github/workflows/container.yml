@@ -1,0 +1,86 @@
+name: Container
+
+# Builds what a server is built from, the way a server builds it (the tree the Mac stages, with
+# Nix installed from the release pinned in recipe/pins.json), then runs the server program's
+# privileged steps as root in a clean Ubuntu container. A Nix install and a Rust build make it
+# take about ten minutes, so it runs only when what it proves changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/**
+      - server/**
+      - recipe/pins.json
+      - .github/workflows/container.yml
+  pull_request:
+    paths:
+      - crates/**
+      - server/**
+      - recipe/pins.json
+      - .github/workflows/container.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# `bash -eo pipefail`: a failed `cargo run` must not hide behind the `tar` after it.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Only GitHub's own actions are allowed here, so Nix comes from its release, checked
+      # against the hash pinned beside the one cloud-init uses.
+      - name: Install Nix
+        run: |
+          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/pins.json)
+          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/pins.json)
+          curl -fsSL -o /tmp/nix-install "https://releases.nixos.org/nix/nix-$version/install"
+          echo "$sha256  /tmp/nix-install" | sha256sum -c -
+          sh /tmp/nix-install --daemon --yes
+          echo "experimental-features = nix-command flakes" | sudo tee -a /etc/nix/nix.conf
+          echo /nix/var/nix/profiles/default/bin >>"$GITHUB_PATH"
+      # The very bytes the Mac sends: the example writes the tar, `tar -x` is what the server runs.
+      - name: Extract the tree
+        run: |
+          mkdir /tmp/tree
+          cargo run --locked --manifest-path crates/drydock/Cargo.toml --example server_tree | tar -x -C /tmp/tree
+      # What setup.sh asks of Nix on each system, and that it refuses any other: with a stand-in
+      # `uname` and `nix`, because a runner has no user session for a real switch.
+      - name: setup.sh picks the profile of the system it runs on
+        run: |
+          stubs=$(mktemp -d)
+          cat >"$stubs/uname" <<'EOF'
+          #!/bin/sh
+          echo "$FAKE_UNAME"
+          EOF
+          cat >"$stubs/nix" <<'EOF'
+          #!/bin/sh
+          echo "$*"
+          EOF
+          chmod +x "$stubs/uname" "$stubs/nix"
+          for pair in "Linux x86_64:x86_64-linux" "Linux aarch64:aarch64-linux"; do
+            out=$(FAKE_UNAME="${pair%%:*}" PATH="$stubs:$PATH" /tmp/tree/setup.sh)
+            [ "$out" = "run --no-update-lock-file path:/tmp/tree#home-manager -- switch --no-update-lock-file --flake path:/tmp/tree#drydock@${pair##*:} -b backup" ]
+          done
+          if FAKE_UNAME="Darwin arm64" PATH="$stubs:$PATH" /tmp/tree/setup.sh; then exit 1; fi
+      - name: Build the server, the app tools and the profile
+        working-directory: /tmp/tree
+        run: |
+          nix build --no-update-lock-file --out-link /tmp/drydock-server "path:$PWD#drydock-server"
+          nix build --no-update-lock-file --out-link /tmp/drydock-app "path:$PWD#drydock-app"
+          nix build --no-update-lock-file --out-link /tmp/drydock-containers "path:$PWD#drydock-containers"
+          nix build --no-update-lock-file --out-link /tmp/profile "path:$PWD#homeConfigurations.\"drydock@x86_64-linux\".activationPackage"
+          nix build --no-update-lock-file --inputs-from "path:$PWD" --out-link /tmp/openssh nixpkgs#openssh
+      # `drydock-server apply` refuses a profile without these two.
+      - name: The profile holds op and cloudflared
+        run: |
+          test -x /tmp/profile/home-path/bin/op
+          test -x /tmp/profile/home-path/bin/cloudflared
+      - name: Run the scenario
+        run: crates/drydock-server/tests/container/run.sh /tmp/drydock-server/bin/drydock-server /tmp/openssh
