@@ -8,7 +8,9 @@ pub mod bundle;
 pub mod journal;
 pub mod platform;
 mod report;
+pub mod services;
 mod tools;
+pub mod tunnel;
 pub mod users;
 
 use std::cell::RefCell;
