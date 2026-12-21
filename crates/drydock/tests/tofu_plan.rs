@@ -6,9 +6,9 @@ mod common;
 mod tofu_rig;
 
 use drydock::engine::plan::Verb;
-use drydock::tofu::address::{Action, Resource};
+use drydock::tofu::address::{Action, Resource, machine_only, not_an_address};
 use drydock::tofu::{Mode, Summary};
-use tofu_rig::{SUMMARY_LINE, change, drifted, planned, world};
+use tofu_rig::{ROUTE, SUMMARY_LINE, TUNNEL, change, drifted, planned, record, world};
 
 fn resource(addr: &str, action: Action) -> Resource {
     Resource {
@@ -157,4 +157,63 @@ fn a_plans_counts_and_verb_follow_its_listed_objects_and_fall_back_to_its_totals
             "{case}"
         );
     }
+}
+
+#[test]
+fn the_machine_is_what_is_left_when_the_address_objects_are_taken_out_of_a_plan() {
+    let machine = "vultr_instance.server";
+    let rows = [
+        ("created", Action::Create, (1, 0, 0), true),
+        ("updated", Action::Update, (0, 1, 0), false),
+        ("deleted", Action::Delete, (0, 0, 1), false),
+        ("replaced", Action::Replace, (1, 0, 1), true),
+    ];
+    for (case, action, (add, change, remove), machine_made) in rows {
+        let plan = Summary {
+            add: 4,
+            change: 1,
+            remove: 2,
+            machine_made,
+            resources: vec![
+                resource("tailscale_service.private[\"tally\"]", Action::Create),
+                resource(machine, action),
+                resource(&record("lantern.example.test"), Action::Create),
+                resource(TUNNEL, Action::Update),
+                resource(ROUTE, Action::Delete),
+            ],
+            drift: vec![resource(machine, Action::Update)],
+        };
+
+        assert_eq!(
+            machine_only(&plan),
+            Summary {
+                add,
+                change,
+                remove,
+                machine_made,
+                resources: vec![resource(machine, action)],
+                drift: vec![resource(machine, Action::Update)],
+            },
+            "{case}"
+        );
+        assert_eq!(
+            not_an_address(&plan).map(|r| r.addr.as_str()),
+            Some(machine),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_plan_of_address_objects_only_has_no_object_that_is_not_one() {
+    let plan = Summary {
+        resources: vec![
+            resource("tailscale_service.private[\"tally\"]", Action::Create),
+            resource(TUNNEL, Action::Create),
+        ],
+        ..Summary::default()
+    };
+
+    assert_eq!(not_an_address(&plan), None);
+    assert_eq!(machine_only(&plan), Summary::default());
 }

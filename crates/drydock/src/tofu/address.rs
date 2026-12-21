@@ -8,7 +8,7 @@ use drydock_core::process::Secret;
 use drydock_core::types::{AppName, Hostname, Port, ServiceName, Zone};
 use serde::Serialize;
 
-use super::Inputs;
+use super::{Inputs, Summary};
 use crate::cloudflare::{Credential, ITEM};
 use crate::model::{App, Settings};
 
@@ -16,6 +16,10 @@ use crate::model::{App, Settings};
 // credential, which `ps` cannot show.
 const APPS: &str = "TF_VAR_apps";
 pub(super) const CLOUDFLARE_TOKEN: &str = "CLOUDFLARE_API_TOKEN";
+const SERVICE: &str = "tailscale_service";
+const TUNNEL: &str = "cloudflare_zero_trust_tunnel_cloudflared";
+const ROUTE: &str = "cloudflare_zero_trust_tunnel_cloudflared_config";
+const RECORD: &str = "cloudflare_dns_record";
 
 // Said after what is wrong with a public host: both ways out end in the same item.
 fn edit_cloudflare() -> String {
@@ -147,4 +151,30 @@ fn kind(addr: &str) -> &str {
 fn key(addr: &str) -> Option<&str> {
     let (_, rest) = addr.split_once("[\"")?;
     rest.strip_suffix("\"]")
+}
+
+fn is_address(resource: &Resource) -> bool {
+    [SERVICE, TUNNEL, ROUTE, RECORD].contains(&resource.kind())
+}
+
+/// The first object a plan changes that is not an app's address (a Service, a tunnel, its route
+/// or a DNS record): the machine, for one.
+pub fn not_an_address(plan: &Summary) -> Option<&Resource> {
+    plan.resources.iter().find(|r| !is_address(r))
+}
+
+/// The plan with the address objects left out and its counts made again from what is left, so
+/// that the machine's row counts the machine alone.
+pub fn machine_only(plan: &Summary) -> Summary {
+    let own = plan
+        .resources
+        .iter()
+        .filter(|r| !is_address(r))
+        .cloned()
+        .collect();
+    Summary {
+        machine_made: plan.machine_made,
+        drift: plan.drift.clone(),
+        ..Summary::of(own)
+    }
 }
