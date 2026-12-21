@@ -122,7 +122,10 @@ fn an_app_without_a_secrets_item_is_recorded_without_one_and_a_title_sent_later_
         world.plan("users").unwrap(),
         [user_step("alpha", "changed", 20000), folder("alpha")]
     );
-    world.apply("users").unwrap();
+    assert_eq!(
+        world.apply("users").unwrap(),
+        [user_step("alpha", "changed", 20000), folder("alpha")]
+    );
     assert_eq!(
         world.state_json()["apps"]["alpha"]["secrets_item"],
         "app-alpha"
@@ -157,6 +160,23 @@ fn an_app_without_a_secrets_item_gets_no_secrets_folder_step_and_no_tmpfiles_lin
         tmpfiles,
         "d /run/drydock 0755 root root -\nd /run/drydock/secrets 0755 root root -\n"
     );
+}
+
+#[test]
+fn an_app_that_loses_its_secrets_item_is_an_update_with_no_folder_step_and_its_tmpfiles_line_goes()
+{
+    let world = applied(&["alpha"]);
+    let mut request = world.request();
+    request["apps"]["alpha"]["secrets_item"] = Value::Null;
+    world.set_request(&request);
+
+    assert_eq!(
+        world.plan("users").unwrap(),
+        [user_step("alpha", "changed", 20000)]
+    );
+    world.apply("users").unwrap();
+    let tmpfiles = fs::read_to_string(world.root.join("etc/tmpfiles.d/drydock.conf")).unwrap();
+    assert!(!tmpfiles.contains("app-alpha"), "{tmpfiles}");
 }
 
 #[test]
