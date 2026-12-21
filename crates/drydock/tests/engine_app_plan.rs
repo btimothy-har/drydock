@@ -10,7 +10,7 @@ mod support;
 use std::time::Duration;
 
 use app_rig::{
-    Apps, Entry, Fault, INSTALL, Leaves, User, add, app, held_app, keys_of, only_reads, row, tally,
+    Apps, Entry, Fault, Leaves, User, add, app, held_app, keys_of, only_reads, row, tally,
 };
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
@@ -42,11 +42,8 @@ fn wait_row(undo: Option<&str>) -> Step {
     )
 }
 
-fn user_and_login(undo: Option<&str>) -> [Step; 2] {
-    [
-        row(Account::Server, Verb::Create, "user: tally", undo),
-        row(Account::Server, Verb::Create, "login: tally", undo),
-    ]
+fn server_row(verb: Verb, undo: Option<&str>) -> Step {
+    row(Account::Server, verb, "app: tally", undo)
 }
 
 fn planned(apps: &Apps, action: &Action) -> Plan {
@@ -54,7 +51,7 @@ fn planned(apps: &Apps, action: &Action) -> Plan {
 }
 
 #[test]
-fn an_add_is_planned_as_the_key_the_servers_steps_the_wait_and_the_record() {
+fn an_add_is_planned_as_the_key_the_servers_row_the_wait_and_the_record() {
     let apps = Apps::new();
     let before = apps.world.op_calls();
 
@@ -62,10 +59,14 @@ fn an_add_is_planned_as_the_key_the_servers_steps_the_wait_and_the_record() {
 
     let plan = plan.unwrap();
     assert_eq!(plan.title, title());
-    let [user, login] = user_and_login(UNDO);
     assert_eq!(
         plan.steps,
-        [key_row(UNDO), user, login, wait_row(UNDO), record_row()]
+        [
+            key_row(UNDO),
+            server_row(Verb::Create, UNDO),
+            wait_row(UNDO),
+            record_row()
+        ]
     );
     assert_eq!(
         calls,
@@ -106,7 +107,7 @@ fn a_server_without_this_build_is_planned_as_its_install() {
 
         let install = Step {
             footnote: Some("a build of several minutes on a small server".to_owned()),
-            ..row(Account::Server, Verb::Install, INSTALL, UNDO)
+            ..server_row(Verb::Create, UNDO)
         };
         assert_eq!(
             plan.unwrap().steps,
@@ -170,8 +171,7 @@ fn an_add_that_failed_is_planned_again_as_what_is_left_of_it() {
 
         let plan = planned(&apps, &tally());
 
-        let [user, login] = user_and_login(None);
-        let mut left = vec![user, login, wait_row(None), record_row()];
+        let mut left = vec![server_row(Verb::Change, None), wait_row(None), record_row()];
         if makes_key {
             left.insert(0, key_row(None));
         }
@@ -381,7 +381,7 @@ fn an_add_that_cannot_be_made_is_refused_alike_by_its_plan_and_its_run_and_chang
 fn a_plan_that_differs_from_the_one_shown_is_refused_before_anything_is_done() {
     let apps = Apps::new();
     let shown = planned(&apps, &tally());
-    apps.server_says(r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created"}],"notes":[],"failed":null}"#);
+    apps.server_says(r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"unchanged"}],"notes":[],"failed":null}"#);
     let mark = apps.calls().len();
 
     let refused = apps

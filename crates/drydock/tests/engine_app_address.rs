@@ -51,10 +51,7 @@ fn server_makes(apps: &Apps, app: &str) {
 fn rows(app: &str, before: &[&str], after: &[&str]) -> Vec<String> {
     let mut rows = vec![format!("OnePassword create ssh key: {app}")];
     rows.extend(before.iter().map(|row| row.to_string()));
-    rows.extend([
-        format!("Server create user: {app}"),
-        format!("Server create login: {app}"),
-    ]);
+    rows.push(format!("Server create app: {app}"));
     rows.extend(after.iter().map(|row| row.to_string()));
     rows.push(format!("OnePassword record app: {app}"));
     rows
@@ -73,7 +70,6 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
     let cloudflare = |host, added| {
         format!("Cloudflare create address: {host} (add {added}, change 0, destroy 0)")
     };
-    let connector = "Server install tunnel: connector";
     let wait = "Tailscale wait response from service";
     let loom = loom();
     let loom_found = LOOM.to_vec();
@@ -122,11 +118,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             CLOUDFLARE.to_vec(),
             lantern(),
             "Add app lantern to orchard (port 18090, public lantern.example.test)",
-            rows(
-                "lantern",
-                &[&cloudflare("lantern.example.test", 3)],
-                &[connector],
-            ),
+            rows("lantern", &[&cloudflare("lantern.example.test", 3)], &[]),
         ),
         (
             "both names",
@@ -142,7 +134,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     ),
                     &cloudflare("loom.example.test", 3),
                 ],
-                &[connector, wait],
+                &[wait],
             ),
         ),
     ];
@@ -206,7 +198,7 @@ fn an_add_makes_its_address_first_then_the_server_does_its_part() {
     assert_eq!(went.ending(), Ending::Done);
     assert_eq!(
         story(&went.events),
-        "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done"
+        "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done"
     );
     let told = Event::Output {
         step: 1,
@@ -338,7 +330,7 @@ fn a_public_add_cut_before_its_server_call_is_finished_with_the_token_it_made() 
 #[test]
 fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
     let service = "service: tally (add 1, change 0, destroy 0)";
-    let done = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
+    let done = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
     // A knob set before the first run and unset before the second; the first row of the rerun's
     // plan; and the applies of both runs.
     let cuts = [
@@ -346,7 +338,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the key",
             None,
             1,
-            "prepare, start 0, done 0, start 5, done 5, Stopped",
+            "prepare, start 0, done 0, start 4, done 4, Stopped",
             service,
             1,
         ),
@@ -354,7 +346,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "the Service is not made",
             Some(("apply-fails", "refused")),
             9,
-            "prepare, start 0, done 0, start 1, failed 1, start 5, done 5, Failed",
+            "prepare, start 0, done 0, start 1, failed 1, start 4, done 4, Failed",
             service,
             2,
         ),
@@ -362,23 +354,23 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the Service",
             None,
             2,
-            "prepare, start 0, done 0, start 1, done 1, start 5, done 5, Stopped",
-            "user: tally",
+            "prepare, start 0, done 0, start 1, done 1, start 4, done 4, Stopped",
+            "app: tally",
             1,
         ),
         (
             "the server's call fails",
             Some(("server-fails", "user")),
             9,
-            "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 5, done 5, Failed",
-            "user: tally",
+            "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 4, done 4, Failed",
+            "app: tally",
             1,
         ),
         (
             "a stop heard after the server's call",
             None,
             3,
-            "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 5, done 5, Stopped",
+            "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 4, done 4, Stopped",
             WAIT,
             1,
         ),
@@ -429,20 +421,21 @@ fn a_public_add_whose_tunnel_cannot_be_started_fails_there_and_keeps_its_entry()
     let connector = format!(
         r#"{{"version":1,"steps":[{steps}],"notes":[],"failed":{{"step":"tunnel-token","app":null,"message":"cloudflared could not start"}}}}"#
     );
-    let head = "prepare, start 0, done 0, start 1, done 1, start 2";
+    let head =
+        "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 3, done 3, Failed";
     let rows = [
         (
             "no run token",
             None,
             None,
-            format!("{head}, failed 2, start 5, done 5, Failed"),
+            head.to_owned(),
             "OpenTofu's output has no run token for the tunnel of orchard: nothing was started on the server; run the same command again",
         ),
         (
             "the connector fails",
             Some("tok-9f2"),
             Some(connector),
-            format!("{head}, done 2, start 3, done 3, start 4, failed 4, start 5, done 5, Failed"),
+            head.to_owned(),
             "cloudflared could not start",
         ),
     ];
@@ -503,7 +496,7 @@ fn a_run_cut_between_its_apply_and_the_store_stores_what_it_left_and_does_not_ma
         rerun.steps[0].target,
         "server: orchard (left by an earlier run)"
     );
-    assert_eq!(rerun.steps[1].target, "user: tally");
+    assert_eq!(rerun.steps[1].target, "app: tally");
     assert_eq!(again.ending(), Ending::Done);
     assert_eq!(apps.world.applies(), 1);
     let leaves = apps.leaves();

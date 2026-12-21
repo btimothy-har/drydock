@@ -4,13 +4,11 @@
 use std::ops::Range;
 
 use drydock_core::error::Result;
-use drydock_core::request::{Did, Outcome, Request, WireToken};
+use drydock_core::request::{Did, Request, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
-use crate::engine::plan::{
-    Account, Plan, SERVER_INSTALL, SSH_KEY, Step, TUNNEL_CONNECTOR, Verb, install_footnote,
-};
+use crate::engine::plan::{Account, Plan, SSH_KEY, Step, Verb, install_footnote};
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
@@ -23,16 +21,13 @@ const PLACEHOLDER_KEY: &str =
 // What the plan was made from, which the run goes on with.
 pub(super) struct Built {
     pub(super) plan: Plan,
-    pub(super) planned: Planned,
     // Whether the first row makes the login key pair.
     pub(super) makes_key: bool,
     // The row that stops the tunnel connector, which a remove of the last public app takes first.
     pub(super) connector: Option<usize>,
-    // The plan's rows of the server's call, and the name the server gives each of those steps,
-    // in plan order; none for a server without its code, where the one install row stands for
-    // all of the server's own.
+    // The plan's row of the server's call, which stands for all of the server's own steps (they
+    // are told when it is done); empty when the server has nothing to do.
     pub(super) server_rows: Range<usize>,
-    pub(super) server_step_names: Vec<ServerStep>,
     // The rows OpenTofu's one apply does.
     pub(super) apply: Range<usize>,
     // The row that waits for the Service to answer, for a private name.
@@ -40,9 +35,6 @@ pub(super) struct Built {
     // The token the state held when the plan was made, which the server's request carries.
     pub(super) token: Option<WireToken>,
 }
-
-// How the server names a step: the program's step and the app it is about.
-pub(super) type ServerStep = (StepName, Option<AppName>);
 
 // What the person does for an address row that is theirs, in the words of the row: where, and that
 // it is only needed when the tailnet's policy has not approved it.
@@ -89,8 +81,7 @@ pub(super) fn key_removal(app: &AppName) -> Step {
     )
 }
 
-// How a plan shows a step of the server's program, as `kind: name`; the run matches by
-// `ServerStep`.
+// How a step of the server's program is worded, as `kind: name`.
 pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
     let (kind, name) = match (step.as_str(), app) {
         ("bundle", _) => ("program", "drydock-server"),
@@ -151,33 +142,29 @@ pub(super) fn request_for(record: &ServerFile, job: &Job, planning: bool) -> Res
     Ok(parsed)
 }
 
-// The steps of a server's plan that change something, each with its verb and name.
-fn changes(outcome: &Outcome) -> impl Iterator<Item = (Verb, ServerStep)> + '_ {
-    outcome.steps.iter().filter_map(|done| {
-        let verb = match done.did {
-            Did::Created => Verb::Create,
-            Did::Changed => Verb::Change,
-            Did::Removed => Verb::Remove,
-            Did::Unchanged => return None,
-        };
-        Some((verb, (done.step.clone(), done.app.clone())))
-    })
-}
-
-// The rows of the server's call: what its plan says it would change, or its install, with which
-// the server's own steps are done and then listed.
-fn server_rows(planned: &Planned) -> Vec<Step> {
-    match planned {
-        Planned::Steps(outcome) => changes(outcome)
-            .map(|(verb, (name, app))| step(Account::Server, verb, target_of(&name, app.as_ref())))
-            .collect(),
-        Planned::NotInstalled => {
-            vec![Step {
-                footnote: install_footnote(),
-                ..step(Account::Server, Verb::Install, SERVER_INSTALL.into())
-            }]
-        }
+// The row of the server's call: the app made, changed or removed there. A server without its
+// code always has it, to install and run; a server with it has it when its plan changes something,
+// or when the app's tunnel steps are still to come (its plan is made before the state holds the
+// token, so it lists none of them).
+fn server_row(job: &Job, held: bool, planned: &Planned, tunnel_to_come: bool) -> Option<Step> {
+    let changes = match planned {
+        Planned::Steps(outcome) => outcome.steps.iter().any(|done| done.did != Did::Unchanged),
+        Planned::NotInstalled => true,
+    };
+    if !(changes || tunnel_to_come) {
+        return None;
     }
+    let verb = match (job.wanted(), held) {
+        (None, _) => Verb::Remove,
+        (Some(_), false) => Verb::Create,
+        (Some(_), true) => Verb::Change,
+    };
+    Some(Step {
+        footnote: matches!(planned, Planned::NotInstalled)
+            .then(install_footnote)
+            .flatten(),
+        ..step(Account::Server, verb, format!("app: {}", job.app))
+    })
 }
 
 // The plan's rows, in the order the run takes them: the key pair, the tunnel connector's stop, the
@@ -219,19 +206,10 @@ pub(super) fn app_plan(
     steps.extend(made);
     let apply = first..steps.len();
     let first = steps.len();
-    steps.extend(server_rows(&planned));
-    // The server lists its own tunnel steps once its request carries the token, so until the
-    // state holds one the plan lists the connector itself.
-    if token.is_none()
+    let tunnel_to_come = token.is_none()
         && wanted.is_some_and(|w| w.public.is_some())
-        && matches!(planned, Planned::Steps(_))
-    {
-        steps.push(step(
-            Account::Server,
-            Verb::Install,
-            TUNNEL_CONNECTOR.into(),
-        ));
-    }
+        && matches!(planned, Planned::Steps(_));
+    steps.extend(server_row(job, held.is_some(), &planned, tunnel_to_come));
     let server_rows = first..steps.len();
     let wait = wanted.and_then(|w| w.private.as_ref()).map(|_| {
         steps.push(step(
@@ -268,20 +246,14 @@ pub(super) fn app_plan(
         Verb::Record,
         format!("app: {app}"),
     ));
-    let server_step_names = match &planned {
-        Planned::Steps(outcome) => changes(outcome).map(|(_, name)| name).collect(),
-        Planned::NotInstalled => Vec::new(),
-    };
     Built {
         plan: Plan {
             title: title(job),
             steps,
         },
-        planned,
         makes_key,
         connector,
         server_rows,
-        server_step_names,
         apply,
         wait,
         token,

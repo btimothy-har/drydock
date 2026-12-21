@@ -10,7 +10,7 @@ mod support;
 use std::cell::RefCell;
 
 use app_rig::{
-    Apps, Entry, Fault, INSTALL, KEY_TITLE, LEFT_ALONE, Leaves, User, keys_of, notes, purge_rows,
+    Apps, Entry, Fault, KEY_TITLE, LEFT_ALONE, Leaves, User, keys_of, notes, purge_rows,
     record_row, remove_tally, row, story, tally,
 };
 use drydock::engine::event::{Ending, Event};
@@ -152,23 +152,23 @@ fn a_step_of_a_remove_that_fails_ends_it_after_its_record_row_and_keeps_what_it_
             left: left(Entry::Key, 1, User::Active),
         },
         Failing {
-            given: "the apply fails at the first of two server steps",
+            given: "the apply fails with two server steps to take, in no purge",
             setup: |apps| {
                 apps.server_says(BOTH_REMOVED);
                 apps.apply_fails_at("user");
             },
             purge: false,
             ending: Ending::Failed,
-            story: "prepare, start 0, failed 0, start 2, done 2, Failed",
+            story: "prepare, start 0, failed 0, start 1, done 1, Failed",
             message: Some("useradd failed"),
             left: left(Entry::Key, 1, User::Active),
         },
         Failing {
-            given: "the apply lists both of two server steps",
+            given: "the apply lists both of two server steps, which are one row",
             setup: |apps| apps.server_says(BOTH_REMOVED),
             purge: false,
             ending: Ending::Done,
-            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, Done",
+            story: TWO,
             message: None,
             left: left(Entry::None, 1, User::Retired),
         },
@@ -262,21 +262,21 @@ struct Unbuilt {
     left: Leaves,
 }
 
-fn install(target: &str) -> Step {
+fn unbuilt_server_row() -> Step {
     Step {
         footnote: Some("a build of several minutes on a small server".to_owned()),
-        ..row(Account::Server, Verb::Install, target, None)
+        ..row(Account::Server, Verb::Remove, "app: tally", None)
     }
 }
 
 #[test]
-fn a_remove_on_a_server_without_the_build_installs_it_first_and_then_retires_the_app() {
+fn a_remove_on_a_server_without_the_build_installs_it_within_its_one_server_row() {
     let rows = [
         Unbuilt {
             given: "it never ran",
             setup: Apps::server_never_ran,
             purge: false,
-            rows: || vec![install(INSTALL), record_row()],
+            rows: || vec![unbuilt_server_row(), record_row()],
             story: TWO,
             effects: &["ssh stage", "ssh build", "ssh apply"],
             left: left(Entry::None, 1, User::Retired),
@@ -287,7 +287,7 @@ fn a_remove_on_a_server_without_the_build_installs_it_first_and_then_retires_the
             purge: true,
             rows: || {
                 let [purge, key] = purge_rows();
-                vec![install(INSTALL), purge, key, record_row()]
+                vec![unbuilt_server_row(), purge, key, record_row()]
             },
             story: FOUR,
             effects: &["ssh stage", "ssh build", "ssh apply", "ssh purge"],
@@ -297,7 +297,7 @@ fn a_remove_on_a_server_without_the_build_installs_it_first_and_then_retires_the
             given: "it holds another build",
             setup: Apps::server_holds_another_build,
             purge: false,
-            rows: || vec![install(INSTALL), record_row()],
+            rows: || vec![unbuilt_server_row(), record_row()],
             story: TWO,
             effects: &["ssh stage", "ssh build", "ssh apply"],
             left: left(Entry::None, 1, User::Retired),
