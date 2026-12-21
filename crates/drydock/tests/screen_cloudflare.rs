@@ -7,6 +7,7 @@ use common::{FakeOp, runner_of};
 use drydock::cloudflare::{Answers, Outcome};
 use drydock::screen::{Msg, keep_action};
 use drydock::vendor::Check;
+use drydock_core::error::Error;
 
 const TOKEN: &str = "cf_TOKEN-0123.abc";
 const NOT_AN_ITEM: &str = "[ERROR] \"cloudflare\" isn't an item in the \"drydock\" vault.\n";
@@ -42,16 +43,23 @@ fn a_good_token_is_told_checked_then_kept_once_with_the_token_on_standard_input(
 
 #[test]
 #[rustfmt::skip]
-fn a_submission_ends_with_one_kept_whether_the_check_failed_the_item_was_there_or_it_could_not_be_made() {
+fn a_submission_tells_its_check_lines_then_how_it_ended_once_and_writes_only_a_good_token() {
     let there = r#"{"title":"cloudflare","fields":[]}"#;
     let op_says_token = format!("[ERROR] template says {TOKEN}\n");
-    // (case, what `op` answers in turn, what curl answers: body and status, the lines told)
+    let line = |outcome: Result<&str, &str>| Check {
+        what: "Cloudflare",
+        outcome: outcome.map(str::to_owned).map_err(str::to_owned),
+    };
+    let refused = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
+    let not_made = Error::failure("1Password did not make the item \"cloudflare\": check 1Password and try again");
+    // (case, what `op` answers in turn, what curl answers: body and status, the lines told, how it
+    // ended, whether an item was written)
     let table = [
-        ("a failed check", vec![("", NOT_AN_ITEM, 1)], ("", 22), 1),
-        ("an item already there", vec![(there, "", 0)], ("", 22), 0),
-        ("an item that cannot be made", vec![("", NOT_AN_ITEM, 1), ("", &op_says_token, 1)], (ZONE, 0), 1),
+        ("a failed check", vec![("", NOT_AN_ITEM, 1)], ("", 22), vec![line(Err(refused))], Ok(Outcome::CheckFailed), false),
+        ("an item already there", vec![(there, "", 0)], ("", 22), vec![], Ok(Outcome::AlreadyThere), false),
+        ("an item that cannot be made", vec![("", NOT_AN_ITEM, 1), ("", &op_says_token, 1)], (ZONE, 0), vec![line(Ok("token valid; 1 domain in your account"))], Err(not_made), true),
     ];
-    for (case, replies, (body, status), lines) in table {
+    for (case, replies, (body, status), want_told, want_end, wrote) in table {
         let op = FakeOp::new(&replies);
         let curl = op.curl(&[("zone-alpha.test", body, status)]);
         let runner = runner_of(&[("DRYDOCK_CURL", &curl)]);
@@ -60,9 +68,17 @@ fn a_submission_ends_with_one_kept_whether_the_check_failed_the_item_was_there_o
 
         keep_action(&runner, &op.child(), answers, &mut |msg| sent.push(msg));
 
-        let (last, told) = sent.split_last().unwrap();
-        assert!(matches!(last, Msg::CloudflareKept(_)), "{case}");
-        assert!(told.iter().all(|msg| matches!(msg, Msg::CloudflareChecked(_))), "{case}");
-        assert_eq!(told.len(), lines, "{case}");
+        let (Some(Msg::CloudflareKept(end)), told) = (sent.pop(), sent) else {
+            panic!("{case}: the last message is not the end");
+        };
+        let told: Vec<Check> = told
+            .into_iter()
+            .map(|msg| match msg {
+                Msg::CloudflareChecked(check) => check,
+                _ => panic!("{case}: a message other than a check line before the end"),
+            })
+            .collect();
+        assert_eq!((told, end), (want_told, want_end), "{case}");
+        assert_eq!(op.argv(2).is_some(), wrote, "{case}");
     }
 }
