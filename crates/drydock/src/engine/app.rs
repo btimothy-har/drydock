@@ -7,6 +7,7 @@
 //! app changes the record's `apps` and the server, never the machine: it reads the server's
 //! folder only for what a killed run left in it, and runs no OpenTofu.
 
+mod address;
 mod key;
 mod remove;
 mod rows;
@@ -166,6 +167,7 @@ impl<'a> Engine<'a> {
             let mut after = record.clone();
             after.apps.insert(job.app.clone(), wanted.clone());
             after.check()?;
+            address::refuse_a_name_of_another_server(p, wanted)?;
         }
         let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(

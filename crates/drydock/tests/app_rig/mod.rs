@@ -251,6 +251,10 @@ pub fn keys_of(sent: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn lantern() -> Action {
+    add("lantern", Some(18090), None, Some("lantern.example.test"))
+}
+
 /// An app of a record: private at its own name, or else public at `host`.
 pub fn held_app(port: u32, private: Option<&str>, key: bool) -> App {
     App {
