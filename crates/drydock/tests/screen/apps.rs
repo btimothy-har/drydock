@@ -314,7 +314,6 @@ fn x_on_an_app_asks_for_its_removal_plan_which_says_what_stays_and_asks_for_no_n
         "  Kept: the app's data on orchard and its login key in 1Password, so adding",
         "  the app again brings it back.",
         "",
-        "  Hand steps: 0",
         "  Writes to 1Password: 1",
     ];
     assert_eq!(text(&screen), page(&top, KEEP_BAR));
@@ -348,7 +347,6 @@ fn p_on_the_plan_of_a_remove_asks_for_the_plan_of_the_full_removal_and_shows_it_
         "  Deleted: the app's data on orchard and its login key in 1Password. This",
         "  cannot be undone.",
         "",
-        "  Hand steps: 0",
         "  Writes to 1Password: 1",
         "  Deletes from 1Password: 1",
     ];
@@ -742,7 +740,6 @@ fn the_plan_of_an_add_is_shown_in_rows_of_place_verb_and_target_with_its_undo_on
         "",
         &undo,
         "",
-        "  Hand steps: 0",
         "  Writes to 1Password: 2",
     ];
     assert_eq!(text(&screen), page(&top, PLAN_BAR));

@@ -8,7 +8,9 @@ use drydock_core::request::{Did, Outcome, Request, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
-use crate::engine::plan::{Account, Plan, SERVER_INSTALL, SSH_KEY, Step, TUNNEL_CONNECTOR, Verb};
+use crate::engine::plan::{
+    Account, Plan, SERVER_INSTALL, SSH_KEY, Step, TUNNEL_CONNECTOR, Verb, install_footnote,
+};
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
@@ -170,7 +172,10 @@ fn server_rows(planned: &Planned) -> Vec<Step> {
             .map(|(verb, (name, app))| step(Account::Server, verb, target_of(&name, app.as_ref())))
             .collect(),
         Planned::NotInstalled => {
-            vec![step(Account::Server, Verb::Install, SERVER_INSTALL.into())]
+            vec![Step {
+                footnote: install_footnote(),
+                ..step(Account::Server, Verb::Install, SERVER_INSTALL.into())
+            }]
         }
     }
 }

@@ -222,18 +222,25 @@ fn a_note_is_drawn_below_the_steps_wrapped_and_the_next_note_follows_it() {
 }
 
 #[test]
-fn the_footnote_of_a_step_is_drawn_below_the_steps_as_a_note_of_the_run() {
+fn the_footnote_of_a_step_is_marked_on_its_row_and_drawn_below_the_steps() {
     let mut plan = orchard_plan();
     plan.steps[1].footnote = Some("approve it in the console".to_owned());
     let mut screen = planned(plan);
 
     screen.key(press('y'));
 
-    let tail = ["", "  approve it in the console"];
-    assert_eq!(
-        text(&screen),
-        run_page("running", ["·", "·", "·", "·"], &tail, PREPARING_BAR)
-    );
+    let rows = [
+        " drydock ─ new server \"orchard\" ─ running",
+        &rule(),
+        "  …   prepare             read 1Password, plan; nothing changes",
+        "  ·   Vultr      create   server orchard (add 2, change 0, destroy 0)",
+        "  ·   Tailscale  wait     orchard joins the tailnet  *",
+        "  ·   orchard    check    admin login",
+        "  ·   1Password  record   server orchard",
+        "",
+        "  * step 2: approve it in the console",
+    ];
+    assert_eq!(text(&screen), page(&rows, PREPARING_BAR));
 }
 
 pub(super) const ASKING_BAR: &str = "Stop after this step?   y stop   n or Esc go on";

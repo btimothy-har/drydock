@@ -263,7 +263,10 @@ struct Unbuilt {
 }
 
 fn install(target: &str) -> Step {
-    row(Account::Server, Verb::Install, target, None)
+    Step {
+        footnote: Some("a build of several minutes on a small server".to_owned()),
+        ..row(Account::Server, Verb::Install, target, None)
+    }
 }
 
 #[test]
