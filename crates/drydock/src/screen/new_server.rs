@@ -16,8 +16,8 @@ pub struct NewServer {
     pub focus: usize,
     /// Why the last Enter was refused, until the next key.
     pub error: Option<String>,
-    // The fields the person has changed since the form was filled.
-    edited: [bool; 3],
+    // The fields the person has changed since the form was filled, by typing or by picking.
+    pub edited: [bool; 3],
     // What Region and Size were filled with.
     defaults: Option<Defaults>,
 }

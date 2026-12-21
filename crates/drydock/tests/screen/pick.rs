@@ -5,7 +5,9 @@ use drydock::screen::{Msg, Screen, Step, Wanted};
 use drydock::vendor::Listed;
 use drydock_core::error::Error;
 
-use super::new_server::{HINT, asked, form_page, orchard_plan, planned, prefilled_form, unlocked};
+use super::new_server::{
+    HINT, action, asked, form_page, orchard_plan, planned, prefilled_form, unlocked,
+};
 use super::*;
 
 const READING_BAR: &str = "Esc back to the form   Ctrl-c quit";
@@ -76,6 +78,29 @@ fn region_form(text: &str) -> Screen {
     }
     type_text(&mut screen, text);
     screen
+}
+
+#[test]
+fn a_region_and_a_size_picked_from_the_lists_go_on_as_picked() {
+    let mut screen = prefilled_form();
+    type_text(&mut screen, "orchard");
+    screen.key(key(KeyCode::Tab));
+    screen.key(ctrl('l'));
+    screen.on(Msg::Listed(Wanted::Regions, Ok(regions())));
+    screen.key(key(KeyCode::Up));
+    screen.key(key(KeyCode::Enter));
+    screen.key(key(KeyCode::Tab));
+    screen.key(ctrl('l'));
+    screen.on(Msg::Listed(sizes_of("ewr"), Ok(sizes())));
+    screen.key(key(KeyCode::Up));
+    screen.key(key(KeyCode::Enter));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    assert!(
+        matches!(&step, Step::PlanServer(asked) if *asked == action("orchard", Some("ewr"), Some("vc2-1c-512mb"))),
+        "{step:?}"
+    );
 }
 
 #[test]
