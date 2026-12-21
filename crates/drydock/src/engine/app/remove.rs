@@ -9,9 +9,10 @@ use super::rows::{Built, key_removal};
 use super::run::Course;
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
-use crate::engine::{Engine, Prepared};
+use crate::engine::{Action, Engine, Prepared};
 use crate::op::server::login_key_title;
 use crate::remote::Remote;
+use crate::tofu::Tofu;
 
 impl Engine<'_> {
     // The purge of an app the record no longer holds, planned from what 1Password holds: neither
@@ -49,6 +50,30 @@ impl Engine<'_> {
             c.step(0, || self.delete_key(job));
         }
         Ok(c.finish())
+    }
+
+    // The connector's stop (a row only when the last public app goes), then OpenTofu's one apply
+    // that takes the addresses down with its state stored, each only when it has rows and the
+    // step before it was done. The connector never runs without its tunnel, and no Service or
+    // tunnel is left that no entry names. Whether the run goes on.
+    pub(super) fn take_down_addresses(
+        &self,
+        held: &mut Prepared,
+        tofu: &Tofu,
+        action: &Action,
+        remote: &Remote,
+        built: &Built,
+        c: &mut Course,
+    ) -> bool {
+        if let Some(at) = built.connector {
+            c.step(at, || {
+                remote.stop_tunnel_held(self.connector_window).map(drop)
+            });
+            if !c.go_on() {
+                return false;
+            }
+        }
+        built.apply.is_empty() || self.apply_address(held, tofu, action, built, c)
     }
 
     // The server, then (purging) the purge, the entry out of the record, and (purging) the key

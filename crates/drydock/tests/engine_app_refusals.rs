@@ -1,5 +1,6 @@
-//! An add whose addresses cannot be made is refused up front, the same in its plan and in its
-//! run, before the entry, the key, an apply or the server is touched.
+//! An add whose addresses cannot be made, and a remove whose plan reaches beyond its own app's
+//! addresses, are refused up front, the same in their plan and in their run, before the entry, the
+//! key, an apply or the server is touched.
 
 mod app_rig;
 mod common;
@@ -8,12 +9,15 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use app_rig::{Apps, RECORD_LANTERN, SERVICE_TALLY, add, app, held_app, lantern, tally};
+use app_rig::{
+    Apps, RECORD_LANTERN, SERVICE_TALLY, add, app, held_app, lantern, public_app, remove_app,
+    remove_tally, tally,
+};
 use drydock::engine::Action;
 use drydock::engine::plan::Plan;
 use drydock::model::{App, ServerFile};
 use drydock::store::{StateFile, Write};
-use drydock_core::types::{Hostname, ServerName};
+use drydock_core::types::ServerName;
 use engine_rig::{REPLACE_MACHINE, orchard_name, state_text};
 use support::server;
 
@@ -33,13 +37,16 @@ fn plans(addr: &str, action: &str) -> String {
     )
 }
 
-// The app public at `host`, with its login key when `key`.
-fn public_app(host: &str, key: bool) -> App {
-    let host = Hostname::try_from(host.to_owned()).unwrap();
-    App {
-        public: Some(host),
-        ..held_app(18090, None, key)
-    }
+// The record holds the app `name` as `held`.
+fn holds(apps: &Apps, name: &str, held: App) {
+    let mut record = apps.record();
+    record.apps.insert(app(name), held);
+    let row = Write {
+        server: orchard_name(),
+        record,
+        state: None,
+    };
+    apps.world.store().write(row).unwrap();
 }
 
 // Another server, `grove`, whose one app is `name`.
@@ -75,8 +82,8 @@ fn lantern_lookups(apps: &Apps, zone: Option<&str>, record: Option<&str>) {
 }
 
 #[test]
-fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing_changed() {
-    // (the case, what is given, the add, what it is refused with)
+fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing_changed() {
+    // (the case, what is given, the action, what it is refused with)
     let rows: Vec<Refusal> = vec![
         (
             "a public host and no Cloudflare item",
@@ -86,17 +93,7 @@ fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing
         ),
         (
             "a public app held and no Cloudflare item",
-            |apps| {
-                let mut record = apps.record();
-                let held = public_app("lantern.example.test", true);
-                record.apps.insert(app("lantern"), held);
-                let row = Write {
-                    server: orchard_name(),
-                    record,
-                    state: None,
-                };
-                apps.world.store().write(row).unwrap();
-            },
+            |apps| holds(apps, "lantern", public_app("lantern.example.test", true)),
             tally(),
             "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
         ),
@@ -117,6 +114,21 @@ fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing
             |apps| apps.world.set("plan-summary", REPLACE_MACHINE),
             tally(),
             "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; the plan of drydock server new orchard shows that change before it does anything",
+        ),
+        (
+            "a remove whose plan also changes the machine",
+            |apps| {
+                holds(apps, "tally", held_app(18080, Some("tally"), true));
+                apps.world.set("plan-summary", REPLACE_MACHINE);
+            },
+            remove_tally(false),
+            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; the plan of drydock server new orchard shows that change before it does anything",
+        ),
+        (
+            "a remove of a public app and no Cloudflare item",
+            |apps| holds(apps, "lantern", public_app("lantern.example.test", true)),
+            remove_app("lantern", false),
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
         ),
         (
             "a private name another server's app holds",

@@ -1,14 +1,15 @@
 //! `AddApp` and `RemoveApp`. An add plans the app's entry in the server's record, its login key
 //! pair, the addresses OpenTofu makes for it and the ones approved by hand, what the server's
 //! program says it would change and, for a private name, the wait for its Service; a remove plans
-//! the server's part and, with `purge`, the app's home and its key item. The run (`run.rs`,
-//! `remove.rs`) keeps an order in which a crash leaves nothing pointing at nothing: an add writes
-//! the entry without its key, then the key item (made once, read on every rerun), then the entry
-//! with the key, then the addresses (one OpenTofu apply, its state stored), then asks the server,
-//! then waits for the Service; a remove asks the server, purges, takes the entry out, then
-//! deletes the key item. An add changes the record's `apps`, the server and its own addresses,
-//! never the machine: OpenTofu runs over the apps' addresses only, and a plan that reaches the
-//! machine is refused. A remove runs no OpenTofu.
+//! the connector's stop and the addresses OpenTofu takes down, the server's part and, with
+//! `purge`, the app's home and its key item. The run (`run.rs`, `remove.rs`) keeps an order in
+//! which a crash leaves nothing pointing at nothing: an add writes the entry without its key, then
+//! the key item (made once, read on every rerun), then the entry with the key, then the addresses
+//! (one OpenTofu apply, its state stored), then asks the server, then waits for the Service; a
+//! remove stops the connector (the last public app's), takes the addresses down (one apply, its
+//! state stored), asks the server, purges, takes the entry out, then deletes the key item. Both
+//! change the record's `apps`, the server and the app's own addresses, never the machine: OpenTofu
+//! runs over the apps' addresses only, and a plan that reaches the machine is refused.
 
 mod address;
 mod key;
@@ -23,7 +24,7 @@ use drydock_core::paths::{PORT_MAX, PORT_MIN};
 use drydock_core::request::{Outcome, WireToken};
 use drydock_core::types::{AppName, Port, ServerName};
 
-use super::destroy::{address_rows, any_public};
+use super::destroy::{address_rows, any_public, connector_row};
 use super::plan::Plan;
 use super::{Action, Engine, Prepared};
 use crate::model::{App, ServerFile};
@@ -137,14 +138,14 @@ impl<'a> Engine<'a> {
 
     // The plan and what it was made from, with the login every call to the server of the action
     // goes over (its key is in the agent for `app_window`) and the OpenTofu that made the address
-    // rows of an add, whose plan is kept to apply when `save`.
+    // rows, whose plan is kept to apply when `save`.
     fn build_app(
         &self,
         lock: &Lock,
         p: &Prepared,
         job: &Job,
         save: bool,
-    ) -> Result<(Login<'a>, Option<Tofu<'a>>, Built)> {
+    ) -> Result<(Login<'a>, Tofu<'a>, Built)> {
         let record = &p.record;
         match &job.change {
             Change::Add(wanted) => {
@@ -176,27 +177,33 @@ impl<'a> Engine<'a> {
             }
         }
         let mut request = request_for(record, job, true)?;
-        let (tofu, address, token) = match job.wanted() {
+        // The apps as the action leaves them, which OpenTofu is given.
+        let mut after = record.clone();
+        match job.wanted() {
             Some(wanted) => {
-                // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
-                let mut after = record.clone();
                 after.apps.insert(job.app.clone(), wanted.clone());
+                // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
                 after.check()?;
-                let (tofu, changes) =
-                    self.check_addresses(lock, p, job, wanted, &after.apps, save)?;
-                // The token the state holds already, which the server is asked with; the apply of
-                // this run makes it when there is none.
-                let token = match any_public(&after.apps) {
-                    true => tofu.run_token()?.as_ref().map(WireToken::from_secret),
-                    false => None,
-                }
-                .transpose()?;
-                request.tunnel_token.clone_from(&token);
-                let address = address_rows(job.server, &changes, &after.apps);
-                (Some(tofu), address, token)
             }
-            None => (None, Vec::new(), None),
-        };
+            None => {
+                after.apps.remove(job.app);
+            }
+        }
+        let (tofu, changes) = self.check_addresses(lock, p, job, &after.apps, save)?;
+        // The token the state holds already, which the server is asked with; when there is none,
+        // an add's apply makes it, and a remove carries none.
+        let token = match any_public(&after.apps) {
+            true => tofu.run_token()?.as_ref().map(WireToken::from_secret),
+            false => None,
+        }
+        .transpose()?;
+        request.tunnel_token.clone_from(&token);
+        let address = address_rows(job.server, &changes, &after.apps);
+        let connector = job
+            .wanted()
+            .is_none()
+            .then(|| connector_row(&changes))
+            .flatten();
         let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(
             self.runner,
@@ -218,7 +225,7 @@ impl<'a> Engine<'a> {
             )));
         }
         let vault = self.op.map(OpClient::vault);
-        let built = app_plan(job, record, vault, planned, address, token);
+        let built = app_plan(job, record, vault, planned, address, connector, token);
         Ok((login, tofu, built))
     }
 }

@@ -24,6 +24,8 @@ pub(super) struct Built {
     pub(super) planned: Planned,
     // Whether the first row makes the login key pair.
     pub(super) makes_key: bool,
+    // The row that stops the tunnel connector, which a remove of the last public app takes first.
+    pub(super) connector: Option<usize>,
     // The plan's rows of the server's call, and the name the server gives each of those steps,
     // in plan order; none for a server without its code, where the one install row stands for
     // all of the server's own.
@@ -159,16 +161,17 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
     }
 }
 
-// The plan's rows, in the order the run takes them: the key pair, the addresses OpenTofu makes
-// and the ones approved by hand, the server's, the wait for the Service, the purge's, the key
-// item's removal, the record's. A purge writes the record before it deletes the key item and
-// tells the record's row last (see remove.rs).
+// The plan's rows, in the order the run takes them: the key pair, the tunnel connector's stop, the
+// addresses OpenTofu's apply changes and the ones approved by hand, the server's, the wait for the Service,
+// the purge's, the key item's removal, the record's. A purge writes the record before it deletes
+// the key item and tells the record's row last (see remove.rs).
 pub(super) fn app_plan(
     job: &Job,
     record: &ServerFile,
     vault: Option<&str>,
     planned: Planned,
     address: Vec<Step>,
+    connector: Option<Step>,
     token: Option<WireToken>,
 ) -> Built {
     let (app, server, wanted) = (job.app, job.server, job.wanted());
@@ -184,6 +187,10 @@ pub(super) fn app_plan(
     }
     let (by_hand, made): (Vec<Step>, Vec<Step>) =
         address.into_iter().partition(|s| s.verb == Verb::ByHand);
+    let connector = connector.map(|row| {
+        steps.push(row);
+        steps.len() - 1
+    });
     let first = steps.len();
     steps.extend(made);
     let apply = first..steps.len();
@@ -238,6 +245,7 @@ pub(super) fn app_plan(
         },
         planned,
         makes_key,
+        connector,
         server_rows,
         server_step_names,
         apply,

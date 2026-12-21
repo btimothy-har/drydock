@@ -1,6 +1,7 @@
-//! What an add checks before it changes anything: that no other server holds the names it wants,
-//! that OpenTofu's plan over the apps reaches nothing but addresses, and that the objects the plan
-//! creates are not already held in the vendors' accounts by someone else.
+//! What an add or a remove checks before it changes anything: that no other server holds the names
+//! an add wants, that OpenTofu's plan over the apps as the action leaves them reaches nothing but
+//! addresses, and that the objects an add's plan creates are not already held in the vendors'
+//! accounts by someone else.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::types::{AppName, Zone};
 
 use super::Job;
+use crate::engine::destroy::any_public;
 use crate::engine::{Engine, Prepared};
 use crate::model::App;
 use crate::tailscale::Client;
@@ -44,20 +46,23 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
 }
 
 impl<'a> Engine<'a> {
-    // Refuses the add with the words a person can act on, before the entry, the key or the
+    // Refuses the action with the words a person can act on, before the entry, the key or the
     // server is touched. OpenTofu only plans, and keeps the plan to apply when `save`; the
-    // vendors are only read.
+    // vendors are only read. `apps` are the apps OpenTofu is given, as the action leaves them;
+    // the Cloudflare item is read when one is public before the action or after it.
     pub(super) fn check_addresses(
         &self,
         lock: &Lock,
         p: &Prepared,
         job: &Job,
-        wanted: &App,
         apps: &BTreeMap<AppName, App>,
         save: bool,
     ) -> Result<(Tofu<'a>, Summary)> {
-        refuse_a_name_of_another_server(p, wanted)?;
-        let credential = self.credential_of(apps)?;
+        if let Some(wanted) = job.wanted() {
+            refuse_a_name_of_another_server(p, wanted)?;
+        }
+        let before = &p.record.apps;
+        let credential = self.credential_of(if any_public(before) { before } else { apps })?;
         let domains: Vec<Zone> = credential.iter().flat_map(|c| c.domains.clone()).collect();
         let inputs = self.machine_inputs(p, job.server)?;
         let tofu = self.tofu_over(lock, p, inputs, apps, credential)?;

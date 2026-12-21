@@ -164,14 +164,13 @@ impl<'a> Engine<'a> {
                         return Err(e);
                     }
                 }
-                let tofu = tofu.as_ref().expect("an add plans its addresses");
                 // The stop is asked after the key and after the addresses, each only when its
                 // step ran.
                 let key_done = !built.makes_key
                     || (c.step(0, || self.key_pair(&mut held, &job, wanted)) && c.asked());
                 if key_done
                     && (built.apply.is_empty()
-                        || (self.apply_address(&mut held, tofu, action, &built, &mut c)
+                        || (self.apply_address(&mut held, &tofu, action, &built, &mut c)
                             && c.asked()))
                 {
                     for step in built.by_hand.clone() {
@@ -193,7 +192,13 @@ impl<'a> Engine<'a> {
                 }
                 Ok(())
             }
-            Change::Remove { .. } => self.remove(&mut held, &job, &remote, &built, &mut c),
+            Change::Remove { .. } => {
+                if self.take_down_addresses(&mut held, &tofu, action, &remote, &built, &mut c) {
+                    self.remove(&mut held, &job, &remote, &built, &mut c)
+                } else {
+                    Ok(())
+                }
+            }
         };
         // An add writes nothing here: the entry and its key were written by the steps before. A
         // remove's entry that could not be taken out is this row's failure. The row closes the
@@ -303,9 +308,9 @@ impl<'a> Engine<'a> {
         self.write_entry(held, job, Some(keyed))
     }
 
-    // OpenTofu's one apply makes every address row; its lines are told on the first, and the
+    // OpenTofu's one apply does every address row; its lines are told on the first, and the
     // other rows have nothing left to do. Whether the run goes on.
-    fn apply_address(
+    pub(super) fn apply_address(
         &self,
         held: &mut Prepared,
         tofu: &Tofu,
