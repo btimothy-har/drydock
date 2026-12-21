@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Splits a crate's tests into <groups> lists of cargo arguments that run side by side, and
+# prints them as a JSON array of {name, args}. Nothing is listed by hand: the tests are the
+# test targets cargo reports for the crate, handed out largest source first, each to the group
+# with the least source so far, so a test file added later lands in a group by itself. The
+# unit tests and doctests (--lib --bins --doc) are one more item. Fails when a file under
+# tests/ that cargo runs as a test (tests/x.rs, tests/x/main.rs) is not among the targets,
+# because that file would run in no group.
+#
+#   dev/test-groups <crate directory> <groups>
+set -euo pipefail
+
+crate=$1
+groups=$2
+cd "$crate"
+
+targets=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].targets[] | select(.kind == ["test"]) | "\(.name)\t\(.src_path)"')
+
+for file in tests/*.rs tests/*/main.rs; do
+  [ -e "$file" ] || continue
+  name=$(basename "$file" .rs)
+  [ "$name" != main ] || name=$(basename "$(dirname "$file")")
+  if ! grep -q "^$name	" <<<"$targets"; then
+    echo "$crate/$file is a test that cargo does not list, so it would run in no group" >&2
+    exit 1
+  fi
+done
+
+{
+  printf '1\t--lib --bins --doc\n'
+  while IFS=$'\t' read -r name path; do
+    # A directory target is every file under its directory.
+    if [ "$(basename "$path")" = main.rs ]; then
+      weight=$(find "$(dirname "$path")" -name '*.rs' -print0 | xargs -0 cat | wc -c)
+    else
+      weight=$(wc -c <"$path")
+    fi
+    printf '%s\t--test %s\n' "$((weight))" "$name"
+  done <<<"$targets"
+} | jq -R -s -c --argjson n "$groups" '
+  [split("\n")[] | select(. != "") | split("\t") | {weight: (.[0] | tonumber), args: .[1]}]
+  | sort_by(-.weight, .args)
+  | reduce .[] as $item ([range(0; $n) | {weight: 0, args: []}];
+      (map(.weight) | index(min)) as $i
+      | .[$i].weight += $item.weight | .[$i].args += [$item.args])
+  | [to_entries[] | select(.value.args != []) | {name: "\(.key + 1) of \($n)", args: (.value.args | join(" "))}]'
