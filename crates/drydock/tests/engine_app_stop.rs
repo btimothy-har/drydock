@@ -56,7 +56,7 @@ fn a_stop_is_asked_after_the_key_step_and_never_after_the_last_step() {
             world: Apps::new,
             from: 1,
             ending: Ending::Stopped,
-            story: "prepare, start 0, done 0, start 3, done 3, Stopped",
+            story: "prepare, start 0, done 0, start 4, done 4, Stopped",
             leaves: Leaves {
                 entry: Entry::Key,
                 items: 1,
@@ -66,9 +66,9 @@ fn a_stop_is_asked_after_the_key_step_and_never_after_the_last_step() {
         Heard {
             given: "a new entry, from an ask there is none of",
             world: Apps::new,
-            from: 2,
+            from: 3,
             ending: Ending::Done,
-            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done",
+            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done",
             leaves: Leaves {
                 entry: Entry::Key,
                 items: 1,
@@ -78,9 +78,9 @@ fn a_stop_is_asked_after_the_key_step_and_never_after_the_last_step() {
         Heard {
             given: "an entry that holds its key, which has no ask after the key step",
             world: holding_its_key,
-            from: 1,
+            from: 2,
             ending: Ending::Done,
-            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, Done",
+            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done",
             leaves: Leaves {
                 entry: Entry::Key,
                 items: 0,

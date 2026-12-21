@@ -1,16 +1,19 @@
 //! The run of `AddApp` and `RemoveApp`: the plan's steps in order, each its events, and the
 //! record row at the end, also after a step failed or the run was stopped.
 
+use std::thread;
+use std::time::Instant;
+
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::APP_USER_PREFIX;
 use drydock_core::request::{Did, Outcome, WireToken};
-use drydock_core::types::{AppName, StepName};
+use drydock_core::types::{AppName, ServiceName, StepName};
 
 use super::rows::{Built, request_for, target_of};
 use super::{Change, Job};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Engine, Prepared};
+use crate::engine::{Action, Engine, Prepared, Service};
 use crate::model::App;
 use crate::op::server::login_key_title;
 use crate::remote::{Planned, Remote};
@@ -179,6 +182,15 @@ impl<'a> Engine<'a> {
                     }
                     self.call_server(&mut held, &job, &remote, &built, &mut c);
                 }
+                // The one before the last row waits for a private name's Service to answer,
+                // which is asked after the server's call.
+                if let Some((at, name)) = built
+                    .wait
+                    .zip(wanted.private.as_ref())
+                    .filter(|_| c.asked())
+                {
+                    self.wait_for_service(&held, &job, name, at, &mut c);
+                }
                 Ok(())
             }
             Change::Remove { .. } => self.remove(&mut held, &job, &remote, &built, &mut c),
@@ -198,6 +210,64 @@ impl<'a> Engine<'a> {
             });
         }
         Ok(c.finish())
+    }
+
+    // Looks at the Service's name until it answers, the window ends or a stop is heard, telling
+    // what the look finds each time that changes.
+    fn wait_for_service(
+        &self,
+        held: &Prepared,
+        job: &Job,
+        name: &ServiceName,
+        at: usize,
+        c: &mut Course,
+    ) {
+        c.start(at);
+        let host = format!("{name}.{}", held.settings.tailnet);
+        let end = Instant::now() + self.service_window;
+        let mut seen = None;
+        loop {
+            let (seen_now, failure) = match (self.service_check)(&host) {
+                Service::Answers => {
+                    c.emit(Event::StepDone { step: at });
+                    return;
+                }
+                Service::NameUnresolved => (
+                    "the name does not resolve yet (usually its host is not approved)",
+                    format!(
+                        r#"the name {host} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve {} as the host of Service "{name}" in Tailscale's console, then run the same command again"#,
+                        job.server
+                    ),
+                ),
+                Service::NotAnswering => (
+                    "approved, not answering (port 443)",
+                    format!(
+                        "{host} resolves but port 443 does not answer: usually the policy has no grant from this Mac to the apps' tag: check the grant line of your policy, then run the same command again"
+                    ),
+                ),
+            };
+            if seen != Some(seen_now) {
+                seen = Some(seen_now);
+                c.emit(Event::Note {
+                    message: format!(r#"Service "{name}": {seen_now}"#),
+                });
+            }
+            if Instant::now() >= end {
+                c.fail(at, failure);
+                return;
+            }
+            if (c.stop)() {
+                c.emit(Event::StepFailed {
+                    step: at,
+                    message: format!(
+                        r#"stopped while waiting for Service "{name}": run the same command again to wait for it again"#
+                    ),
+                });
+                c.ending = Ending::Stopped;
+                return;
+            }
+            thread::sleep(self.service_pause);
+        }
     }
 
     // Puts the app's entry in the record the store holds, or takes it out when there is none,

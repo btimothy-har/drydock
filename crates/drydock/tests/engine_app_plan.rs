@@ -39,6 +39,15 @@ fn record_row() -> Step {
     )
 }
 
+fn wait_row(undo: Option<&str>) -> Step {
+    row(
+        Account::Tailscale,
+        Verb::Wait,
+        r#"Service "tally" answers"#,
+        undo,
+    )
+}
+
 fn user_and_login(undo: Option<&str>) -> [Step; 2] {
     [
         row(Account::Server, Verb::Create, "user tally", undo),
@@ -51,7 +60,7 @@ fn planned(apps: &Apps, action: &Action) -> Plan {
 }
 
 #[test]
-fn an_add_is_planned_as_the_key_the_servers_steps_and_the_record() {
+fn an_add_is_planned_as_the_key_the_servers_steps_the_wait_and_the_record() {
     let apps = Apps::new();
     let before = apps.world.op_calls();
 
@@ -60,7 +69,10 @@ fn an_add_is_planned_as_the_key_the_servers_steps_and_the_record() {
     let plan = plan.unwrap();
     assert_eq!(plan.title, title());
     let [user, login] = user_and_login(UNDO);
-    assert_eq!(plan.steps, [key_row(UNDO), user, login, record_row()],);
+    assert_eq!(
+        plan.steps,
+        [key_row(UNDO), user, login, wait_row(UNDO), record_row()]
+    );
     assert_eq!(
         calls,
         [
@@ -109,7 +121,7 @@ fn a_server_without_this_build_is_planned_as_its_install() {
         let install = row(Account::Server, Verb::Install, install, UNDO);
         assert_eq!(
             plan.unwrap().steps,
-            [key_row(UNDO), install, record_row()],
+            [key_row(UNDO), install, wait_row(UNDO), record_row()],
             "{given}"
         );
         assert_eq!(
@@ -121,14 +133,14 @@ fn a_server_without_this_build_is_planned_as_its_install() {
 }
 
 #[test]
-fn an_add_that_is_done_is_planned_as_the_record_alone() {
+fn an_add_that_is_done_is_planned_as_its_wait_and_the_record() {
     let apps = Apps::new();
     assert_eq!(apps.add(&tally()).ending(), Ending::Done);
 
     let plan = planned(&apps, &tally());
 
     assert_eq!(plan.title, title());
-    assert_eq!(plan.steps, [record_row()]);
+    assert_eq!(plan.steps, [wait_row(None), record_row()]);
 }
 
 struct Failure {
@@ -170,7 +182,7 @@ fn an_add_that_failed_is_planned_again_as_what_is_left_of_it() {
         let plan = planned(&apps, &tally());
 
         let [user, login] = user_and_login(None);
-        let mut left = vec![user, login, record_row()];
+        let mut left = vec![user, login, wait_row(None), record_row()];
         if makes_key {
             left.insert(0, key_row(None));
         }

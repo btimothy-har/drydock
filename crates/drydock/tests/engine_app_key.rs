@@ -57,7 +57,7 @@ fn a_key_item_that_holds_no_public_key_fails_the_add_with_what_to_do() {
     assert_eq!(went.ending(), Ending::Failed);
     assert_eq!(
         story(&went.events),
-        "prepare, start 0, failed 0, start 3, done 3, Failed"
+        "prepare, start 0, failed 0, start 4, done 4, Failed"
     );
     assert_eq!(
         what_failed(&went.events),
