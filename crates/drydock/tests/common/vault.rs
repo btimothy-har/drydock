@@ -113,9 +113,14 @@ case "$1 $2" in
     done
     printf ']\n' ;;
   "item get")
-    for id in $(grep -o '"id":"[^"]*"' "$d/stdin.$n" | cut -d'"' -f4); do
-      show "$v/$id"
-    done ;;
+    if [ "$3" = - ]; then
+      for id in $(grep -o '"id":"[^"]*"' "$d/stdin.$n" | cut -d'"' -f4); do
+        show "$v/$id"
+      done
+    else
+      dir=$(by_title "$3") || fail "\"$3\" isn't an item in the \"$want_vault\" vault"
+      show "$dir"
+    fi ;;
   "item create")
     template=
     if [ -s "$d/stdin.$n" ]; then

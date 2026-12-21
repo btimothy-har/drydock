@@ -33,7 +33,8 @@ exit $(cat "$d/status.$n")
 
 // Run number n writes its arguments (one per line) to `curl-argv.n` and its standard input to
 // `curl-stdin.n`; it answers with the body and the status given for the call its URL names:
-// `vpcs`, `os`, `regions`, `plans`, `token`, `devices` or `remove`.
+// `vpcs`, `os`, `regions`, `plans`, `token`, `devices`, `remove`, or `zone-<domain>` for a
+// Cloudflare zone lookup.
 const CURL: &str = r#"#!/bin/sh
 d=${0%/*}
 n=$(cat "$d/curl-count" 2>/dev/null || echo 0)
@@ -49,6 +50,7 @@ case $url in
 */oauth/token) k=token ;;
 */devices) k=devices ;;
 */v2/device/*) k=remove ;;
+*/zones?name=*) z=${url#*name=}; k=zone-${z%%&*} ;;
 esac
 cat "$d/curl-out.$k"
 exit $(cat "$d/curl-status.$k")
