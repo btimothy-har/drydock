@@ -1,5 +1,5 @@
-//! The run of `AddApp`: the plan's steps in order, each its events, and the record row at the
-//! end, also after a step failed or the run was stopped.
+//! The run of `AddApp` and `RemoveApp`: the plan's steps in order, each its events, and the
+//! record row at the end, also after a step failed or the run was stopped.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::APP_USER_PREFIX;
@@ -7,7 +7,7 @@ use drydock_core::request::{Did, Outcome};
 use drydock_core::types::{AppName, StepName};
 
 use super::rows::{Built, request_for, target_of};
-use super::{Held, Job};
+use super::{Change, Held, Job};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
@@ -17,7 +17,7 @@ use crate::remote::{Planned, Remote};
 use crate::store::Write;
 
 // The run's events, and how it ends.
-struct Course<'r> {
+pub(super) struct Course<'r> {
     out: &'r mut dyn FnMut(Event),
     stop: &'r dyn Fn() -> bool,
     ending: Ending,
@@ -25,8 +25,17 @@ struct Course<'r> {
     started: Option<usize>,
 }
 
-impl Course<'_> {
-    fn emit(&mut self, event: Event) {
+impl<'r> Course<'r> {
+    pub(super) fn new(out: &'r mut dyn FnMut(Event), stop: &'r dyn Fn() -> bool) -> Course<'r> {
+        Course {
+            out,
+            stop,
+            ending: Ending::Done,
+            started: None,
+        }
+    }
+
+    pub(super) fn emit(&mut self, event: Event) {
         (self.out)(event);
     }
 
@@ -37,14 +46,14 @@ impl Course<'_> {
 
     // Asks `stop` at the top of a step; true while the run goes on, false once it failed or was
     // stopped. A stop heard while the last step ran is never asked, so it ends done.
-    fn asked(&mut self) -> bool {
+    pub(super) fn asked(&mut self) -> bool {
         if self.ending == Ending::Done && (self.stop)() {
             self.ending = Ending::Stopped;
         }
         self.ending == Ending::Done
     }
 
-    fn go_on(&self) -> bool {
+    pub(super) fn go_on(&self) -> bool {
         self.ending == Ending::Done
     }
 
@@ -57,7 +66,7 @@ impl Course<'_> {
     }
 
     // One plan step of one piece of work; whether the run goes on.
-    fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
+    pub(super) fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
         self.start(at);
         match work() {
             Ok(()) => self.emit(Event::StepDone { step: at }),
@@ -84,6 +93,23 @@ impl Course<'_> {
             self.emit(Event::Note { message });
         }
     }
+
+    pub(super) fn finish(&mut self) -> Ending {
+        self.emit(Event::Finished {
+            ending: self.ending,
+        });
+        self.ending
+    }
+}
+
+// A plan made again under the lock the run holds is run only when it is the plan shown.
+pub(super) fn refuse_unless_shown(planned: &Plan, shown: &Plan) -> Result<()> {
+    if planned == shown {
+        return Ok(());
+    }
+    Err(Error::failure(
+        "the plan changed since it was shown; nothing was done: open it again",
+    ))
 }
 
 impl<'a> Engine<'a> {
@@ -97,45 +123,41 @@ impl<'a> Engine<'a> {
         emit(Event::Preparing);
         let mut held = self.hold(action)?;
         let job = Job::of(action, &held.record)?;
-        // Planned here, under the lock this run holds, and refused when it differs from the plan shown.
         let (login, built) = self.build_app(&held, &job)?;
-        if &built.plan != shown {
-            return Err(Error::failure(
-                "the plan changed since it was shown; nothing was done: open it again",
-            ));
-        }
+        refuse_unless_shown(&built.plan, shown)?;
         let remote = Remote::new(&login);
-        let mut c = Course {
-            out: emit,
-            stop,
-            ending: Ending::Done,
-            started: None,
-        };
+        let mut c = Course::new(emit, stop);
         // A stop heard before the first step leaves nothing written.
         if !c.asked() {
-            c.emit(Event::Finished {
-                ending: Ending::Stopped,
-            });
-            return Ok(Ending::Stopped);
+            return Ok(c.finish());
         }
-        // The first thing an add writes is the app's entry, so a half-added app is in the record
-        // and a rerun finishes it. The first step starts before it, so a stop heard while the
-        // entry is written is told that the run stops after this step.
-        if !held.record.apps.contains_key(job.app) {
-            c.start(0);
-            if let Err(e) = self.write_entry(&mut held, &job, job.wanted.clone()) {
-                c.fail(0, e.message.clone());
-                return Err(e);
+        let entry_out = match &job.change {
+            // The first thing an add writes is the app's entry, so a half-added app is in the
+            // record and a rerun finishes it. The first step starts before it, so a stop heard
+            // while the entry is written is told that the run stops after this step.
+            Change::Add(wanted) => {
+                if !held.record.apps.contains_key(job.app) {
+                    c.start(0);
+                    if let Err(e) = self.write_entry(&mut held, &job, Some(wanted.clone())) {
+                        c.fail(0, e.message.clone());
+                        return Err(e);
+                    }
+                }
+                if !built.makes_key
+                    || (c.step(0, || self.key_pair(&mut held, &job, wanted)) && c.asked())
+                {
+                    self.call_server(&held, &job, &remote, &built, &mut c);
+                }
+                Ok(())
             }
-        }
-        if !built.makes_key || (c.step(0, || self.key_pair(&mut held, &job)) && c.asked()) {
-            self.call_server(&held, &job, &remote, &built, &mut c);
-        }
-        // An add writes nothing here: the entry and its key were written by the steps before. The
-        // row still closes the run, so what was done is told.
+            Change::Remove { .. } => self.remove(&mut held, &job, &remote, &built, &mut c),
+        };
+        // An add writes nothing here: the entry and its key were written by the steps before. A
+        // remove's entry that could not be taken out is this row's failure. The row closes the
+        // run, so what was done is told.
         let record = built.plan.steps.len() - 1;
-        c.step(record, || Ok(()));
-        if c.ending == Ending::Done {
+        c.step(record, || entry_out);
+        if job.wanted().is_some() && c.go_on() {
             c.emit(Event::Note {
                 message: format!(
                     "Next: you deploy as user {APP_USER_PREFIX}{app}; its login key is the 1Password item {title}",
@@ -144,14 +166,17 @@ impl<'a> Engine<'a> {
                 ),
             });
         }
-        c.emit(Event::Finished { ending: c.ending });
-        Ok(c.ending)
+        Ok(c.finish())
     }
 
-    // Puts the app's entry in the record the store holds, and in `held`.
-    fn write_entry(&self, held: &mut Held, job: &Job, entry: App) -> Result<()> {
+    // Puts the app's entry in the record the store holds, or takes it out when there is none,
+    // and in `held`.
+    pub(super) fn write_entry(&self, held: &mut Held, job: &Job, entry: Option<App>) -> Result<()> {
         let mut record = held.record.clone();
-        record.apps.insert(job.app.clone(), entry);
+        match entry {
+            Some(entry) => record.apps.insert(job.app.clone(), entry),
+            None => record.apps.remove(job.app),
+        };
         self.store.write(Write {
             server: job.server.clone(),
             record: record.clone(),
@@ -163,19 +188,26 @@ impl<'a> Engine<'a> {
 
     // The public half is the entry's key; the entry is written with it, which makes the key
     // item and the record agree before the server is asked for anything.
-    fn key_pair(&self, held: &mut Held, job: &Job) -> Result<()> {
+    fn key_pair(&self, held: &mut Held, job: &Job, wanted: &App) -> Result<()> {
         let public = self.login_key(job)?;
         let keyed = App {
             login_key: Some(public),
-            ..job.wanted.clone()
+            ..wanted.clone()
         };
-        self.write_entry(held, job, keyed)
+        self.write_entry(held, job, Some(keyed))
     }
 
     // The first server step is started, the call is made, and then its answer is told in plan
     // order: each step is started and ended in turn up to the one the failure is on, which
     // fails; the steps after it are never reached and have no event.
-    fn call_server(&self, held: &Held, job: &Job, remote: &Remote, built: &Built, c: &mut Course) {
+    pub(super) fn call_server(
+        &self,
+        held: &Held,
+        job: &Job,
+        remote: &Remote,
+        built: &Built,
+        c: &mut Course,
+    ) {
         let range = built.server_rows.clone();
         if range.is_empty() {
             return;

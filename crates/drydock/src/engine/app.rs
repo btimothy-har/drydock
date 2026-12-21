@@ -1,11 +1,14 @@
-//! `AddApp`: the plan is the app's entry in the server's record, its login key pair and what the
-//! server's program says it would change. The run (`run.rs`) keeps an order in which a crash
-//! leaves nothing pointing at nothing: the entry without its key, then the key item (made once,
-//! read on every rerun), then the entry with the key, then the server. An app changes the
-//! record's `apps` and the server, never the machine: nothing here reads the server's folder or
-//! runs OpenTofu.
+//! `AddApp` and `RemoveApp`. An add plans the app's entry in the server's record, its login key
+//! pair and what the server's program says it would change; a remove plans the server's part and,
+//! with `purge`, the app's home and its key item. The run (`run.rs`, `remove.rs`) keeps an order
+//! in which a crash leaves nothing pointing at nothing: an add writes the entry without its key,
+//! then the key item (made once, read on every rerun), then the entry with the key, then asks the
+//! server; a remove asks the server, purges, takes the entry out, then deletes the key item. An
+//! app changes the record's `apps` and the server, never the machine: nothing here reads the
+//! server's folder or runs OpenTofu.
 
 mod key;
+mod remove;
 mod rows;
 mod run;
 
@@ -26,15 +29,31 @@ use crate::store::Want;
 use crate::workdir::Lock;
 use rows::{Built, app_plan, describe, request_for};
 
-// What a person asked of one app: the entry the add wants, as the record must hold it besides
-// the key.
+// What a person asked of one app.
 struct Job<'a> {
     server: &'a ServerName,
     app: &'a AppName,
-    wanted: App,
+    change: Change,
+}
+
+enum Change {
+    // The entry the add wants, as the record must hold it besides the key.
+    Add(App),
+    Remove { purge: bool },
 }
 
 impl<'a> Job<'a> {
+    fn wanted(&self) -> Option<&App> {
+        match &self.change {
+            Change::Add(wanted) => Some(wanted),
+            Change::Remove { .. } => None,
+        }
+    }
+
+    fn purge(&self) -> bool {
+        matches!(self.change, Change::Remove { purge: true })
+    }
+
     // An add that names no port keeps the port of the entry the record already holds for the
     // app, so a rerun finds the entry it made, or else takes a free one.
     fn of(action: &'a Action, record: &ServerFile) -> Result<Job<'a>> {
@@ -57,15 +76,20 @@ impl<'a> Job<'a> {
                 Ok(Job {
                     server,
                     app,
-                    wanted: App {
+                    change: Change::Add(App {
                         port,
                         private: private.clone(),
                         public: public.clone(),
                         secrets: BTreeSet::new(),
                         login_key: None,
-                    },
+                    }),
                 })
             }
+            Action::RemoveApp { server, app, purge } => Ok(Job {
+                server,
+                app,
+                change: Change::Remove { purge: *purge },
+            }),
             Action::New { .. } | Action::Destroy { .. } => {
                 unreachable!("only the app actions come here")
             }
@@ -129,7 +153,7 @@ impl<'a> Engine<'a> {
         })
     }
 
-    // The client the login key items are made and read through.
+    // The client the login key items are made, read and deleted through.
     fn op_for_apps(&self) -> Result<&'a OpClient> {
         self.op.ok_or_else(|| {
             Error::failure("this action needs 1Password: the engine was given no op client")
@@ -139,26 +163,43 @@ impl<'a> Engine<'a> {
     // The plan and what it was made from, with the login every call to the server of the action
     // goes over: its key is in the agent for `app_window`.
     fn build_app(&self, held: &Held, job: &Job) -> Result<(Login<'a>, Built)> {
-        let op = self.op_for_apps()?;
         let record = &held.record;
-        if let Some(entry) = record.apps.get(job.app)
-            && (App {
-                login_key: None,
-                ..entry.clone()
-            }) != job.wanted
-        {
-            return Err(Error::failure(format!(
-                "{} already exists on {} ({}): remove it first",
-                job.app,
-                job.server,
-                describe(entry)
-            )));
+        match &job.change {
+            Change::Add(wanted) => {
+                self.op_for_apps()?;
+                if let Some(entry) = record.apps.get(job.app)
+                    && (App {
+                        login_key: None,
+                        ..entry.clone()
+                    }) != *wanted
+                {
+                    return Err(Error::failure(format!(
+                        "{} already exists on {} ({}): remove it first",
+                        job.app,
+                        job.server,
+                        describe(entry)
+                    )));
+                }
+            }
+            Change::Remove { purge } => {
+                if *purge {
+                    self.op_for_apps()?;
+                }
+                if !record.apps.contains_key(job.app) {
+                    return Err(Error::failure(format!(
+                        "{} is not on {}",
+                        job.app, job.server
+                    )));
+                }
+            }
         }
         let request = request_for(record, job, true)?;
-        // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
-        let mut after = record.clone();
-        after.apps.insert(job.app.clone(), job.wanted.clone());
-        after.check()?;
+        if let Some(wanted) = job.wanted() {
+            // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
+            let mut after = record.clone();
+            after.apps.insert(job.app.clone(), wanted.clone());
+            after.check()?;
+        }
         let host = format!("{}.{}", job.server, held.settings.tailnet);
         let login = Login::start(
             self.runner,
@@ -179,6 +220,7 @@ impl<'a> Engine<'a> {
                 failed.message
             )));
         }
-        Ok((login, app_plan(job, record, op.vault(), planned)))
+        let vault = self.op.map(OpClient::vault);
+        Ok((login, app_plan(job, record, vault, planned)))
     }
 }
