@@ -3,6 +3,7 @@
 //! the record, which also runs after a step failed. `plan` changes nothing in the store or the
 //! accounts; `run` reads again and refuses a plan that is not the one shown.
 
+mod app;
 mod destroy;
 mod join;
 
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
-use drydock_core::types::{ServerName, VendorWord};
+use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
 
 use crate::model::{ServerFile, Settings};
 use crate::op::server::login_key_title;
@@ -24,6 +25,7 @@ use crate::tofu::machine::{Machine, inputs};
 use crate::tofu::{self, Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
+pub use app::free_port;
 use destroy::Removal;
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
@@ -37,14 +39,32 @@ pub enum Action {
         region: Option<VendorWord>,
         size: Option<VendorWord>,
     },
+    /// An app on a server drydock already made. `port` `None` takes the entry's port, or a free
+    /// one (`free_port`); `private` and `public` are the names a person gave. An entry already in
+    /// the record must hold the same values.
+    AddApp {
+        server: ServerName,
+        app: AppName,
+        port: Option<Port>,
+        private: Option<ServiceName>,
+        public: Option<Hostname>,
+    },
     /// Takes the machine down and the server's row out of the store.
     Destroy { name: ServerName },
 }
 
 impl Action {
+    /// The server the action is about.
     pub fn name(&self) -> &ServerName {
-        let (Action::New { name, .. } | Action::Destroy { name }) = self;
-        name
+        match self {
+            Action::New { name, .. } | Action::Destroy { name } => name,
+            Action::AddApp { server, .. } => server,
+        }
+    }
+
+    // The actions that change an app of a server's record, not the server.
+    fn is_app(&self) -> bool {
+        matches!(self, Action::AddApp { .. })
     }
 }
 
@@ -57,6 +77,8 @@ pub struct Engine<'a> {
     /// How long each join step (the machine appears on the tailnet, it answers a login) waits, and the pause between tries.
     pub join_window: Duration,
     pub join_pause: Duration,
+    /// How long the one login of an app action keeps the admin key in its agent.
+    pub app_window: Duration,
 }
 
 // What a killed run left in the server's folder: a state newer than the one the store holds.
@@ -134,6 +156,7 @@ fn record_of(
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
         }
+        Action::AddApp { .. } => unreachable!("an app action does not prepare a server's folder"),
     };
     let Some(known) = known else {
         return Ok(ServerFile {
@@ -169,6 +192,8 @@ fn server_counts(name: &ServerName, own: &Summary) -> String {
         own.add, own.change, own.remove
     )
 }
+
+const NO_SETTINGS: &str = "1Password holds no settings yet: set drydock up first";
 
 // A file of the server's folder that cannot be read: the folder is named and the way on told.
 fn unreadable(dir: &ServerDir, e: Error) -> Error {
@@ -253,10 +278,12 @@ impl<'a> Engine<'a> {
             op: None,
             join_window: Duration::from_secs(600),
             join_pause: Duration::from_secs(10),
+            app_window: Duration::from_secs(30 * 60),
         }
     }
 
-    /// The 1Password client a destroy deletes its apps' login keys through.
+    /// The 1Password client a destroy deletes its apps' login keys through, and an app's login
+    /// key pair is made and read through.
     pub fn with_op(mut self, op: &'a OpClient) -> Engine<'a> {
         self.op = Some(op);
         self
@@ -265,6 +292,9 @@ impl<'a> Engine<'a> {
     /// What the action would do, read from the store, the accounts and the recipe; nothing is
     /// held when it returns.
     pub fn plan(&self, action: &Action) -> Result<Plan> {
+        if action.is_app() {
+            return self.plan_app(action);
+        }
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
         let tofu = self.tofu(&lock, &p, action)?;
@@ -294,6 +324,9 @@ impl<'a> Engine<'a> {
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
+        if action.is_app() {
+            return self.run_app(action, shown, emit, stop);
+        }
         let Some((_, rest)) = shown
             .steps
             .split_first()
@@ -470,9 +503,9 @@ impl<'a> Engine<'a> {
         let mut snapshot = self.store.load(&Want {
             states: BTreeSet::from([name.clone()]),
         })?;
-        let settings = snapshot.settings.ok_or_else(|| {
-            Error::failure("1Password holds no settings yet: set drydock up first")
-        })?;
+        let settings = snapshot
+            .settings
+            .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
         let vault_id = self.item.vault_id()?;
         let mut dir = self.workdir.server(lock, name, row.as_ref())?;
