@@ -19,6 +19,7 @@ const TAG_APP: &str = "tag:drydock-app";
 
 /// The values the first start asks for. Vultr's key and Tailscale's secret are secrets;
 /// the rest name things in the vendors' consoles.
+#[derive(Debug)]
 pub struct FirstStart {
     pub vultr_api_key: Secret,
     pub vultr_network: String,

@@ -9,6 +9,7 @@ pub mod operator;
 pub mod private;
 pub mod recipe;
 pub mod remote;
+pub mod screen;
 pub mod server_request;
 pub mod server_tree;
 pub mod ssh;
