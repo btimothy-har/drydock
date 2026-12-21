@@ -1,12 +1,14 @@
 use crossterm::event::{KeyCode, KeyEvent};
+use drydock::engine::event::Event;
 use drydock::engine::plan::{Account, Plan, Verb};
-use drydock::screen::Screen;
+use drydock::screen::{Msg, Screen, Step};
 
-use super::new_server::{plan_step, planned};
+use super::new_run::{PREPARING_BAR, RUNNING_BAR};
+use super::new_server::{action, asked, orchard_plan, plan_page, plan_step, planned};
 use super::*;
 
 const SCROLL: &str = "Up/Down or j/k, PgUp/PgDn scroll";
-const PLAN_BAR: &str = "n cancel   ? help";
+const PLAN_BAR: &str = "y do it   n cancel   ? help";
 
 // Steps of one row each: with the title, a blank row and the three foot rows, as many rows and
 // five, for a page that holds 20.
@@ -138,8 +140,8 @@ fn a_plan_of_exactly_a_page_needs_no_scrolling_and_one_row_more_does() {
     let mut fits: Vec<&str> = vec![&header, &rule];
     let rows = plan_rows(15);
     fits.extend(rows.iter().map(String::as_str));
-    let one_over = planned(plan_of(16));
-    let exact = planned(plan_of(15));
+    let mut one_over = planned(plan_of(16));
+    let mut exact = planned(plan_of(15));
 
     assert_eq!(text(&exact), page(&fits, PLAN_BAR));
     assert_eq!(
@@ -152,4 +154,165 @@ fn a_plan_of_exactly_a_page_needs_no_scrolling_and_one_row_more_does() {
             PLAN_BAR
         )
     );
+    assert!(matches!(exact.key(press('y')), Step::Run(..)));
+    assert!(is_stay(one_over.key(press('y'))));
+}
+
+#[test]
+fn a_y_before_the_last_row_was_on_screen_does_nothing_and_says_why() {
+    let mut screen = planned(long_plan());
+    pressed(&mut screen, &down(10));
+
+    let step = screen.key(press('y'));
+
+    assert!(is_stay(step));
+    assert_eq!(
+        text(&screen),
+        long_plan_page(
+            10,
+            "10 more above, 1 more below: look through to the last row first"
+        )
+    );
+    screen.key(press('j'));
+    assert_eq!(
+        text(&screen),
+        long_plan_page(11, &format!("11 more above   {SCROLL}"))
+    );
+}
+
+#[test]
+fn a_scroll_key_before_the_plan_arrives_does_not_count_as_having_seen_its_end() {
+    let mut screen = asked();
+    pressed(&mut screen, &[key(KeyCode::Down), key(KeyCode::PageDown)]);
+    screen.on(Msg::ServerPlanned(Ok(long_plan())));
+
+    let step = screen.key(press('y'));
+
+    assert!(is_stay(step));
+    assert_eq!(
+        text(&screen),
+        long_plan_page(0, "11 more below: look through to the last row first")
+    );
+}
+
+#[test]
+fn a_y_once_the_last_row_has_been_on_screen_runs_the_plan_even_after_scrolling_back() {
+    let table = [
+        ("at the end", vec![key(KeyCode::PageDown)]),
+        ("one row at a time", down(11)),
+        (
+            "and back to the top",
+            vec![key(KeyCode::PageDown), key(KeyCode::PageUp)],
+        ),
+    ];
+    for (case, keys) in table {
+        let mut screen = planned(long_plan());
+        pressed(&mut screen, &keys);
+
+        let step = screen.key(press('y'));
+
+        let Step::Run(asked, plan) = step else {
+            panic!("{case}: {step:?}")
+        };
+        assert_eq!(asked, action("orchard", None, None), "{case}");
+        assert_eq!(plan, long_plan(), "{case}");
+    }
+}
+
+#[test]
+fn a_plan_that_fits_the_page_ignores_the_scroll_keys_and_a_y_runs_it() {
+    let mut screen = planned(orchard_plan());
+
+    pressed(
+        &mut screen,
+        &[
+            key(KeyCode::Down),
+            key(KeyCode::Up),
+            key(KeyCode::PageDown),
+            key(KeyCode::PageUp),
+            press('j'),
+            press('k'),
+        ],
+    );
+
+    assert_eq!(text(&screen), plan_page(PLAN_BAR));
+    assert!(matches!(screen.key(press('y')), Step::Run(..)));
+}
+
+#[test]
+fn a_run_longer_than_the_page_scrolls_with_its_marks() {
+    let run_header = " drydock ─ new server \"orchard\" ─ running";
+    let mut screen = planned(long_plan());
+    pressed(&mut screen, &[key(KeyCode::PageDown)]);
+    screen.key(press('y'));
+    let prepare =
+        |mark| format!("  {mark:<4}prepare             read 1Password, plan; nothing changes");
+    let mut rows = vec![prepare("…")];
+    rows.extend(step_rows(25, |_| "·".to_owned()));
+    let started = |step| Msg::Progress(Event::StepStarted { step });
+    let first_page = long_page(
+        run_header,
+        &rows,
+        0,
+        &format!("7 more below   {SCROLL}"),
+        PREPARING_BAR,
+    );
+    assert_eq!(text(&screen), first_page);
+
+    pressed(&mut screen, &[key(KeyCode::PageDown)]);
+    screen.on(started(24));
+
+    rows[0] = prepare("✓");
+    rows[25] = "  …   Vultr      create   target 25".to_owned();
+    assert_eq!(
+        text(&screen),
+        long_page(
+            run_header,
+            &rows,
+            7,
+            &format!("7 more above   {SCROLL}"),
+            RUNNING_BAR
+        )
+    );
+}
+
+#[test]
+fn the_details_of_a_long_run_scroll_from_the_top_and_d_goes_back_to_the_steps_from_the_top() {
+    let header = " drydock ─ new server \"orchard\" ─ running";
+    let bar = "d or Esc back to the run   Up/Down j/k scroll   ? help";
+    let mut screen = planned(long_plan());
+    pressed(&mut screen, &[key(KeyCode::PageDown)]);
+    screen.key(press('y'));
+    let steps = text(&screen);
+    let details: Vec<String> = step_rows(25, |_| "·".to_owned())
+        .into_iter()
+        .flat_map(|row| [row, format!("{}waiting", " ".repeat(26))])
+        .collect();
+
+    screen.key(press('d'));
+    let first = text(&screen);
+    pressed(&mut screen, &[key(KeyCode::PageDown)]);
+
+    assert_eq!(
+        first,
+        long_page(
+            header,
+            &details,
+            0,
+            &format!("31 more below   {SCROLL}"),
+            bar
+        )
+    );
+    assert_eq!(
+        text(&screen),
+        long_page(
+            header,
+            &details,
+            19,
+            &format!("19 more above, 12 more below   {SCROLL}"),
+            bar
+        )
+    );
+    screen.key(press('d'));
+    assert_eq!(text(&screen), steps);
 }
