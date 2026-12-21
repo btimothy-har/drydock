@@ -5,12 +5,13 @@
 //!
 //! Every call of `op`, `ssh` and `ssh-add` is a line of `calls` (`op list`, `ssh probe`, ...).
 //! Knobs are files beside the stand-ins (`World::set`):
-//! - `user`: what the server holds of the app `tally`, `none` or `active`;
+//! - `user`: what the server holds of the app `tally`, `none`, `active`, `retired` or `purged`;
 //! - `built` and `staged`: the build the server holds, which a probe answers;
 //! - `outcome`: what the server's program prints for a plan or an apply, `apply-outcome` for
-//!   an apply alone, `apply-fails` the step an apply says failed;
+//!   an apply alone, `apply-fails` the step an apply says failed, `purge-says` what a purge
+//!   prints;
 //! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
-//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`);
+//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`);
 //! - `fail-op-<kind>`: the number of `op` calls of the kind (`list`, `get`, `create`, `edit`,
 //!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
 #![allow(dead_code)]
@@ -34,6 +35,16 @@ use crate::engine_rig::{World, orchard_name, state_text};
 use crate::support::server;
 
 pub const KEY_TITLE: &str = "login key orchard tally";
+
+/// What an add or a purge says of an item of that title that the owner made.
+pub const NOT_DRYDOCKS: &str = "the item \"login key orchard tally\" in 1Password is not drydock's: rename or delete it, then run this again";
+
+/// The row of a server that has to be built first: it never ran, or it holds another build.
+pub const INSTALL_FIRST: &str = "install drydock-server on orchard (first time, a build of about two minutes); the server's own steps are listed when it is done";
+pub const INSTALL_OTHER: &str = "install drydock-server on orchard (a build of about two minutes); the server's own steps are listed when it is done";
+
+/// What a purge tells of an account of the app's name that the server has no record of.
+pub const LEFT_ALONE: &str = "left alone: app-tally is an account the server has no record of";
 
 // The vault stand-in (`op-vault`, the engine rig's stand-in under another name) behind the log of its calls and the
 // faults a test arms. A failed `create` still makes its item, as `op` does when its answer is
@@ -92,6 +103,7 @@ case $last in
   *"build --cores"*) kind=build ;;
   *"drydock-server plan"*) kind=plan ;;
   *"drydock-server apply"*) kind=apply ;;
+  *"drydock-server purge"*) kind=purge ;;
   *) kind=other ;;
 esac
 echo "ssh $kind" >>"$d/calls"
@@ -110,6 +122,9 @@ plan|apply)
         did=created; [ "$user" = active ] && did=unchanged
         steps="{\"step\":\"user\",\"app\":\"tally\",\"did\":\"$did\"},{\"step\":\"login\",\"app\":\"tally\",\"did\":\"$did\"}"
         next=active
+    elif [ "$user" = active ]; then
+        steps='{"step":"user","app":"tally","did":"removed"}'
+        next=retired
     fi
     if [ "$kind" = apply ] && [ -e "$d/apply-fails" ]; then
         printf '{"version":1,"steps":[],"notes":[],"failed":{"step":"%s","app":"tally","message":"useradd failed"}}\n' "$(cat "$d/apply-fails")"
@@ -119,6 +134,7 @@ plan|apply)
     if [ "$kind" = apply ] && [ -e "$d/apply-outcome" ]; then cat "$d/apply-outcome"
     elif [ -e "$d/outcome" ]; then cat "$d/outcome"
     else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
+purge) [ "$user" = retired ] && echo purged >"$d/user"; cat "$d/purge-says" 2>/dev/null ;;
 esac
 exit 0
 "#;
@@ -145,6 +161,8 @@ pub enum Entry {
 pub enum User {
     None,
     Active,
+    Retired,
+    Purged,
 }
 
 /// What a run leaves of `tally`: its entry, the items titled `KEY_TITLE` the vault holds, and
@@ -167,6 +185,8 @@ pub enum Fault {
     EntryWrite,
     /// The second write of the row, the entry with its key.
     KeyWrite,
+    /// The deletion of the login key item.
+    KeyItemDelete,
 }
 
 /// What one run did.
@@ -209,6 +229,26 @@ pub fn add(name: &str, port: Option<u32>, private: Option<&str>, public: Option<
 
 pub fn tally() -> Action {
     add("tally", Some(18080), Some("tally"), None)
+}
+
+/// `RemoveApp` of `tally` from `orchard`.
+pub fn remove_tally(purge: bool) -> Action {
+    Action::RemoveApp {
+        server: orchard_name(),
+        app: app("tally"),
+        purge,
+    }
+}
+
+/// The names of the apps a request holds, as the server was sent it.
+pub fn keys_of(sent: &str) -> Vec<String> {
+    let request: serde_json::Value = serde_json::from_str(sent).unwrap();
+    request["apps"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
 }
 
 /// An app of a record: private at its own name, or else public at `host`.
@@ -258,6 +298,34 @@ pub fn row(account: Account, verb: Verb, target: &str, undo: Option<&str>) -> St
         target: target.to_owned(),
         undo: undo.map(str::to_owned),
     }
+}
+
+/// The last row of a plan of `tally` on `orchard`.
+pub fn record_row() -> Step {
+    row(
+        Account::OnePassword,
+        Verb::Record,
+        "app tally on orchard",
+        None,
+    )
+}
+
+/// The rows a purge of `tally` adds to the server's own: its home and its id, then its key item.
+pub fn purge_rows() -> [Step; 2] {
+    [
+        row(
+            Account::Server,
+            Verb::Remove,
+            "purge tally: its home and its id",
+            None,
+        ),
+        row(
+            Account::OnePassword,
+            Verb::Remove,
+            "login key pair of tally",
+            None,
+        ),
+    ]
 }
 
 /// Whether `calls` only read: nothing was stored, made, deleted, staged, built or applied.
@@ -314,6 +382,33 @@ impl Apps {
             dir,
             fault: Cell::new(None),
         }
+    }
+
+    /// `orchard` after an add of `tally` that ended done: its entry with the key, the key item
+    /// and its user on the server.
+    pub fn added() -> Apps {
+        let apps = Apps::new();
+        assert_eq!(apps.add(&tally()).ending(), Ending::Done);
+        apps
+    }
+
+    /// `orchard` that holds the apps `lantern`, with its key, and `sibling`, with none.
+    pub fn with_sibling_and_lantern() -> Apps {
+        Apps::holding(|record| {
+            record
+                .apps
+                .insert(app("lantern"), held_app(18081, Some("lantern"), true));
+            record
+                .apps
+                .insert(app("sibling"), held_app(19090, Some("sibling"), false));
+        })
+    }
+
+    /// `orchard` with no entry of `tally` while 1Password still holds its key item.
+    pub fn holding_only_the_key_item() -> Apps {
+        let apps = Apps::new();
+        apps.world.put_item(KEY_TITLE, "drydock");
+        apps
     }
 
     pub fn without_op(mut self) -> Apps {
@@ -376,6 +471,7 @@ impl Apps {
             Fault::KeyItemAnswerLost => ("create", 0),
             Fault::EntryWrite => ("edit", 0),
             Fault::KeyWrite => ("edit", 1),
+            Fault::KeyItemDelete => ("delete", 0),
         };
         self.world
             .set(&format!("fail-op-{kind}"), &format!("{skip}\nboom\n"));
@@ -470,6 +566,8 @@ impl Apps {
         let user = match self.world.recorded("user").trim() {
             "" | "none" => User::None,
             "active" => User::Active,
+            "retired" => User::Retired,
+            "purged" => User::Purged,
             other => panic!("the stand-in server holds the user {other}"),
         };
         Leaves { entry, items, user }

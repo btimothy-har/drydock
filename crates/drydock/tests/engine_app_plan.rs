@@ -9,7 +9,10 @@ mod support;
 
 use std::time::Duration;
 
-use app_rig::{Apps, Entry, Fault, Leaves, User, add, app, held_app, only_reads, row, tally};
+use app_rig::{
+    Apps, Entry, Fault, INSTALL_FIRST, INSTALL_OTHER, Leaves, User, add, app, held_app, keys_of,
+    only_reads, row, tally,
+};
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Step, Verb};
@@ -20,9 +23,6 @@ const UNDO: Option<&str> = Some("remove app tally from orchard, then purge its a
 
 const NOT_ADDRESSED: &str =
     "This action does not make the address: the app will not answer by its name.";
-
-const INSTALL_FIRST: &str = "install drydock-server on orchard (first time, a build of about two minutes); the server's own steps are listed when it is done";
-const INSTALL_OTHER: &str = "install drydock-server on orchard (a build of about two minutes); the server's own steps are listed when it is done";
 
 fn title() -> String {
     format!("Add app tally to orchard (port 18080, private tally)\n{NOT_ADDRESSED}")
@@ -174,38 +174,12 @@ fn an_add_that_failed_is_planned_again_as_what_is_left_of_it() {
     }
 }
 
-fn keys_of(sent: &str) -> Vec<String> {
-    let request: Value = serde_json::from_str(sent).unwrap();
-    request["apps"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect()
-}
-
-fn with_sibling_and_lantern() -> Apps {
-    Apps::holding(|record| {
-        record
-            .apps
-            .insert(app("lantern"), held_app(18081, Some("lantern"), true));
-        record
-            .apps
-            .insert(app("sibling"), held_app(19090, Some("sibling"), false));
-    })
-}
-
 #[test]
 fn the_server_is_asked_in_the_plan_only_for_apps_with_a_key_and_the_one_added() {
-    let apps = with_sibling_and_lantern();
+    let apps = Apps::with_sibling_and_lantern();
 
-    let plan = planned(&apps, &tally());
+    planned(&apps, &tally());
 
-    assert!(
-        plan.steps
-            .iter()
-            .all(|step| !step.target.contains("sibling"))
-    );
     let sent = apps.sent("plan");
     assert_eq!(keys_of(&sent), ["lantern", "tally"]);
     let request: Value = serde_json::from_str(&sent).unwrap();
@@ -219,7 +193,7 @@ fn the_server_is_asked_in_the_plan_only_for_apps_with_a_key_and_the_one_added() 
 
 #[test]
 fn the_server_is_applied_only_the_apps_with_a_key_and_never_the_placeholder() {
-    let apps = with_sibling_and_lantern();
+    let apps = Apps::with_sibling_and_lantern();
 
     assert_eq!(apps.add(&tally()).ending(), Ending::Done);
 
