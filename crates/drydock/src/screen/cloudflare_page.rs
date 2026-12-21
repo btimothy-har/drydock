@@ -9,7 +9,7 @@ use crate::cloudflare::{Answers, ITEM, NOT_SET_UP, Outcome};
 use crate::engine::Action;
 use crate::vendor::Check;
 
-use super::draw::{VALUE_WIDTH, chars, rule};
+use super::draw::{VALUE_WIDTH, chars, check_rows, rule};
 use super::draw_plan_run::indented;
 use super::plan_run::{Kept, Review};
 
@@ -45,6 +45,8 @@ pub struct CloudflarePage {
     state: State,
     values: [String; 2],
     focus: usize,
+    /// The check's line, once the worker has told it.
+    line: Option<Check>,
     /// Why the answers were refused or the item was not kept, until the next key.
     error: Option<String>,
 }
@@ -72,6 +74,7 @@ impl CloudflarePage {
             state: State::Asking,
             values: [String::new(), String::new()],
             focus: 0,
+            line: None,
             error: None,
         })
     }
@@ -94,6 +97,7 @@ impl CloudflarePage {
     }
 
     fn asking_key(&mut self, code: KeyCode, letter: Option<char>) -> Heard {
+        self.line = None;
         self.error = None;
         match (code, letter) {
             (KeyCode::Esc, _) => return Heard::Declined,
@@ -126,8 +130,11 @@ impl CloudflarePage {
 
     /// The worker's line for the check; a passed one means the item is being made.
     pub fn checked(&mut self, check: Check) {
-        if matches!(self.state, State::Checking) && check.outcome.is_ok() {
-            self.state = State::Keeping;
+        if matches!(self.state, State::Checking) {
+            if check.outcome.is_ok() {
+                self.state = State::Keeping;
+            }
+            self.line = Some(check);
         }
     }
 
@@ -142,6 +149,7 @@ impl CloudflarePage {
             Ok(Outcome::CheckFailed) => self.state = State::Asking,
             Err(error) => {
                 self.state = State::Asking;
+                self.line = None;
                 self.error = Some(format!(
                     "The Cloudflare credential was not kept: {}",
                     error.message
@@ -167,21 +175,34 @@ impl CloudflarePage {
 
     pub fn rows(&self, vault: &str) -> Vec<String> {
         let mut rows = vec![rule()];
+        let checked = self
+            .line
+            .as_ref()
+            .map(|line| check_rows(std::slice::from_ref(line)))
+            .unwrap_or_default();
         match self.state {
-            State::Asking => rows.extend(self.asking_rows(vault)),
+            State::Asking => rows.extend(self.asking_rows(vault, checked)),
             State::Checking => rows.extend([
                 "  Checking the token against each domain, read-only …".to_owned(),
                 String::new(),
                 "  Nothing is written until the check is ok.".to_owned(),
             ]),
-            State::Keeping => rows.extend([
-                format!("  Keeping it in 1Password: item \"{ITEM}\" in vault \"{vault}\" …"),
-                String::new(),
-                "  1Password may ask once more.".to_owned(),
-            ]),
-            State::Kept => rows.push(format!(
-                "  Kept in 1Password: item \"{ITEM}\" in vault \"{vault}\"."
-            )),
+            State::Keeping => {
+                rows.extend(checked);
+                rows.extend([
+                    String::new(),
+                    format!("  Keeping it in 1Password: item \"{ITEM}\" in vault \"{vault}\" …"),
+                    String::new(),
+                    "  1Password may ask once more.".to_owned(),
+                ]);
+            }
+            State::Kept => {
+                rows.extend(checked);
+                rows.push(String::new());
+                rows.push(format!(
+                    "  Kept in 1Password: item \"{ITEM}\" in vault \"{vault}\"."
+                ));
+            }
             State::Existing => rows.extend(indented(&format!(
                 "The item \"{ITEM}\" is already in vault \"{vault}\": drydock uses it, and what you typed is not kept."
             ))),
@@ -189,7 +210,7 @@ impl CloudflarePage {
         rows
     }
 
-    fn asking_rows(&self, vault: &str) -> Vec<String> {
+    fn asking_rows(&self, vault: &str, checked: Vec<String>) -> Vec<String> {
         let mut rows = indented(&format!("{NOT_SET_UP}, and {} needs it.", self.host));
         rows.push(String::new());
         rows.extend(indented(&format!(
@@ -211,6 +232,14 @@ impl CloudflarePage {
                 shown = HINT.to_owned();
             }
             rows.push(format!("  {label:<26}{shown}"));
+        }
+        if !checked.is_empty() {
+            rows.push(String::new());
+            rows.extend(checked);
+            rows.push(String::new());
+            rows.push(
+                "  Nothing was written to 1Password. Fix what failed, then press Enter.".to_owned(),
+            );
         }
         if let Some(error) = &self.error {
             rows.push(String::new());

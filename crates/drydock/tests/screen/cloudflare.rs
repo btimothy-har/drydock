@@ -20,6 +20,9 @@ const HINT: &str = "(like example.test, apart by spaces or commas)";
 const HEADER: &str = " drydock ─ add \"lantern\"";
 const ASKING_BAR: &str = "Enter continue   Esc cancel (the app can be added private only)";
 const WORKING_BAR: &str = "Ctrl-c quit";
+const CHECKING: &str = "  Checking each credential, read-only:";
+const OK_LINE: &str = "   Cloudflare     ok   token valid; 1 domain in your account";
+const NOT_WRITTEN: &str = "  Nothing was written to 1Password. Fix what failed, then press Enter.";
 
 fn lantern() -> drydock::engine::Action {
     add("lantern", None, None, Some("lantern.example.test"))
@@ -300,8 +303,9 @@ fn a_check_that_passes_shows_that_the_credential_is_being_kept() {
     screen.on(ok_check());
 
     let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[3], OK_LINE);
     assert_eq!(
-        shown[2],
+        shown[5],
         "  Keeping it in 1Password: item \"cloudflare\" in vault \"ops\" …"
     );
     assert_eq!(shown[23], format!("  {WORKING_BAR}"));
@@ -311,7 +315,7 @@ fn a_check_that_passes_shows_that_the_credential_is_being_kept() {
 #[rustfmt::skip]
 fn a_kept_or_found_item_waits_for_enter_which_plans_the_add_again() {
     let table = [
-        ("made", vec![ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))], 2, "  Kept in 1Password: item \"cloudflare\" in vault \"ops\"."),
+        ("made", vec![ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))], 5, "  Kept in 1Password: item \"cloudflare\" in vault \"ops\"."),
         ("already there", vec![Msg::CloudflareKept(Ok(Outcome::AlreadyThere))], 2, "  The item \"cloudflare\" is already in vault \"ops\": drydock uses it, and what"),
     ];
     for (case, heard, at, line) in table {
@@ -333,10 +337,16 @@ fn a_kept_or_found_item_waits_for_enter_which_plans_the_add_again() {
 }
 
 #[test]
-fn a_failed_check_returns_to_the_fields_as_typed() {
+fn a_failed_check_returns_to_the_fields_as_typed_with_its_line_and_nothing_written() {
     let screen = failed();
 
-    assert_eq!(text(&screen), asking_page(DOTS, "example.test_", &[]));
+    let below = [
+        CHECKING,
+        "   Cloudflare     ✗ Cloudflare refused the token",
+        "",
+        NOT_WRITTEN,
+    ];
+    assert_eq!(text(&screen), asking_page(DOTS, "example.test_", &below));
 }
 
 #[test]
