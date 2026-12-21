@@ -215,9 +215,9 @@ pub fn run() -> Result<()> {
                 Step::Quit => {
                     // What a quit leaves running is waited for after this: say so on the plain
                     // terminal, not on the screen's.
-                    if screen.creating() {
+                    if let Some(what) = screen.working() {
                         ratatui::restore();
-                        eprintln!("drydock is stopping the first start …");
+                        eprintln!("drydock is stopping {what} …");
                     }
                     // The screen is one terminal session, so its count is one line at the end,
                     // once the workers are waited for.

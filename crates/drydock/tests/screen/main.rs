@@ -4,6 +4,7 @@
 mod agent;
 mod apps;
 mod checks;
+mod cloudflare;
 mod creating;
 mod destroy;
 mod first_start;

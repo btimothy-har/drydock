@@ -12,6 +12,8 @@ use crate::vendor::{Check, Vendors, line};
 
 /// The item's title, in the vault the client reads.
 pub const ITEM: &str = "cloudflare";
+/// What a refusal for want of the item starts with: the screen asks for the credential on it.
+pub const NOT_SET_UP: &str = "Cloudflare is not set up";
 const TOKEN_FIELD: &str = "cloudflare api token";
 const DOMAINS_FIELD: &str = "domains";
 const ACCOUNT_FIELD: &str = "account";
@@ -235,11 +237,11 @@ pub fn read(op: &OpClient) -> Result<Option<Credential>> {
     }))
 }
 
-/// For the plain commands, which never ask: the kept credential, or what is missing.
+/// The kept credential, or a refusal that begins `NOT_SET_UP`, on which the screen asks for it.
 pub fn required(op: &OpClient) -> Result<Credential> {
     read(op)?.ok_or_else(|| {
         Error::failure(format!(
-            "Cloudflare is not set up: there is no item \"{ITEM}\" in vault \"{}\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+            "{NOT_SET_UP}: there is no item \"{ITEM}\" in vault \"{}\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
             op.vault()
         ))
     })

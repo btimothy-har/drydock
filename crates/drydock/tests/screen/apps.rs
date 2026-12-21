@@ -54,7 +54,7 @@ fn servers(apps: &[(&str, Port)]) -> Vec<ServerRow> {
     ]
 }
 
-fn home_of(apps: &[(&str, Port)]) -> Home {
+pub fn home_of(apps: &[(&str, Port)]) -> Home {
     Home {
         servers: servers(apps),
         ..Home::default()
@@ -92,7 +92,7 @@ fn form() -> Screen {
 }
 
 // The form filled in: a port of `None` is left as offered, any other is typed over the offer.
-fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Screen {
+pub fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Screen {
     let mut screen = form();
     type_text(&mut screen, name);
     tab(&mut screen);
@@ -109,7 +109,7 @@ fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Screen
     screen
 }
 
-fn add(app: &str, port: Option<Port>, private: Option<&str>, public: Option<&str>) -> Action {
+pub fn add(app: &str, port: Option<Port>, private: Option<&str>, public: Option<&str>) -> Action {
     Action::AddApp {
         server: server("orchard"),
         app: app.to_owned().try_into().unwrap(),
@@ -127,7 +127,7 @@ fn remove_tally() -> Action {
     }
 }
 
-fn add_plan() -> Plan {
+pub fn add_plan() -> Plan {
     Plan {
         title: format!("Add app loom to orchard (port 18080, private loom)\n{NOT_MADE}"),
         steps: vec![
@@ -170,7 +170,7 @@ fn running() -> Screen {
 }
 
 // The run heard through: `steps` done, then its `ending` and the Home read again.
-fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
+pub fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
     heard(screen, (0..steps).flat_map(|i| [started(i), done(i)]));
     heard(screen, [finished(ending), Msg::Ran(Ok(home))]);
 }

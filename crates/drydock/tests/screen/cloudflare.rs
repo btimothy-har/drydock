@@ -1,0 +1,369 @@
+//! The page that asks for the Cloudflare credential when an add with a public name is refused
+//! because Cloudflare is not set up: when it opens, its fields, what it shows while the credential
+//! is checked and kept, and where each way out leads.
+
+use crossterm::event::KeyCode;
+use drydock::cloudflare::Outcome;
+use drydock::engine::event::Ending;
+use drydock::screen::{Msg, Screen, Step};
+use drydock::vendor::Check;
+use drydock_core::error::Error;
+
+use super::apps::{add, add_plan, filled, home_of, ran};
+use super::home;
+use super::*;
+
+const REFUSAL: &str = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"ops\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.";
+const TOKEN: &str = "cf_TOKEN-0123.abc";
+const DOTS: &str = "•••••••••••••••••";
+const HINT: &str = "(like example.test, apart by spaces or commas)";
+const HEADER: &str = " drydock ─ add \"lantern\"";
+const ASKING_BAR: &str = "Enter continue   Esc cancel (the app can be added private only)";
+const WORKING_BAR: &str = "Ctrl-c quit";
+
+fn lantern() -> drydock::engine::Action {
+    add("lantern", None, None, Some("lantern.example.test"))
+}
+
+// The add form of a public app, Enter pressed and the engine's refusal heard.
+fn refused() -> Screen {
+    let mut screen = filled("lantern", None, "", "lantern.example.test");
+    assert!(matches!(
+        screen.key(key(KeyCode::Enter)),
+        Step::PlanServer(_)
+    ));
+    screen.on(Msg::ServerPlanned(Err(Error::failure(REFUSAL))));
+    screen
+}
+
+// The page with the token typed and the domains typed, Enter on the last field not yet pressed.
+fn asked(domains: &str) -> Screen {
+    let mut screen = refused();
+    type_text(&mut screen, TOKEN);
+    screen.key(key(KeyCode::Enter));
+    type_text(&mut screen, domains);
+    screen
+}
+
+fn submitted() -> (Screen, Step) {
+    let mut screen = asked("example.test");
+    let step = screen.key(key(KeyCode::Enter));
+    (screen, step)
+}
+
+fn checking() -> Screen {
+    submitted().0
+}
+
+// The page again after a check that failed.
+fn failed() -> Screen {
+    let mut screen = checking();
+    screen.on(failed_check());
+    screen.on(Msg::CloudflareKept(Ok(Outcome::CheckFailed)));
+    screen
+}
+
+fn ok_check() -> Msg {
+    Msg::CloudflareChecked(Check {
+        what: "Cloudflare",
+        outcome: Ok("token valid; 1 domain in your account".to_owned()),
+    })
+}
+
+fn failed_check() -> Msg {
+    Msg::CloudflareChecked(Check {
+        what: "Cloudflare",
+        outcome: Err("Cloudflare refused the token".to_owned()),
+    })
+}
+
+// `token` and `domains` are the two cells as drawn; `below` is what follows a blank row.
+fn asking_page(token: &str, domains: &str, below: &[&str]) -> String {
+    let rule = rule();
+    let token = format!("  Cloudflare API token      {token}");
+    let domains = format!("  Domains                   {domains}");
+    let mut top = vec![
+        HEADER,
+        &rule,
+        "  Cloudflare is not set up, and lantern.example.test needs it.",
+        "",
+        "  drydock checks the token against each domain, read-only, then keeps it in",
+        "  1Password as item \"cloudflare\" in vault \"ops\".",
+        "",
+        &token,
+        &domains,
+    ];
+    if !below.is_empty() {
+        top.push("");
+        top.extend(below);
+    }
+    page(&top, ASKING_BAR)
+}
+
+fn checking_page() -> String {
+    let rule = rule();
+    let top = [
+        HEADER,
+        &rule,
+        "  Checking the token against each domain, read-only …",
+        "",
+        "  Nothing is written until the check is ok.",
+    ];
+    page(&top, WORKING_BAR)
+}
+
+#[test]
+fn a_public_add_refused_for_want_of_cloudflare_opens_the_page_over_its_form() {
+    let screen = refused();
+
+    assert_eq!(text(&screen), asking_page("_", HINT, &[]));
+}
+
+#[test]
+fn esc_gives_the_form_back_with_what_was_typed_and_says_the_app_can_be_added_private_only() {
+    let mut screen = asked("example.test");
+
+    let step = screen.key(key(KeyCode::Esc));
+
+    assert!(is_stay(step));
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
+    assert_eq!(shown[2], "  App name      lantern");
+    assert_eq!(shown[5], "  Public name   lantern.example.test_");
+    assert_eq!(
+        shown[7],
+        "  Cloudflare is not set up: clear the public name to add the app private only"
+    );
+}
+
+// Enter pressed on the form of `screen`, the plan asked for and not yet heard.
+fn entered(mut screen: Screen) -> Screen {
+    screen.key(key(KeyCode::Enter));
+    screen
+}
+
+// Home with one app under the mark's server, `keys` pressed: `x` or `D` asks for a plan.
+fn home_pressed(keys: &str) -> Screen {
+    let tally = home::app("tally", "private", 18080);
+    let mut screen = home::home(vec![home::server("orchard", "ok", vec![tally])]);
+    for letter in keys.chars() {
+        screen.key(press(letter));
+    }
+    screen
+}
+
+#[test]
+fn a_refusal_in_the_words_of_cloudflare_opens_no_page_unless_a_public_add_was_asked() {
+    let words = Error::failure(REFUSAL);
+    let address =
+        Error::failure("lantern.example.test needs Cloudflare, which is not set up: no item");
+    let table = [
+        (
+            "a private add",
+            entered(filled("loom", None, "loom", "")),
+            words.clone(),
+        ),
+        ("a removal", home_pressed("jx"), words.clone()),
+        ("a destroy", home_pressed("D"), words),
+        (
+            "a public add refused for its address",
+            entered(filled("lantern", None, "", "lantern.example.test")),
+            address,
+        ),
+    ];
+    for (case, mut screen, error) in table {
+        screen.on(Msg::ServerPlanned(Err(error)));
+
+        let shown = text(&screen);
+        assert!(shown.contains("The plan could not be made: "), "{case}");
+        assert!(!shown.contains(ASKING_BAR), "{case}");
+    }
+}
+
+#[test]
+fn a_replan_after_a_stopped_run_that_is_refused_opens_the_page_too() {
+    let mut screen = entered(filled("lantern", None, "", "lantern.example.test"));
+    screen.on(Msg::ServerPlanned(Ok(add_plan())));
+    screen.key(press('y'));
+    let home = Home {
+        vault: VAULT.to_owned(),
+        ..home_of(&[])
+    };
+    ran(&mut screen, 1, Ending::Stopped, home);
+    assert!(matches!(screen.key(press('r')), Step::PlanServer(_)));
+
+    screen.on(Msg::ServerPlanned(Err(Error::failure(REFUSAL))));
+
+    assert_eq!(text(&screen), asking_page("_", HINT, &[]));
+}
+
+#[test]
+fn the_token_is_typed_as_dots_the_domains_as_typed_and_backspace_takes_one_off() {
+    let mut screen = refused();
+    type_text(&mut screen, "abcd");
+    screen.key(key(KeyCode::Backspace));
+    assert_eq!(text(&screen), asking_page("•••_", HINT, &[]));
+
+    screen.key(key(KeyCode::Tab));
+    type_text(&mut screen, "Example.test, b.test");
+
+    assert_eq!(
+        text(&screen),
+        asking_page("•••", "Example.test, b.test_", &[])
+    );
+}
+
+#[test]
+fn tab_down_up_and_enter_on_the_token_move_to_the_domains() {
+    let table = [
+        ("tab", KeyCode::Tab),
+        ("down", KeyCode::Down),
+        ("enter on the token", KeyCode::Enter),
+        ("up wraps round", KeyCode::Up),
+    ];
+    for (case, code) in table {
+        let mut screen = refused();
+
+        let step = screen.key(key(code));
+        type_text(&mut screen, "z");
+
+        assert!(is_stay(step), "{case}");
+        assert_eq!(
+            rows(&screen, 80, 24)[8],
+            "  Domains                   z_",
+            "{case}"
+        );
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn enter_on_the_domains_with_a_wrong_answer_says_why_under_the_fields_and_starts_nothing() {
+    let table = [
+        ("no token", "", "example.test", "a token must be one or more of A-Za-z0-9._=+/-"),
+        ("no domain", TOKEN, "", "name at least one domain"),
+        ("a word that is not a name", TOKEN, "example.test not_a_name", "domain 2 is not a name like example.test"),
+    ];
+    for (case, token, domains, why) in table {
+        let mut screen = refused();
+        type_text(&mut screen, token);
+        screen.key(key(KeyCode::Tab));
+        type_text(&mut screen, domains);
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        assert!(is_stay(step), "{case}");
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(shown[10], format!("  {why}"), "{case}");
+        assert!(!text(&screen).contains("Checking the token"), "{case}");
+    }
+}
+
+#[test]
+fn a_good_answer_starts_one_check_and_until_it_ends_only_ctrl_c_is_heard() {
+    let (mut screen, step) = submitted();
+
+    assert!(matches!(step, Step::KeepCloudflare(_)));
+    let want = checking_page();
+    assert_eq!(text(&screen), want);
+    for pressed in [
+        press('x'),
+        press('q'),
+        key(KeyCode::Tab),
+        key(KeyCode::Backspace),
+        key(KeyCode::Enter),
+        key(KeyCode::Esc),
+    ] {
+        assert!(is_stay(screen.key(pressed)));
+        assert_eq!(text(&screen), want);
+    }
+    assert!(is_quit(screen.key(ctrl('c'))));
+}
+
+#[test]
+fn a_quit_during_the_check_is_told_what_it_waits_for_and_not_after_it() {
+    let mut screen = checking();
+    let during = screen.working();
+    screen.on(failed_check());
+    screen.on(Msg::CloudflareKept(Ok(Outcome::CheckFailed)));
+
+    assert_eq!(
+        (during, screen.working()),
+        (Some("the Cloudflare check"), None)
+    );
+}
+
+#[test]
+fn a_check_that_passes_shows_that_the_credential_is_being_kept() {
+    let mut screen = checking();
+
+    screen.on(ok_check());
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(
+        shown[2],
+        "  Keeping it in 1Password: item \"cloudflare\" in vault \"ops\" …"
+    );
+    assert_eq!(shown[23], format!("  {WORKING_BAR}"));
+}
+
+#[test]
+#[rustfmt::skip]
+fn a_kept_or_found_item_waits_for_enter_which_plans_the_add_again() {
+    let table = [
+        ("made", vec![ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))], 2, "  Kept in 1Password: item \"cloudflare\" in vault \"ops\"."),
+        ("already there", vec![Msg::CloudflareKept(Ok(Outcome::AlreadyThere))], 2, "  The item \"cloudflare\" is already in vault \"ops\": drydock uses it, and what"),
+    ];
+    for (case, heard, at, line) in table {
+        let mut screen = checking();
+        for msg in heard {
+            screen.on(msg);
+        }
+        let shown = rows(&screen, 80, 24);
+        assert_eq!((shown[at].as_str(), shown[23].as_str()), (line, "  Enter continue"), "{case}");
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanServer(action) = step else {
+            panic!("{case}: {step:?}")
+        };
+        assert_eq!(action, lantern(), "{case}");
+        assert!(text(&screen).starts_with(" drydock ─ add \"lantern\" to \"orchard\" ─ plan"), "{case}");
+    }
+}
+
+#[test]
+fn a_failed_check_returns_to_the_fields_as_typed() {
+    let screen = failed();
+
+    assert_eq!(text(&screen), asking_page(DOTS, "example.test_", &[]));
+}
+
+#[test]
+fn an_item_that_cannot_be_made_returns_to_the_fields_with_why() {
+    let mut screen = checking();
+    screen.on(ok_check());
+
+    screen.on(Msg::CloudflareKept(Err(Error::failure(
+        "1Password is down",
+    ))));
+
+    let below = ["  The Cloudflare credential was not kept: 1Password is down"];
+    assert_eq!(text(&screen), asking_page(DOTS, "example.test_", &below));
+}
+
+#[test]
+fn the_token_is_in_no_page_of_the_flow_and_not_in_what_the_step_says_of_itself() {
+    let (mut screen, step) = submitted();
+    let mut seen = vec![format!("{step:?}"), text(&screen)];
+    for msg in [ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))] {
+        screen.on(msg);
+        seen.push(text(&screen));
+    }
+    seen.push(text(&failed()));
+    seen.push(text(&asked("example.test")));
+
+    for shown in seen {
+        assert!(!shown.contains(TOKEN), "{shown}");
+    }
+}
