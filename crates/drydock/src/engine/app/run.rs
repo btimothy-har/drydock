@@ -212,8 +212,8 @@ impl<'a> Engine<'a> {
         Ok(c.finish())
     }
 
-    // Looks at the Service's name until it answers or the window ends, telling what the look
-    // finds each time that changes.
+    // Looks at the Service's name until it answers, the window ends or a stop is heard, telling
+    // what the look finds each time that changes.
     fn wait_for_service(
         &self,
         held: &Prepared,
@@ -254,6 +254,16 @@ impl<'a> Engine<'a> {
             }
             if Instant::now() >= end {
                 c.fail(at, failure);
+                return;
+            }
+            if (c.stop)() {
+                c.emit(Event::StepFailed {
+                    step: at,
+                    message: format!(
+                        r#"stopped while waiting for Service "{name}": run the same command again to wait for it again"#
+                    ),
+                });
+                c.ending = Ending::Stopped;
                 return;
             }
             thread::sleep(self.service_pause);

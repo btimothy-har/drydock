@@ -40,13 +40,14 @@ fn the_wait_tells_what_it_sees_as_it_changes_and_ends_when_the_name_answers() {
 }
 
 #[test]
-fn a_wait_that_ends_fails_saying_what_to_do_and_leaves_the_entry() {
+fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry() {
     let unresolved = format!(
         r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of Service "tally" in Tailscale's console, then run the same command again"#
     );
     let silent = format!(
         "{HOST} resolves but port 443 does not answer: usually the policy has no grant from this Mac to the apps' tag: check the grant line of your policy, then run the same command again"
     );
+    let stopped = r#"stopped while waiting for Service "tally": run the same command again to wait for it again"#;
     // (case, what the name does, the window, the ask a stop is heard from, the looks at the name,
     // the stops asked, how it ends, the words)
     let rows = [
@@ -69,6 +70,16 @@ fn a_wait_that_ends_fails_saying_what_to_do_and_leaves_the_entry() {
             4,
             Ending::Failed,
             silent,
+        ),
+        (
+            "a stop heard while it waits",
+            NameUnresolved,
+            HOUR,
+            5,
+            2,
+            6,
+            Ending::Stopped,
+            stopped.to_owned(),
         ),
     ];
     for (case, says, window, stop, looks, asks, ending, failure) in rows {
