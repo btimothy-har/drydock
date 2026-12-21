@@ -114,7 +114,7 @@ pub(super) fn failed(step: usize, message: &str) -> Msg {
     })
 }
 
-fn note(message: &str) -> Msg {
+pub(super) fn note(message: &str) -> Msg {
     event(Event::Note {
         message: message.to_owned(),
     })
