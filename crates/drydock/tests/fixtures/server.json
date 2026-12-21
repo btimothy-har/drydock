@@ -1,0 +1,25 @@
+{
+  "region": "sgp",
+  "size": "vc2-1c-2gb",
+  "image": "Ubuntu 26.04 LTS x64",
+  "secret_service_account": "srv-orchard-1",
+  "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee orchard",
+  "apps": {
+    "lantern": {
+      "port": 18081,
+      "public": "lantern.example.test",
+      "secrets": [
+        "API_KEY",
+        "DATABASE_URL"
+      ],
+      "login_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-lantern"
+    },
+    "tally": {
+      "port": 18080,
+      "private": "tally",
+      "secrets": [
+        "DATABASE_URL"
+      ]
+    }
+  }
+}

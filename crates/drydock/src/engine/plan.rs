@@ -1,0 +1,152 @@
+//! What an action will do, step by step, as the screen and the plain commands show it. A
+//! plan holds names and words only: a secret value never exists in the program, so it is
+//! never in a plan.
+
+use std::fmt;
+
+use drydock_core::types::{AppName, ServerName, required};
+use serde::{Deserialize, Serialize};
+
+/// What the login step of a new server says when it learns the host key.
+pub const ADMIN_LOGIN: &str = "admin login";
+
+/// What the target of the step that removes the server's machine from Tailscale starts with.
+pub const MACHINE: &str = "machine ";
+
+/// What the target of a step about an app's login key pair in 1Password starts with.
+pub const LOGIN_KEY_PAIR_OF: &str = "login key pair of ";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub title: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub account: Account,
+    pub verb: Verb,
+    pub target: String,
+    /// How to take the step back, in words; `None` when it cannot be undone.
+    #[serde(deserialize_with = "required")]
+    pub undo: Option<String>,
+}
+
+// What a step that records what a killed run left says after the servers it names.
+const LEFT_BEHIND: &str = ", left by an earlier run";
+
+// What it says more when 1Password's own copy of a state did not match what its row says.
+const REPAIRS: &str =
+    " (the state 1Password holds for it does not match its own marks; the one left replaces it)";
+
+impl Step {
+    /// The first step of a plan made after a killed run left newer states of these servers
+    /// than the recorded ones. `repairs` says that the item 1Password holds is not usable as it
+    /// is, and the state that was left is stored in its place.
+    pub fn left_behind(servers: &[ServerName], repairs: bool) -> Step {
+        let names: Vec<&str> = servers.iter().map(ServerName::as_str).collect();
+        let noun = if names.len() == 1 {
+            "server"
+        } else {
+            "servers"
+        };
+        let more = if repairs { REPAIRS } else { "" };
+        Step {
+            account: Account::OnePassword,
+            verb: Verb::Record,
+            target: format!("{noun} {}{LEFT_BEHIND}{more}", names.join(", ")),
+            undo: None,
+        }
+    }
+
+    pub fn is_left_behind(&self) -> bool {
+        self.account == Account::OnePassword && self.target.contains(LEFT_BEHIND)
+    }
+
+    /// The login that learns the server's host key, not the one that checks it against the record.
+    pub fn learns_the_host_key(&self) -> bool {
+        self.account == Account::Server && self.verb == Verb::Check && self.target == ADMIN_LOGIN
+    }
+
+    /// The step that takes the server's machine out of Tailscale.
+    pub fn removes_the_machine(&self) -> bool {
+        self.account == Account::Tailscale
+            && self.verb == Verb::Remove
+            && self.target.starts_with(MACHINE)
+    }
+
+    /// The app whose login key pair this step removes from 1Password.
+    pub fn removes_a_login_key(&self) -> Option<AppName> {
+        let app = self.target.strip_prefix(LOGIN_KEY_PAIR_OF)?;
+        (self.account == Account::OnePassword && self.verb == Verb::Remove)
+            .then(|| AppName::try_from(app.to_owned()).ok())
+            .flatten()
+    }
+}
+
+/// Where a step acts: the left column of a plan screen. `Server` is the server the action is
+/// about, which the screens and the plain command name in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Account {
+    Vultr,
+    Tailscale,
+    Cloudflare,
+    #[serde(rename = "1password")]
+    OnePassword,
+    Server,
+    Check,
+}
+
+impl Account {
+    /// The words of the left column: the account as its owner writes it, the server's own name
+    /// for what happens on the server.
+    pub fn place(self, server: &ServerName) -> String {
+        match self {
+            Account::Vultr => "Vultr".to_owned(),
+            Account::Tailscale => "Tailscale".to_owned(),
+            Account::Cloudflare => "Cloudflare".to_owned(),
+            Account::OnePassword => "1Password".to_owned(),
+            Account::Server => server.to_string(),
+            Account::Check => "check".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verb {
+    Create,
+    Change,
+    Replace,
+    Remove,
+    Write,
+    Record,
+    Install,
+    Wait,
+    Check,
+    /// A step only a person can take, such as one in a vendor's console: the run never
+    /// takes it and ends on its words as a note.
+    #[serde(rename = "by_hand")]
+    ByHand,
+}
+
+// The words of the JSON, so a plan reads the same as text and as JSON.
+pub(crate) fn word(value: &impl Serialize, f: &mut fmt::Formatter) -> fmt::Result {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(word)) => f.write_str(&word),
+        _ => Err(fmt::Error),
+    }
+}
+
+// The words of the screens and the plain command; the JSON keeps `by_hand`.
+impl fmt::Display for Verb {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Verb::ByHand => f.write_str("by hand"),
+            _ => word(self, f),
+        }
+    }
+}

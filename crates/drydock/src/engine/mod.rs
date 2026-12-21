@@ -1,0 +1,823 @@
+//! The order of one action: the lock of the work folder, what the store holds and what a killed
+//! run left in the server's folder (settled before anything is touched), then the steps, then
+//! the record, which also runs after a step failed. `plan` changes nothing in the store or the
+//! accounts; `run` reads again and refuses a plan that is not the one shown.
+
+mod destroy;
+mod join;
+
+pub mod event;
+pub mod plan;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use drydock_core::error::{Error, Result};
+use drydock_core::process::Runner;
+use drydock_core::types::{ServerName, VendorWord};
+
+use crate::model::{ServerFile, Settings};
+use crate::op::server::login_key_title;
+use crate::op::{Item, OpClient};
+use crate::store::{ServerRow, StateFile, Store, Want, Write};
+use crate::tofu::machine::{Machine, inputs};
+use crate::tofu::{self, Mode, Summary, Tofu};
+use crate::vendor::Vendors;
+use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
+use destroy::Removal;
+use event::{Ending, Event};
+use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// `region` and `size` are what a person asked for. `None` takes the server's row, or the
+    /// settings' default for a new server; a value that differs from a row is refused.
+    New {
+        name: ServerName,
+        region: Option<VendorWord>,
+        size: Option<VendorWord>,
+    },
+    /// Takes the machine down and the server's row out of the store.
+    Destroy { name: ServerName },
+}
+
+impl Action {
+    pub fn name(&self) -> &ServerName {
+        let (Action::New { name, .. } | Action::Destroy { name }) = self;
+        name
+    }
+}
+
+pub struct Engine<'a> {
+    runner: &'a Runner,
+    store: &'a dyn Store,
+    workdir: &'a Workdir,
+    item: &'a Item,
+    op: Option<&'a OpClient>,
+    /// How long each join step (the machine appears on the tailnet, it answers a login) waits, and the pause between tries.
+    pub join_window: Duration,
+    pub join_pause: Duration,
+}
+
+// What a killed run left in the server's folder: a state newer than the one the store holds.
+// `repairs` is set when the store's own copy of its state did not match what its row says, so the
+// state in the folder is stored in its place.
+struct Left {
+    repairs: bool,
+}
+
+// Everything one action holds from its start to its record. The folder is held until the first
+// write that carries its state through to the store.
+struct Prepared<'l> {
+    settings: Settings,
+    row: Option<ServerRow>,
+    dir: Option<ServerDir<'l>>,
+    record: ServerFile,
+    left: Option<Left>,
+}
+
+impl Prepared<'_> {
+    fn dir(&self) -> &ServerDir<'_> {
+        self.dir
+            .as_ref()
+            .expect("the folder is held until its first write")
+    }
+}
+
+// The record step: started, the folder ended by `end` (the rule of its drop, or a destroy's
+// forget), and ended `StepDone` or `StepFailed`. Whether the step failed.
+fn finish_record(
+    p: Prepared,
+    step: usize,
+    emit: &mut dyn FnMut(Event),
+    end: impl FnOnce(ServerDir) -> Result<()>,
+) -> bool {
+    emit(Event::StepStarted { step });
+    match p.dir.map(end).transpose() {
+        Ok(_) => {
+            emit(Event::StepDone { step });
+            false
+        }
+        Err(e) => {
+            emit(Event::StepFailed {
+                step,
+                message: e.message,
+            });
+            true
+        }
+    }
+}
+
+// Past step 0 of a plan that leads with what a killed run left the run has done something, so
+// what stops it is the failure of step 1, not an `Err`, which says nothing was done.
+fn step_one_failed(emit: &mut dyn FnMut(Event), message: String) -> Result<Ending> {
+    emit(Event::StepStarted { step: 1 });
+    emit(Event::StepFailed { step: 1, message });
+    emit(Event::Finished {
+        ending: Ending::Failed,
+    });
+    Ok(Ending::Failed)
+}
+
+// The record of the server the action makes: the known one (the folder's when a leftover is
+// stored first, else the row's), which what a person gave may not change, or a new one made of
+// what they gave and the settings' defaults. A destroy's is the known one.
+fn record_of(
+    known: Option<&ServerFile>,
+    settings: &Settings,
+    action: &Action,
+) -> Result<ServerFile> {
+    let (name, region, size) = match action {
+        Action::New { name, region, size } => (name, region, size),
+        Action::Destroy { name } => {
+            return known
+                .cloned()
+                .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
+        }
+    };
+    let Some(known) = known else {
+        return Ok(ServerFile {
+            region: region
+                .clone()
+                .unwrap_or_else(|| settings.defaults.region.clone()),
+            size: size
+                .clone()
+                .unwrap_or_else(|| settings.defaults.size.clone()),
+            image: settings.vultr.os.clone(),
+            secret_service_account: None,
+            host_key: None,
+            device_id: None,
+            apps: BTreeMap::new(),
+        });
+    };
+    let differs = |given: &Option<VendorWord>, current: &VendorWord| {
+        given.as_ref().is_some_and(|given| given != current)
+    };
+    if differs(region, &known.region) || differs(size, &known.size) {
+        return Err(Error::failure(format!(
+            "{name} is already made in region {}, size {}; --region and --size cannot change it",
+            known.region, known.size
+        )));
+    }
+    Ok(known.clone())
+}
+
+// What the plan counts for the server, as its step words it.
+fn server_counts(name: &ServerName, own: &Summary) -> String {
+    format!(
+        "server {name} (add {}, change {}, destroy {})",
+        own.add, own.change, own.remove
+    )
+}
+
+// A file of the server's folder that cannot be read: the folder is named and the way on told.
+fn unreadable(dir: &ServerDir, e: Error) -> Error {
+    Error::failure(format!(
+        "{}: {}; {ASIDE}",
+        dir.folder().display(),
+        e.message
+    ))
+}
+
+// Reads the state in the server's folder and the one in the store's row, both before anything is
+// touched, and settles which is the newer: none is left, or the folder's is a leftover of a killed
+// run that the first step stores. A stale state in the folder is replaced by the row's, and
+// the row's is put in an empty folder for OpenTofu to read. With no row, a folder state that
+// lists no resources is what a destroy ended when it was killed between the store's forget and
+// the folder's end: there is nothing in it to store, and it is emptied.
+fn settle(dir: &ServerDir, name: &ServerName, row: Option<&ServerRow>) -> Result<Option<Left>> {
+    let folder = dir.folder().display();
+    let found = dir.state().map_err(|e| unreadable(dir, e))?;
+    let unmatched = || {
+        Error::failure(format!(
+            "the state in 1Password's item for {name} is not the one its marks say, and {folder} has none newer to store in its place: restore an earlier version of the item in 1Password, then run this again"
+        ))
+    };
+    let Some(row) = row else {
+        return match found {
+            Some(state) if state.holds_no_resources() => dir.remove_state().map(|()| None),
+            Some(_) => Ok(Some(Left { repairs: false })),
+            None => Ok(None),
+        };
+    };
+    let Some(found) = found else {
+        let state = row.state.as_ref().ok_or_else(unmatched)?;
+        dir.put_state(state)?;
+        return Ok(None);
+    };
+    if found.lineage() != row.state_lineage {
+        return Err(Error::failure(format!(
+            "{folder} holds a state of another lineage than the one 1Password holds for {name}: {ASIDE}"
+        )));
+    }
+    let left = |repairs| Ok(Some(Left { repairs }));
+    let Some(held) = &row.state else {
+        if let Some(attached) = row.attached_serial.filter(|a| *a > found.serial()) {
+            return Err(Error::failure(format!(
+                "the state attached to 1Password's item for {name} has serial {attached}, newer than the serial {} in {folder}, though the item's marks say {}: drydock does not replace it; set the item's state serial to {attached} to keep that state, or restore an earlier version of the item, then run this again",
+                found.serial(),
+                row.state_serial
+            )));
+        }
+        return if found.serial() >= row.state_serial {
+            left(true)
+        } else {
+            Err(unmatched())
+        };
+    };
+    match found.serial().cmp(&row.state_serial) {
+        std::cmp::Ordering::Greater => left(false),
+        std::cmp::Ordering::Equal if found.bytes() == held.bytes() => Ok(None),
+        std::cmp::Ordering::Equal => Err(Error::failure(format!(
+            "{folder} and 1Password hold two different states of {name} with the same serial: drydock does not choose between them; {ASIDE}"
+        ))),
+        std::cmp::Ordering::Less => {
+            dir.put_state(held)?;
+            Ok(None)
+        }
+    }
+}
+
+impl<'a> Engine<'a> {
+    pub fn new(
+        runner: &'a Runner,
+        store: &'a dyn Store,
+        workdir: &'a Workdir,
+        item: &'a Item,
+    ) -> Engine<'a> {
+        Engine {
+            runner,
+            store,
+            workdir,
+            item,
+            op: None,
+            join_window: Duration::from_secs(600),
+            join_pause: Duration::from_secs(10),
+        }
+    }
+
+    /// The 1Password client a destroy deletes its apps' login keys through.
+    pub fn with_op(mut self, op: &'a OpClient) -> Engine<'a> {
+        self.op = Some(op);
+        self
+    }
+
+    /// What the action would do, read from the store, the accounts and the recipe; nothing is
+    /// held when it returns.
+    pub fn plan(&self, action: &Action) -> Result<Plan> {
+        let lock = self.workdir.lock()?;
+        let p = self.prepare(&lock, action)?;
+        let tofu = self.tofu(&lock, &p, action)?;
+        let (mut plan, _) = self.build(&p, &tofu, action, false)?;
+        if let Some(left) = &p.left {
+            plan.steps.insert(
+                0,
+                Step::left_behind(std::slice::from_ref(action.name()), left.repairs),
+            );
+        }
+        Ok(plan)
+    }
+
+    /// Does the plan, one event per step. An `Err` means the plan was refused or nothing could
+    /// start, and nothing was done. A step that fails, or a `stop` answered after a step, ends
+    /// the run after the record. A `stop` answered before the first step ends it `Stopped` with
+    /// nothing stored, except in a plan that starts with what a killed run left, whose step
+    /// runs first.
+    ///
+    /// A plan that starts with what a killed run left has that stored first, as its step 0. The
+    /// rest must be what a plan made after it shows; when it is not, or cannot start, that is
+    /// the failure of step 1 and not an `Err`, for something was done.
+    pub fn run(
+        &self,
+        action: &Action,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        let Some((_, rest)) = shown
+            .steps
+            .split_first()
+            .filter(|(s, _)| s.is_left_behind())
+        else {
+            return self.run_steps(action, shown, emit, stop);
+        };
+        match self.store_what_was_left(action, emit)? {
+            Err(message) => {
+                emit(Event::StepFailed { step: 0, message });
+                emit(Event::Finished {
+                    ending: Ending::Failed,
+                });
+                return Ok(Ending::Failed);
+            }
+            Ok(()) => emit(Event::StepDone { step: 0 }),
+        }
+        if stop() {
+            emit(Event::Finished {
+                ending: Ending::Stopped,
+            });
+            return Ok(Ending::Stopped);
+        }
+        let now = match self.plan(action) {
+            Ok(now) if now.steps == rest => now,
+            Ok(_) => {
+                let message = "the plan changed since it was shown; only what an earlier run left was stored: run the same command again";
+                return step_one_failed(emit, message.to_owned());
+            }
+            Err(e) => return step_one_failed(emit, e.message),
+        };
+        let shift = |event: Event| match event {
+            Event::StepStarted { step } => Event::StepStarted { step: step + 1 },
+            Event::StepDone { step } => Event::StepDone { step: step + 1 },
+            Event::StepByHand { step } => Event::StepByHand { step: step + 1 },
+            Event::StepFailed { step, message } => Event::StepFailed {
+                step: step + 1,
+                message,
+            },
+            Event::Output { step, line } => Event::Output {
+                step: step + 1,
+                line,
+            },
+            other => other,
+        };
+        let ended = self.run_steps(action, &now, &mut |event| emit(shift(event)), stop);
+        ended.or_else(|e| step_one_failed(emit, e.message))
+    }
+
+    // Stores what a killed run left: the folder's state and its record, in the store. The inner
+    // error is the store's; the outer one, that nothing could start.
+    fn store_what_was_left(
+        &self,
+        action: &Action,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<std::result::Result<(), String>> {
+        let lock = self.workdir.lock()?;
+        let mut p = self.prepare(&lock, action)?;
+        emit(Event::StepStarted { step: 0 });
+        Ok(self
+            .store_folder(&mut p, action.name())
+            .map_err(|e| e.message))
+    }
+
+    fn run_steps(
+        &self,
+        action: &Action,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        emit(Event::Preparing);
+        let name = action.name();
+        let lock = self.workdir.lock()?;
+        let mut p = self.prepare(&lock, action)?;
+        let (tofu, renewed) = self.start(&lock, &p, action, shown)?;
+        // A replace makes a new machine over a state that holds the old one.
+        let replaces = renewed && p.dir().state()?.is_some_and(|s| s.holds_the_machine());
+
+        let record = shown.steps.len() - 1;
+        let mut ending = Ending::Done;
+        // What a person must know, said after the record.
+        let mut notes = Vec::new();
+        for (step, s) in shown.steps[..record].iter().enumerate() {
+            // Asked at the top, so a stop that came while the last step ran leaves nothing to stop.
+            if stop() {
+                if step == 0 {
+                    // Nothing is stored yet: the folder ends with `p`.
+                    emit(Event::Finished {
+                        ending: Ending::Stopped,
+                    });
+                    return Ok(Ending::Stopped);
+                }
+                ending = Ending::Stopped;
+                break;
+            }
+            emit(Event::StepStarted { step });
+            let done = match s.account {
+                Account::Vultr => {
+                    let ready = if replaces {
+                        self.remove_old_device(&p, name, &mut notes)
+                    } else {
+                        Ok(())
+                    };
+                    ready.and_then(|()| self.apply(&mut p, &tofu, action, renewed, step, emit))
+                }
+                Account::Tailscale if s.removes_the_machine() => {
+                    let tag = p.settings.tags.server.as_str();
+                    match self.remove_machine(name, tag, p.record.device_id.as_ref(), false) {
+                        Removal::Removed => Ok(()),
+                        Removal::Absent(note) => {
+                            notes.push(note);
+                            Ok(())
+                        }
+                        Removal::ByHand(note) => {
+                            notes.push(note);
+                            emit(Event::StepByHand { step });
+                            continue;
+                        }
+                    }
+                }
+                Account::Tailscale => {
+                    self.appear(name, p.settings.tags.server.as_str())
+                        .map(|joined| {
+                            notes.extend(joined.note);
+                            // Written with the host key once the login has shown the machine is this
+                            // server's, not a machine of the name that is another's.
+                            if let Some(device) = joined.device {
+                                p.record.device_id = Some(device);
+                            }
+                        })
+                }
+                Account::OnePassword => self.remove_login_key(name, s),
+                _ => self.log_in_and_record(&mut p, name),
+            };
+            if let Err(e) = done {
+                emit(Event::StepFailed {
+                    step,
+                    message: e.message,
+                });
+                ending = Ending::Failed;
+                break;
+            }
+            emit(Event::StepDone { step });
+        }
+
+        let destroyed = matches!(action, Action::Destroy { .. }) && ending == Ending::Done;
+        if finish_record(p, record, emit, |dir| {
+            if destroyed {
+                self.forget(dir, name)
+            } else {
+                dir.release()
+            }
+        }) {
+            ending = Ending::Failed;
+        }
+        for message in notes {
+            emit(Event::Note { message });
+        }
+        if matches!(action, Action::New { .. }) && ending == Ending::Done {
+            emit(Event::Note {
+                message: format!("log in with: ssh admin@{name}"),
+            });
+        }
+        emit(Event::Finished { ending });
+        Ok(ending)
+    }
+
+    // Reads the store and the server's folder, and settles what is in the folder. Nothing is
+    // changed but the folder: no OpenTofu run may be going on in it, and the state the store holds
+    // is put in it when the plan needs it.
+    fn prepare<'l>(&self, lock: &'l Lock, action: &Action) -> Result<Prepared<'l>> {
+        let name = action.name();
+        let mut snapshot = self.store.load(&Want {
+            states: BTreeSet::from([name.clone()]),
+        })?;
+        let settings = snapshot.settings.ok_or_else(|| {
+            Error::failure("1Password holds no settings yet: set drydock up first")
+        })?;
+        let row = snapshot.servers.remove(name);
+        let vault_id = self.item.vault_id()?;
+        let mut dir = self.workdir.server(lock, name, row.as_ref())?;
+        dir.claim(vault_id)?;
+        if tofu::still_running(&dir.state_path()) {
+            return Err(Error::failure(format!(
+                "an OpenTofu run for {name} from an earlier drydock is still going on: wait for it to end, then run this again"
+            )));
+        }
+        let left = settle(&dir, name, row.as_ref())?;
+        // The record the action starts from: the folder's when a leftover is stored first (the
+        // killed run put it beside its state), else the row's.
+        let known = match left {
+            Some(_) => dir
+                .record()
+                .map_err(|e| unreadable(&dir, e))?
+                .or_else(|| row.as_ref().map(|r| r.record.clone())),
+            None => row.as_ref().map(|r| r.record.clone()),
+        };
+        if left.is_some() && known.is_none() {
+            return Err(Error::failure(format!(
+                "{} holds a state of {name} that neither 1Password nor the folder has a record for: {ASIDE}",
+                dir.folder().display()
+            )));
+        }
+        let record = record_of(known.as_ref(), &settings, action)?;
+        Ok(Prepared {
+            settings,
+            row,
+            dir: Some(dir),
+            record,
+            left,
+        })
+    }
+
+    // OpenTofu over the server's folder and the unpacked recipe. The machine's inputs are read
+    // first, so a missing admin key is told before a missing credential.
+    fn tofu(&self, lock: &Lock, p: &Prepared, action: &Action) -> Result<Tofu<'a>> {
+        let machine = Machine {
+            name: action.name(),
+            region: p.record.region.as_str(),
+            size: p.record.size.as_str(),
+            image: p.record.image.as_str(),
+            network: p.settings.vultr.network.as_str(),
+            tag: p.settings.tags.server.as_str(),
+        };
+        let inputs = inputs(&machine, self.item)?;
+        let recipe = self.workdir.unpack_recipe(lock)?;
+        Ok(Tofu::new(self.runner, recipe, p.dir().state_path(), inputs))
+    }
+
+    // Reads the plan again, keeping OpenTofu's plan for the apply. It must be the one shown, and
+    // no leftover may have come since.
+    fn start(
+        &self,
+        lock: &Lock,
+        p: &Prepared,
+        action: &Action,
+        shown: &Plan,
+    ) -> Result<(Tofu<'a>, bool)> {
+        let tofu = self.tofu(lock, p, action)?;
+        let (plan, renewed) = self.build(p, &tofu, action, true)?;
+        if p.left.is_some() || &plan != shown {
+            return Err(Error::failure(
+                "the plan changed since it was shown: run the same command again",
+            ));
+        }
+        Ok((tofu, renewed))
+    }
+
+    fn build(
+        &self,
+        p: &Prepared,
+        tofu: &Tofu,
+        action: &Action,
+        save: bool,
+    ) -> Result<(Plan, bool)> {
+        let name = action.name();
+        let destroy = matches!(action, Action::Destroy { .. });
+        if destroy && !p.record.apps.is_empty() {
+            self.need_op(name)?;
+        }
+        let held = p.dir().state()?.is_some_and(|s| s.holds_the_machine());
+        if !held {
+            self.refuse_a_server_vultr_holds(name, destroy, &p.record)?;
+            if !destroy {
+                self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
+            }
+        }
+        if p.row.is_none() {
+            self.refuse_an_id_vultr_lacks(action, &p.record)?;
+        }
+        tofu.init()?;
+        let mode = if destroy { Mode::Destroy } else { Mode::Apply };
+        let changes = if save {
+            tofu.plan_to_apply(mode)?
+        } else {
+            tofu.plan(mode)?
+        };
+        let what = if destroy { "Remove" } else { "New" };
+        let title = format!(
+            "{what} server {name} ({}, {})",
+            p.record.region, p.record.size
+        );
+        let step = |account, verb, target: String, undo| Step {
+            account,
+            verb,
+            target,
+            undo,
+        };
+        let mut steps = Vec::new();
+        let known = p.record.host_key.is_some() && !changes.machine_made;
+        if !changes.is_empty() {
+            let verb = match changes {
+                _ if destroy => Verb::Remove,
+                Summary {
+                    add: 0,
+                    remove: 1..,
+                    ..
+                } => Verb::Remove,
+                Summary { remove: 1.., .. } => Verb::Replace,
+                Summary { change: 0, .. } => Verb::Create,
+                _ => Verb::Change,
+            };
+            // A server the store holds before this step is not undone by destroying it; a
+            // leftover is stored first, so the plan after it words this step as the one before.
+            let undo = (!destroy && p.row.is_none() && p.left.is_none())
+                .then(|| format!("drydock server destroy {name}"));
+            // A replace takes the old machine's device off the tailnet in this step, right before
+            // the apply: the new machine then joins under the name, and the wait finds it and not
+            // the old device.
+            let counts = server_counts(name, &changes);
+            let target = if held && changes.machine_made {
+                format!("{counts}; the machine being replaced leaves the tailnet first")
+            } else {
+                counts
+            };
+            steps.push(step(Account::Vultr, verb, target, undo));
+        }
+        if destroy {
+            let machine = format!("{MACHINE}{name}");
+            steps.push(step(Account::Tailscale, Verb::Remove, machine, None));
+            for app in p.record.apps.keys() {
+                let key = format!("{LOGIN_KEY_PAIR_OF}{app}");
+                steps.push(step(Account::OnePassword, Verb::Remove, key, None));
+            }
+        } else {
+            let log_in = if known {
+                format!("{ADMIN_LOGIN}, host key already on record")
+            } else {
+                ADMIN_LOGIN.to_owned()
+            };
+            steps.push(step(
+                Account::Tailscale,
+                Verb::Wait,
+                format!("{name} joins the tailnet"),
+                None,
+            ));
+            steps.push(step(Account::Server, Verb::Check, log_in, None));
+        }
+        let last = if destroy { Verb::Remove } else { Verb::Record };
+        steps.push(step(
+            Account::OnePassword,
+            last,
+            format!("server {name}"),
+            None,
+        ));
+        Ok((Plan { title, steps }, changes.machine_made))
+    }
+
+    // A machine no state holds is one the account may still hold (a creation cut after Vultr made
+    // it leaves a state with the tailnet key and no instance): a creation would make a second
+    // beside it, and a destroy would forget the row, the one record of it.
+    fn refuse_a_server_vultr_holds(
+        &self,
+        name: &ServerName,
+        destroy: bool,
+        record: &ServerFile,
+    ) -> Result<()> {
+        let key = self.item.field("vultr api key")?;
+        let held = Vendors::new(self.runner).vultr_servers_labelled(key, name.as_str())?;
+        if held.is_empty() {
+            return Ok(());
+        }
+        let ids = held.join(", ");
+        Err(Error::failure(if destroy {
+            let items: Vec<String> = [format!("\"server {name}\"")]
+                .into_iter()
+                .chain(
+                    record
+                        .apps
+                        .keys()
+                        .map(|app| format!("\"{}\"", login_key_title(name, app))),
+                )
+                .collect();
+            format!(
+                "Vultr holds a server labelled {name} (id {ids}), and no state, in 1Password or in the folder, holds it: nothing was deleted. If it is another vault's and in use, finish this vault's destroy by hand: delete the items {} from vault {} in 1Password, and remove {name} in Tailscale's console only if no machine in use is named so. If nothing uses it, remove it in Vultr, then run this again",
+                items.join(", "),
+                self.item.vault()
+            )
+        } else {
+            format!(
+                "Vultr already holds a server labelled {name} (id {ids}), and no state, in 1Password or in the folder, holds it: it may be another vault's, left by a run, or made by hand. Choose another name, or remove it in Vultr if nothing uses it, then run again"
+            )
+        }))
+    }
+
+    // A region or size a person gave for a new server is one Vultr sells: told here in a sentence,
+    // not by OpenTofu failing later. What the settings default to is not asked.
+    fn refuse_an_id_vultr_lacks(&self, action: &Action, record: &ServerFile) -> Result<()> {
+        let Action::New { region, size, .. } = action else {
+            return Ok(());
+        };
+        let key = self.item.field("vultr api key")?;
+        let vendors = Vendors::new(self.runner);
+        if let Some(region) = region {
+            vendors.vultr_region(key, region.as_str())?;
+        }
+        if let Some(size) = size {
+            vendors.vultr_size(key, record.region.as_str(), size.as_str())?;
+        }
+        Ok(())
+    }
+
+    // Stores the folder's state with the record, and removes the folder once the store holds it.
+    // When the store refuses the write, the folder stays, and the error says so.
+    fn store_folder(&self, p: &mut Prepared, name: &ServerName) -> Result<()> {
+        let dir = p
+            .dir
+            .take()
+            .expect("the folder is held until its first write");
+        let folder = dir.folder().to_owned();
+        let write = Write {
+            server: name.clone(),
+            record: p.record.clone(),
+            state: dir.state()?,
+        };
+        dir.write_through(self.store, write).map_err(|e| {
+            Error::failure(format!(
+                "{}; the state stays in {}: run the same command again",
+                e.message,
+                folder.display()
+            ))
+        })
+    }
+
+    // The key and the device the store holds for a machine drydock makes in place of the one held are void: the
+    // record in the folder is cleared of them before the apply, so a crash after the apply leaves
+    // no old key to refuse the new machine with, nor the id of a machine already removed. A plan
+    // that leaves the machine as it is keeps them.
+    fn apply(
+        &self,
+        p: &mut Prepared,
+        tofu: &Tofu,
+        action: &Action,
+        renewed: bool,
+        step: usize,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<()> {
+        if renewed {
+            p.record.host_key = None;
+            p.record.device_id = None;
+        }
+        p.dir().put_record(&p.record)?;
+        let mut said = Vec::new();
+        let applied = tofu.apply(&mut said);
+        // `tofu` has ended, so its lines come now, together, not while it ran.
+        for event in Event::output(step, said) {
+            emit(event);
+        }
+        // The state OpenTofu wrote is stored, whether or not it succeeded; but a destroy that
+        // succeeded has nothing worth storing, for its end forgets the server.
+        let destroyed = matches!(action, Action::Destroy { .. }) && applied.is_ok();
+        let stored = if destroyed {
+            Ok(())
+        } else {
+            self.store_applied(p, action.name())
+        };
+        match (applied, stored) {
+            (Ok(_), stored) => stored,
+            (Err(e), Ok(())) => Err(e),
+            (Err(e), Err(more)) => Err(Error::failure(format!("{}; {}", e.message, more.message))),
+        }
+    }
+
+    // A replace takes the old machine's device off the tailnet in the step that applies, right
+    // before the apply: the new machine then joins under the name and the wait finds it, and no
+    // stop can fall between the two. A removal that was not carried out stops the run with
+    // nothing changed, for the new machine would join beside the old device. A failed apply after
+    // the removal leaves the old machine running and off the tailnet: it cannot be avoided, for
+    // the removal has to come first.
+    fn remove_old_device(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+        notes: &mut Vec<String>,
+    ) -> Result<()> {
+        let tag = p.settings.tags.server.as_str();
+        match self.remove_machine(name, tag, p.record.device_id.as_ref(), true) {
+            Removal::Removed => Ok(()),
+            Removal::Absent(note) => {
+                notes.push(note);
+                Ok(())
+            }
+            Removal::ByHand(note) => Err(Error::failure(format!(
+                "{note}, then run this again: the machine has not been replaced"
+            ))),
+        }
+    }
+
+    // Stores the folder's state when the store does not hold those bytes: a new server's, or one
+    // the apply moved on or rewrote. A failed apply that wrote no state stores nothing.
+    fn store_applied(&self, p: &mut Prepared, name: &ServerName) -> Result<()> {
+        let held = p
+            .row
+            .as_ref()
+            .and_then(|row| row.state.as_ref())
+            .map(StateFile::bytes);
+        let newer = p
+            .dir()
+            .state()?
+            .is_some_and(|state| held != Some(state.bytes()));
+        if newer {
+            self.store_folder(p, name)
+        } else {
+            Ok(())
+        }
+    }
+
+    // The machine answers a login; the host key it was trusted by and the device the wait found
+    // are recorded once it has, for only then is the machine known to be this server's.
+    fn log_in_and_record(&self, p: &mut Prepared, name: &ServerName) -> Result<()> {
+        let host = format!("{name}.{}", p.settings.tailnet);
+        let pinned = p.record.host_key.clone();
+        let seen = self.wait_for_login(name, &host, pinned.as_ref())?;
+        let stored = p.row.as_ref().and_then(|row| row.record.device_id.as_ref());
+        let device_changed = p.record.device_id.as_ref() != stored;
+        if pinned.as_ref() != Some(&seen) || device_changed {
+            p.record.host_key = Some(seen);
+            self.store.write(Write {
+                server: name.clone(),
+                record: p.record.clone(),
+                state: None,
+            })?;
+        }
+        Ok(())
+    }
+}

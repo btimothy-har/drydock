@@ -1,0 +1,197 @@
+//! `drydock server new` and `drydock server destroy`: the engine's plan and run, printed as lines
+//! and asked about once.
+
+use std::io::{BufRead, Write};
+
+use drydock_core::cli::{Spec, parse as read};
+use drydock_core::error::{Error, Result};
+use drydock_core::process::Runner;
+use drydock_core::types::{ServerName, VendorWord};
+
+use super::ask::{confirm, confirm_name};
+use super::interrupt;
+use crate::engine::event::{Ending, Event, PREPARING};
+use crate::engine::plan::Plan;
+use crate::engine::{Action, Engine};
+use crate::remote::plain;
+
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]";
+
+const OPTIONS: Spec = Spec {
+    flags: &["dry-run", "yes", "json"],
+    valued: &["region", "size"],
+    positionals: 0..=usize::MAX,
+};
+
+/// A command line that is accepted: nothing has been read or touched to accept it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Request {
+    pub action: Action,
+    pub dry_run: bool,
+    pub yes: bool,
+    pub json: bool,
+}
+
+pub fn parse(args: &[String]) -> Result<Request> {
+    let parsed = read(&OPTIONS, args.iter().cloned())?;
+    let [command, name] = parsed.positionals.as_slice() else {
+        return Err(Error::usage(USAGE));
+    };
+    let vendor_word = |option: &str| {
+        parsed
+            .values
+            .get(option)
+            .map(|v| VendorWord::try_from(v.clone()).map_err(Error::usage))
+            .transpose()
+    };
+    let name = ServerName::try_from(name.clone()).map_err(Error::usage)?;
+    let action = match command.as_str() {
+        "new" => Action::New {
+            name,
+            region: vendor_word("region")?,
+            size: vendor_word("size")?,
+        },
+        "destroy"
+            if !parsed.values.contains_key("region") && !parsed.values.contains_key("size") =>
+        {
+            Action::Destroy { name }
+        }
+        _ => return Err(Error::usage(USAGE)),
+    };
+    Ok(Request {
+        action,
+        dry_run: parsed.flags.contains("dry-run"),
+        yes: parsed.flags.contains("yes"),
+        json: parsed.flags.contains("json"),
+    })
+}
+
+fn emit(out: &mut impl Write, text: &str) -> Result<()> {
+    writeln!(out, "{text}").map_err(|e| Error::failure(format!("cannot write the output: {e}")))
+}
+
+// The text of an event; none for a step's output, which only `--json` carries. A message can
+// quote what OpenTofu or a vendor said, so its control characters are replaced as in a step's
+// output; `--json` escapes them.
+fn event_line(event: &Event, plan: &Plan, name: &ServerName, json: bool) -> Option<String> {
+    if json {
+        return Some(serde_json::to_string(event).expect("an event is JSON"));
+    }
+    let total = plan.steps.len();
+    match event {
+        Event::Preparing => Some(format!("prepare: {PREPARING}")),
+        Event::StepStarted { step } => {
+            let s = &plan.steps[*step];
+            Some(format!(
+                "{}/{total} {} {} {}",
+                step + 1,
+                s.account.place(name),
+                s.verb,
+                s.target
+            ))
+        }
+        Event::StepDone { step } => Some(format!("{}/{total} done", step + 1)),
+        Event::StepFailed { step, message } => {
+            Some(format!("{}/{total} failed: {}", step + 1, plain(message)))
+        }
+        Event::StepByHand { step } => Some(format!("{}/{total} by hand", step + 1)),
+        Event::Output { .. } => None,
+        Event::Note { message } => Some(format!("note: {}", plain(message))),
+        Event::Finished { ending } => Some(format!("finished: {ending}")),
+    }
+}
+
+fn plan_lines(plan: &Plan, name: &ServerName) -> String {
+    let mut lines = vec![plan.title.clone()];
+    for (n, step) in plan.steps.iter().enumerate() {
+        let undo = step
+            .undo
+            .as_ref()
+            .map_or(String::new(), |undo| format!(" (undo: {undo})"));
+        lines.push(format!(
+            "{}. {} {} {}{undo}",
+            n + 1,
+            step.account.place(name),
+            step.verb,
+            step.target
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Plans and shows the plan (stops there with `--dry-run`), asks once (for a destroy, the
+/// server's name typed), runs, and prints each event. A run that does not end done is an error.
+pub fn drive(
+    request: &Request,
+    runner: &Runner,
+    engine: &Engine,
+    terminal: bool,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    interrupt::planning(true);
+    let planned = engine.plan(&request.action);
+    interrupt::planning(false);
+    // A Ctrl-C while planning cancelled the work: the plan's error says nothing a person needs.
+    if interrupt::asked() {
+        return Err(interrupt::stopped());
+    }
+    let plan = planned?;
+    let shown = if request.json {
+        serde_json::to_string(&plan).expect("a plan is JSON")
+    } else {
+        plan_lines(&plan, request.action.name())
+    };
+    emit(out, &shown)?;
+    if request.dry_run {
+        return Ok(());
+    }
+    // A script reads a `--json` run: nothing is asked of it.
+    let asked = terminal && !request.json;
+    let confirmed = match &request.action {
+        Action::New { .. } => confirm("Do this?", request.yes, asked, input, out)?,
+        Action::Destroy { name } => confirm_name(name.as_str(), request.yes, asked, input, out)?,
+    };
+    if !confirmed {
+        return emit(out, "Nothing was done.");
+    }
+    let mut broken = None;
+    let mut begun = false;
+    interrupt::begin_run(runner);
+    let ending = engine.run(
+        &request.action,
+        &plan,
+        &mut |event| {
+            match event {
+                // Once a step has started (also one a killed run left, recorded), a stop is not "before" the first step.
+                Event::Preparing if !begun => interrupt::preparing(),
+                Event::StepStarted { .. } => {
+                    begun = true;
+                    interrupt::step_started();
+                }
+                _ => {}
+            }
+            if let Some(line) = event_line(&event, &plan, request.action.name(), request.json)
+                && let Err(e) = emit(out, &line)
+            {
+                broken.get_or_insert(e);
+            }
+        },
+        &interrupt::asked,
+    )?;
+    if let Some(e) = broken {
+        return Err(e);
+    }
+    match ending {
+        Ending::Done => Ok(()),
+        Ending::Failed => Err(Error::failure(
+            "the run failed: run the same command again to finish it",
+        )),
+        Ending::Stopped if begun => Err(Error::failure(
+            "the run stopped after a step: run the same command again to finish it",
+        )),
+        Ending::Stopped => Err(Error::failure(
+            "the run stopped before the first step: nothing was changed or recorded; run the same command again",
+        )),
+    }
+}
