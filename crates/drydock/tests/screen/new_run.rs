@@ -422,6 +422,14 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
         done(3),
         finished(Ending::Failed),
     ];
+    let two_lines = vec![
+        failed(
+            0,
+            "no response from orchard\nCheck that it is online, then run again",
+        ),
+        done(3),
+        finished(Ending::Failed),
+    ];
     let mut push = through_done();
     push.pop();
     push.extend([failed(3, WRITE_FAILED), finished(Ending::Failed)]);
@@ -601,6 +609,24 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                     &format!("  {}", ["word"; 15].join(" ")),
                     &format!("  {}", ["word"; 3].join(" ")),
                     "  steps 1-2 failed, step 3 not reached, step 4 done",
+                    SAVED_AGAIN,
+                ],
+                AGAIN_BAR,
+            ),
+        ),
+        (
+            "a failure of two lines",
+            false,
+            two_lines,
+            Ok(with_orchard()),
+            run_page(
+                "failed",
+                ["✗", "·", "·", "✓"],
+                &[
+                    "",
+                    "  Step 1 failed: no response from orchard",
+                    "  Check that it is online, then run again",
+                    "  step 1 failed, steps 2-3 not reached, step 4 done",
                     SAVED_AGAIN,
                 ],
                 AGAIN_BAR,

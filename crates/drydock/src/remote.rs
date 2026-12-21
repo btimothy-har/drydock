@@ -129,6 +129,11 @@ impl<'a> Remote<'a> {
         Ok(outcome)
     }
 
+    /// Whether the server answers a login: its probe gets through, whatever it finds there.
+    pub fn answers(&self) -> bool {
+        self.built().is_ok()
+    }
+
     // The name of the server code the server holds a build of, `None` when it holds none. Asked
     // every call, so a server that was rebuilt since the last call is staged again.
     fn built(&self) -> Result<Option<String>> {
