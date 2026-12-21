@@ -254,8 +254,8 @@ fn a_destroy_deletes_the_servers_item_and_leaves_no_state_in_the_state_folder() 
 
     assert_eq!(code, Some(0), "{err}");
     assert!(out.ends_with("finished: done\n"), "{out}");
-    // The operator item in two calls, the plan in three, the run in three reads and the delete.
-    assert_eq!(err, "1Password approvals expected: 1 (9 op calls)\n");
+    // The operator item in two calls, the plan in four, the run in four reads and the delete.
+    assert_eq!(err, "1Password approvals expected: 1 (11 op calls)\n");
     assert_eq!(rig.world.vault_titles(), ["settings"]);
     assert_eq!(rig.server_folders(), 0);
 }

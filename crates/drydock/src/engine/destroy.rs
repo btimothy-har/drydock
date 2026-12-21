@@ -34,12 +34,10 @@ fn left_alone(name: &ServerName, tag: &str, which: &str) -> Removal {
 }
 
 impl Engine<'_> {
-    /// The client the apps' login keys are deleted through; a server without apps needs none.
-    pub(super) fn need_op(&self, name: &ServerName) -> Result<&OpClient> {
+    /// The 1Password client: a destroy lists the vault and deletes the login keys through it.
+    pub(super) fn need_op(&self) -> Result<&OpClient> {
         self.op.ok_or_else(|| {
-            Error::failure(format!(
-                "{name} has apps, whose login keys are deleted through 1Password: the engine was given no op client"
-            ))
+            Error::failure("this action needs 1Password: the engine was given no op client")
         })
     }
 
@@ -68,7 +66,7 @@ impl Engine<'_> {
         let app = step
             .removes_a_login_key()
             .expect("a destroy's 1Password rows name the apps' login keys");
-        self.need_op(name)?.delete_login_key(name, &app)
+        self.need_op()?.delete_login_key(name, &app)
     }
 
     fn try_remove(

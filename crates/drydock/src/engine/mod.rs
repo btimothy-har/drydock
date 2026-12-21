@@ -596,12 +596,15 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, bool)> {
         let name = action.name();
         let destroy = matches!(action, Action::Destroy { .. });
-        if destroy && !p.record.apps.is_empty() {
-            self.need_op(name)?;
-        }
+        // A destroy lists the vault for the server's login keys, whatever its record holds.
+        let keys = if destroy {
+            self.need_op()?.login_keys_of(name)?
+        } else {
+            BTreeSet::new()
+        };
         let held = p.dir().state()?.is_some_and(|s| s.holds_the_machine());
         if !held {
-            self.refuse_a_server_vultr_holds(name, destroy, &p.record)?;
+            self.refuse_a_server_vultr_holds(name, destroy, &keys)?;
             if !destroy {
                 self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
             }
@@ -659,7 +662,7 @@ impl<'a> Engine<'a> {
         if destroy {
             let machine = format!("{MACHINE}{name}");
             steps.push(step(Account::Tailscale, Verb::Remove, machine, None));
-            for app in p.record.apps.keys() {
+            for app in &keys {
                 let key = format!("{LOGIN_KEY_PAIR_OF}{app}");
                 steps.push(step(Account::OnePassword, Verb::Remove, key, None));
             }
@@ -694,7 +697,7 @@ impl<'a> Engine<'a> {
         &self,
         name: &ServerName,
         destroy: bool,
-        record: &ServerFile,
+        keys: &BTreeSet<AppName>,
     ) -> Result<()> {
         let key = self.item.field("vultr api key")?;
         let held = Vendors::new(self.runner).vultr_servers_labelled(key, name.as_str())?;
@@ -706,9 +709,7 @@ impl<'a> Engine<'a> {
             let items: Vec<String> = [format!("\"server {name}\"")]
                 .into_iter()
                 .chain(
-                    record
-                        .apps
-                        .keys()
+                    keys.iter()
                         .map(|app| format!("\"{}\"", login_key_title(name, app))),
                 )
                 .collect();

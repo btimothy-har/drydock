@@ -89,3 +89,52 @@ fn a_login_key_is_deleted_by_the_id_of_the_item_drydock_tagged_and_by_nothing_el
         }
     }
 }
+
+#[test]
+fn the_login_keys_of_a_server_are_the_apps_of_the_items_drydock_tagged_for_it_in_one_listing() {
+    let listed = r#"[
+        {"id":"a","title":"login key orchard tally","tags":["drydock"]},
+        {"id":"b","title":"login key orchard lantern","tags":["drydock"]},
+        {"id":"c","title":"login key orchard ledger","tags":["mine"]},
+        {"id":"d","title":"login key orchard","tags":["drydock"]},
+        {"id":"e","title":"login key orchard tally extra","tags":["drydock"]},
+        {"id":"f","title":"login key orchard Tally","tags":["drydock"]},
+        {"id":"g","title":"login key orchard2 tally","tags":["drydock"]},
+        {"id":"h","title":"login key other tally","tags":["drydock"]},
+        {"id":"i","title":"login key orchard wiki","tags":null}
+    ]"#;
+    let op = FakeOp::new(&[(listed, "", 0)]);
+    let client = op.child();
+
+    let keys = client.login_keys_of(&server("orchard")).unwrap();
+
+    assert_eq!(
+        keys.into_iter().collect::<Vec<_>>(),
+        apps(&["lantern", "tally"])
+    );
+    assert_eq!(client.calls(), 1);
+    assert_eq!(op.argv(1).unwrap(), words(LIST_DRYDOCK));
+}
+
+#[test]
+fn a_vault_that_is_not_there_holds_no_login_key() {
+    let not_there = "[ERROR] \"drydock\" isn't a vault in this account.\n";
+    let op = FakeOp::new(&[("", not_there, 1)]);
+
+    let keys = op.child().login_keys_of(&server("orchard")).unwrap();
+
+    assert!(keys.is_empty());
+}
+
+#[test]
+fn a_listing_that_fails_is_an_error_with_the_words_of_op() {
+    let op = FakeOp::new(&[("", "[ERROR] the network is down\n", 1)]);
+
+    let refused = op.child().login_keys_of(&server("orchard")).unwrap_err();
+
+    assert!(
+        refused.message.contains("the network is down"),
+        "{}",
+        refused.message
+    );
+}

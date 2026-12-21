@@ -417,7 +417,7 @@ impl Apps {
     }
 
     pub fn engine(&self) -> Engine<'_> {
-        let engine = self.world.engine();
+        let engine = self.world.engine_without_op();
         match &self.op {
             Some(op) => engine.with_op(op),
             None => engine,
