@@ -1,0 +1,532 @@
+//! What a test of an app action stands on besides the engine rig: `orchard` with a row in the
+//! store and a recorded host key, a stand-in `ssh` that is a server running this program's code,
+//! and the vault stand-in behind a log and the faults a test arms. A test file declares
+//! `mod common; mod support; mod engine_rig; mod app_rig;`.
+//!
+//! Every call of `op`, `ssh` and `ssh-add` is a line of `calls` (`op list`, `ssh probe`, ...).
+//! Knobs are files beside the stand-ins (`World::set`):
+//! - `user`: what the server holds of the app `tally`, `none` or `active`;
+//! - `built` and `staged`: the build the server holds, which a probe answers;
+//! - `outcome`: what the server's program prints for a plan or an apply, `apply-outcome` for
+//!   an apply alone, `apply-fails` the step an apply says failed;
+//! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
+//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`);
+//! - `fail-op-<kind>`: the number of `op` calls of the kind (`list`, `get`, `create`, `edit`,
+//!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
+#![allow(dead_code)]
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use drydock::engine::event::{Ending, Event};
+use drydock::engine::plan::{Account, Plan, Step, Verb};
+use drydock::engine::{Action, Engine};
+use drydock::model::{App, ServerFile};
+use drydock::op::OpClient;
+use drydock::server_tree;
+use drydock::store::{StateFile, Want, Write};
+use drydock_core::error::Error;
+use drydock_core::types::{AppName, Hostname, Port, ServiceName};
+
+use crate::engine_rig::{World, orchard_name, state_text};
+use crate::support::server;
+
+pub const KEY_TITLE: &str = "login key orchard tally";
+
+// The vault stand-in (`op-vault`, the engine rig's stand-in under another name) behind the log of its calls and the
+// faults a test arms. A failed `create` still makes its item, as `op` does when its answer is
+// lost; the other kinds fail instead of acting. The stand-in reads ids from standard input
+// only, so `item get <title>`, which the key lookup uses as the real `op` takes it, is turned
+// into the id of the one item of that title.
+const OP: &str = r#"#!/bin/sh
+d=${0%/*}
+case "$1 $2" in
+"item list") kind=list ;;
+"item get") kind=get ;;
+"item create") kind=create ;;
+"item edit") kind=edit ;;
+"item delete") kind=delete ;;
+*) kind=other ;;
+esac
+echo "op $kind" >>"$d/calls"
+knob=$d/fail-op-$kind
+if [ -e "$knob" ]; then
+    skip=$(sed -n 1p "$knob")
+    if [ "$skip" -gt 0 ]; then
+        { echo $((skip - 1)); sed -n '2,$p' "$knob"; } >"$knob.next" && mv "$knob.next" "$knob"
+    else
+        [ "$kind" = create ] && sh "$d/op-vault" "$@" >/dev/null
+        sed -n '2,$p' "$knob" >&2
+        exit 1
+    fi
+fi
+if [ "$kind" = get ] && [ "$3" != - ]; then
+    ids=$(for dir in "$d"/vault/*/; do
+        [ "$(cat "$dir/title" 2>/dev/null)" = "$3" ] && basename "$dir"
+    done)
+    # A lookup that is answered here never reaches the stand-in, which counts the calls, so the
+    # call is counted here as the real `op` has had it.
+    if [ -z "$ids" ] || [ "$(echo "$ids" | wc -l)" -ne 1 ]; then
+        echo $(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 )) >"$d/count"
+        [ -n "$ids" ] || { echo "[ERROR] \"$3\" isn't an item in the \"drydock\" vault" >&2; exit 1; }
+        echo "[ERROR] More than one item matches \"$3\"" >&2; exit 1
+    fi
+    shift 3
+    printf '{"id":"%s"}' "$ids" | sh "$d/op-vault" item get - "$@"
+    exit $?
+fi
+exec sh "$d/op-vault" "$@"
+"#;
+
+// A server as an app action talks to it, by the last word of the remote text: the probe answers
+// the staged name once a build followed the stage; the program answers from the user it holds
+// for the app `tally` and the request it is given, and an apply changes that user.
+const SSH: &str = r#"#!/bin/sh
+d=${0%/*}
+for a; do case $a in -oIdentityAgent=*) agent=${a#-oIdentityAgent=} ;; esac; last=$a; done
+case $last in
+  *"cat /var/lib/drydock/stage/COMMIT"*) kind=probe ;;
+  *"tar -x"*) kind=stage ;;
+  *"build --cores"*) kind=build ;;
+  *"drydock-server plan"*) kind=plan ;;
+  *"drydock-server apply"*) kind=apply ;;
+  *) kind=other ;;
+esac
+echo "ssh $kind" >>"$d/calls"
+echo "$agent" >>"$d/ssh-agents"
+echo "$*" >>"$d/ssh-args"
+cat >"$d/stdin.$kind"
+if [ -e "$d/fail-$kind" ]; then cat "$d/err-$kind" >&2; exit "$(cat "$d/fail-$kind")"; fi
+user=$(cat "$d/user" 2>/dev/null || echo none)
+case $kind in
+probe) if [ -e "$d/built" ]; then cat "$d/staged"; else exit 1; fi ;;
+stage) rm -f "$d/built"; echo "${last##* }" >"$d/staged" ;;
+build) touch "$d/built" ;;
+plan|apply)
+    steps=; next=$user
+    if grep -q '"tally":{' "$d/stdin.$kind"; then
+        did=created; [ "$user" = active ] && did=unchanged
+        steps="{\"step\":\"user\",\"app\":\"tally\",\"did\":\"$did\"},{\"step\":\"login\",\"app\":\"tally\",\"did\":\"$did\"}"
+        next=active
+    fi
+    if [ "$kind" = apply ] && [ -e "$d/apply-fails" ]; then
+        printf '{"version":1,"steps":[],"notes":[],"failed":{"step":"%s","app":"tally","message":"useradd failed"}}\n' "$(cat "$d/apply-fails")"
+        exit 0
+    fi
+    [ "$kind" = apply ] && echo "$next" >"$d/user"
+    if [ "$kind" = apply ] && [ -e "$d/apply-outcome" ]; then cat "$d/apply-outcome"
+    elif [ -e "$d/outcome" ]; then cat "$d/outcome"
+    else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
+esac
+exit 0
+"#;
+
+// `ssh-add` writes down its arguments and the agent it was pointed at.
+const SSH_ADD: &str = r#"#!/bin/sh
+d=${0%/*}
+echo "ssh-add" >>"$d/calls"
+echo "$* socket=$SSH_AUTH_SOCK" >>"$d/ssh-add-calls"
+cat >/dev/null
+exit 0
+"#;
+
+/// What the store's row holds of `tally`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    None,
+    NoKey,
+    Key,
+}
+
+/// What the server holds of the user of `tally`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum User {
+    None,
+    Active,
+}
+
+/// What a run leaves of `tally`: its entry, the items titled `KEY_TITLE` the vault holds, and
+/// the server's user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Leaves {
+    pub entry: Entry,
+    pub items: usize,
+    pub user: User,
+}
+
+/// What an `op` call is made to do wrong.
+#[derive(Debug, Clone, Copy)]
+pub enum Fault {
+    /// The listing the run reads the login key item through.
+    Lookup,
+    /// The creation of the login key item, whose item is made all the same.
+    KeyItemAnswerLost,
+    /// The first write of the row.
+    EntryWrite,
+    /// The second write of the row, the entry with its key.
+    KeyWrite,
+}
+
+/// What one run did.
+pub struct Went {
+    pub plan: Plan,
+    pub events: Vec<Event>,
+    pub ended: Result<Ending, Error>,
+    /// The calls of the run alone.
+    pub calls: Vec<String>,
+    pub op_calls: usize,
+}
+
+impl Went {
+    pub fn ending(&self) -> Ending {
+        *self.ended.as_ref().expect("the run ended")
+    }
+}
+
+pub struct Apps {
+    pub world: World,
+    op: Option<OpClient>,
+    dir: PathBuf,
+    fault: Cell<Option<Fault>>,
+}
+
+pub fn app(name: &str) -> AppName {
+    AppName::try_from(name.to_owned()).unwrap()
+}
+
+/// `AddApp` of `app` to `orchard`.
+pub fn add(name: &str, port: Option<u32>, private: Option<&str>, public: Option<&str>) -> Action {
+    Action::AddApp {
+        server: orchard_name(),
+        app: app(name),
+        port: port.map(|port| Port::try_from(port).unwrap()),
+        private: private.map(|name| ServiceName::try_from(name.to_owned()).unwrap()),
+        public: public.map(|host| Hostname::try_from(host.to_owned()).unwrap()),
+    }
+}
+
+pub fn tally() -> Action {
+    add("tally", Some(18080), Some("tally"), None)
+}
+
+/// An app of a record: private at its own name, or else public at `host`.
+pub fn held_app(port: u32, private: Option<&str>, key: bool) -> App {
+    App {
+        port: Port::try_from(port).unwrap(),
+        private: private.map(|name| ServiceName::try_from(name.to_owned()).unwrap()),
+        public: None,
+        secrets: Default::default(),
+        login_key: key.then(|| server().apps[&app("lantern")].login_key.clone().unwrap()),
+    }
+}
+
+/// The steps and the ending as one line, "prepare, start 0, done 0, ..., Done"; the output and
+/// the notes are left out.
+pub fn story(events: &[Event]) -> String {
+    let words: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Preparing => Some("prepare".to_owned()),
+            Event::StepStarted { step } => Some(format!("start {step}")),
+            Event::StepDone { step } => Some(format!("done {step}")),
+            Event::StepFailed { step, .. } => Some(format!("failed {step}")),
+            Event::StepByHand { step } => Some(format!("by hand {step}")),
+            Event::Note { .. } | Event::Output { .. } => None,
+            Event::Finished { ending } => Some(format!("{ending:?}")),
+        })
+        .collect();
+    words.join(", ")
+}
+
+pub fn notes(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Note { message } => Some(message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A row of a plan.
+pub fn row(account: Account, verb: Verb, target: &str, undo: Option<&str>) -> Step {
+    Step {
+        account,
+        verb,
+        target: target.to_owned(),
+        undo: undo.map(str::to_owned),
+    }
+}
+
+/// Whether `calls` only read: nothing was stored, made, deleted, staged, built or applied.
+pub fn only_reads(calls: &[String]) -> bool {
+    calls
+        .iter()
+        .all(|call| ["op list", "op get", "ssh-add", "ssh probe", "ssh plan"].contains(&&**call))
+}
+
+/// A stop that is heard from the `ask`th time it is asked, counting from 0.
+pub fn stop_from(ask: usize) -> impl Fn() -> bool {
+    let asked = Cell::new(0);
+    move || {
+        let this = asked.get();
+        asked.set(this + 1);
+        this >= ask
+    }
+}
+
+impl Apps {
+    /// `orchard` with no apps, on a server that holds this program's build.
+    pub fn new() -> Apps {
+        Apps::holding(|_| ())
+    }
+
+    /// The same, the record changed by `change`.
+    pub fn holding(change: impl FnOnce(&mut ServerFile)) -> Apps {
+        let world = World::over_vault();
+        let mut record = ServerFile {
+            secret_service_account: None,
+            apps: BTreeMap::new(),
+            ..server()
+        };
+        change(&mut record);
+        world.store().load(&Want::default()).unwrap();
+        let state = StateFile::parse(state_text(1, "line", "opaque").into_bytes()).unwrap();
+        let row = Write {
+            server: orchard_name(),
+            record,
+            state: Some(state),
+        };
+        world.store().write(row).unwrap();
+        let dir = world.work.parent().unwrap().to_owned();
+        fs::copy(dir.join("op"), dir.join("op-vault")).unwrap();
+        world.set("op", OP);
+        world.set("ssh", SSH);
+        world.set("ssh-add", SSH_ADD);
+        world.set("staged", &format!("{}\n", server_tree::name()));
+        world.set("built", "");
+        let op = Some(world.op_client());
+        Apps {
+            world,
+            op,
+            dir,
+            fault: Cell::new(None),
+        }
+    }
+
+    pub fn without_op(mut self) -> Apps {
+        self.op = None;
+        self
+    }
+
+    pub fn engine(&self) -> Engine<'_> {
+        let engine = self.world.engine();
+        match &self.op {
+            Some(op) => engine.with_op(op),
+            None => engine,
+        }
+    }
+
+    /// The server has never run: its probe finds nothing.
+    pub fn server_never_ran(&self) {
+        fs::remove_file(self.dir.join("built")).unwrap();
+    }
+
+    /// The server holds the build of another tree.
+    pub fn server_holds_another_build(&self) {
+        self.world.set("staged", &format!("{}\n", "f".repeat(40)));
+    }
+
+    /// What the server's program prints from now on, for a plan and an apply.
+    pub fn server_says(&self, outcome: &str) {
+        self.world.set("outcome", outcome);
+    }
+
+    /// What the server's program prints from now on for an apply alone.
+    pub fn apply_says(&self, outcome: &str) {
+        self.world.set("apply-outcome", outcome);
+    }
+
+    /// The `ssh` calls of `kind` (`probe`, `stage`, `build`, `plan`, `apply`) exit with
+    /// `status` after saying `said`.
+    pub fn ssh_call_fails(&self, kind: &str, status: u32, said: &str) {
+        self.world.set(&format!("fail-{kind}"), &status.to_string());
+        self.world.set(&format!("err-{kind}"), said);
+    }
+
+    /// The server's program is asked to apply and its answer says it fails at `step`.
+    pub fn apply_fails_at(&self, step: &str) {
+        self.world.set("apply-fails", step);
+    }
+
+    pub fn apply_stops_failing(&self) {
+        let _ = fs::remove_file(self.dir.join("apply-fails"));
+    }
+
+    /// The next run of `go` is made to fail as `fault` says, after its plan.
+    pub fn fails(&self, fault: Fault) {
+        self.fault.set(Some(fault));
+    }
+
+    fn arm(&self, fault: &Fault) {
+        let (kind, skip) = match fault {
+            Fault::Lookup => ("get", 1),
+            Fault::KeyItemAnswerLost => ("create", 0),
+            Fault::EntryWrite => ("edit", 0),
+            Fault::KeyWrite => ("edit", 1),
+        };
+        self.world
+            .set(&format!("fail-op-{kind}"), &format!("{skip}\nboom\n"));
+    }
+
+    fn disarm(&self) {
+        for kind in ["list", "get", "create", "edit", "delete"] {
+            let _ = fs::remove_file(self.dir.join(format!("fail-op-{kind}")));
+        }
+    }
+
+    /// Every call of a stand-in so far, as a line: `op list`, `ssh probe`, `ssh-add`, ...
+    pub fn calls(&self) -> Vec<String> {
+        self.world
+            .recorded("calls")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The calls made since `mark`, a length of `calls`.
+    pub fn calls_after(&self, mark: usize) -> Vec<String> {
+        self.calls().split_off(mark)
+    }
+
+    /// The plan of `action`, and the calls made to plan it.
+    pub fn plan(&self, action: &Action) -> (Result<Plan, Error>, Vec<String>) {
+        let mark = self.calls().len();
+        let plan = self.engine().plan(action);
+        (plan, self.calls_after(mark))
+    }
+
+    /// `action` planned, then run with the stop answered by `stop`, the fault of `fails` in
+    /// its way when it was set.
+    pub fn go(&self, action: &Action, stop: &dyn Fn() -> bool) -> Went {
+        let engine = self.engine();
+        let plan = engine.plan(action).unwrap();
+        let fault = self.fault.take();
+        fault.iter().for_each(|fault| self.arm(fault));
+        let mark = self.calls().len();
+        let counted = self.world.op_calls();
+        let mut events = Vec::new();
+        let ended = engine.run(action, &plan, &mut |event| events.push(event), stop);
+        self.disarm();
+        Went {
+            plan,
+            events,
+            ended,
+            calls: self.calls_after(mark),
+            op_calls: self.world.op_calls() - counted,
+        }
+    }
+
+    /// `action` run to its end.
+    pub fn add(&self, action: &Action) -> Went {
+        self.go(action, &|| false)
+    }
+
+    /// The row's record.
+    pub fn record(&self) -> ServerFile {
+        self.world.row().unwrap().record
+    }
+
+    pub fn entry(&self) -> Option<App> {
+        self.record().apps.remove(&app("tally"))
+    }
+
+    /// All the row holds but the apps: the record without them, and the state's serial and
+    /// lineage.
+    pub fn outside_apps(&self) -> (ServerFile, u64, String) {
+        let row = self.world.row().unwrap();
+        let state = row.state.unwrap();
+        let record = ServerFile {
+            apps: BTreeMap::new(),
+            ..row.record
+        };
+        (record, state.serial(), state.lineage().to_owned())
+    }
+
+    pub fn leaves(&self) -> Leaves {
+        let entry = match self.entry() {
+            None => Entry::None,
+            Some(app) if app.login_key.is_none() => Entry::NoKey,
+            Some(_) => Entry::Key,
+        };
+        let items = self
+            .world
+            .vault_titles()
+            .iter()
+            .filter(|title| *title == KEY_TITLE)
+            .count();
+        let user = match self.world.recorded("user").trim() {
+            "" | "none" => User::None,
+            "active" => User::Active,
+            other => panic!("the stand-in server holds the user {other}"),
+        };
+        Leaves { entry, items, user }
+    }
+
+    /// How many times a run called `op item create` so far, whatever the title.
+    pub fn creates(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|call| *call == "op create")
+            .count()
+    }
+
+    /// A file of the item the vault stand-in holds as `KEY_TITLE`: `tags`, `state` (the private
+    /// half), `fields`.
+    pub fn key_item(&self, file: &str) -> String {
+        for item in fs::read_dir(self.dir.join("vault")).unwrap() {
+            let path = item.unwrap().path();
+            let titled = fs::read_to_string(path.join("title"))
+                .is_ok_and(|title| title.trim_end() == KEY_TITLE);
+            if titled {
+                return fs::read_to_string(path.join(file)).unwrap();
+            }
+        }
+        panic!("the vault holds no item titled {KEY_TITLE}");
+    }
+
+    /// The agent each `ssh` call used, one line each.
+    pub fn ssh_agents(&self) -> Vec<String> {
+        self.world
+            .recorded("ssh-agents")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Each `ssh-add` call, its arguments and the agent it was pointed at.
+    pub fn ssh_add_calls(&self) -> Vec<String> {
+        self.world
+            .recorded("ssh-add-calls")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// What the stand-in `ssh` was last given on its standard input for a call of `kind`.
+    pub fn sent(&self, kind: &str) -> String {
+        self.world.recorded(&format!("stdin.{kind}"))
+    }
+
+    /// The arguments of every call of `op`, `ssh` and `ssh-add`.
+    pub fn every_argument(&self) -> String {
+        let mut said = self.world.recorded("ssh-args");
+        said.push_str(&self.world.recorded("ssh-add-calls"));
+        for n in 1..=self.world.op_calls() {
+            said.push_str(&self.world.recorded(&format!("argv.{n}")));
+        }
+        said
+    }
+}
