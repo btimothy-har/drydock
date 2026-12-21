@@ -29,7 +29,7 @@ use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
-use destroy::{Removal, address_rows, any_public, machine_of};
+use destroy::{Removal, address_rows, any_public, connector_row, machine_of};
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
 
@@ -90,6 +90,8 @@ pub struct Engine<'a> {
     pub join_pause: Duration,
     /// How long the one login of an app action keeps the admin key in its agent.
     pub app_window: Duration,
+    /// How long a destroy waits for the server to stop the tunnel connector.
+    pub connector_window: Duration,
 }
 
 // What a killed run left in the server's folder: a state newer than the one the store holds.
@@ -289,6 +291,7 @@ impl<'a> Engine<'a> {
             join_window: Duration::from_secs(600),
             join_pause: Duration::from_secs(10),
             app_window: Duration::from_secs(30 * 60),
+            connector_window: Duration::from_secs(45),
         }
     }
 
@@ -456,6 +459,10 @@ impl<'a> Engine<'a> {
                         Ok(())
                     };
                     ready.and_then(|()| self.apply(&mut p, &tofu, action, renewed, step, emit))
+                }
+                Account::Server if s.stops_the_connector() => {
+                    notes.extend(self.stop_connector(&p, name));
+                    Ok(())
                 }
                 Account::Tailscale if s.removes_the_machine() => {
                     let tag = p.settings.tags.server.as_str();
@@ -674,6 +681,7 @@ impl<'a> Engine<'a> {
         let known = p.record.host_key.is_some() && !changes.machine_made;
         let machine;
         let own: &Summary = if destroy {
+            steps.extend(connector_row(&changes));
             steps.extend(address_rows(name, &changes, &p.record.apps));
             machine = machine_of(&changes);
             &machine

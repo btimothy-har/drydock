@@ -1,19 +1,21 @@
-//! What a destroy does with OpenTofu's one apply, and what ends it: the rows of the Services and
-//! Cloudflare objects the apply changes beside the machine, then the machine leaves Tailscale,
-//! every login key item drydock made for the server leaves 1Password, and the server's row and
-//! folder go.
+//! What a destroy does with OpenTofu's one apply and what ends it: the stop of the tunnel
+//! connector, the rows of the Services and Cloudflare objects the apply changes, then the machine
+//! leaves Tailscale, every login key item drydock made for the server leaves 1Password, and the
+//! server's row and folder go.
 
 use std::collections::BTreeMap;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::types::{AppName, NonEmpty, ServerName};
 
-use super::Engine;
-use super::plan::Step;
+use super::plan::{Account, Step, TUNNEL_CONNECTOR, Verb};
+use super::{Engine, Prepared};
 use crate::model::App;
 use crate::op::OpClient;
+use crate::remote::Remote;
+use crate::ssh::Login;
 use crate::tofu::Summary;
-use crate::tofu::address::{define_public, define_service, machine_only};
+use crate::tofu::address::{define_public, define_service, destroys_tunnel, machine_only};
 use crate::workdir::ServerDir;
 
 /// How the machine's removal from Tailscale ended.
@@ -45,6 +47,18 @@ pub(super) fn any_public(apps: &BTreeMap<AppName, App>) -> bool {
     apps.values().any(|app| app.public.is_some())
 }
 
+/// The row that stops the tunnel connector, first in a destroy whose plan deletes the tunnel:
+/// Cloudflare refuses to delete a tunnel it still sees connected, and OpenTofu's one apply deletes
+/// it beside the machine. A rerun after the apply has no tunnel left, and so no row.
+pub(super) fn connector_row(changes: &Summary) -> Option<Step> {
+    destroys_tunnel(changes).then(|| Step {
+        account: Account::Server,
+        verb: Verb::Remove,
+        target: TUNNEL_CONNECTOR.into(),
+        undo: None,
+    })
+}
+
 /// What a destroy's plan counts for the machine: the machine alone, unless the plan names no
 /// address object, which it is then as a whole.
 pub(super) fn machine_of(changes: &Summary) -> Summary {
@@ -68,8 +82,8 @@ pub(super) fn address_rows(
 }
 
 impl Engine<'_> {
-    /// The 1Password client: a destroy lists the vault and deletes the login keys through it, and
-    /// any action reads the Cloudflare item through it when an app is public.
+    /// The 1Password client: a destroy lists the vault and deletes the login keys through it,
+    /// and any action reads the Cloudflare item through it when an app is public.
     pub(super) fn need_op(&self) -> Result<&OpClient> {
         self.op.ok_or_else(|| {
             Error::failure("this action needs 1Password: the engine was given no op client")
@@ -158,5 +172,29 @@ impl Engine<'_> {
             "{}; the item for {name} is still in 1Password{kept}: run the same command again",
             e.message
         )))
+    }
+
+    /// Stops the tunnel connector with the code the server holds, over the admin login. It never
+    /// fails the destroy: any failure of the stop (no answer within `connector_window`, a
+    /// refusal, a build that does not know the command) is a note.
+    pub(super) fn stop_connector(&self, p: &Prepared, name: &ServerName) -> Option<String> {
+        self.try_stop_connector(p, name).err().map(|e| {
+            format!(
+                "the tunnel connector was not stopped ({}): Cloudflare may refuse to delete the tunnel, and the destroy then says what is left to remove",
+                e.message
+            )
+        })
+    }
+
+    fn try_stop_connector(&self, p: &Prepared, name: &ServerName) -> Result<String> {
+        let host = format!("{name}.{}", p.settings.tailnet);
+        let login = Login::start(
+            self.runner,
+            self.item.field("admin key")?,
+            &host,
+            p.record.host_key.as_ref(),
+            self.connector_window,
+        )?;
+        Remote::new(&login).stop_tunnel_held(self.connector_window)
     }
 }
