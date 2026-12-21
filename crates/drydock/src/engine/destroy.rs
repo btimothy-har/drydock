@@ -1,5 +1,5 @@
-//! The parts a destroy and an add of an app share, and a destroy's own: the stop of the tunnel
-//! connector, the rows of the Services and Cloudflare objects the one apply changes, the words
+//! The parts a destroy shares with an add and a remove of an app, and a destroy's own: the stop of
+//! the tunnel connector, the rows of the Services and Cloudflare objects the one apply changes, the words
 //! for a tunnel Cloudflare would not delete, and what ends a destroy: the machine leaves
 //! Tailscale, every login key item drydock made for the server leaves 1Password, and the
 //! server's row and folder go.
@@ -48,9 +48,9 @@ pub(super) fn any_public(apps: &BTreeMap<AppName, App>) -> bool {
     apps.values().any(|app| app.public.is_some())
 }
 
-/// The row that stops the tunnel connector, first in a destroy whose plan deletes the tunnel:
-/// Cloudflare refuses to delete a tunnel it still sees connected, and OpenTofu's one apply deletes
-/// it beside the machine. A rerun after the apply has no tunnel left, and so no row.
+/// The row that stops the tunnel connector, first in a destroy or a remove whose plan deletes the
+/// tunnel: Cloudflare refuses to delete a tunnel it still sees connected, and OpenTofu's one apply
+/// deletes it. A rerun after the apply has no tunnel left, and so no row.
 pub(super) fn connector_row(changes: &Summary) -> Option<Step> {
     destroys_tunnel(changes).then(|| Step {
         account: Account::Server,

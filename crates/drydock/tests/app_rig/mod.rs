@@ -11,7 +11,7 @@
 //!   an apply alone, `server-fails` the step an apply says failed, `purge-says` what a purge
 //!   prints;
 //! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
-//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`);
+//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`, `stop`);
 //! - `fail-op-<kind>`: the number of `op` calls of the kind (`list`, `get`, `create`, `edit`,
 //!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
 #![allow(dead_code)]
@@ -106,6 +106,7 @@ case $last in
   *"drydock-server plan"*) kind=plan ;;
   *"drydock-server apply"*) kind=apply ;;
   *"drydock-server purge"*) kind=purge ;;
+  *"drydock-server stop-tunnel"*) kind=stop ;;
   *) kind=other ;;
 esac
 echo "ssh $kind" >>"$d/calls"
@@ -137,6 +138,7 @@ plan|apply)
     elif [ -e "$d/outcome" ]; then cat "$d/outcome"
     else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
 purge) [ "$user" = retired ] && echo purged >"$d/user"; cat "$d/purge-says" 2>/dev/null ;;
+stop) echo "tunnel stopped" ;;
 esac
 exit 0
 "#;
@@ -250,6 +252,15 @@ pub fn remove_tally(purge: bool) -> Action {
     }
 }
 
+/// `RemoveApp` of the app `name` from `orchard`.
+pub fn remove_app(name: &str, purge: bool) -> Action {
+    Action::RemoveApp {
+        server: orchard_name(),
+        app: app(name),
+        purge,
+    }
+}
+
 /// The names of the apps a request holds, as the server was sent it.
 pub fn keys_of(sent: &str) -> Vec<String> {
     let request: serde_json::Value = serde_json::from_str(sent).unwrap();
@@ -268,6 +279,7 @@ pub fn lantern() -> Action {
 pub const SERVICE_TALLY: &str = "tailscale_service.private[\"tally\"]";
 pub const TUNNEL: &str = "cloudflare_zero_trust_tunnel_cloudflared.public[\"orchard\"]";
 pub const ROUTE: &str = "cloudflare_zero_trust_tunnel_cloudflared_config.public[\"orchard\"]";
+pub const LANTERN: &str = "lantern.example.test";
 pub const RECORD_LANTERN: &str = "cloudflare_dns_record.public[\"lantern.example.test\"]";
 
 /// An app of a record: private at its own name, or else public at `host`.
@@ -278,6 +290,14 @@ pub fn held_app(port: u32, private: Option<&str>, key: bool) -> App {
         public: None,
         secrets: Default::default(),
         login_key: key.then(|| server().apps[&app("lantern")].login_key.clone().unwrap()),
+    }
+}
+
+/// The app public at `host`, with its login key when `key`.
+pub fn public_app(host: &str, key: bool) -> App {
+    App {
+        public: Some(Hostname::try_from(host.to_owned()).unwrap()),
+        ..held_app(18090, None, key)
     }
 }
 
@@ -444,6 +464,21 @@ impl Apps {
         })
     }
 
+    /// `orchard` that holds the public apps `hosts` (name, host), with their keys, and the
+    /// tunnel's run token in its state; the server's program retires the user of `lantern`.
+    pub fn holding_public(hosts: &[(&str, &str)]) -> Apps {
+        let apps = Apps::holding(|record| {
+            for (name, host) in hosts {
+                record.apps.insert(app(name), public_app(host, true));
+            }
+        });
+        apps.world.set("run-token", "the-run-token");
+        apps.server_says(
+            r#"{"version":1,"steps":[{"step":"user","app":"lantern","did":"removed"}],"notes":[],"failed":null}"#,
+        );
+        apps
+    }
+
     /// `orchard` with no entry of `tally` while 1Password still holds its key item.
     pub fn holding_only_the_key_item() -> Apps {
         let apps = Apps::new();
@@ -528,7 +563,7 @@ impl Apps {
         self.world.set("apply-outcome", outcome);
     }
 
-    /// The `ssh` calls of `kind` (`probe`, `stage`, `build`, `plan`, `apply`) exit with
+    /// The `ssh` calls of `kind` (`probe`, `stage`, `build`, `plan`, `apply`, `stop`) exit with
     /// `status` after saying `said`.
     pub fn ssh_call_fails(&self, kind: &str, status: u32, said: &str) {
         self.world.set(&format!("fail-{kind}"), &status.to_string());

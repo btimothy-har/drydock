@@ -54,7 +54,9 @@ pub enum Action {
         private: Option<ServiceName>,
         public: Option<Hostname>,
     },
-    /// Takes an app off a server, out of the record and the server. With `purge` the server also
+    /// Takes an app off a server: its addresses first (its Service, its public route and DNS
+    /// record, and the tunnel with its connector when it was the last public app), then the
+    /// server's part and the record's entry. With `purge` the server also
     /// deletes the app's home and its id, and the app's login key item goes: an app the record
     /// no longer holds can still be purged, of what 1Password holds.
     RemoveApp {
@@ -92,7 +94,8 @@ pub struct Engine<'a> {
     pub join_pause: Duration,
     /// How long the one login of an app action keeps the admin key in its agent.
     pub app_window: Duration,
-    /// How long a destroy waits for the server to stop the tunnel connector.
+    /// How long a destroy, or the remove of the last public app, waits for the server to stop the
+    /// tunnel connector.
     pub connector_window: Duration,
     /// How long an add waits for its Service to answer, the pause between looks, and the look.
     pub service_window: Duration,

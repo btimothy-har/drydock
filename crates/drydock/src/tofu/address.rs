@@ -156,7 +156,7 @@ fn key(addr: &str) -> Option<&str> {
     rest.strip_suffix("\"]")
 }
 
-/// An object in the words of an "already exists" failure.
+/// An address object in a person's words.
 pub fn describe(addr: &str) -> String {
     if addr.is_empty() {
         return "an object".to_owned();
@@ -177,6 +177,13 @@ fn is_address(resource: &Resource) -> bool {
 /// or a DNS record): the machine, for one.
 pub fn not_an_address(plan: &Summary) -> Option<&Resource> {
     plan.resources.iter().find(|r| !is_address(r))
+}
+
+/// The first object the plan makes, by creating it or replacing it.
+pub fn first_made(plan: &Summary) -> Option<&Resource> {
+    plan.resources
+        .iter()
+        .find(|r| matches!(r.action, Action::Create | Action::Replace))
 }
 
 /// Whether the plan destroys a tunnel, whose connector must be stopped first: Cloudflare refuses
