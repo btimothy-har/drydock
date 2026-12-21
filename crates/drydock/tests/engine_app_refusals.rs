@@ -131,6 +131,28 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
         ),
         (
+            "a remove whose plan would make the Service of an app that stays",
+            |apps| {
+                holds(apps, "tally", held_app(18080, Some("tally"), true));
+                holds(apps, "sibling", held_app(19090, Some("sibling"), false));
+                let made = r#"tailscale_service.private["sibling"]"#;
+                apps.world.set("plan-summary", &plans(made, "create"));
+            },
+            remove_tally(false),
+            "OpenTofu's plan for orchard also creates svc:sibling, which removing an app does not do: nothing was done; run the add or the remove of the app it belongs to again, then remove this one",
+        ),
+        (
+            "a remove whose plan would replace the Service of an app that stays",
+            |apps| {
+                holds(apps, "tally", held_app(18080, Some("tally"), true));
+                holds(apps, "sibling", held_app(19090, Some("sibling"), false));
+                let made = r#"tailscale_service.private["sibling"]"#;
+                apps.world.set("plan-summary", &plans(made, "replace"));
+            },
+            remove_tally(false),
+            "OpenTofu's plan for orchard also creates svc:sibling, which removing an app does not do: nothing was done; run the add or the remove of the app it belongs to again, then remove this one",
+        ),
+        (
             "a private name another server's app holds",
             |apps| grove_holds(apps, "wiki", held_app(18080, Some("tally"), false)),
             tally(),

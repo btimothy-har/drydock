@@ -1,7 +1,7 @@
 //! What an add or a remove checks before it changes anything: that no other server holds the names
 //! an add wants, that OpenTofu's plan over the apps as the action leaves them reaches nothing but
-//! addresses, and that the objects an add's plan creates are not already held in the vendors'
-//! accounts by someone else.
+//! addresses, that a remove's plan makes none, and that the objects an add's plan creates are not
+//! already held in the vendors' accounts by someone else.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,9 @@ use crate::engine::destroy::any_public;
 use crate::engine::{Engine, Prepared};
 use crate::model::App;
 use crate::tailscale::Client;
-use crate::tofu::address::{created_hosts, created_services, not_an_address, zone_of};
+use crate::tofu::address::{
+    created_hosts, created_services, describe, first_made, not_an_address, zone_of,
+};
 use crate::tofu::{Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::Lock;
@@ -77,6 +79,18 @@ impl<'a> Engine<'a> {
                 "OpenTofu's plan for {server} also changes {}, which an app does not touch: nothing was done; the plan of drydock server new {server} shows that change before it does anything",
                 other.addr,
                 server = job.server
+            )));
+        }
+        // The plan covers every app that stays: an address of one of them that went missing, or
+        // one whose own remove was cut short, would be made again, with an approval a remove
+        // never asks for.
+        if job.wanted().is_none()
+            && let Some(made) = first_made(&changes)
+        {
+            return Err(Error::failure(format!(
+                "OpenTofu's plan for {} also creates {}, which removing an app does not do: nothing was done; run the add or the remove of the app it belongs to again, then remove this one",
+                job.server,
+                describe(&made.addr)
             )));
         }
         let services = created_services(&changes);
