@@ -64,8 +64,7 @@ fn form_page(below: &[&str]) -> String {
     let mut top = vec![
         HEADER,
         &rule,
-        "  No operator item in vault \"ops\". drydock will make it from what you",
-        "  paste here, and the settings item with the defaults.",
+        "  Not set up in vault \"ops\". Paste the values below.",
         "",
         "  Vultr API key             •••",
         "  Vultr private network     orchard-net",
@@ -138,7 +137,7 @@ fn the_first_key_after_failed_checks_clears_the_lines_and_keeps_what_was_typed()
     screen.key(press('x'));
 
     let rows = rows(&screen, 80, 24);
-    assert_eq!(rows[8], "  Tailscale client secret   ••••_");
+    assert_eq!(rows[7], "  Tailscale client secret   ••••_");
     assert!(rows[10..22].iter().all(|row| row.is_empty()), "{rows:?}");
 }
 

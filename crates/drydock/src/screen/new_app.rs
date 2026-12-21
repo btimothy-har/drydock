@@ -1,8 +1,6 @@
 //! The add-app form: the app's name and port, a switch for its private name, and a choice of the
 //! public domain.
 
-use std::num::IntErrorKind;
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, Zone};
@@ -46,15 +44,9 @@ fn port_of(text: &str) -> Result<Port, String> {
     if text.is_empty() {
         return Err("Give the port the app listens on".to_owned());
     }
-    let number: u32 = match text.parse() {
-        Ok(number) => number,
-        // Digits that overflow are a number, only not one a port can be.
-        Err(error) if *error.kind() == IntErrorKind::PosOverflow => {
-            return Err(format!("port {text} must be {PORT_MIN}-{PORT_MAX}"));
-        }
-        Err(_) => return Err(format!("port {text:?} must be a number")),
-    };
-    Port::try_from(number)
+    // Text that is no number, or has too many digits for one, is as far from a port as 0 is.
+    Port::try_from(text.parse().unwrap_or(0))
+        .map_err(|_| format!("Port: a number from {PORT_MIN} to {PORT_MAX}"))
 }
 
 impl NewApp {
@@ -106,7 +98,13 @@ impl NewApp {
     fn submit(&mut self) -> Step {
         let [name, port] = &self.values;
         let made = AppName::try_from(name.clone())
-            .map_err(|why| (0, why))
+            .map_err(|_| {
+                (
+                    0,
+                    "App name: lowercase letters, digits, dashes; a letter first, 21 at most"
+                        .to_owned(),
+                )
+            })
             .and_then(|app| {
                 let port = if self.port_edited {
                     Some(port_of(port).map_err(|why| (1, why))?)

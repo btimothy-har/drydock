@@ -403,6 +403,12 @@ fn done_events() -> Vec<Msg> {
     events
 }
 
+fn counted_events() -> Vec<Msg> {
+    let mut events = through_done();
+    events.extend([note("orchard ran 2 steps"), finished(Ending::Done)]);
+    events
+}
+
 fn stopped_events() -> Vec<Msg> {
     vec![
         started(0),
@@ -460,6 +466,23 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 "done",
                 ["✓", "✓", "✓", "✓"],
                 &["", "  Done: 4 of 4 steps ran.", "", &format!("  {NOTE}")],
+                DONE_BAR,
+            ),
+        ),
+        (
+            "done with the count of the server's steps",
+            false,
+            counted_events(),
+            Ok(with_orchard()),
+            run_page(
+                "done",
+                ["✓", "✓", "✓", "✓"],
+                &[
+                    "",
+                    "  Done: 4 of 4 steps ran.",
+                    "",
+                    "  orchard ran 2 steps   l lists them",
+                ],
                 DONE_BAR,
             ),
         ),

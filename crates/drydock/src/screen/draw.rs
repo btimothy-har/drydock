@@ -207,8 +207,7 @@ fn unlock_rows(unlock: &Unlock) -> Vec<String> {
 fn first_start_rows(form: &Form, vault: &str) -> Vec<String> {
     let mut rows = vec![rule()];
     rows.extend([
-        format!("  No operator item in vault \"{vault}\". drydock will make it from what you"),
-        "  paste here, and the settings item with the defaults.".to_owned(),
+        format!("  Not set up in vault \"{vault}\". Paste the values below."),
         String::new(),
     ]);
     for (i, label) in LABELS.iter().enumerate() {

@@ -74,7 +74,7 @@ impl<'a> Remote<'a> {
     /// line, or the note that the app has nothing to purge.
     pub fn purge(&self, app: &AppName) -> Result<String> {
         let out = self.login.run(&purge_cmd(app))?;
-        step(&out, "the purge on the server failed")?;
+        self.step(&out, "the purge on the server failed")?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
@@ -85,7 +85,7 @@ impl<'a> Remote<'a> {
     pub fn stop_tunnel(&self) -> Result<String> {
         self.install_if_missing()?;
         let out = self.login.run(&stop_tunnel_cmd())?;
-        step(&out, "the tunnel could not be stopped on the server")?;
+        self.step(&out, "the tunnel could not be stopped on the server")?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
@@ -94,7 +94,7 @@ impl<'a> Remote<'a> {
     /// `time` is given up.
     pub fn stop_tunnel_held(&self, time: Duration) -> Result<String> {
         let out = self.login.run_within(&stop_tunnel_cmd(), time)?;
-        step(&out, "the tunnel could not be stopped on the server")?;
+        self.step(&out, "the tunnel could not be stopped on the server")?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
@@ -111,8 +111,10 @@ impl<'a> Remote<'a> {
         // The request may hold a token: it is held as a secret, and reaches `ssh` as standard input.
         let input = Secret::text(serde_json::to_string(request)?)?;
         let out = self.login.run_stdin_secret(&program, input)?;
-        if out.status != 0 {
-            return Err(failed(UNREACHABLE, out.status, &out));
+        match out.status {
+            0 => {}
+            SSH_FAILED => return Err(self.ssh_failed(&out)),
+            status => return Err(failed(UNREACHABLE, status, &out)),
         }
         let mut outcome = std::str::from_utf8(&out.stdout)
             .ok()
@@ -139,7 +141,7 @@ impl<'a> Remote<'a> {
     fn built(&self) -> Result<Option<String>> {
         let probe = self.login.run(&probe_cmd())?;
         if probe.status == SSH_FAILED {
-            return Err(failed(UNREACHABLE, probe.status, &probe));
+            return Err(self.ssh_failed(&probe));
         }
         Ok((probe.status == 0).then(|| String::from_utf8_lossy(&probe.stdout).trim().to_owned()))
     }
@@ -148,7 +150,7 @@ impl<'a> Remote<'a> {
         let staged = self
             .login
             .run_stdin_bytes(&stage_cmd(name), server_tree::tar()?)?;
-        step(&staged, "the server code could not be staged")?;
+        self.step(&staged, "the server code could not be staged")?;
         let (cmd, what) = match &self.release {
             Some(release) => (
                 fetch_cmd(release),
@@ -156,17 +158,31 @@ impl<'a> Remote<'a> {
             ),
             None => (build_cmd(), "the build on the server failed"),
         };
-        step(&self.login.run(&cmd)?, what)
+        self.step(&self.login.run(&cmd)?, what)
     }
-}
 
-// A stage or a build that ended: `ssh`'s own failure is an unreachable server, any other
-// status is the step's, or the lock's.
-fn step(out: &Output, what: &str) -> Result<()> {
-    match out.status {
-        0 => Ok(()),
-        SSH_FAILED => Err(failed(UNREACHABLE, out.status, out)),
-        status => Err(failed(what, status, out)),
+    // A stage or a build that ended: `ssh`'s own failure is an unreachable server, any other
+    // status is the step's, or the lock's.
+    fn step(&self, out: &Output, what: &str) -> Result<()> {
+        match out.status {
+            0 => Ok(()),
+            SSH_FAILED => Err(self.ssh_failed(out)),
+            status => Err(failed(what, status, out)),
+        }
+    }
+
+    // `ssh` failed itself. A connection that was not made, or that timed out, is a host that does
+    // not answer, said in words of its own; any other failure (a refused login, a changed host
+    // key) keeps what ssh said.
+    fn ssh_failed(&self, out: &Output) -> Error {
+        let said = String::from_utf8_lossy(&out.stderr);
+        if !said.contains("connect to host") && !said.contains("timed out") {
+            return failed(UNREACHABLE, out.status, out);
+        }
+        let name = self.login.host().split('.').next().unwrap_or_default();
+        Error::failure(format!(
+            "No response from {name}. Check it is online, then run again"
+        ))
     }
 }
 

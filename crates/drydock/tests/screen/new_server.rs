@@ -332,8 +332,8 @@ fn a_field_longer_than_49_characters_shows_its_last_49() {
 
 #[test]
 fn a_value_the_types_refuse_shows_their_message_on_the_field_and_the_next_key_clears_it() {
-    let name = r#"server name "Orchard" must match [a-z][a-z0-9-]{0,30}"#;
-    let empty = r#"server name "" must match [a-z][a-z0-9-]{0,30}"#;
+    let name = "Server name: lowercase letters, digits, dashes; a letter first, 31 at most";
+    let empty = "Server name: lowercase letters, digits, dashes; a letter first, 31 at most";
     let region = r#"vendor word "SGP" must be lowercase letters, digits and dashes"#;
     let size = r#"vendor word "Big" must be lowercase letters, digits and dashes"#;
     // What is typed, the message, and the field a following `x` lands in.

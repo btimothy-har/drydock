@@ -11,11 +11,7 @@ const REQUIRED: [&str; 4] = [
     "Tailscale client id",
     "Tailscale client secret",
 ];
-const INTRO: [&str; 3] = [
-    "  No operator item in vault \"ops\". drydock will make it from what you",
-    "  paste here, and the settings item with the defaults.",
-    "",
-];
+const INTRO: [&str; 2] = ["  Not set up in vault \"ops\". Paste the values below.", ""];
 const HEADER: &str = " drydock ─ first start";
 
 fn first_start() -> Screen {
@@ -56,7 +52,6 @@ fn the_form_has_five_fields_the_secret_ones_masked_and_the_focus_marked_by_a_cur
             &rule,
             INTRO[0],
             INTRO[1],
-            INTRO[2],
             "  Vultr API key             _",
             "  Vultr private network     (its name in your Vultr account)",
             "  Tailscale client id",
@@ -75,7 +70,6 @@ fn the_form_has_five_fields_the_secret_ones_masked_and_the_focus_marked_by_a_cur
             &rule,
             INTRO[0],
             INTRO[1],
-            INTRO[2],
             "  Vultr API key             ••••••••_",
             "  Vultr private network     (its name in your Vultr account)",
             "  Tailscale client id",
@@ -114,7 +108,7 @@ fn a_key_that_types_no_character_leaves_the_field_as_it_is() {
     screen.key(press('\u{7}'));
     screen.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
 
-    assert_eq!(rows(&screen, 80, 24)[5], "  Vultr API key             _");
+    assert_eq!(rows(&screen, 80, 24)[4], "  Vultr API key             _");
 }
 
 #[test]
@@ -131,13 +125,13 @@ fn tab_moves_forward_back_tab_backward_both_round_the_ends_and_q_and_c_are_lette
     }
 
     let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[5], "  Vultr API key             •");
-    assert_eq!(shown[6], "  Vultr private network     ab");
+    assert_eq!(shown[4], "  Vultr API key             •");
+    assert_eq!(shown[5], "  Vultr private network     ab");
 
     screen.key(key(KeyCode::Tab));
-    assert_eq!(rows(&screen, 80, 24)[5], "  Vultr API key             •_");
+    assert_eq!(rows(&screen, 80, 24)[4], "  Vultr API key             •_");
     screen.key(key(KeyCode::BackTab));
-    assert_eq!(rows(&screen, 80, 24)[9], "  Cloudflare API token      _");
+    assert_eq!(rows(&screen, 80, 24)[8], "  Cloudflare API token      _");
 }
 
 #[test]
@@ -148,10 +142,10 @@ fn ctrl_s_on_an_empty_form_names_every_required_field_but_not_the_optional_one_o
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(
-        shown[11],
+        shown[10],
         "  Still empty: Vultr API key, Vultr private network, Tailscale client id,"
     );
-    assert_eq!(shown[12], "  Tailscale client secret");
+    assert_eq!(shown[11], "  Tailscale client secret");
 }
 
 #[test]
@@ -168,7 +162,7 @@ fn a_long_value_shows_its_last_49_characters_and_the_cursor() {
         "  Vultr private network     123456789{}_",
         "0123456789".repeat(4)
     );
-    assert_eq!(rows(&screen, 80, 24)[6], want);
+    assert_eq!(rows(&screen, 80, 24)[5], want);
 }
 
 #[test]
@@ -193,15 +187,15 @@ fn ctrl_s_with_a_required_field_empty_names_what_is_missing_until_the_next_key()
     assert!(is_stay(screen.key(ctrl('s'))));
 
     let rows_now = rows(&screen, 80, 24);
-    assert_eq!(rows_now[5], "  Vultr API key             ••••••••");
-    assert_eq!(rows_now[6], "  Vultr private network     orchard-net");
-    assert_eq!(rows_now[7], "  Tailscale client id       _");
+    assert_eq!(rows_now[4], "  Vultr API key             ••••••••");
+    assert_eq!(rows_now[5], "  Vultr private network     orchard-net");
+    assert_eq!(rows_now[6], "  Tailscale client id       _");
     assert_eq!(
-        rows_now[11],
+        rows_now[10],
         "  Still empty: Tailscale client id, Tailscale client secret"
     );
     screen.key(press('x'));
-    assert_eq!(rows(&screen, 80, 24)[11], "");
+    assert_eq!(rows(&screen, 80, 24)[10], "");
 }
 
 #[test]
@@ -217,7 +211,7 @@ fn ctrl_s_with_any_one_required_field_empty_creates_nothing_and_names_that_field
         }
 
         assert!(is_stay(screen.key(ctrl('s'))), "{label}");
-        assert_eq!(rows(&screen, 80, 24)[11], format!("  Still empty: {label}"));
+        assert_eq!(rows(&screen, 80, 24)[10], format!("  Still empty: {label}"));
     }
 }
 

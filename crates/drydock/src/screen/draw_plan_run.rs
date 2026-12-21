@@ -352,8 +352,14 @@ pub fn run_body(run: &Run) -> Vec<String> {
     }
     if !run.notes.is_empty() {
         rows.push(String::new());
+        let counts = format!("{} ran ", run.action.name());
         for note in &run.notes {
-            rows.extend(indented(note));
+            // The server's count is the one note whose lines the output page lists.
+            if note.starts_with(&counts) && note.ends_with(" steps") {
+                rows.push(format!("  {note}   l lists them"));
+            } else {
+                rows.extend(indented(note));
+            }
         }
     }
     rows

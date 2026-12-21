@@ -136,6 +136,11 @@ impl<'a> Login<'a> {
             .arg(remote.as_str())
     }
 
+    /// The host this login is to.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
     /// The host key `ssh` trusted in the last login: the recorded one, or the one it learned.
     pub fn host_key(&self) -> Result<DeployKey> {
         let text = fs::read_to_string(self.dir.path(KNOWN_HOSTS))
