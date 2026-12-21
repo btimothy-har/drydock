@@ -1,15 +1,19 @@
-//! The plan a server action shows.
+//! The plan a server action shows, and the run that follows the person's yes.
+
+use std::time::Duration;
 
 use crossterm::event::KeyCode;
+use drydock_core::error::Result;
 
 use crate::engine::Action;
-use crate::engine::plan::Plan;
+use crate::engine::event::{Ending, Event};
+use crate::engine::plan::{Plan, Step};
 
-use super::Page;
 use super::draw::clipped;
-use super::draw_plan_run::review_body;
+use super::draw_plan_run::{review_body, run_body};
 use super::new_server::NewServer;
 use super::scroll::Scroll;
+use super::{Home, Page};
 
 /// What the page that asked for an action keeps, to go back to when the plan cannot be made and
 /// to plan again from.
@@ -72,6 +76,27 @@ impl Review {
         self.scroll.key(code, letter, total)
     }
 
+    /// What a key does on the shown plan: `y` is the yes, else the scroll keys move the rows.
+    /// The plan when this key was the yes; every yes goes through `confirm`.
+    pub fn key(&mut self, code: KeyCode, letter: Option<char>) -> Option<Shown> {
+        if letter == Some('y') {
+            return self.confirm();
+        }
+        self.scrolled(code, letter);
+        None
+    }
+
+    /// The plan, taken, when the person has seen every row of it: every confirmation goes
+    /// through this, and a refusal is said on the page.
+    pub fn confirm(&mut self) -> Option<Shown> {
+        let total = review_body(self).len();
+        if self.shown.is_some() && self.scroll.seen(total) {
+            self.shown.take()
+        } else {
+            None
+        }
+    }
+
     /// The rows of the plan that show.
     pub fn window(&self, rows: Vec<String>) -> Vec<String> {
         self.scroll.window(rows)
@@ -80,4 +105,315 @@ impl Review {
 
 pub struct Shown {
     pub plan: Plan,
+}
+
+/// How far a step of the run has come.
+#[derive(Clone)]
+pub enum Mark {
+    Waiting,
+    Started,
+    Done,
+    /// A step drydock could not take: the person does it by hand.
+    ByHand,
+    Failed(String),
+}
+
+/// The mark of a step the person does by hand.
+pub const HAND: &str = "☐";
+
+impl Mark {
+    pub fn symbol(&self) -> &'static str {
+        match self {
+            Mark::Waiting => "·",
+            Mark::Started => "…",
+            Mark::Done => "✓",
+            Mark::ByHand => HAND,
+            Mark::Failed(_) => "✗",
+        }
+    }
+}
+
+/// How a run that is over came to its end.
+pub enum Over {
+    /// The engine refused the run before any step started (at most the preparing event came
+    /// first): nothing was done.
+    Refused(String),
+    /// The worker ended without the engine saying how the run ended.
+    Silent,
+    /// The engine ended it; `read_back` is why the store could not be read again.
+    Ended {
+        ending: Ending,
+        read_back: Option<String>,
+    },
+}
+
+/// What a key does on a run page.
+pub enum Said {
+    Nothing,
+    Home,
+    Again,
+    /// The person said yes to the question whether to stop after this step.
+    Stop,
+    Help,
+}
+
+/// What the body of a run page shows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Steps,
+    /// Every step with its state and its time.
+    Details,
+    /// What each step's program said.
+    Output,
+}
+
+/// When a step began and ended on the run's clock, which only the ticks move.
+#[derive(Clone, Copy, Default)]
+pub struct Span {
+    pub from: Option<Duration>,
+    pub to: Option<Duration>,
+}
+
+/// What Ctrl-c has said to a run that is not over.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stop {
+    No,
+    /// Ctrl-c asked whether to stop after the step the run is on.
+    Asking,
+    /// The person said yes: stop after that step.
+    Asked,
+    /// Asked again while that step runs: the page says the step is not cut.
+    AskedAgain,
+}
+
+/// The run of the plan the person said yes to. `kept` and `action` are kept for a run again.
+pub struct Run {
+    pub kept: Kept,
+    pub action: Action,
+    pub plan: Plan,
+    pub marks: Vec<Mark>,
+    /// The preparation before step 1: running from the yes until a step starts or the run
+    /// ends, but for a plan that leads with a step done before it (the record of what a killed
+    /// run left), which comes first: waiting until the engine says it prepares. None for a run
+    /// with no preparation.
+    pub prepare: Option<Mark>,
+    pub notes: Vec<String>,
+    /// What the engine said the run came to, before the store was read again.
+    pub ending: Option<Ending>,
+    /// Where Ctrl-c and its question to stop after the step stand.
+    pub stop: Stop,
+    pub over: Option<Over>,
+    pub view: View,
+    /// The time the run has been on screen, as the ticks add it up.
+    pub clock: Duration,
+    pub spans: Vec<Span>,
+    /// The lines each step's program said, by step.
+    pub output: Vec<Vec<String>>,
+    scroll: Scroll,
+}
+
+/// Whether the plan leads with a step done before anything is prepared (what a killed run
+/// left): a stop asked until then, and during the preparation after it, ends the run after a
+/// step.
+pub fn leads_before_preparing(plan: &Plan) -> bool {
+    plan.steps.first().is_some_and(Step::is_left_behind)
+}
+
+impl Run {
+    pub fn new(kept: Kept, action: Action, plan: Plan) -> Run {
+        let marks = vec![Mark::Waiting; plan.steps.len()];
+        let spans = vec![Span::default(); plan.steps.len()];
+        let output = vec![Vec::new(); plan.steps.len()];
+        let first = if leads_before_preparing(&plan) {
+            Mark::Waiting
+        } else {
+            Mark::Started
+        };
+        let prepare = matches!(action, Action::New { .. }).then_some(first);
+        Run {
+            kept,
+            action,
+            plan,
+            marks,
+            prepare,
+            notes: Vec::new(),
+            ending: None,
+            stop: Stop::No,
+            over: None,
+            view: View::Steps,
+            clock: Duration::ZERO,
+            spans,
+            output,
+            scroll: Scroll::default(),
+        }
+    }
+
+    /// Whether the plan leads with the record of what a killed run left.
+    pub fn records_what_was_left(&self) -> bool {
+        self.plan.steps.first().is_some_and(Step::is_left_behind)
+    }
+
+    /// The rows of the run that show.
+    pub fn window(&self, rows: Vec<String>) -> Vec<String> {
+        self.scroll.window(rows)
+    }
+
+    /// Ctrl-c on a run that is not over: the first asks whether to stop after the step, and
+    /// once that was said yes, further presses only change what the page says, since a step always
+    /// finishes.
+    pub fn ctrl_c(&mut self) {
+        self.stop = match self.stop {
+            Stop::No | Stop::Asking => Stop::Asking,
+            Stop::Asked | Stop::AskedAgain => Stop::AskedAgain,
+        };
+    }
+
+    /// Time passes on a run that is not over.
+    pub fn tick(&mut self, elapsed: Duration) {
+        self.clock += elapsed;
+    }
+
+    /// An event for a step the plan has not is ignored.
+    pub fn event(&mut self, event: Event) {
+        if !matches!(
+            event,
+            Event::Preparing | Event::Note { .. } | Event::Output { .. }
+        ) && matches!(self.prepare, Some(Mark::Started))
+        {
+            self.prepare = Some(Mark::Done);
+        }
+        match event {
+            Event::Preparing => {
+                if matches!(self.prepare, Some(Mark::Waiting)) {
+                    self.prepare = Some(Mark::Started);
+                }
+            }
+            Event::StepStarted { step } => self.mark(step, Mark::Started),
+            Event::StepDone { step } => self.mark(step, Mark::Done),
+            Event::StepFailed { step, message } => self.mark(step, Mark::Failed(message)),
+            Event::StepByHand { step } => self.mark(step, Mark::ByHand),
+            Event::Note { message } => self.notes.push(message),
+            Event::Output { step, line } => {
+                if let Some(lines) = self.output.get_mut(step) {
+                    lines.push(line);
+                }
+            }
+            Event::Finished { ending } => {
+                self.ending.get_or_insert(ending);
+            }
+        }
+    }
+
+    fn mark(&mut self, step: usize, mark: Mark) {
+        let now = self.clock;
+        if let (Some(slot), Some(span)) = (self.marks.get_mut(step), self.spans.get_mut(step)) {
+            match mark {
+                Mark::Started => span.from = Some(now),
+                Mark::Done | Mark::ByHand | Mark::Failed(_) => span.to = Some(now),
+                Mark::Waiting => {}
+            }
+            *slot = mark;
+        }
+    }
+
+    /// How the run ended, with the Home read again from the store when it could be.
+    pub fn ran(&mut self, result: Result<Home>) -> Option<Home> {
+        if result.is_ok() && matches!(self.prepare, Some(Mark::Started)) {
+            self.prepare = Some(Mark::Done);
+        }
+        match (self.ending, result) {
+            (ending, Ok(mut home)) => {
+                home.note = self.note_for_home();
+                self.over = Some(match ending {
+                    Some(ending) => Over::Ended {
+                        ending,
+                        read_back: None,
+                    },
+                    None => Over::Silent,
+                });
+                Some(home)
+            }
+            (Some(ending), Err(error)) => {
+                self.over = Some(Over::Ended {
+                    ending,
+                    read_back: Some(error.message),
+                });
+                None
+            }
+            (None, Err(error)) => {
+                if matches!(self.prepare, Some(Mark::Started)) {
+                    self.prepare = Some(Mark::Failed(error.message.clone()));
+                }
+                self.over = Some(Over::Refused(error.message));
+                None
+            }
+        }
+    }
+
+    // What Home says of the run: the last note, else why the record failed.
+    fn note_for_home(&self) -> Option<String> {
+        self.notes
+            .last()
+            .cloned()
+            .or_else(|| match self.marks.last() {
+                Some(Mark::Failed(message)) => Some(message.clone()),
+                _ => None,
+            })
+    }
+
+    // The view asked for, or the steps when it is the one already shown.
+    fn show(&mut self, view: View) -> Said {
+        self.view = if self.view == view { View::Steps } else { view };
+        self.scroll = Scroll::default();
+        Said::Nothing
+    }
+
+    /// What a key does. While the question to stop is open only `y`, `n` and Esc are heard.
+    /// Otherwise the scroll keys move the rows, `?` opens the help, `d` and `l` switch the view
+    /// and Esc leaves it; on the steps of a run that is over, Enter leaves a run that is done and
+    /// `q` any, `r` plans again.
+    pub fn key(&mut self, code: KeyCode, letter: Option<char>) -> Said {
+        if self.over.is_none() && self.stop == Stop::Asking {
+            return match (code, letter) {
+                (_, Some('y')) => {
+                    self.stop = Stop::Asked;
+                    Said::Stop
+                }
+                (KeyCode::Esc, _) | (_, Some('n')) => {
+                    self.stop = Stop::No;
+                    Said::Nothing
+                }
+                _ => Said::Nothing,
+            };
+        }
+        let total = run_body(self).len();
+        if self.scroll.key(code, letter, total) {
+            return Said::Nothing;
+        }
+        match (code, letter) {
+            (_, Some('?')) => return Said::Help,
+            (_, Some('d')) => return self.show(View::Details),
+            (_, Some('l')) => return self.show(View::Output),
+            (KeyCode::Esc, _) if self.view != View::Steps => return self.show(View::Steps),
+            // The bar of a view names only the way back.
+            _ if self.view != View::Steps => return Said::Nothing,
+            _ => {}
+        }
+        let Some(over) = &self.over else {
+            return Said::Nothing;
+        };
+        let done = matches!(
+            over,
+            Over::Ended {
+                ending: Ending::Done,
+                ..
+            }
+        );
+        match letter {
+            Some('q') => Said::Home,
+            Some('r') if !done => Said::Again,
+            _ if done && code == KeyCode::Enter => Said::Home,
+            _ => Said::Nothing,
+        }
+    }
 }

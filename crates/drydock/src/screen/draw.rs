@@ -127,6 +127,11 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             draw_plan_run::review_rows(review),
             draw_plan_run::review_bar(review),
         ),
+        Page::Run(run) => (
+            draw_plan_run::run_header(run),
+            draw_plan_run::run_rows(run),
+            draw_plan_run::run_bar(run).to_owned(),
+        ),
         Page::Agent(agent) => (agent.header(), agent.rows(), Agent::BAR.to_owned()),
     };
     let (body, bar) = if screen.help {

@@ -1,12 +1,15 @@
-//! What the plan page of a server action looks like.
+//! What the plan and run pages of a server action look like.
+
+use std::time::Duration;
 
 use drydock_core::types::ServerName;
 
+use crate::engine::event::{Ending, PREPARING};
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
 use super::Page;
 use super::draw::{TEXT_WIDTH, broken, right_aligned, rule, wrapped};
-use super::plan_run::{Review, heading};
+use super::plan_run::{HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing};
 
 // The step rows: a mark or number, the place, the verb, then the target wrapped under itself.
 pub(super) const LEAD: usize = 26;
@@ -38,6 +41,30 @@ fn hand_steps(plan: &Plan) -> usize {
         .count()
 }
 
+// The steps of a run that are the person's to do: those the plan leaves to them, and those drydock
+// tried and could not take.
+fn run_hand_steps(run: &Run) -> usize {
+    run.plan
+        .steps
+        .iter()
+        .zip(&run.marks)
+        .filter(|(step, mark)| step.verb == Verb::ByHand || matches!(mark, Mark::ByHand))
+        .count()
+}
+
+// Until the engine says anything of it: a step by hand that a failure was reported on keeps its ✗.
+fn waits_by_hand(run: &Run, step: usize) -> bool {
+    run.plan.steps[step].verb == Verb::ByHand && matches!(run.marks[step], Mark::Waiting)
+}
+
+fn mark(run: &Run, step: usize) -> &'static str {
+    if waits_by_hand(run, step) {
+        HAND
+    } else {
+        run.marks[step].symbol()
+    }
+}
+
 pub fn review_header(review: &Review) -> String {
     let left = format!(" drydock ─ {} ─ plan", heading(&review.action));
     match &review.shown {
@@ -52,7 +79,7 @@ pub fn review_header(review: &Review) -> String {
 pub fn review_bar(review: &Review) -> String {
     match &review.shown {
         None => "Ctrl-c quit".to_owned(),
-        Some(_) => "n cancel   ? help".to_owned(),
+        Some(_) => "y do it   n cancel   ? help".to_owned(),
     }
 }
 
@@ -177,27 +204,196 @@ fn step_row_groups(
         .collect()
 }
 
-// The keys of the plan page, one to a row.
+pub fn run_header(run: &Run) -> String {
+    let state = match &run.over {
+        None => "running",
+        Some(Over::Refused(_)) => "not started",
+        Some(Over::Silent) => "ended",
+        Some(Over::Ended { ending, .. }) => match ending {
+            Ending::Done => "done",
+            Ending::Stopped => "stopped",
+            Ending::Failed => "failed",
+        },
+    };
+    format!(" drydock ─ {} ─ {state}", heading(&run.action))
+}
+
+pub fn run_bar(run: &Run) -> &'static str {
+    match (&run.over, run.view) {
+        (None, _) if preparing(run) && run.stop == Stop::Asking => {
+            "Stop before the first step?   y stop   n or Esc go on"
+        }
+        (None, _) if preparing(run) && run.stop == Stop::Asked => {
+            "Stopping before the first step …   nothing has been changed"
+        }
+        (None, _) if preparing(run) && run.stop == Stop::AskedAgain => {
+            "Waiting for the preparation to finish: nothing has been changed"
+        }
+        (None, _) if run.stop == Stop::Asking => "Stop after this step?   y stop   n or Esc go on",
+        (None, _) if run.stop == Stop::Asked => {
+            "Stopping after this step …   drydock never cuts a step halfway"
+        }
+        (None, _) if run.stop == Stop::AskedAgain => {
+            "Waiting for this step to finish: drydock never cuts a step halfway"
+        }
+        (_, View::Details) => "d or Esc back to the run   Up/Down j/k scroll   ? help",
+        (_, View::Output) => "l or Esc back to the run   Up/Down j/k scroll   ? help",
+        (None, View::Steps) if preparing(run) => {
+            "Ctrl-c stop before the first step   d details   l output   ? help"
+        }
+        (None, _) => "Ctrl-c stop after this step   d details   l output   ? help",
+        (Some(Over::Refused(_)), _) => {
+            "r plan again   q back to home   d details   l output   ? help"
+        }
+        (
+            Some(Over::Ended {
+                ending: Ending::Done,
+                ..
+            }),
+            _,
+        ) => "Enter or q back to home   d details   l output   ? help",
+        (Some(Over::Silent | Over::Ended { .. }), _) => {
+            "r run again   q back to home   d details   l output   ? help"
+        }
+    }
+}
+
+// No step has started yet and drydock is still getting ready, with nothing recorded.
+fn preparing(run: &Run) -> bool {
+    matches!(run.prepare, Some(Mark::Started)) && !leads_before_preparing(&run.plan)
+}
+
+pub fn run_rows(run: &Run) -> Vec<String> {
+    let mut rows = vec![rule()];
+    rows.extend(run.window(run_body(run)));
+    rows
+}
+
+pub fn run_body(run: &Run) -> Vec<String> {
+    if run.view == View::Output {
+        return output_rows(run);
+    }
+    if run.view == View::Details {
+        return step_rows(
+            &run.plan,
+            run.action.name(),
+            |i| mark(run, i).to_owned(),
+            |i| state_rows(run, i),
+        );
+    }
+    // The preparation is no step of the plan: it has no number and is under the same columns.
+    let prepare: Vec<String> = run
+        .prepare
+        .iter()
+        .map(|mark| {
+            let (place, ..) = columns(&run.plan, run.action.name());
+            format!(
+                "  {:<4}{:<w$}{PREPARING}",
+                mark.symbol(),
+                "prepare",
+                w = place + 9
+            )
+        })
+        .collect();
+    let mut groups = step_row_groups(
+        &run.plan,
+        run.action.name(),
+        |i| mark(run, i).to_owned(),
+        |_| Vec::new(),
+    );
+    // A step done before the preparation is drawn above its row.
+    groups.insert(usize::from(leads_before_preparing(&run.plan)), prepare);
+    let mut rows = groups.concat();
+    let outcome = outcome_rows(run);
+    if !outcome.is_empty() {
+        rows.push(String::new());
+        rows.extend(outcome);
+    }
+    if !run.notes.is_empty() {
+        rows.push(String::new());
+        for note in &run.notes {
+            rows.extend(indented(&format!("Note: {note}")));
+        }
+    }
+    rows
+}
+
+// The keys of the plan page or the run page, one to a row.
 pub fn help_rows(page: &Page) -> Vec<String> {
+    let views = [
+        (
+            "d",
+            "details: each step's state and time; d or Esc goes back",
+        ),
+        (
+            "l",
+            "output: what each step's program said; l or Esc goes back",
+        ),
+    ];
     let scroll = [
         ("Up/Down j/k", "scroll a row"),
         ("PgUp/PgDn", "scroll a page"),
         ("?", "this page; any key closes it"),
     ];
+    let (keys, after): (Vec<(&str, &str)>, &str) = match page {
+        Page::Review(_) => (
+            vec![
+                (
+                    "y",
+                    "do the plan: the one yes (after the last row was on screen)",
+                ),
+                ("n or Esc", "cancel and go back to Home"),
+            ],
+            "Nothing is changed before the yes.",
+        ),
+        Page::Run(run) if run.over.is_none() => (
+            vec![(
+                "Ctrl-c",
+                if preparing(run) {
+                    "ask to stop before the first step; y stops, n or Esc goes on"
+                } else {
+                    "ask whether to stop after this step; y stops, n or Esc goes on"
+                },
+            )],
+            "A step is never cut halfway: drydock waits for it to finish.",
+        ),
+        Page::Run(_) => (
+            vec![
+                (
+                    "r",
+                    "plan again, for a new plan and a new yes (not when done)",
+                ),
+                (
+                    "Enter or q",
+                    "back to Home, read again from 1Password (Enter: when done)",
+                ),
+            ],
+            "",
+        ),
+        _ => (Vec::new(), ""),
+    };
+    let on_a_run = matches!(page, Page::Run(_));
+    let by_hand = matches!(page, Page::Run(run) if run_hand_steps(run) > 0);
     let mut rows = vec![rule(), "  Keys on this page".to_owned(), String::new()];
-    rows.push(format!(
-        "  {:<13}{}",
-        "n or Esc", "cancel and go back to Home"
-    ));
     rows.extend(
-        scroll
-            .iter()
+        keys.iter()
+            .chain(views.iter().filter(|_| on_a_run))
+            .chain(&scroll)
             .map(|(key, what)| format!("  {key:<13}{what}")),
     );
-    rows.push(String::new());
-    rows.extend(indented("Nothing is changed by this page."));
+    if !after.is_empty() {
+        rows.push(String::new());
+        rows.extend(indented(after));
+    }
+    if by_hand {
+        rows.push(String::new());
+        rows.extend(indented(&format!(
+            "{HAND} marks a step that is yours to do by hand: drydock does not run it."
+        )));
+    }
     let plan = match page {
         Page::Review(review) => review.shown.as_ref().map(|shown| &shown.plan),
+        Page::Run(run) => Some(&run.plan),
         _ => None,
     };
     for line in plan.map(left_out_of_the_rows).unwrap_or_default() {
@@ -214,4 +410,173 @@ fn left_out_of_the_rows(plan: &Plan) -> Vec<&'static str> {
         lines.push("At the first login drydock learns the server's host key and records it.");
     }
     lines
+}
+
+// What each step's program said, under the step's own row; the steps that said nothing are left
+// out.
+fn output_rows(run: &Run) -> Vec<String> {
+    let mut rows = Vec::new();
+    for (i, lines) in run.output.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
+        let step = &run.plan.steps[i];
+        let place = step.account.place(run.action.name());
+        let heading = format!("{place} {} {}", step.verb, step.target);
+        let heading = wrapped(&broken(&heading, TEXT_WIDTH - 4), TEXT_WIDTH - 4);
+        for (n, row) in heading.iter().enumerate() {
+            rows.push(if n == 0 {
+                format!("  {}  {row}", i + 1)
+            } else {
+                format!("     {row}")
+            });
+        }
+        for line in lines {
+            rows.extend(
+                wrapped(&broken(line, TEXT_WIDTH - 4), TEXT_WIDTH - 4)
+                    .iter()
+                    .map(|row| format!("    {row}")),
+            );
+        }
+    }
+    if rows.is_empty() {
+        rows.push("  No step has said anything yet.".to_owned());
+    }
+    rows
+}
+
+// What a step's mark means, with the seconds it took, or has taken so far.
+fn state_rows(run: &Run, step: usize) -> Vec<String> {
+    if waits_by_hand(run, step) {
+        return vec!["yours, by hand".to_owned()];
+    }
+    let span = run.spans[step];
+    let over = run.over.is_some();
+    let took = match (span.from, span.to) {
+        (Some(from), Some(to)) => Some(to.saturating_sub(from)),
+        _ => None,
+    };
+    let state = match (&run.marks[step], took) {
+        (Mark::Waiting, _) if over => "not reached".to_owned(),
+        (Mark::Waiting, _) => "waiting".to_owned(),
+        (Mark::Started, _) if over => "was running when the run ended".to_owned(),
+        (Mark::Started, _) => format!(
+            "running, {} so far",
+            seconds(run.clock.saturating_sub(span.from.unwrap_or(run.clock)))
+        ),
+        (Mark::Done, Some(took)) => format!("took {}", seconds(took)),
+        (Mark::Done, None) => "done".to_owned(),
+        (Mark::ByHand, _) => "yours, by hand".to_owned(),
+        (Mark::Failed(message), took) => {
+            let after = took.map_or(String::new(), |took| format!(" after {}", seconds(took)));
+            format!("failed{after}: {message}")
+        }
+    };
+    let (.., width) = columns(&run.plan, run.action.name());
+    wrapped(&broken(&state, width), width)
+}
+
+fn seconds(time: Duration) -> String {
+    match time.as_secs() {
+        s if s < 60 => format!("{s} s"),
+        s => format!("{} min {} s", s / 60, s % 60),
+    }
+}
+
+// What the run came to, in words; none while it is running.
+fn outcome_rows(run: &Run) -> Vec<String> {
+    let mut rows = match &run.over {
+        None => return Vec::new(),
+        Some(Over::Refused(message)) => indented(message),
+        Some(Over::Silent) => unfinished(run, indented("The run ended without saying how.")),
+        Some(Over::Ended { ending, .. }) => match ending {
+            Ending::Done => match run_hand_steps(run) {
+                0 => vec!["  Done: every step ran.".to_owned()],
+                n => {
+                    let steps = if n == 1 { "step is" } else { "steps are" };
+                    vec![format!(
+                        "  Done: drydock's steps ran. {n} {steps} yours by hand, marked {HAND}."
+                    )]
+                }
+            },
+            Ending::Stopped => {
+                let before = &run.marks[..run.marks.len().saturating_sub(1)];
+                let when = match before.iter().rposition(|mark| matches!(mark, Mark::Done)) {
+                    Some(i) => format!("after step {}", i + 1),
+                    None => "before the first step".to_owned(),
+                };
+                let asked = if matches!(run.stop, Stop::Asked | Stop::AskedAgain) {
+                    " at your word"
+                } else {
+                    ""
+                };
+                unfinished(run, indented(&format!("Stopped {when}{asked}.")))
+            }
+            Ending::Failed => {
+                let failures = run
+                    .marks
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, mark)| match mark {
+                        Mark::Failed(message) => {
+                            indented(&format!("Step {} failed: {message}", i + 1))
+                        }
+                        _ => Vec::new(),
+                    });
+                unfinished(run, failures.collect())
+            }
+        },
+    };
+    if let Some(Over::Ended {
+        read_back: Some(why),
+        ..
+    }) = &run.over
+    {
+        rows.extend(indented(&format!(
+            "1Password could not be read back: {why}"
+        )));
+    }
+    rows
+}
+
+// What the marks say each step came to, as `1-2 done, 3 failed, 4-5 not reached`.
+fn left_as_it_is(marks: &[Mark]) -> String {
+    let kind = |mark: &Mark| match mark {
+        Mark::Done => "done",
+        Mark::ByHand => "left to you by hand",
+        Mark::Failed(_) => "failed",
+        Mark::Started => "was running",
+        Mark::Waiting => "not reached",
+    };
+    let mut groups: Vec<(usize, usize, &str)> = Vec::new();
+    for (i, mark) in marks.iter().enumerate() {
+        match groups.last_mut() {
+            Some((_, last, said)) if *said == kind(mark) => *last = i + 1,
+            _ => groups.push((i + 1, i + 1, kind(mark))),
+        }
+    }
+    let groups: Vec<String> = groups
+        .into_iter()
+        .map(|(first, last, said)| {
+            if first == last {
+                format!("step {first} {said}")
+            } else {
+                format!("steps {first}-{last} {said}")
+            }
+        })
+        .collect();
+    groups.join(", ")
+}
+
+// A run that stopped, failed or ended without saying how: why, what is left as it is, whether the record was made, and what
+// a run again does.
+fn unfinished(run: &Run, mut rows: Vec<String>) -> Vec<String> {
+    rows.extend(indented(&format!(
+        "As drydock saw it: {}.",
+        left_as_it_is(&run.marks)
+    )));
+    let recorded = matches!(run.marks.last(), Some(Mark::Done))
+        || (run.records_what_was_left() && matches!(run.marks.first(), Some(Mark::Done)));
+    if recorded {
+        rows.push("  The change so far is recorded.".to_owned());
+    }
+    rows.push("  Running again does only what remains.".to_owned());
+    rows
 }
