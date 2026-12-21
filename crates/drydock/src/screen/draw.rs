@@ -102,8 +102,10 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         Page::Home => {
             let marked = screen.selected();
             let bar = match &marked {
-                Some(Selected::Server(_)) => "Up/Down select   n new server   D destroy   q quit",
-                Some(_) => "Up/Down select   n new server   q quit",
+                Some(Selected::Server(_)) => {
+                    "Up/Down select   n new server   a add app   D destroy   q quit"
+                }
+                Some(_) => "Up/Down select   n new server   a add app   x remove   q quit",
                 None => "n new server   q quit",
             };
             (
@@ -116,6 +118,11 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             " drydock ─ new server".to_owned(),
             draw_server::form_rows(form),
             draw_server::form_bar(form).to_owned(),
+        ),
+        Page::NewApp(form) => (
+            format!(" drydock ─ add app to \"{}\"", form.server),
+            draw_server::app_form_rows(form),
+            "Tab next field   Enter review   Esc cancel".to_owned(),
         ),
         Page::Pick(pick) => (
             draw_server::pick_header(pick),

@@ -2,6 +2,7 @@
 //! text, and what each key and each message from a worker does.
 
 mod agent;
+mod apps;
 mod checks;
 mod creating;
 mod destroy;

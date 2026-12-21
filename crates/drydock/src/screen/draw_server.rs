@@ -1,7 +1,8 @@
-//! What the new-server form and the pick list look like.
+//! What the new-server and add-app forms and the pick list look like.
 
 use super::draw::{VALUE_WIDTH, chars, clipped, rule};
 use super::draw_plan_run::indented;
+use super::new_app::{self, NewApp};
 use super::new_server::{LABELS, NewServer};
 use super::pick::Pick;
 
@@ -32,6 +33,26 @@ pub fn form_bar(form: &NewServer) -> &'static str {
     } else {
         "Tab next field   Ctrl-l Vultr's list   Enter review   Esc cancel"
     }
+}
+
+pub fn app_form_rows(form: &NewApp) -> Vec<String> {
+    let mut rows = vec![rule()];
+    for (i, label) in new_app::LABELS.iter().enumerate() {
+        let value = &form.values[i];
+        let skip = chars(value).saturating_sub(VALUE_WIDTH);
+        let mut shown: String = value.chars().skip(skip).collect();
+        if i == form.focus {
+            shown.push('_');
+        } else if value.is_empty() {
+            shown = new_app::HINTS[i].to_owned();
+        }
+        rows.push(format!("  {label:<14}{shown}"));
+    }
+    if let Some(error) = &form.error {
+        rows.push(String::new());
+        rows.extend(indented(error));
+    }
+    rows
 }
 
 pub fn pick_header(pick: &Pick) -> String {

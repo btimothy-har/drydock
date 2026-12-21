@@ -1,0 +1,539 @@
+//! Adding and removing an app from Home: `a` and `x`, the add form with its offered port, and
+//! the plan and run pages of the two actions, on stand-in plans.
+
+use crossterm::event::KeyCode;
+use drydock::engine::event::Ending;
+use drydock::engine::plan::Account::{OnePassword, Server};
+use drydock::engine::plan::Plan;
+use drydock::engine::plan::Verb::{Create, Record, Remove};
+use drydock::engine::{Action, free_port};
+use drydock::screen::{Home, Msg, Screen, ServerRow, Step};
+use drydock_core::error::{Error, Result};
+use drydock_core::types::{Port, ServerName};
+
+use super::home;
+use super::new_run::{ASKING_BAR, done, failed, finished, heard, note, started};
+use super::new_server::plan_step;
+use super::*;
+
+const PLAN_BAR: &str = "y do it   n cancel   ? help";
+const DONE_BAR: &str = "Enter or q back to home   d details   l output   ? help";
+const BEFORE_BAR: &str = "Ctrl-c stop before the first step   d details   l output   ? help";
+const NOT_MADE: &str =
+    "This action does not make the address: the app will not answer by its name.";
+const UNDO: &str = "remove app loom from orchard, then purge its account and home";
+const NOTE: &str = "Next: you deploy as user app-loom";
+const WHY: &str = "loom already exists on orchard";
+
+fn server(name: &str) -> ServerName {
+    name.to_owned().try_into().unwrap()
+}
+
+// The port a server's first app is offered: the one the server's name fixes.
+fn first(name: &str) -> Port {
+    free_port(&server(name), []).unwrap()
+}
+
+fn tally() -> (&'static str, Port) {
+    ("tally", first("orchard"))
+}
+
+// The port the form of orchard offers next to tally.
+fn offered() -> Port {
+    free_port(&server("orchard"), [tally().1]).unwrap()
+}
+
+// Orchard with `apps`, then harbor with none: the mark starts on orchard.
+fn servers(apps: &[(&str, Port)]) -> Vec<ServerRow> {
+    let apps = apps
+        .iter()
+        .map(|(name, port)| home::app(name, "private", u32::from(*port)));
+    vec![
+        home::server("orchard", "ok", apps.collect()),
+        home::server("harbor", "ok", vec![]),
+    ]
+}
+
+fn home_of(apps: &[(&str, Port)]) -> Home {
+    Home {
+        servers: servers(apps),
+        ..Home::default()
+    }
+}
+
+fn on_home() -> Screen {
+    home::home(servers(&[tally()]))
+}
+
+// Home's table cut to the name column (the arrow, the tree and the names), rows joined by `|`.
+fn table(screen: &Screen) -> String {
+    let shown = rows(screen, 80, 24);
+    let body = shown.iter().skip(3).take_while(|row| !row.is_empty());
+    let names: Vec<_> = body
+        .map(|row| format!("{row:.20}").trim_end().to_owned())
+        .collect();
+    names.join("|")
+}
+
+fn on_tally() -> Screen {
+    let mut screen = on_home();
+    screen.key(press('j'));
+    screen
+}
+
+fn tab(screen: &mut Screen) {
+    screen.key(key(KeyCode::Tab));
+}
+
+fn form() -> Screen {
+    let mut screen = on_home();
+    screen.key(press('a'));
+    screen
+}
+
+// The form filled in: a port of `None` is left as offered, any other is typed over the offer.
+fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Screen {
+    let mut screen = form();
+    type_text(&mut screen, name);
+    tab(&mut screen);
+    if let Some(port) = port {
+        for _ in 0..8 {
+            screen.key(key(KeyCode::Backspace));
+        }
+        type_text(&mut screen, port);
+    }
+    tab(&mut screen);
+    type_text(&mut screen, private);
+    tab(&mut screen);
+    type_text(&mut screen, public);
+    screen
+}
+
+fn add(app: &str, port: Option<Port>, private: Option<&str>, public: Option<&str>) -> Action {
+    Action::AddApp {
+        server: server("orchard"),
+        app: app.to_owned().try_into().unwrap(),
+        port,
+        private: private.map(|name| name.to_owned().try_into().unwrap()),
+        public: public.map(|host| host.to_owned().try_into().unwrap()),
+    }
+}
+
+fn remove_tally() -> Action {
+    Action::RemoveApp {
+        server: server("orchard"),
+        app: "tally".to_owned().try_into().unwrap(),
+        purge: false,
+    }
+}
+
+fn add_plan() -> Plan {
+    Plan {
+        title: format!("Add app loom to orchard (port 18080, private loom)\n{NOT_MADE}"),
+        steps: vec![
+            plan_step(OnePassword, Create, "login key pair of loom", Some(UNDO)),
+            plan_step(Server, Create, "app loom", Some(UNDO)),
+            plan_step(OnePassword, Record, "app loom on orchard", None),
+        ],
+    }
+}
+
+fn remove_plan() -> Plan {
+    Plan {
+        title: "Remove app tally from orchard".to_owned(),
+        steps: vec![
+            plan_step(Server, Remove, "app tally", None),
+            plan_step(OnePassword, Record, "app tally on orchard", None),
+        ],
+    }
+}
+
+// The form of loom filled in, Enter pressed and the engine's answer heard.
+fn add_planned(answer: Result<Plan>) -> Screen {
+    let mut screen = filled("loom", None, "loom", "");
+    screen.key(key(KeyCode::Enter));
+    screen.on(Msg::ServerPlanned(answer));
+    screen
+}
+
+fn remove_planned(answer: Result<Plan>) -> Screen {
+    let mut screen = on_tally();
+    screen.key(press('x'));
+    screen.on(Msg::ServerPlanned(answer));
+    screen
+}
+
+fn running() -> Screen {
+    let mut screen = add_planned(Ok(add_plan()));
+    screen.key(press('y'));
+    screen
+}
+
+// The run heard through: `steps` done, then its `ending` and the Home read again.
+fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
+    heard(screen, (0..steps).flat_map(|i| [started(i), done(i)]));
+    heard(screen, [finished(ending), Msg::Ran(Ok(home))]);
+}
+
+// A header with `count` at the right edge, which ends in column 79.
+fn plan_header(left: &str, count: &str) -> String {
+    format!("{left:<72}{count}")
+}
+
+// The run page of the add: the header's state, a mark for each step, then `tail`.
+fn add_run_page(state: &str, mark: [&str; 3], tail: &[&str], bar: &str) -> String {
+    let head = format!(" drydock ─ add \"loom\" to \"orchard\" ─ {state}");
+    let rule = rule();
+    let steps = [
+        format!("  {}   1Password  create   login key pair of loom", mark[0]),
+        format!("  {}   orchard    create   app loom", mark[1]),
+        format!("  {}   1Password  record   app loom on orchard", mark[2]),
+    ];
+    let mut top = vec![head.as_str(), rule.as_str()];
+    top.extend(steps.iter().map(String::as_str));
+    top.extend(tail);
+    page(&top, bar)
+}
+
+#[test]
+fn a_on_a_server_or_an_app_opens_the_add_form_of_that_server_with_a_port_free_of_its_apps_only() {
+    // Orchard's apps hold the ports orchard and harbor are offered first; harbor has no app, so
+    // it is offered the first, which an app of orchard holds.
+    let own = free_port(&server("orchard"), [first("orchard"), first("harbor")]).unwrap();
+    let table = [
+        ("a server", 0, "orchard", own),
+        ("its app", 1, "orchard", own),
+        ("a server without apps", 3, "harbor", first("harbor")),
+    ];
+    for (case, down, name, port) in table {
+        let mut screen = home::home(servers(&[tally(), ("loom", first("harbor"))]));
+        for _ in 0..down {
+            screen.key(press('j'));
+        }
+
+        screen.key(press('a'));
+
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(
+            shown[0],
+            format!(" drydock ─ add app to \"{name}\""),
+            "{case}"
+        );
+        assert_eq!(shown[2], "  App name      _", "{case}");
+        assert_eq!(shown[3], format!("  Port          {port}"), "{case}");
+        assert_eq!(shown[4], "  Private name  (empty: not private)", "{case}");
+        assert_eq!(shown[5], "  Public name   (empty: not public)", "{case}");
+    }
+}
+
+#[test]
+fn a_and_x_do_nothing_where_no_row_is_under_the_mark() {
+    let cases = [
+        ("no rows", home::home(vec![]), "ax"),
+        ("the unlock page", unlock(), "ax"),
+        ("the mark is on a server", on_home(), "x"),
+    ];
+    for (case, mut screen, letters) in cases {
+        let before = text(&screen);
+        for letter in letters.chars() {
+            assert!(is_stay(screen.key(press(letter))), "{case} {letter}");
+            assert_eq!(text(&screen), before, "{case} {letter}");
+        }
+    }
+}
+
+#[test]
+fn x_on_an_app_asks_for_its_removal_plan_which_is_shown_with_its_foot_and_asks_for_no_name() {
+    let mut screen = on_tally();
+
+    let step = screen.key(press('x'));
+
+    let Step::PlanServer(action) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(action, remove_tally());
+    screen.on(Msg::ServerPlanned(Ok(remove_plan())));
+    let left = " drydock ─ remove \"tally\" from \"orchard\" ─ plan";
+    let header = plan_header(left, "2 steps");
+    let top = [
+        &header,
+        &rule(),
+        "  Remove app tally from orchard",
+        "",
+        "  1.  orchard    remove   app tally",
+        "  2.  1Password  record   app tally on orchard",
+        "",
+        "  Hand steps: 0",
+        "  Writes to 1Password: 1",
+    ];
+    assert_eq!(text(&screen), page(&top, PLAN_BAR));
+}
+
+#[test]
+fn typing_fills_the_field_in_focus_and_tab_down_back_tab_and_up_move_it_round() {
+    let tab = KeyCode::Tab;
+    let table: [(&str, &[KeyCode], usize); 5] = [
+        ("tab", &[tab], 1),
+        ("down", &[KeyCode::Down], 1),
+        ("back tab wraps to the last", &[KeyCode::BackTab], 3),
+        ("up wraps to the last", &[KeyCode::Up], 3),
+        ("tab wraps to the first", &[tab, tab, tab, tab], 0),
+    ];
+    for (case, keys, field) in table {
+        let mut screen = form();
+        for code in keys {
+            screen.key(key(*code));
+        }
+
+        type_text(&mut screen, "z");
+
+        let shown = rows(&screen, 80, 24);
+        let cursor = shown.iter().position(|row| row.ends_with("z_"));
+        assert_eq!(cursor, Some(2 + field), "{case}");
+    }
+}
+
+#[test]
+fn a_value_wider_than_the_field_shows_its_last_49_characters() {
+    let mut screen = filled("loom", None, "", &"a".repeat(60));
+
+    type_text(&mut screen, "bcdef");
+
+    let tail = format!("{}bcdef_", "a".repeat(44));
+    assert_eq!(rows(&screen, 80, 24)[5], format!("  Public name   {tail}"));
+}
+
+#[test]
+#[rustfmt::skip]
+fn enter_on_a_good_form_asks_for_the_plan_with_the_port_left_to_the_engine_until_it_is_edited() {
+    let offer = offered().to_string();
+    let table = [
+        ("an untouched port", filled("loom", None, "loom", ""), add("loom", None, Some("loom"), None)),
+        ("the offer typed over itself", filled("loom", Some(&offer), "", ""), add("loom", Some(offered()), None, None)),
+        ("another port", filled("loom", Some("12345"), "", "loom.example.test"), add("loom", Some(12345_u32.try_into().unwrap()), None, Some("loom.example.test"))),
+    ];
+    for (case, mut screen, expected) in table {
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanServer(action) = step else {
+            panic!("{case}: {step:?}")
+        };
+        assert_eq!(action, expected, "{case}");
+    }
+}
+
+#[test]
+fn one_character_or_one_backspace_in_the_port_makes_it_the_persons_and_is_checked() {
+    let offer = offered().to_string();
+    // The offer is five digits, so one more or one less is out of the range.
+    let (more, fewer) = (format!("{offer}1"), offer[..4].to_owned());
+    let table = [
+        ("a character", press('1'), more),
+        ("a backspace", key(KeyCode::Backspace), fewer),
+    ];
+    for (case, edit, port) in table {
+        let mut screen = form();
+        type_text(&mut screen, "loom");
+        tab(&mut screen);
+        screen.key(edit);
+
+        screen.key(key(KeyCode::Enter));
+
+        let reason = format!("  port {port} must be 10000-19999");
+        assert_eq!(rows(&screen, 80, 24)[7], reason, "{case}");
+    }
+}
+
+#[test]
+#[rustfmt::skip]
+fn a_refused_field_keeps_the_form_names_the_reason_and_takes_the_focus() {
+    let table = [
+        ("a bad name before a bad port", filled("Loom", Some("x"), "Bad Name", "nodots"), 0, "app name \"Loom\" must match"),
+        ("a port emptied", filled("loom", Some(""), "", ""), 1, "Give the port the app listens on"),
+        ("a port that is no number", filled("loom", Some("x"), "", ""), 1, "port \"x\" must be a number"),
+        ("a port out of the range", filled("loom", Some("70000"), "", ""), 1, "port 70000 must be 10000-19999"),
+        ("a port past any number", filled("loom", Some("99999999999"), "", ""), 1, "port 99999999999 must be 10000-19999"),
+        ("a bad private name", filled("loom", None, "Bad Name", ""), 2, "service name \"Bad Name\" must match"),
+        ("a bad public name", filled("loom", None, "", "nodots"), 3, "hostname \"nodots\" must be"),
+    ];
+    for (case, mut screen, focus, reason) in table {
+        let step = screen.key(key(KeyCode::Enter));
+
+        assert!(is_stay(step), "{case}");
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(shown[0], " drydock ─ add app to \"orchard\"", "{case}");
+        assert!(shown[2 + focus].ends_with('_'), "{case}: {shown:?}");
+        assert!(shown[7].starts_with(&format!("  {reason}")), "{case}: {shown:?}");
+    }
+}
+
+#[test]
+fn the_next_key_clears_the_reason_a_refused_field_was_given() {
+    let mut screen = filled("Loom", None, "", "");
+    screen.key(key(KeyCode::Enter));
+    assert!(text(&screen).contains("must match"));
+
+    screen.key(press('x'));
+
+    assert!(!text(&screen).contains("must match"));
+}
+
+#[test]
+fn the_plan_of_an_add_is_shown_in_rows_of_place_verb_and_target_with_its_undo_once_and_its_foot() {
+    let screen = add_planned(Ok(add_plan()));
+
+    let header = plan_header(" drydock ─ add \"loom\" to \"orchard\" ─ plan", "3 steps");
+    let (note, undo) = (format!("  {NOT_MADE}"), format!("  Undo: {UNDO}"));
+    let top = [
+        &header,
+        &rule(),
+        "  Add app loom to orchard (port 18080, private loom)",
+        &note,
+        "",
+        "  1.  1Password  create   login key pair of loom",
+        "  2.  orchard    create   app loom",
+        "  3.  1Password  record   app loom on orchard",
+        "",
+        &undo,
+        "",
+        "  Hand steps: 0",
+        "  Writes to 1Password: 2",
+    ];
+    assert_eq!(text(&screen), page(&top, PLAN_BAR));
+}
+
+#[test]
+fn the_header_of_an_add_between_the_longest_names_still_ends_in_its_count() {
+    let mut screen = home::home(vec![home::server(&"s".repeat(31), "ok", vec![])]);
+    screen.key(press('a'));
+    type_text(&mut screen, &"a".repeat(21));
+    screen.key(key(KeyCode::Enter));
+
+    screen.on(Msg::ServerPlanned(Ok(add_plan())));
+
+    let (app, server) = ("a".repeat(21), "s".repeat(19));
+    let words = format!(" drydock ─ add \"{app}\" to \"{server}… ─ plan");
+    assert_eq!(rows(&screen, 80, 24)[0], plan_header(&words, "3 steps"));
+}
+
+#[test]
+fn n_or_esc_on_the_form_or_the_plan_of_an_add_goes_home_with_the_mark_where_it_was() {
+    let esc = key(KeyCode::Esc);
+    let cases = [
+        ("esc on the form", form(), esc),
+        ("n on the plan", add_planned(Ok(add_plan())), press('n')),
+        ("esc on the plan", add_planned(Ok(add_plan())), esc),
+    ];
+    for (case, mut screen, leave) in cases {
+        assert!(is_stay(screen.key(leave)), "{case}");
+        assert_eq!(table(&screen), "> orchard|   └ tally|  harbor", "{case}");
+    }
+}
+
+#[test]
+fn a_plan_the_engine_refuses_for_an_add_puts_the_form_back_with_the_reason() {
+    let screen = add_planned(Err(Error::failure(WHY)));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
+    assert_eq!(shown[2], "  App name      loom");
+    assert_eq!(shown[3], format!("  Port          {}", offered()));
+    assert_eq!(shown[4], "  Private name  loom");
+    assert_eq!(shown[7], format!("  The plan could not be made: {WHY}"));
+}
+
+#[test]
+fn a_plan_the_engine_refuses_for_a_remove_goes_home_with_the_reason_and_the_mark_on_the_app() {
+    let screen = remove_planned(Err(Error::failure("tally is not on orchard")));
+
+    assert_eq!(table(&screen), "  orchard|>  └ tally|  harbor");
+    assert!(text(&screen).contains("Note: The plan could not be made: tally is not on orchard"));
+}
+
+#[test]
+fn y_runs_the_plan_shown_and_draws_every_step_unstarted_with_no_preparation_row() {
+    let mut screen = add_planned(Ok(add_plan()));
+
+    let step = screen.key(press('y'));
+
+    let Step::Run(action, plan) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(action, add("loom", None, Some("loom"), None));
+    assert_eq!(plan, add_plan());
+    let unstarted = add_run_page("running", ["·", "·", "·"], &[], BEFORE_BAR);
+    assert_eq!(text(&screen), unstarted);
+}
+
+#[test]
+fn a_done_add_marks_its_steps_and_tells_its_note_and_enter_leaves_for_the_home_read_again() {
+    let mut screen = running();
+    heard(&mut screen, [note(NOTE)]);
+    let after = home_of(&[tally(), ("loom", offered())]);
+
+    ran(&mut screen, 3, Ending::Done, after);
+
+    let line = format!("  Note: {NOTE}");
+    let tail = ["", "  Done: every step ran.", "", &line];
+    let expected = add_run_page("done", ["✓", "✓", "✓"], &tail, DONE_BAR);
+    assert_eq!(text(&screen), expected);
+    assert!(is_stay(screen.key(key(KeyCode::Enter))));
+    assert_eq!(table(&screen), "> orchard|   ├ tally|   └ loom|  harbor");
+}
+
+#[test]
+fn a_stopped_add_says_so_and_r_plans_it_again() {
+    let mut screen = running();
+    ran(&mut screen, 1, Ending::Stopped, home_of(&[tally()]));
+    assert!(text(&screen).starts_with(" drydock ─ add \"loom\" to \"orchard\" ─ stopped"));
+
+    let step = screen.key(press('r'));
+
+    let Step::PlanServer(action) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(action, add("loom", None, Some("loom"), None));
+}
+
+#[test]
+fn ctrl_c_in_an_add_asks_to_stop_before_the_first_step_until_one_starts() {
+    let mut before = running();
+    let mut after = running();
+    heard(&mut after, [started(0)]);
+
+    for (case, screen, bar) in [
+        (
+            "no step started",
+            &mut before,
+            "Stop before the first step?   y stop   n or Esc go on",
+        ),
+        ("a step started", &mut after, ASKING_BAR),
+    ] {
+        screen.key(ctrl('c'));
+
+        assert!(text(screen).ends_with(bar), "{case}");
+    }
+}
+
+#[test]
+fn an_add_that_fails_its_first_step_without_an_ending_is_failed_and_not_unstarted() {
+    let mut screen = running();
+    heard(&mut screen, [started(0), failed(0, "no")]);
+
+    screen.on(Msg::Ran(Err(Error::failure("no"))));
+
+    assert!(text(&screen).starts_with(" drydock ─ add \"loom\" to \"orchard\" ─ failed"));
+}
+
+#[test]
+fn y_runs_the_removal_and_the_home_after_it_holds_no_app() {
+    let mut screen = remove_planned(Ok(remove_plan()));
+
+    let step = screen.key(press('y'));
+
+    assert!(matches!(step, Step::Run(Action::RemoveApp { .. }, _)));
+    ran(&mut screen, 2, Ending::Done, home_of(&[]));
+    assert!(is_stay(screen.key(key(KeyCode::Enter))));
+    // The mark keeps its position, which is harbor now.
+    assert_eq!(table(&screen), "  orchard|> harbor");
+}

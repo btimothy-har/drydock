@@ -5,12 +5,12 @@ use drydock_core::types::Port;
 use super::*;
 
 pub const BAR: &str = "n new server   q quit";
-pub const BAR_WITH_ROWS: &str = "Up/Down select   n new server   D destroy   q quit";
+pub const BAR_WITH_ROWS: &str = "Up/Down select   n new server   a add app   D destroy   q quit";
 pub const HEADER: &str =
     " drydock                                                              vault ops";
 pub const HEAD: &str = "  SERVER / APP      ADDRESS                               PORT       STATE";
 
-fn app(name: &str, address: &str, port: u32) -> AppRow {
+pub(super) fn app(name: &str, address: &str, port: u32) -> AppRow {
     AppRow {
         name: name.to_owned(),
         address: address.to_owned(),
@@ -19,7 +19,7 @@ fn app(name: &str, address: &str, port: u32) -> AppRow {
     }
 }
 
-fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
+pub(super) fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
@@ -28,7 +28,7 @@ fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
     }
 }
 
-fn home(servers: Vec<ServerRow>) -> Screen {
+pub(super) fn home(servers: Vec<ServerRow>) -> Screen {
     let mut screen = Screen::new(Home::default());
     screen.on(Msg::Unlocked(Ok(Some(Home {
         vault: VAULT.to_owned(),

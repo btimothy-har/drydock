@@ -527,6 +527,8 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
             Some(Ending::Stopped) => "stopped",
             Some(Ending::Failed) => "failed",
             None if run.unsaid => "ended",
+            // The worker's error with a step begun is a failed run; only before any it is a refusal.
+            None if run.marks.iter().any(|mark| *mark != '·') => "failed",
             None => "not started",
         };
         assert!(after_rows[0].ends_with(state), "{events:?}");

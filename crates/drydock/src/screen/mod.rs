@@ -1,5 +1,5 @@
-//! The screen an owner works in: unlock, first start, Home, and a new server or a destroy with its
-//! plan and run. `Screen` is the state of the pages and what a key or a message from a worker does
+//! The screen an owner works in: unlock, first start, Home, and a new server, an app added or
+//! removed, or a destroy, with its plan and run. `Screen` is the state of the pages and what a key
 //! to it; `run` is the terminal around it.
 
 mod agent;
@@ -8,6 +8,7 @@ mod draw_plan_run;
 mod draw_server;
 mod form;
 mod load;
+mod new_app;
 mod new_server;
 mod pick;
 mod plan_run;
@@ -34,6 +35,7 @@ use crate::vendor::{Check, Listed};
 use agent::Agent;
 use form::Form;
 pub use load::{HeldItem, read_home};
+use new_app::NewApp;
 use new_server::NewServer;
 use pick::Pick;
 use plan_run::{Kept, Review, Run, Said, Shown};
@@ -145,6 +147,8 @@ enum Page {
     Creating(Form),
     Home,
     New(NewServer),
+    /// The form of an app to add; the plan and run pages come after it as for a server.
+    NewApp(NewApp),
     /// Vultr's list for a field of the form, which is kept behind it.
     Pick(Box<Pick>),
     /// The plan of the form's action: being made, then shown.
@@ -314,6 +318,26 @@ impl Screen {
                 }
                 _ => Step::Stay,
             },
+            (Page::Home, Some('a')) => {
+                if let Some(selected) = self.selected() {
+                    let server = selected.server().clone();
+                    let port = new_app::free_port_on(&self.home, &server);
+                    self.page = Page::NewApp(NewApp::new(server, port));
+                }
+                Step::Stay
+            }
+            (Page::Home, Some('x')) => match self.selected() {
+                Some(Selected::App(server, app)) => {
+                    let action = Action::RemoveApp {
+                        server,
+                        app,
+                        purge: false,
+                    };
+                    self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                    Step::PlanServer(action)
+                }
+                _ => Step::Stay,
+            },
             (Page::Home, _)
                 if (plain && matches!(key.code, KeyCode::Up | KeyCode::Down))
                     || matches!(letter, Some('j' | 'k')) =>
@@ -349,6 +373,20 @@ impl Screen {
                         self.page = Page::Pick(Box::new(pick));
                     }
                     _ => {}
+                }
+                step
+            }
+            (Page::NewApp(_), _) if key.code == KeyCode::Esc => {
+                self.page = Page::home();
+                Step::Stay
+            }
+            (Page::NewApp(form), _) => {
+                let step = form.key(&key);
+                if let Step::PlanServer(action) = &step {
+                    // The form goes with the page, to come back to if the plan is refused.
+                    let blank = NewApp::new(form.server.clone(), None);
+                    let kept = Kept::App(std::mem::replace(form, blank));
+                    self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
                 }
                 step
             }
