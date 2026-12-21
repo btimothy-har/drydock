@@ -35,6 +35,7 @@ jobs:
       - run: dev/tests/crate-age/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
       - run: dev/check-crate-age.sh crates/drydock-core/Cargo.lock
+      - run: dev/check-crate-age.sh crates/drydock-server/Cargo.lock
 
   rust:
     runs-on: ubuntu-latest
@@ -42,6 +43,7 @@ jobs:
       matrix:
         crate:
           - crates/drydock-core
+          - crates/drydock-server
     steps:
       # The runner's stable Rust, not a pinned one: a new release that fails a lint is the
       # signal to fix or bump.
