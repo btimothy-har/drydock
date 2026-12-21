@@ -33,7 +33,9 @@ use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
-use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
+use plan::{
+    ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb, install_footnote,
+};
 pub use service::Service;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -762,7 +764,11 @@ impl<'a> Engine<'a> {
             // the apply: the new machine then joins under the name, and the wait finds it and not
             // the old device.
             let target = server_counts(name, own);
-            steps.push(step(Account::Vultr, verb, target, undo));
+            steps.push(Step {
+                footnote: (held && changes.machine_made)
+                    .then(|| "the machine being replaced leaves the tailnet first".to_owned()),
+                ..step(Account::Vultr, verb, target, undo)
+            });
         }
         if destroy {
             let machine = format!("{MACHINE}{name}");
@@ -784,12 +790,15 @@ impl<'a> Engine<'a> {
                 None,
             ));
             steps.push(step(Account::Server, Verb::Check, log_in, None));
-            steps.push(step(
-                Account::Server,
-                Verb::Install,
-                SERVER_INSTALL.to_owned(),
-                None,
-            ));
+            steps.push(Step {
+                footnote: install_footnote(),
+                ..step(
+                    Account::Server,
+                    Verb::Install,
+                    SERVER_INSTALL.to_owned(),
+                    None,
+                )
+            });
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(

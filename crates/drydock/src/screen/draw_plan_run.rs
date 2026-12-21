@@ -118,6 +118,7 @@ pub fn review_body(review: &Review) -> Vec<String> {
         |i| format!("{}.", i + 1),
         |_| Vec::new(),
     ));
+    rows.extend(footnote_space(&shown.plan));
     let mut undo: Vec<&str> = Vec::new();
     for word in shown
         .plan
@@ -179,7 +180,12 @@ fn foot_rows(plan: &Plan) -> Vec<String> {
         Verb::Record,
     ]);
     let deletes = in_1password(&[Verb::Remove]);
-    let mut rows = indented(&format!("Hand steps: {}", hand_steps(plan)));
+    let hands = hand_steps(plan);
+    let mut rows = if hands > 0 {
+        indented(&format!("Hand steps: {hands}"))
+    } else {
+        Vec::new()
+    };
     rows.extend(indented(&format!("Writes to 1Password: {writes}")));
     if deletes > 0 {
         rows.extend(indented(&format!("Deletes from 1Password: {deletes}")));
@@ -205,6 +211,34 @@ fn step_rows(
     step_row_groups(plan, server, label, under).concat()
 }
 
+const FOOTNOTE_MARKS: [&str; 3] = ["*", "†", "‡"];
+
+// The marks of the steps that carry a footnote, in the order of the rows.
+fn footnote_marks(plan: &Plan) -> Vec<Option<&'static str>> {
+    let mut marks = FOOTNOTE_MARKS.iter();
+    plan.steps
+        .iter()
+        .map(|step| step.footnote.as_ref().and_then(|_| marks.next().copied()))
+        .collect()
+}
+
+// A blank row and a row of words for each footnote, under the rows of the steps: `* step 2: …`.
+// Nothing when no step has one.
+fn footnote_space(plan: &Plan) -> Vec<String> {
+    let marks = footnote_marks(plan);
+    let notes: Vec<String> = plan
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, step)| Some((marks[i]?, i, step.footnote.as_ref()?)))
+        .flat_map(|(mark, i, note)| indented(&format!("{mark} step {}: {note}", i + 1)))
+        .collect();
+    if notes.is_empty() {
+        return notes;
+    }
+    [String::new()].into_iter().chain(notes).collect()
+}
+
 // The rows of each step of `step_rows`, one group to a step.
 fn step_row_groups(
     plan: &Plan,
@@ -213,6 +247,7 @@ fn step_row_groups(
     under: impl Fn(usize) -> Vec<String>,
 ) -> Vec<Vec<String>> {
     let (place, lead, width) = columns(plan, server);
+    let marks = footnote_marks(plan);
     plan.steps
         .iter()
         .enumerate()
@@ -227,6 +262,9 @@ fn step_row_groups(
             let mut target = target.into_iter();
             let mut rows = vec![format!("{words}{}", target.next().unwrap_or_default())];
             rows.extend(target.map(|row| format!("{}{row}", " ".repeat(lead))));
+            if let (Some(mark), Some(last)) = (marks[i], rows.last_mut()) {
+                last.push_str(&format!("  {mark}"));
+            }
             rows.extend(
                 under(i)
                     .iter()
@@ -312,12 +350,14 @@ pub fn run_body(run: &Run) -> Vec<String> {
         return output_rows(run);
     }
     if run.view == View::Details {
-        return step_rows(
+        let mut rows = step_rows(
             &run.plan,
             run.action.name(),
             |i| mark(run, i).to_owned(),
             |i| state_rows(run, i),
         );
+        rows.extend(footnote_space(&run.plan));
+        return rows;
     }
     // The preparation is no step of the plan: it has no number and is under the same columns.
     let prepare: Vec<String> = run
@@ -345,6 +385,7 @@ pub fn run_body(run: &Run) -> Vec<String> {
     // A step done before the preparation is drawn above its row.
     groups.insert(usize::from(leads_before_preparing(&run.plan)), prepare);
     let mut rows = groups.concat();
+    rows.extend(footnote_space(&run.plan));
     let outcome = outcome_rows(run);
     if !outcome.is_empty() {
         rows.push(String::new());

@@ -203,7 +203,6 @@ fn the_plan_is_shown_with_the_prompt_for_the_name_in_the_bar() {
                 "  1.  Vultr      remove   server orchard (add 0, change 0, destroy 2)",
                 "  2.  1Password  remove   login key pair of app1",
                 "",
-                "  Hand steps: 0",
                 "  Writes to 1Password: 0",
                 "  Deletes from 1Password: 1",
             ],

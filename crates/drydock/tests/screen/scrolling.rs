@@ -10,8 +10,8 @@ use super::*;
 const SCROLL: &str = "Up/Down or j/k, PgUp/PgDn scroll";
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
 
-// Steps of one row each: with the title, a blank row and the three foot rows, as many rows and
-// five, for a page that holds 20.
+// Steps of one row each: with the title, two blank rows and the Writes row, four rows more than
+// the steps, for a page that holds 20.
 fn plan_of(steps: usize) -> Plan {
     Plan {
         title: "Make server orchard.".to_owned(),
@@ -43,11 +43,7 @@ fn long_page(header: &str, rows: &[String], top: usize, counts: &str, bar: &str)
 fn plan_rows(steps: usize) -> Vec<String> {
     let mut rows = vec!["  Make server orchard.".to_owned(), String::new()];
     rows.extend(step_rows(steps, |i| format!("{i}.")));
-    rows.extend([
-        String::new(),
-        "  Hand steps: 0".to_owned(),
-        "  Writes to 1Password: 0".to_owned(),
-    ]);
+    rows.extend([String::new(), "  Writes to 1Password: 0".to_owned()]);
     rows
 }
 
@@ -79,49 +75,49 @@ fn rows_past_the_page_scroll_and_the_page_counts_the_rows_out_of_sight() {
             "at the start",
             vec![],
             0,
-            format!("11 more below   {SCROLL}"),
+            format!("10 more below   {SCROLL}"),
         ),
         (
             "one down",
             vec![press('j')],
             1,
-            format!("1 more above, 10 more below   {SCROLL}"),
+            format!("1 more above, 9 more below   {SCROLL}"),
         ),
         (
             "down, down, up",
             vec![key(KeyCode::Down), key(KeyCode::Down), press('k')],
             1,
-            format!("1 more above, 10 more below   {SCROLL}"),
+            format!("1 more above, 9 more below   {SCROLL}"),
         ),
         (
             "up from the start",
             vec![key(KeyCode::Up)],
             0,
-            format!("11 more below   {SCROLL}"),
+            format!("10 more below   {SCROLL}"),
         ),
         (
             "down past the end and one up",
             [down(40), vec![key(KeyCode::Up)]].concat(),
-            10,
-            format!("10 more above, 1 more below   {SCROLL}"),
+            9,
+            format!("9 more above, 1 more below   {SCROLL}"),
         ),
         (
             "a page down stops at the end",
             vec![key(KeyCode::PageDown)],
-            11,
-            format!("11 more above   {SCROLL}"),
+            10,
+            format!("10 more above   {SCROLL}"),
         ),
         (
             "down past the end",
             down(40),
-            11,
-            format!("11 more above   {SCROLL}"),
+            10,
+            format!("10 more above   {SCROLL}"),
         ),
         (
             "a page down and a page up",
             vec![key(KeyCode::PageDown), key(KeyCode::PageUp)],
             0,
-            format!("11 more below   {SCROLL}"),
+            format!("10 more below   {SCROLL}"),
         ),
     ];
     for (case, keys, top, counts) in table {
@@ -136,19 +132,19 @@ fn rows_past_the_page_scroll_and_the_page_counts_the_rows_out_of_sight() {
 #[test]
 fn a_plan_of_exactly_a_page_needs_no_scrolling_and_one_row_more_does() {
     let rule = rule();
-    let header = plan_header(15);
+    let header = plan_header(16);
     let mut fits: Vec<&str> = vec![&header, &rule];
-    let rows = plan_rows(15);
+    let rows = plan_rows(16);
     fits.extend(rows.iter().map(String::as_str));
-    let mut one_over = planned(plan_of(16));
-    let mut exact = planned(plan_of(15));
+    let mut one_over = planned(plan_of(17));
+    let mut exact = planned(plan_of(16));
 
     assert_eq!(text(&exact), page(&fits, PLAN_BAR));
     assert_eq!(
         text(&one_over),
         long_page(
-            &plan_header(16),
-            &plan_rows(16),
+            &plan_header(17),
+            &plan_rows(17),
             0,
             &format!("2 more below   {SCROLL}"),
             PLAN_BAR
@@ -161,7 +157,7 @@ fn a_plan_of_exactly_a_page_needs_no_scrolling_and_one_row_more_does() {
 #[test]
 fn a_y_before_the_last_row_was_on_screen_does_nothing_and_says_why() {
     let mut screen = planned(long_plan());
-    pressed(&mut screen, &down(10));
+    pressed(&mut screen, &down(9));
 
     let step = screen.key(press('y'));
 
@@ -169,14 +165,14 @@ fn a_y_before_the_last_row_was_on_screen_does_nothing_and_says_why() {
     assert_eq!(
         text(&screen),
         long_plan_page(
-            10,
-            "10 more above, 1 more below: look through to the last row first"
+            9,
+            "9 more above, 1 more below: look through to the last row first"
         )
     );
     screen.key(press('j'));
     assert_eq!(
         text(&screen),
-        long_plan_page(11, &format!("11 more above   {SCROLL}"))
+        long_plan_page(10, &format!("10 more above   {SCROLL}"))
     );
 }
 
@@ -191,7 +187,7 @@ fn a_scroll_key_before_the_plan_arrives_does_not_count_as_having_seen_its_end() 
     assert!(is_stay(step));
     assert_eq!(
         text(&screen),
-        long_plan_page(0, "11 more below: look through to the last row first")
+        long_plan_page(0, "10 more below: look through to the last row first")
     );
 }
 
@@ -199,7 +195,7 @@ fn a_scroll_key_before_the_plan_arrives_does_not_count_as_having_seen_its_end() 
 fn a_y_once_the_last_row_has_been_on_screen_runs_the_plan_even_after_scrolling_back() {
     let table = [
         ("at the end", vec![key(KeyCode::PageDown)]),
-        ("one row at a time", down(11)),
+        ("one row at a time", down(10)),
         (
             "and back to the top",
             vec![key(KeyCode::PageDown), key(KeyCode::PageUp)],

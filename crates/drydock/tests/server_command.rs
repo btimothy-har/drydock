@@ -24,6 +24,7 @@ const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     2. Tailscale wait orchard joins tailnet\n\
     3. orchard check admin login\n\
     4. orchard install drydock-server\n\
+    note: a build of several minutes on a small server\n\
     5. 1Password record server: orchard\n\
     Undo: drydock server destroy orchard\n";
 
@@ -240,7 +241,7 @@ fn with_no_yes_and_no_question_to_ask_the_plan_is_shown_and_nothing_is_done() {
     // The words, the answer on a terminal (none: no terminal) and the lines the plan has. A
     // `--json` run is never asked, even on a terminal.
     for (line, terminal, lines) in [
-        ("new orchard", None, 7),
+        ("new orchard", None, 8),
         ("new orchard --json", Some("y\n"), 1),
     ] {
         let world = World::in_memory();

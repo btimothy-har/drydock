@@ -174,7 +174,6 @@ pub fn plan_page(bar: &str) -> String {
             "",
             "  Undo: drydock server destroy orchard",
             "",
-            "  Hand steps: 0",
             "  Writes to 1Password: 1",
         ],
         bar,
@@ -536,7 +535,24 @@ fn one_step_is_counted_in_the_singular_and_without_an_undo_none_is_drawn() {
         "  1.  Vultr      create   server orchard (add 2, change 0, destroy 0)"
     );
     assert_eq!(shown[6], "");
-    assert_eq!(shown[7], "  Hand steps: 0");
+    assert_eq!(shown[7], "  Writes to 1Password: 0");
+}
+
+#[test]
+fn a_footnote_is_marked_on_its_row_on_the_plan_page_and_told_under_the_rows() {
+    let mut plan = orchard_plan();
+    plan.steps.truncate(2);
+    plan.steps[1].footnote = Some("the machine joins under its own name".to_owned());
+    let screen = planned(plan);
+
+    let shown = rows(&screen, 80, 24);
+
+    assert!(
+        shown[5].ends_with("orchard joins the tailnet  *"),
+        "{shown:?}"
+    );
+    assert_eq!(shown[6], "");
+    assert_eq!(shown[7], "  * step 2: the machine joins under its own name");
 }
 
 #[test]
