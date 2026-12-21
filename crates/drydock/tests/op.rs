@@ -1,0 +1,603 @@
+//! The 1Password module, through a stand-in `op` that writes down what it was given.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::{FakeOp, NO_WAIT, stepping, wait};
+use drydock::op::{Field, OpClient};
+use drydock_core::error::Result;
+use drydock_core::process::{Cancel, Secret};
+use serde_json::json;
+
+const ITEM: &str = r#"{"id":"x","title":"operator","fields":[{"label":"vultr api key","value":"vk123"},{"label":"tailscale client id","value":""},{"label":"notes"}]}"#;
+const ITEM_WITH_OWN_KEY: &str = r#"{"id":"x","title":"operator","fields":[{"label":"vultr api key","value":"vk123"},{"label":"admin key","value":"OWN-PRIVATE"},{"label":"admin public key","value":"ssh-ed25519 OWNPUB"}]}"#;
+const SSH_ITEM: &str = r#"{"id":"s","title":"admin key","fields":[{"id":"private_key","type":"SSHKEY","label":"private key","value":"PKCS8-PRIVATE","ssh_formats":{"openssh":{"value":"OPENSSH-PRIVATE"}}},{"id":"public_key","type":"STRING","label":"public key","value":"ssh-ed25519 ITEMPUB"}]}"#;
+const SSH_ITEM_PLAIN: &str = r#"{"id":"s","title":"admin key","fields":[{"label":"private key","value":"PLAIN-PRIVATE"},{"label":"public key","value":"ssh-ed25519 ITEMPUB"}]}"#;
+const SSH_ITEM_NO_PUBLIC: &str =
+    r#"{"id":"s","title":"admin key","fields":[{"label":"private key","value":"PLAIN-PRIVATE"}]}"#;
+const NO_SSH_ITEM: &str = "[ERROR] \"admin key\" isn't an item in the \"drydock\" vault.\n";
+const NOT_AN_ITEM: &str = "[ERROR] \"operator\" isn't an item in the \"drydock\" vault.\n";
+const NOT_A_VAULT: &str = "[ERROR] \"drydock\" isn't a vault in this account.\n";
+const TIMEOUT: &str = "[ERROR] authorization timeout\n";
+const LIST: &str = r#"[{"id":"a","title":"tally"},{"id":"b","title":"lantern"}]"#;
+
+type Act = fn(&OpClient) -> Result<()>;
+
+// The arguments of a call, written as one string with `|` between them.
+fn words(args: &str) -> Vec<String> {
+    args.split('|').map(str::to_owned).collect()
+}
+
+fn field<'a>(label: &'a str, value: Option<&'a Secret>) -> Field<'a> {
+    Field { label, value }
+}
+fn titles() -> Vec<String> {
+    vec!["tally".to_owned(), "lantern".to_owned()]
+}
+
+#[test]
+fn the_operator_item_is_read_by_its_fixed_name_then_the_ssh_key_item_and_keeps_the_fields_that_have_a_value()
+ {
+    let op = FakeOp::new(&[(ITEM, "", 0), ("", NO_SSH_ITEM, 1)]);
+    let client = op.child();
+
+    let item = client.operator_item(|_| {}).unwrap().unwrap();
+
+    assert_eq!(
+        op.argv(1).unwrap(),
+        words("item|get|operator|--vault|drydock|--format|json")
+    );
+    assert_eq!(
+        op.argv(2).unwrap(),
+        words("item|get|admin key|--vault|drydock|--format|json")
+    );
+    assert_eq!(op.stdin(1), "");
+    assert_eq!(client.calls(), 2);
+    assert_eq!(op.reveal(item.field("vultr api key").unwrap()), "vk123");
+    assert!(item.field("notes").is_err());
+}
+
+#[test]
+fn an_item_with_its_own_admin_key_and_no_ssh_key_item_holds_only_its_own_key_and_one_without_does_not()
+ {
+    let op = FakeOp::new(&[
+        (ITEM_WITH_OWN_KEY, "", 0),
+        ("", NO_SSH_ITEM, 1),
+        (ITEM, "", 0),
+        ("", NO_SSH_ITEM, 1),
+    ]);
+    let client = op.child();
+    let with_own_key = client.operator_item(|_| {}).unwrap().unwrap();
+    let without = client.operator_item(|_| {}).unwrap().unwrap();
+
+    assert!(client.holds_only_its_own_admin_key(&with_own_key));
+    assert!(!client.holds_only_its_own_admin_key(&without));
+}
+
+#[test]
+fn the_vault_is_drydock_unless_drydock_vault_names_another() {
+    let rows = [
+        ("no variable", &[][..], "drydock"),
+        ("an empty variable", &[("DRYDOCK_VAULT", "")][..], "drydock"),
+        ("a name", &[("DRYDOCK_VAULT", "harbor")][..], "harbor"),
+    ];
+    for (case, env, want) in rows {
+        let op = FakeOp::new(&[(ITEM, "", 0), ("", NO_SSH_ITEM, 1)]);
+        let client = op.client(NO_WAIT, env);
+
+        client.operator_item(|_| {}).unwrap();
+
+        assert_eq!(client.vault(), want, "{case}");
+        assert_eq!(
+            op.argv(1).unwrap(),
+            words(&format!("item|get|operator|--vault|{want}|--format|json")),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_admin_key_pair_comes_from_the_ssh_key_item_in_its_openssh_form_over_an_operator_items_own() {
+    let rows = [
+        (
+            "an ssh key item with the openssh form",
+            ITEM_WITH_OWN_KEY,
+            SSH_ITEM,
+            "OPENSSH-PRIVATE",
+        ),
+        (
+            "an ssh key item with only a plain value",
+            ITEM_WITH_OWN_KEY,
+            SSH_ITEM_PLAIN,
+            "PLAIN-PRIVATE",
+        ),
+        (
+            "an operator item with no admin fields",
+            ITEM,
+            SSH_ITEM,
+            "OPENSSH-PRIVATE",
+        ),
+    ];
+    for (case, operator, ssh, private) in rows {
+        let op = FakeOp::new(&[(operator, "", 0), (ssh, "", 0)]);
+        let client = op.child();
+
+        let item = client.operator_item(|_| {}).unwrap().unwrap();
+
+        assert_eq!(
+            op.reveal(item.field("admin key").unwrap()),
+            private,
+            "{case}"
+        );
+        assert_eq!(
+            op.reveal(item.field("admin public key").unwrap()),
+            "ssh-ed25519 ITEMPUB",
+            "{case}"
+        );
+        assert!(!client.holds_only_its_own_admin_key(&item), "{case}");
+    }
+}
+
+#[test]
+fn an_operator_item_without_an_ssh_key_item_keeps_its_own_admin_key() {
+    let op = FakeOp::new(&[(ITEM_WITH_OWN_KEY, "", 0), ("", NO_SSH_ITEM, 1)]);
+    let client = op.child();
+
+    let item = client.operator_item(|_| {}).unwrap().unwrap();
+
+    assert_eq!(op.reveal(item.field("admin key").unwrap()), "OWN-PRIVATE");
+}
+
+#[test]
+fn an_ssh_key_item_without_one_of_its_keys_is_refused_by_name() {
+    let op = FakeOp::new(&[(ITEM, "", 0), (SSH_ITEM_NO_PUBLIC, "", 0)]);
+
+    let error = op.child().operator_item(|_| {}).err().unwrap();
+
+    assert_eq!(
+        error.message,
+        "the item \"admin key\" has no private key and public key"
+    );
+}
+
+#[test]
+fn op_makes_the_ssh_key_item_and_the_program_reads_the_key_back_into_the_item() {
+    let op = FakeOp::new(&[
+        (ITEM_WITH_OWN_KEY, "", 0),
+        ("", NO_SSH_ITEM, 1),
+        ("", NO_SSH_ITEM, 1),
+        ("", "", 0),
+        (SSH_ITEM, "", 0),
+    ]);
+    let client = op.child();
+    let item = client.operator_item(|_| {}).unwrap().unwrap();
+
+    client.make_ssh_key_item(&item).unwrap();
+
+    assert_eq!(
+        op.argv(3).unwrap(),
+        words("item|get|admin key|--vault|drydock|--format|json"),
+        "it looks first"
+    );
+    assert_eq!(
+        op.argv(4).unwrap(),
+        words(
+            "item|create|--category|ssh|--title|admin key|--vault|drydock|--ssh-generate-key|ed25519"
+        )
+    );
+    assert_eq!(op.stdin(4), "");
+    assert_eq!(
+        op.reveal(item.field("admin key").unwrap()),
+        "OPENSSH-PRIVATE"
+    );
+    assert!(!client.holds_only_its_own_admin_key(&item));
+}
+
+#[test]
+fn an_ssh_key_item_that_op_made_but_cannot_be_read_back_is_said_so() {
+    let op = FakeOp::new(&[
+        (ITEM_WITH_OWN_KEY, "", 0),
+        ("", NO_SSH_ITEM, 1),
+        ("", NO_SSH_ITEM, 1),
+        ("", "", 0),
+        ("", NO_SSH_ITEM, 1),
+    ]);
+    let client = op.child();
+    let item = client.operator_item(|_| {}).unwrap().unwrap();
+
+    let error = client.make_ssh_key_item(&item).unwrap_err();
+
+    assert_eq!(
+        error.message,
+        "op made the item \"admin key\" but cannot read it back"
+    );
+}
+
+#[test]
+fn a_second_try_after_a_failed_read_back_reads_the_ssh_key_item_and_makes_no_other() {
+    let op = FakeOp::new(&[
+        (ITEM_WITH_OWN_KEY, "", 0),
+        ("", NO_SSH_ITEM, 1),
+        ("", NO_SSH_ITEM, 1),
+        ("", "", 0),
+        ("", NO_SSH_ITEM, 1),
+        (SSH_ITEM, "", 0),
+    ]);
+    let client = op.child();
+    let item = client.operator_item(|_| {}).unwrap().unwrap();
+    client.make_ssh_key_item(&item).unwrap_err();
+
+    client.make_ssh_key_item(&item).unwrap();
+
+    assert_eq!(
+        op.argv(6).unwrap(),
+        words("item|get|admin key|--vault|drydock|--format|json")
+    );
+    assert!(op.argv(7).is_none());
+    assert_eq!(
+        op.reveal(item.field("admin key").unwrap()),
+        "OPENSSH-PRIVATE"
+    );
+}
+
+#[test]
+fn a_failed_ssh_key_item_creation_names_the_call_and_the_line_op_gave() {
+    let op = FakeOp::new(&[
+        (ITEM_WITH_OWN_KEY, "", 0),
+        ("", NO_SSH_ITEM, 1),
+        ("", NO_SSH_ITEM, 1),
+        ("", "[ERROR] no ssh support\n", 1),
+    ]);
+    let client = op.child();
+    let item = client.operator_item(|_| {}).unwrap().unwrap();
+
+    let error = client.make_ssh_key_item(&item).unwrap_err();
+
+    assert_eq!(
+        error.message,
+        "op item create failed: [ERROR] no ssh support"
+    );
+}
+
+#[test]
+fn an_operator_item_that_op_says_is_not_there_is_none() {
+    for (case, stderr) in [("the item", NOT_AN_ITEM), ("the vault", NOT_A_VAULT)] {
+        let op = FakeOp::new(&[("", stderr, 1)]);
+
+        assert!(
+            op.child().operator_item(|_| {}).unwrap().is_none(),
+            "{case}"
+        );
+        assert!(op.child().item("tally").unwrap().is_none(), "{case}");
+    }
+}
+
+#[test]
+fn an_item_with_one_label_twice_is_refused_without_naming_a_value() {
+    let twice = r#"{"fields":[{"label":"vultr api key","value":"vk1"},{"label":"vultr api key","value":"vk2"}]}"#;
+    let op = FakeOp::new(&[(twice, "", 0)]);
+
+    let error = op.child().operator_item(|_| {}).err().unwrap();
+
+    assert_eq!(error.code, 1);
+    assert_eq!(
+        error.message,
+        "the item has two fields named \"vultr api key\""
+    );
+}
+
+#[test]
+fn any_other_failure_names_the_call_and_the_line_op_gave_and_is_not_asked_again() {
+    let rows = [
+        ("a line of stderr", "LEAK-123", "[ERROR] no account\n", 1),
+        ("no stderr at all", "", "", 3),
+    ];
+    let messages = [
+        "op item get failed: [ERROR] no account",
+        "op item get failed with status 3",
+    ];
+    for ((case, stdout, stderr, status), message) in rows.into_iter().zip(messages) {
+        let op = FakeOp::new(&[(stdout, stderr, status)]);
+        let client = op.child();
+
+        let error = client.operator_item(|_| {}).err().unwrap();
+
+        assert_eq!((error.code, error.message.as_str()), (1, message), "{case}");
+        assert_eq!(client.calls(), 1, "{case}");
+    }
+}
+
+#[test]
+fn another_item_of_the_vault_is_read_by_its_title() {
+    let op = FakeOp::new(&[(ITEM, "", 0), ("", NOT_AN_ITEM, 1)]);
+    let client = op.child();
+
+    let found = client.item("drydock notes").unwrap();
+    let missing = client.item("drydock notes").unwrap();
+
+    let args = words("item|get|drydock notes|--vault|drydock|--format|json");
+    assert_eq!(op.argv(1).unwrap(), args);
+    assert!(found.is_some() && missing.is_none());
+}
+
+const ITEM_MISSING: &str = "the item \"admin key\" in vault drydock is missing: restore it in 1Password (servers made with its key accept only that key), or, when no server was made, make it as an SSH Key item with an ed25519 key; then run this again";
+
+#[test]
+fn an_item_without_the_ssh_key_item_says_the_admin_keys_are_missing_with_it() {
+    let op = FakeOp::new(&[(ITEM, "", 0), ("", NO_SSH_ITEM, 1)]);
+
+    let item = op.child().operator_item(|_| {}).unwrap().unwrap();
+
+    let missing = [
+        ("admin key", ITEM_MISSING),
+        ("admin public key", ITEM_MISSING),
+        (
+            "tailscale client id",
+            "the item has no field \"tailscale client id\"",
+        ),
+    ];
+    for (label, said) in missing {
+        assert_eq!(item.field(label).err().unwrap().message, said, "{label}");
+    }
+}
+
+#[test]
+fn listing_a_vault_asks_for_its_titles() {
+    let op = FakeOp::new(&[(LIST, "", 0)]);
+    let client = op.child();
+
+    assert_eq!(client.items("orchard").unwrap(), titles());
+
+    assert_eq!(client.calls(), 1);
+    assert_eq!(
+        op.argv(1).unwrap(),
+        words("item|list|--vault|orchard|--format|json")
+    );
+}
+
+#[test]
+fn a_listing_that_is_not_a_list_of_titles_is_an_error() {
+    for answer in ["{\"title\":\"x\"}", "[{\"id\":\"a\"}]"] {
+        let op = FakeOp::new(&[(answer, "", 0)]);
+
+        let error = op.child().items("orchard").unwrap_err();
+
+        assert_eq!(error.message, "op item list did not print a list of items");
+    }
+}
+
+#[test]
+fn an_unanswered_prompt_is_asked_again_after_the_pause_and_the_wait_is_told_the_time_left() {
+    let op = FakeOp::new(&[
+        ("", TIMEOUT, 1),
+        ("", TIMEOUT, 1),
+        (ITEM, "", 0),
+        ("", NO_SSH_ITEM, 1),
+    ]);
+    let client = op
+        .client(wait(60_000, 50), &[])
+        .with_clock(stepping(10_000));
+    let mut left = Vec::new();
+    let started = Instant::now();
+
+    let item = client.operator_item(|time| left.push(time)).unwrap();
+
+    assert!(item.is_some() && started.elapsed() >= Duration::from_millis(100));
+    assert_eq!(client.calls(), 4);
+    assert_eq!(client.approvals().expected(), 1);
+    assert_eq!(left, [Duration::from_secs(50), Duration::from_secs(40)]);
+}
+
+#[test]
+fn a_repeat_of_an_unanswered_call_long_after_its_start_is_not_a_new_approval() {
+    let op = FakeOp::new(&[("", TIMEOUT, 1), (ITEM, "", 0)]);
+    let client = op
+        .client(wait(30 * 60_000, 0), &[])
+        .with_clock(stepping(11 * 60_000));
+
+    client.item("tally").unwrap();
+
+    assert_eq!(
+        (client.approvals().expected(), client.approvals().calls()),
+        (1, 2)
+    );
+}
+
+#[test]
+fn when_the_window_has_passed_the_error_says_no_one_approved_and_names_op_account() {
+    let op = FakeOp::new(&[("", TIMEOUT, 1)]);
+    let client = op.client(wait(0, 0), &[]);
+    let mut told = false;
+
+    let error = client.operator_item(|_| told = true).err().unwrap();
+
+    let text = error.message;
+    assert!(text.contains("1Password did not approve this Mac in 0 seconds"));
+    assert!(text.contains("OP_ACCOUNT"));
+    assert_eq!((error.code, client.calls(), told), (1, 1, false));
+}
+
+#[test]
+fn a_window_that_runs_out_after_repeats_ends_the_waiting() {
+    let op = FakeOp::new(&[("", TIMEOUT, 1)]);
+    let client = op.client(wait(300, 0), &[]).with_clock(stepping(100));
+
+    let error = client.operator_item(|_| {}).err().unwrap();
+
+    assert!(error.message.contains("did not approve this Mac"));
+    assert_eq!(client.calls(), 3);
+}
+
+#[test]
+fn a_secret_written_to_an_item_goes_on_standard_input_and_in_no_argument() {
+    let value = "s3cr3t \"value\" \\ with\nlines";
+    let secret = Secret::text(value.to_owned()).unwrap();
+    let op = FakeOp::new(&[("", "", 0)]);
+    let fields = [field("note", None), field("token", Some(&secret))];
+
+    op.child()
+        .create_item("orchard", "srv-token", &fields)
+        .unwrap();
+
+    assert_eq!(op.argv(1).unwrap(), words("item|create|--vault|orchard"));
+    let sent: serde_json::Value = serde_json::from_str(&op.stdin(1)).unwrap();
+    assert_eq!(
+        sent,
+        json!({"title": "srv-token", "category": "SECURE_NOTE", "fields": [
+            {"label": "note", "type": "CONCEALED", "value": ""},
+            {"label": "token", "type": "CONCEALED", "value": value}]})
+    );
+}
+
+#[test]
+fn a_plain_text_field_is_read_as_text_and_still_as_a_value_while_an_untyped_one_is_only_a_value() {
+    let item = r#"{"fields":[{"label":"note","type":"STRING","value":"keep this"},{"label":"token","type":"CONCEALED","value":"tok"},{"label":"untyped","value":"u"}]}"#;
+    let op = FakeOp::new(&[(item, "", 0)]);
+
+    let item = op.child().item("drydock notes").unwrap().unwrap();
+
+    assert_eq!(item.text("note").unwrap(), "keep this");
+    assert_eq!(op.reveal(item.field("note").unwrap()), "keep this");
+    assert_eq!(
+        item.text("token").unwrap_err().message,
+        "the item has no field \"token\""
+    );
+    assert!(item.text("untyped").is_err());
+    assert_eq!(op.reveal(&item.into_field("token").unwrap()), "tok");
+}
+
+#[test]
+fn a_field_the_item_does_not_have_cannot_be_taken_out_of_it() {
+    let op = FakeOp::new(&[(ITEM, "", 0)]);
+    let item = op.child().item("operator").unwrap().unwrap();
+
+    let error = item.into_field("missing").unwrap_err();
+
+    assert_eq!(error.message, "the item has no field \"missing\"");
+}
+
+#[test]
+fn plain_text_fields_are_written_after_the_secret_ones_in_the_template_on_standard_input() {
+    let secret = Secret::text("tok".to_owned()).unwrap();
+    let op = FakeOp::new(&[("", "", 0)]);
+
+    op.child()
+        .create_item_with_text(
+            "drydock",
+            "drydock notes",
+            &[field("token", Some(&secret))],
+            &[("note", "keep this"), ("owner", "orchard")],
+        )
+        .unwrap();
+
+    let sent: serde_json::Value = serde_json::from_str(&op.stdin(1)).unwrap();
+    assert_eq!(
+        sent,
+        json!({"title": "drydock notes", "category": "SECURE_NOTE", "fields": [
+            {"label": "token", "type": "CONCEALED", "value": "tok"},
+            {"label": "note", "type": "STRING", "value": "keep this"},
+            {"label": "owner", "type": "STRING", "value": "orchard"}]})
+    );
+    assert_eq!(op.argv(1).unwrap(), words("item|create|--vault|drydock"));
+}
+
+// Each write with its arguments and the name of the call in an error.
+fn writes() -> [(Act, String, &'static str); 1] {
+    [(
+        |c| {
+            let token = Secret::text("v".to_owned()).unwrap();
+            c.create_item("orchard", "t", &[field("k", Some(&token))])
+        },
+        "item|create|--vault|orchard".to_owned(),
+        "item create",
+    )]
+}
+
+#[test]
+fn a_write_that_op_refuses_is_an_error_naming_the_call_and_the_line() {
+    for (act, args, name) in writes() {
+        let op = FakeOp::new(&[("", "[ERROR] boom\n", 1)]);
+
+        let error = act(&op.child()).unwrap_err();
+
+        assert_eq!(
+            error.message,
+            format!("op {name} failed: [ERROR] boom"),
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn a_write_waiting_for_the_prompt_is_made_again_like_a_read() {
+    for (act, args, _) in writes() {
+        let op = FakeOp::new(&[("", TIMEOUT, 1), ("", "", 0)]);
+        let client = op.child();
+
+        act(&client).unwrap();
+
+        assert_eq!(client.calls(), 2, "{args}");
+        assert_eq!(op.stdin(2), op.stdin(1), "{args}");
+    }
+}
+
+#[test]
+fn a_call_after_more_than_ten_idle_minutes_is_a_new_approval_and_one_before_that_is_not() {
+    let minutes = 60_000;
+    for (gap, approvals) in [(9 * minutes, 1), (10 * minutes, 1), (11 * minutes, 3)] {
+        let op = FakeOp::new(&[(ITEM, "", 0)]);
+        let client = op.child().with_clock(stepping(gap));
+
+        for _ in 0..3 {
+            client.item("tally").unwrap();
+        }
+
+        assert_eq!(
+            (client.approvals().expected(), client.approvals().calls()),
+            (approvals, 3),
+            "{gap} ms apart"
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_call_is_neither_a_call_nor_an_approval() {
+    let op = FakeOp::new(&[(ITEM, "", 0)]);
+    let cancel = Cancel::new();
+    // Far enough apart that a counted second call would be a new approval.
+    let client = op
+        .child()
+        .with_clock(stepping(11 * 60_000))
+        .with_cancel(&cancel);
+    client.item("tally").unwrap();
+    cancel.cancel();
+
+    let refused = client.item("tally");
+
+    assert!(refused.is_err());
+    assert_eq!(
+        (client.approvals().expected(), client.approvals().calls()),
+        (1, 1)
+    );
+}
+
+#[test]
+fn clients_sharing_the_tally_add_to_one_line_that_says_it_is_expected() {
+    let op = FakeOp::new(&[(ITEM, "", 0)]);
+    let first = op.child();
+    assert_eq!(first.approvals().line(), None);
+
+    first.item("tally").unwrap();
+    let alone = first.approvals().line();
+    let second = op.child().with_approvals(first.approvals());
+    second.item("tally").unwrap();
+
+    assert_eq!(
+        (alone.as_deref(), first.approvals().line().as_deref()),
+        (
+            Some("1Password approvals expected: 1 (1 op call)"),
+            Some("1Password approvals expected: 1 (2 op calls)")
+        )
+    );
+}
