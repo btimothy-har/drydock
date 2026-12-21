@@ -9,11 +9,11 @@ mod vault;
 
 use common::{FakeOp, first, runner_of};
 use drydock::model::Settings;
-use drydock::operator::first_start;
+use drydock::operator::{FirstStart, first_start};
 use drydock::store::{OnePasswordStore, Store, Want};
 use drydock::vendor::Check;
 use drydock_core::error::Result;
-use drydock_core::process::Runner;
+use drydock_core::process::{Runner, Secret};
 use serde_json::{Value, json};
 use vault::VAULT_OP;
 
@@ -22,6 +22,7 @@ const SYSTEMS: &str = r#"{"os":[{"id":2,"name":"Ubuntu 26.04 LTS x64"}]}"#;
 const TOKEN: &str = r#"{"access_token":"tskey-api-tok123"}"#;
 const DEVICES: &str = r#"{"devices":[{"name":"mac.example-tailnet.ts.net"}]}"#;
 const ACCEPTED: (&str, &str, &str) = (NETWORKS, SYSTEMS, TOKEN);
+const ZONES: &str = r#"{"success":true,"result":[{"name":"example.test","account":{"id":"acc1"}}],"result_info":{"total_pages":1}}"#;
 
 const FIRST_SETTINGS: &str = r#"{
   "tailnet": "example-tailnet.ts.net",
@@ -32,14 +33,18 @@ const FIRST_SETTINGS: &str = r#"{
 
 const OPERATOR_CREATE: &str = "item create --vault drydock";
 
-// A stand-in `op` that keeps a vault, and a runner whose `curl` answers the four vendor calls
+// A stand-in `op` that keeps a vault, and a runner whose `curl` answers the vendor calls
 // with these bodies (`devices` always names one machine).
 struct Rig {
     op: FakeOp,
     runner: Runner,
 }
 
-fn rig((vpcs, os, token): (&str, &str, &str)) -> Rig {
+fn rig(answers: (&str, &str, &str)) -> Rig {
+    rig_with_zones(answers, ZONES)
+}
+
+fn rig_with_zones((vpcs, os, token): (&str, &str, &str), zones: &str) -> Rig {
     let op = FakeOp::new(&[]);
     op.script("op", VAULT_OP);
     let curl = op.curl(&[
@@ -47,16 +52,39 @@ fn rig((vpcs, os, token): (&str, &str, &str)) -> Rig {
         ("os", os, 0),
         ("token", token, 0),
         ("devices", DEVICES, 0),
+        ("zones-1", zones, 0),
     ]);
     let runner = runner_of(&[("DRYDOCK_CURL", &curl), ("DRYDOCK_TOFU", &op.tofu())]);
     Rig { op, runner }
 }
 
+fn with_cloudflare() -> FirstStart {
+    FirstStart {
+        cloudflare: Some(Secret::token("cf_TOKEN-0123.abc".to_owned()).unwrap()),
+        ..first()
+    }
+}
+
 impl Rig {
     // One run of the first start, with the client and store of its own that a run has.
     fn start(&self, report: impl FnOnce(&[Check])) -> Result<Option<()>> {
+        self.start_with(&first(), report)
+    }
+
+    fn start_with(&self, first: &FirstStart, report: impl FnOnce(&[Check])) -> Result<Option<()>> {
         let store = OnePasswordStore::new(self.op.child());
-        first_start(&self.runner, &self.op.child(), &store, &first(), report)
+        first_start(&self.runner, &self.op.child(), &store, first, report)
+    }
+
+    // The titles of the items made from a template, in the order they were made.
+    fn templated(&self) -> Vec<String> {
+        (1..=self.calls())
+            .filter(|&n| self.call(n) == OPERATOR_CREATE)
+            .map(|n| {
+                let template: Value = serde_json::from_str(&self.op.stdin(n)).unwrap();
+                template["title"].as_str().unwrap().to_owned()
+            })
+            .collect()
     }
 
     fn calls(&self) -> u32 {
@@ -217,4 +245,85 @@ fn a_vault_that_holds_settings_but_no_operator_item_is_completed_by_a_repeat() {
         rig.settings(),
         Some(Settings::parse(FIRST_SETTINGS).unwrap())
     );
+}
+
+#[test]
+fn a_cloudflare_token_has_its_zones_read_and_the_item_is_made_after_the_admin_key_and_before_the_operator_item()
+ {
+    let rig = rig(ACCEPTED);
+    let mut reported = Vec::new();
+
+    let made = rig.start_with(&with_cloudflare(), |lines| reported = lines.to_vec());
+
+    assert_eq!(made.unwrap(), Some(()));
+    assert_eq!(rig.creates().len(), 4);
+    assert_eq!(rig.templated(), ["cloudflare", "operator"]);
+    assert_eq!(
+        rig.titles(),
+        ["admin key", "cloudflare", "operator", "settings"]
+    );
+    let cloudflare = reported.last().unwrap();
+    assert_eq!(
+        (cloudflare.what, cloudflare.outcome.clone()),
+        (
+            "Cloudflare",
+            Ok("token valid; 1 domain found: example.test".to_owned())
+        )
+    );
+}
+
+#[test]
+fn a_cloudflare_token_that_fails_its_check_ends_the_start_with_the_other_checks_ok_and_nothing_written()
+ {
+    // (case, the answer of the zone list, the reason shown)
+    let rows = [
+        (
+            "no zone",
+            r#"{"success":true,"result":[],"result_info":{"total_pages":1}}"#,
+            "the token sees no domain in Cloudflare",
+        ),
+        (
+            "two accounts",
+            r#"{"success":true,"result":[{"name":"a.test","account":{"id":"acc1"}},{"name":"b.test","account":{"id":"acc2"}}],"result_info":{"total_pages":1}}"#,
+            "the token sees domains in more than one Cloudflare account",
+        ),
+    ];
+    for (case, zones, reason) in rows {
+        let rig = rig_with_zones(ACCEPTED, zones);
+        let mut reported = Vec::new();
+
+        let made = rig.start_with(&with_cloudflare(), |lines| reported = lines.to_vec());
+
+        assert_eq!(made.unwrap(), None, "{case}");
+        let lines: Vec<_> = reported
+            .iter()
+            .map(|line| (line.what, line.outcome.is_ok()))
+            .collect();
+        let want = [
+            ("Vultr network", true),
+            ("Vultr OS", true),
+            ("Tailscale", true),
+            ("Cloudflare", false),
+        ];
+        assert_eq!(lines, want, "{case}");
+        let why = reported[3].outcome.clone().unwrap_err();
+        assert!(why.starts_with(reason), "{case}: {why}");
+        assert_eq!(rig.calls(), 0, "{case}");
+    }
+}
+
+#[test]
+fn a_cloudflare_item_already_in_the_vault_is_kept_and_not_made_a_second_time() {
+    let rig = rig(ACCEPTED);
+    rig.start_with(&with_cloudflare(), |_| {}).unwrap();
+    // What a start that stopped before its last write leaves: the operator item is missing.
+    let deleted = std::process::Command::new(rig.op.path())
+        .args(["item", "delete", "operator", "--vault", "drydock"])
+        .output()
+        .unwrap();
+    assert!(deleted.status.success());
+
+    rig.start_with(&with_cloudflare(), |_| {}).unwrap();
+
+    assert_eq!(rig.templated(), ["cloudflare", "operator", "operator"]);
 }

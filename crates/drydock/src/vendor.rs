@@ -9,6 +9,7 @@ use drydock_core::process::{Cmd, Program, Runner, Secret};
 use drydock_core::types::{Hostname, VendorWord};
 use serde_json::Value;
 
+use crate::cloudflare::{Found, look};
 use crate::operator::FirstStart;
 
 /// The system every server is made with; Vultr must list it.
@@ -305,10 +306,13 @@ pub struct Check {
 
 #[derive(Debug)]
 pub struct Checked {
-    /// Always three, in this order: "Vultr network", "Vultr OS", "Tailscale".
+    /// Three in this order: "Vultr network", "Vultr OS", "Tailscale"; a fourth, "Cloudflare", when
+    /// a token was given.
     pub lines: Vec<Check>,
     /// `Some` exactly when the Tailscale line is ok.
     pub tailnet: Option<Hostname>,
+    /// `Some` exactly when the Cloudflare line is there and ok.
+    pub cloudflare: Option<Found>,
 }
 
 impl Checked {
@@ -324,28 +328,37 @@ pub(crate) fn line(what: &'static str, result: Result<String>) -> Check {
     }
 }
 
-/// Runs the three checks (at most four `curl` runs: the device list needs the token); a failed
-/// check never stops the other checks.
+/// Runs the three checks and, when a Cloudflare token was given, a fourth (at most five `curl`
+/// runs, and more for a long list of zones: the device list needs the token); a failed check
+/// never stops the other checks.
 pub fn check_first_start(runner: &Runner, first: &FirstStart) -> Checked {
     let vendors = Vendors::new(runner);
     let network = vendors.vultr_network(&first.vultr_api_key, &first.vultr_network);
     let os = vendors.vultr_os(&first.vultr_api_key, VULTR_OS);
     let tailnet = vendors.tailnet(&first.tailscale_client_id, &first.tailscale_client_secret);
+    let mut lines = vec![
+        line(
+            "Vultr network",
+            network.map(|()| "found in your account".to_owned()),
+        ),
+        line("Vultr OS", os.map(|()| format!("\"{VULTR_OS}\" is listed"))),
+        line(
+            "Tailscale",
+            tailnet
+                .as_ref()
+                .map(|name| format!("tailnet {name}"))
+                .map_err(Error::clone),
+        ),
+    ];
+    let mut cloudflare = None;
+    if let Some(token) = &first.cloudflare {
+        let (check, found) = look(&vendors, token);
+        lines.push(check);
+        cloudflare = found;
+    }
     Checked {
-        lines: vec![
-            line(
-                "Vultr network",
-                network.map(|()| "found in your account".to_owned()),
-            ),
-            line("Vultr OS", os.map(|()| format!("\"{VULTR_OS}\" is listed"))),
-            line(
-                "Tailscale",
-                tailnet
-                    .as_ref()
-                    .map(|name| format!("tailnet {name}"))
-                    .map_err(Error::clone),
-            ),
-        ],
+        lines,
         tailnet: tailnet.ok(),
+        cloudflare,
     }
 }

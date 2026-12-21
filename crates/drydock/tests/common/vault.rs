@@ -41,10 +41,10 @@ find_item() {
 bump() { first "$1/version" version; echo $((version + 1)) >"$1/version"; }
 
 # Fills the item in $1 from the template of a create: its title, its category and its fields,
-# which are all hidden ones, one value to a label.
+# which are all hidden ones or text, one value to a label.
 from_template() {
   tpl=$d/stdin.$n
-  [ "$(grep -o '"type":"CONCEALED"' "$tpl" | wc -l)" = "$(grep -o '"label":"' "$tpl" | wc -l)" ] || fail "a field has no type"
+  [ "$(grep -o '"type":"\(CONCEALED\|STRING\)"' "$tpl" | wc -l)" = "$(grep -o '"label":"' "$tpl" | wc -l)" ] || fail "a field has no type"
   grep -o '"title":"[^"]*"' "$tpl" | cut -d'"' -f4 >"$1/title"
   grep -o '"category":"[^"]*"' "$tpl" | cut -d'"' -f4 >"$1/category"
   grep -o '"label":"[^"]*"' "$tpl" | cut -d'"' -f4 >"$d/labels.$n"
@@ -52,7 +52,7 @@ from_template() {
   i=0
   while IFS= read -r label; do
     i=$((i + 1))
-    printf '\t%s\t%s\n' "$label" "$(sed -n "${i}p" "$d/values.$n")"
+    printf -- '-\t%s\t%s\n' "$label" "$(sed -n "${i}p" "$d/values.$n")"
   done <"$d/labels.$n" >"$1/fields"
 }
 
@@ -76,7 +76,7 @@ assign() {
   case $mode in url) echo "$value" >"$1/url"; return ;; esac
   case $name in
     *.*) section=${name%%.*}; label=${name#*.} ;;
-    *) section=; label=$name ;;
+    *) section=-; label=$name ;;
   esac
   [ -f "$1/fields" ] || : >"$1/fields"
   kept=
@@ -93,6 +93,7 @@ show() {
     "${1##*/}" "$title" "$version" "$category" "$tags"
   sep=
   while IFS="$tab" read -r s l val; do
+    [ "$s" = - ] && s=
     case $val in *[\\\"]*) val=$(escape "$val") ;; esac
     printf '%s{"id":"f","type":"STRING","label":"%s","value":"%s","section":{"id":"s","label":"%s"}}' \
       "$sep" "$l" "$val" "$s"

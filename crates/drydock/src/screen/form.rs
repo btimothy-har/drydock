@@ -1,4 +1,4 @@
-//! The first-start form: four fields typed by hand, one of them in focus.
+//! The first-start form: five fields typed by hand, one of them in focus; the last is optional.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::process::Secret;
@@ -7,21 +7,31 @@ use crate::vendor::Check;
 
 use super::{FirstStart, Step};
 
-pub const LABELS: [&str; 4] = [
+pub const LABELS: [&str; 5] = [
     "Vultr API key",
     "Vultr private network",
     "Tailscale client id",
     "Tailscale client secret",
+    "Cloudflare API token",
 ];
 
-// The two fields whose typing is never drawn.
-pub const MASKED: [usize; 2] = [0, 3];
+// The fields before it must all be filled.
+const REQUIRED: usize = 4;
 
-pub const HINTS: [&str; 4] = ["", "(its name in your Vultr account)", "", ""];
+// The fields whose typing is never drawn.
+pub const MASKED: [usize; 3] = [0, 3, 4];
+
+pub const HINTS: [&str; 5] = [
+    "",
+    "(its name in your Vultr account)",
+    "",
+    "",
+    "(optional: for public addresses)",
+];
 
 #[derive(Default)]
 pub struct Form {
-    pub values: [String; 4],
+    pub values: [String; 5],
     pub focus: usize,
     /// Labels of the required fields left empty by the last Ctrl-s, until the next key.
     pub missing: Vec<&'static str>,
@@ -56,21 +66,30 @@ impl Form {
         Step::Stay
     }
 
+    // The Cloudflare token may stay empty: then there is no Cloudflare.
     fn create(&mut self) -> Step {
-        let [key, network, id, secret] = &self.values;
+        let [key, network, id, secret, cloudflare] = &self.values;
+        let cloudflare = (!cloudflare.is_empty()).then(|| Secret::token(cloudflare.clone()));
         match (Secret::text(key.clone()), Secret::text(secret.clone())) {
             (Ok(vultr_api_key), Ok(tailscale_client_secret))
                 if !network.is_empty() && !id.is_empty() =>
             {
-                Step::Create(FirstStart {
-                    vultr_api_key,
-                    vultr_network: network.clone(),
-                    tailscale_client_id: id.clone(),
-                    tailscale_client_secret,
-                })
+                match cloudflare.transpose() {
+                    Ok(cloudflare) => Step::Create(FirstStart {
+                        vultr_api_key,
+                        vultr_network: network.clone(),
+                        tailscale_client_id: id.clone(),
+                        tailscale_client_secret,
+                        cloudflare,
+                    }),
+                    Err(error) => {
+                        self.failure = Some(error.message);
+                        Step::Stay
+                    }
+                }
             }
             _ => {
-                self.missing = (0..LABELS.len())
+                self.missing = (0..REQUIRED)
                     .filter(|i| self.values[*i].is_empty())
                     .map(|i| LABELS[i])
                     .collect();

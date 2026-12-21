@@ -58,7 +58,7 @@ fn one_failed() -> Vec<Check> {
     ]
 }
 
-// The form as typed with `below` under the four fields.
+// The form as typed with `below` under the five fields.
 fn form_page(below: &[&str]) -> String {
     let rule = rule();
     let mut top = vec![
@@ -71,6 +71,7 @@ fn form_page(below: &[&str]) -> String {
         "  Vultr private network     orchard-net",
         "  Tailscale client id       tsid",
         "  Tailscale client secret   •••_",
+        "  Cloudflare API token      (optional: for public addresses)",
     ];
     if !below.is_empty() {
         top.push("");
@@ -170,4 +171,54 @@ fn a_network_name_wider_than_a_row_is_cut_into_rows_so_none_runs_off_the_page() 
         "{shown:?}"
     );
     assert!(shown.concat().replace(' ', "").contains(name), "{shown:?}");
+}
+
+#[test]
+fn four_failed_checks_with_the_cloudflare_one_wrapped_fit_the_page_with_the_form() {
+    let mut screen = checking();
+    let mut lines = one_failed();
+    lines.push(bad(
+        "Cloudflare",
+        "the token sees domains in more than one Cloudflare account: limit the token to one account, in Cloudflare",
+    ));
+
+    screen.on(Msg::Checked(lines));
+
+    assert_eq!(
+        text(&screen),
+        form_page(&[
+            "  Checking each credential, read-only:",
+            "   Vultr network  ✗ no network described \"orchard-net\" in your Vultr account",
+            "   Vultr OS       ok   \"Ubuntu 26.04 LTS x64\" is listed",
+            "   Tailscale      ✗ Vultr refused the call or did not answer: check the API",
+            "                    key and that this Mac's address is allowed in Vultr",
+            "   Cloudflare     ✗ the token sees domains in more than one Cloudflare",
+            "                    account: limit the token to one account, in Cloudflare",
+            "",
+            "  Nothing was written to 1Password. Fix what failed, then press Ctrl-s.",
+        ])
+    );
+}
+
+#[test]
+fn when_a_cloudflare_check_is_ok_too_the_page_says_the_cloudflare_item_is_made_before_the_operator_item()
+ {
+    let mut screen = checking();
+    let mut lines = all_ok();
+    lines.push(ok(
+        "Cloudflare",
+        "token valid; 1 domain found: example.test",
+    ));
+
+    screen.on(Msg::Checked(lines));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(
+        shown[6],
+        "   Cloudflare     ok   token valid; 1 domain found: example.test"
+    );
+    assert_eq!(
+        shown[10],
+        "  The settings, \"admin key\", \"cloudflare\", then the operator item,"
+    );
 }

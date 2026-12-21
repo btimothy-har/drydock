@@ -11,11 +11,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{FakeOp, NO_WAIT, first, runner_of};
-use drydock::operator::{DEFAULT_REGION, DEFAULT_SIZE};
-use drydock::screen::{Msg, create_action, create_worker};
+use drydock::operator::{DEFAULT_REGION, DEFAULT_SIZE, FirstStart};
+use drydock::screen::{Cloudflare, Msg, create_action, create_worker};
 use drydock::store::{OnePasswordStore, Store};
 use drydock::vendor::Check;
-use drydock_core::process::{Cancel, Runner};
+use drydock_core::process::{Cancel, Runner, Secret};
+use drydock_core::types::Zone;
 use screen_rig::CountingStore;
 use support::Scratch;
 use vault::VAULT_OP;
@@ -24,6 +25,7 @@ const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net"}]}"#;
 const SYSTEMS: &str = r#"{"os":[{"id":2,"name":"Ubuntu 26.04 LTS x64"}]}"#;
 const TOKEN: &str = r#"{"access_token":"tskey-api-tok123"}"#;
 const DEVICES: &str = r#"{"devices":[{"name":"mac.example-tailnet.ts.net"}]}"#;
+const ZONES: &str = r#"{"success":true,"result":[{"name":"example.test","account":{"id":"acc1"}}],"result_info":{"total_pages":1}}"#;
 
 // While a file `refuse-operator` lies beside it, the stand-in `op` refuses to make an item
 // titled `operator`, as a 1Password that is down at the last write does.
@@ -43,6 +45,7 @@ fn rig(vpcs: &str) -> Rig {
         ("os", SYSTEMS, 0),
         ("token", TOKEN, 0),
         ("devices", DEVICES, 0),
+        ("zones-1", ZONES, 0),
     ]);
     let tofu = op.tofu();
     Rig { op, curl, tofu }
@@ -190,6 +193,34 @@ fn the_home_after_a_first_start_names_the_vault_of_the_client() {
         );
     };
     assert_eq!(home.vault, "ops");
+}
+
+#[test]
+fn the_home_after_a_first_start_with_a_cloudflare_token_lists_the_domains_it_kept() {
+    let rig = rig(NETWORKS);
+    let token = Secret::token("cf_TOKEN-0123.abc".to_owned()).unwrap();
+    let first = FirstStart {
+        cloudflare: Some(token),
+        ..first()
+    };
+    let mut sent = Vec::new();
+
+    create_action(
+        &rig.runner(),
+        &rig.op.child(),
+        &rig.store(),
+        &first,
+        &mut |msg| sent.push(msg),
+    );
+
+    let [Msg::Checked(_), Msg::Created(Ok(home))] = &sent[..] else {
+        panic!(
+            "expected the checks and the home, got {} messages",
+            sent.len()
+        );
+    };
+    let example = Zone::try_from("example.test".to_owned()).unwrap();
+    assert_eq!(home.cloudflare, Cloudflare::Domains(vec![example]));
 }
 
 #[test]
