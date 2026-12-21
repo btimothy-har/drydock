@@ -10,8 +10,9 @@ use std::io::Cursor;
 use common::runner_of;
 use drydock::commands::server::{self, Request};
 use drydock::engine::event::Event;
-use drydock::engine::plan::Plan;
+use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock_core::error::Error;
+use drydock_core::types::ServerName;
 use engine_rig::destroy::destroy_orchard;
 use engine_rig::outputs::CREATING;
 use engine_rig::{World, orchard, orchard_in, story};
@@ -19,11 +20,12 @@ use engine_rig::{World, orchard, orchard_in, story};
 const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
-    1. Vultr create server orchard (add 2, change 0, destroy 0) (undo: drydock server destroy orchard)\n\
+    1. Vultr create server orchard (add 2, change 0, destroy 0)\n\
     2. Tailscale wait orchard joins the tailnet\n\
     3. orchard check admin login\n\
     4. orchard install drydock-server, built on the server; skipped when it already holds this version\n\
-    5. 1Password record server orchard\n";
+    5. 1Password record server orchard\n\
+    Undo: drydock server destroy orchard\n";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -43,6 +45,36 @@ fn run(world: &World, line: &str, input: Option<&str>) -> (String, Result<(), Er
         &mut out,
     );
     (String::from_utf8(out).unwrap(), done)
+}
+
+#[test]
+fn a_plan_names_each_distinct_undo_sentence_once_in_the_order_its_rows_give_them() {
+    let step = |undo: Option<&str>| Step {
+        account: Account::OnePassword,
+        verb: Verb::Create,
+        target: "a key".to_owned(),
+        undo: undo.map(str::to_owned),
+    };
+    let plan = Plan {
+        title: "Plan".to_owned(),
+        steps: vec![
+            step(Some("first")),
+            step(None),
+            step(Some("second")),
+            step(Some("first")),
+        ],
+    };
+    let name = ServerName::try_from("orchard".to_owned()).unwrap();
+
+    assert_eq!(
+        server::plan_lines(&plan, &name),
+        "Plan\n\
+         1. 1Password create a key\n\
+         2. 1Password create a key\n\
+         3. 1Password create a key\n\
+         4. 1Password create a key\n\
+         Undo: first; second"
+    );
 }
 
 #[test]
@@ -207,7 +239,7 @@ fn with_no_yes_and_no_question_to_ask_the_plan_is_shown_and_nothing_is_done() {
     // The words, the answer on a terminal (none: no terminal) and the lines the plan has. A
     // `--json` run is never asked, even on a terminal.
     for (line, terminal, lines) in [
-        ("new orchard", None, 6),
+        ("new orchard", None, 7),
         ("new orchard --json", Some("y\n"), 1),
     ] {
         let world = World::in_memory();

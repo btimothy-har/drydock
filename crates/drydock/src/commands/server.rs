@@ -101,20 +101,26 @@ fn event_line(event: &Event, plan: &Plan, name: &ServerName, json: bool) -> Opti
     }
 }
 
-fn plan_lines(plan: &Plan, name: &ServerName) -> String {
+/// The plan as the plain command prints it: its rows, then each distinct undo sentence once.
+pub fn plan_lines(plan: &Plan, name: &ServerName) -> String {
     let mut lines = vec![plan.title.clone()];
+    let mut undo: Vec<&str> = Vec::new();
     for (n, step) in plan.steps.iter().enumerate() {
-        let undo = step
-            .undo
-            .as_ref()
-            .map_or(String::new(), |undo| format!(" (undo: {undo})"));
         lines.push(format!(
-            "{}. {} {} {}{undo}",
+            "{}. {} {} {}",
             n + 1,
             step.account.place(name),
             step.verb,
             step.target
         ));
+        if let Some(word) = step.undo.as_deref()
+            && !undo.contains(&word)
+        {
+            undo.push(word);
+        }
+    }
+    if !undo.is_empty() {
+        lines.push(format!("Undo: {}", undo.join("; ")));
     }
     lines.join("\n")
 }
