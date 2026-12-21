@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloudflare tunnel of this server (remotely managed)
+# systemd reads this in [Unit] only: no start limit, so retries never end the unit.
+StartLimitIntervalSec=0
+
+[Service]
+# The run token is a file the apply placed for drydock alone (drydock-server put-private). Neither
+# 1Password nor the secrets guard is involved, so a reboot during an outage or with the
+# budget spent still brings every public route back.
+ExecStart=%h/.nix-profile/bin/cloudflared tunnel run --token-file %h/.config/drydock/tunnel-token
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
