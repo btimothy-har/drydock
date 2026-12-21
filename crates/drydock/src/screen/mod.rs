@@ -456,6 +456,9 @@ impl Screen {
                 self.page = Page::home();
                 Step::Stay
             }
+            (Page::Review(review), Some('P')) if review.offers_full_removal() => {
+                review.full_removal().map_or(Step::Stay, Step::PlanServer)
+            }
             (Page::Review(review), Some('?')) if review.shown.is_some() => {
                 self.help = true;
                 Step::Stay

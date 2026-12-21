@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use drydock_core::types::ServerName;
 
+use crate::engine::Action;
 use crate::engine::event::{Ending, PREPARING};
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
@@ -88,7 +89,12 @@ pub fn review_bar(review: &Review) -> String {
         (Some(_), Some(typed)) => {
             format!("Type the name, then Enter: {}_   Esc cancel", typed.text)
         }
-        (Some(_), None) => "y do it   n cancel   ? help".to_owned(),
+        (Some(_), None) => match removal_words(&review.action) {
+            Some((_, false)) => "y remove   P delete its data too   n cancel   ? help",
+            Some((_, true)) => "y delete it all   n cancel   ? help",
+            None => "y do it   n cancel   ? help",
+        }
+        .to_owned(),
     }
 }
 
@@ -127,9 +133,27 @@ pub fn review_body(review: &Review) -> Vec<String> {
         rows.push(String::new());
         rows.extend(indented(&format!("Undo: {}", undo.join("; "))));
     }
+    if let Some((kept, purge)) = removal_words(&review.action) {
+        rows.push(String::new());
+        rows.extend(indented(&if purge {
+            format!("{kept}. This cannot be undone.")
+        } else {
+            format!("{kept}, so adding the app again brings it back.")
+        }));
+    }
     rows.push(String::new());
     rows.extend(foot_rows(&shown.plan));
     rows
+}
+
+// What a remove of an app leaves or deletes, and whether it deletes.
+fn removal_words(action: &Action) -> Option<(String, bool)> {
+    let Action::RemoveApp { server, purge, .. } = action else {
+        return None;
+    };
+    let what = if *purge { "Deleted" } else { "Kept" };
+    let words = format!("{what}: the app's data on {server} and its login key in 1Password");
+    Some((words, *purge))
 }
 
 pub fn review_rows(review: &Review) -> Vec<String> {
@@ -368,16 +392,17 @@ pub fn help_rows(page: &Page) -> Vec<String> {
             ],
             "Nothing is changed before the yes.",
         ),
-        Page::Review(_) => (
-            vec![
-                (
-                    "y",
-                    "do the plan: the one yes (after the last row was on screen)",
-                ),
-                ("n or Esc", "cancel and go back to Home"),
-            ],
-            "Nothing is changed before the yes.",
-        ),
+        Page::Review(review) => {
+            let mut keys = vec![(
+                "y",
+                "do the plan: the one yes (after the last row was on screen)",
+            )];
+            if review.offers_full_removal() {
+                keys.push(("P", "delete its data and login key too (cannot be undone)"));
+            }
+            keys.push(("n or Esc", "cancel and go back to Home"));
+            (keys, "Nothing is changed before the yes.")
+        }
         Page::Run(run) if run.over.is_none() => (
             vec![(
                 "Ctrl-c",
@@ -556,6 +581,16 @@ fn outcome_rows(run: &Run) -> Vec<String> {
             }
         },
     };
+    if let (
+        Some(Over::Ended {
+            ending: Ending::Done,
+            ..
+        }),
+        Some((words, _)),
+    ) = (&run.over, removal_words(&run.action))
+    {
+        rows.extend(indented(&format!("{words}.")));
+    }
     if let Some(Over::Ended {
         read_back: Some(why),
         ..

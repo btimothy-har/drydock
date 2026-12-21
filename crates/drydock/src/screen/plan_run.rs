@@ -107,6 +107,32 @@ impl Review {
         self.scroll.key(code, letter, total)
     }
 
+    /// Whether the shown plan is a remove that keeps the app's data, which `P` makes a full one.
+    pub fn offers_full_removal(&self) -> bool {
+        self.shown.is_some() && matches!(self.action, Action::RemoveApp { purge: false, .. })
+    }
+
+    /// The action of the full removal: the page goes back to reading, for the plan of that action.
+    pub fn full_removal(&mut self) -> Option<Action> {
+        let Action::RemoveApp {
+            server,
+            app,
+            purge: false,
+        } = &self.action
+        else {
+            return None;
+        };
+        let action = Action::RemoveApp {
+            server: server.clone(),
+            app: app.clone(),
+            purge: true,
+        };
+        self.action = action.clone();
+        self.shown = None;
+        self.scroll = Scroll::default();
+        Some(action)
+    }
+
     /// Whether the keys of the shown plan go to a name being typed.
     pub fn asks_name(&self) -> bool {
         self.shown.is_some() && self.typed.is_some()
