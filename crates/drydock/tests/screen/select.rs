@@ -34,6 +34,7 @@ fn home_of(servers: Servers) -> Home {
         servers: servers.iter().map(|(name, apps)| row(name, apps)).collect(),
         note: None,
         defaults: None,
+        ..Home::default()
     }
 }
 
@@ -169,7 +170,7 @@ fn the_key_bar_names_the_movement_keys_only_where_there_are_rows_to_select() {
         (screen_of(HARBOR_AND_ORCHARD), BAR_WITH_ROWS),
         (
             on_an_app(),
-            "Up/Down select   n new server   a add app   x remove   q quit",
+            "Up/Down select   n new server   a add app   x remove   c Cloudflare   q quit",
         ),
         (screen_of(&[]), BAR),
     ];

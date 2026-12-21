@@ -103,10 +103,12 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             let marked = screen.selected();
             let bar = match &marked {
                 Some(Selected::Server(_)) => {
-                    "Up/Down select   n new server   a add app   D destroy   q quit"
+                    "Up/Down select   n new server   a add app   D destroy   c Cloudflare   q quit"
                 }
-                Some(_) => "Up/Down select   n new server   a add app   x remove   q quit",
-                None => "n new server   q quit",
+                Some(_) => {
+                    "Up/Down select   n new server   a add app   x remove   c Cloudflare   q quit"
+                }
+                None => "n new server   c Cloudflare   q quit",
             };
             (
                 vault_header(&screen.home),

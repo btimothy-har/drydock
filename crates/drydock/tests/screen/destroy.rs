@@ -44,6 +44,7 @@ fn home_of(servers: Vec<ServerRow>) -> Home {
         servers,
         note: None,
         defaults: None,
+        ..Home::default()
     }
 }
 

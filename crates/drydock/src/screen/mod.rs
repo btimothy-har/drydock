@@ -23,11 +23,12 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
-use drydock_core::types::Port;
+use drydock_core::process::Secret;
+use drydock_core::types::{Port, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
-use crate::cloudflare::{Answers, Outcome};
+use crate::cloudflare::Outcome;
 use crate::engine::Action;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
@@ -50,7 +51,7 @@ pub use work::{
 };
 pub use workers::Workers;
 
-/// What Home shows: the servers the store holds.
+/// What Home shows: the servers the store holds, and what 1Password holds of Cloudflare.
 #[derive(Debug, Default)]
 pub struct Home {
     /// The vault the servers are read from, which the headers name.
@@ -60,6 +61,19 @@ pub struct Home {
     pub note: Option<String>,
     /// The region and size a new server gets when the form leaves them empty: the settings'.
     pub defaults: Option<Defaults>,
+    /// The Cloudflare item as the unlock found it, or as the page kept it; the store does not
+    /// hold it, so a Home read from the store has `NotSet` until the screen carries it over.
+    pub cloudflare: Cloudflare,
+}
+
+/// What 1Password holds of Cloudflare: never the token, only what Home and the add form show.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Cloudflare {
+    #[default]
+    NotSet,
+    Domains(Vec<Zone>),
+    /// The item is there and cannot be used; why.
+    Unreadable(String),
 }
 
 #[derive(Debug)]
@@ -141,7 +155,7 @@ pub enum Step {
     List(Wanted),
     /// The caller checks and keeps the Cloudflare credential, and answers with at most one
     /// `Msg::CloudflareChecked` and then exactly one `Msg::CloudflareKept`.
-    KeepCloudflare(Answers),
+    KeepCloudflare(Secret),
 }
 
 enum Unlock {
@@ -168,7 +182,7 @@ enum Page {
     Run(Box<Run>),
     /// The offer to add the vault drydock to 1Password's SSH agent file, shown once.
     Agent(Agent),
-    /// The credential Cloudflare needs for the add that was refused, asked for over its form.
+    /// The Cloudflare credential: the domains of the item, or the fields to set it up.
     Cloudflare(Box<CloudflarePage>),
 }
 
@@ -245,24 +259,27 @@ impl Screen {
             (Page::Review(review), Msg::ServerPlanned(planned)) if review.shown.is_none() => {
                 match planned {
                     Ok(plan) => review.shown = Some(Shown { plan }),
-                    Err(error) => match CloudflarePage::opened(review, &error) {
-                        Some(page) => self.page = Page::Cloudflare(Box::new(page)),
-                        None => {
-                            let kept = std::mem::take(&mut review.kept);
-                            self.page = kept.back(
-                                format!("The plan could not be made: {}", error.message),
-                                &mut self.home,
-                            );
-                        }
-                    },
+                    Err(error) => {
+                        let kept = std::mem::take(&mut review.kept);
+                        self.page = kept.back(
+                            format!("The plan could not be made: {}", error.message),
+                            &mut self.home,
+                        );
+                    }
                 }
             }
             (Page::Cloudflare(page), Msg::CloudflareChecked(check)) => page.checked(check),
-            (Page::Cloudflare(page), Msg::CloudflareKept(outcome)) => page.ended(outcome),
+            (Page::Cloudflare(page), Msg::CloudflareKept(outcome)) => {
+                if let Some(domains) = page.ended(outcome) {
+                    self.home.cloudflare = Cloudflare::Domains(domains);
+                }
+            }
             (Page::Run(run), Msg::Progress(event)) if run.over.is_none() => run.event(event),
             (Page::Run(run), Msg::Tick(elapsed)) => run.tick(elapsed),
             (Page::Run(run), Msg::Ran(result)) if run.over.is_none() => {
-                if let Some(home) = run.ran(result) {
+                if let Some(mut home) = run.ran(result) {
+                    // The store does not hold the Cloudflare item, so the run's Home has not read it.
+                    home.cloudflare = std::mem::take(&mut self.home.cloudflare);
                     self.home = home;
                 }
             }
@@ -348,6 +365,11 @@ impl Screen {
                 }
                 Step::Stay
             }
+            (Page::Home, Some('c')) => {
+                let page = CloudflarePage::opened(&self.home.cloudflare);
+                self.page = Page::Cloudflare(Box::new(page));
+                Step::Stay
+            }
             (Page::Home, Some('x')) => match self.selected() {
                 Some(Selected::App(server, app)) => {
                     let action = Action::RemoveApp {
@@ -369,17 +391,10 @@ impl Screen {
             }
             (Page::Cloudflare(page), _) => match page.key(key.code, letter) {
                 Heard::Nothing => Step::Stay,
-                Heard::Submit(answers) => Step::KeepCloudflare(answers),
-                Heard::Declined => {
-                    let kept = std::mem::take(&mut page.kept);
-                    self.page = kept.back(cloudflare_page::declined(), &mut self.home);
+                Heard::Submit(token) => Step::KeepCloudflare(token),
+                Heard::Home => {
+                    self.page = Page::home();
                     Step::Stay
-                }
-                Heard::Continue => {
-                    let action = page.action.clone();
-                    let kept = std::mem::take(&mut page.kept);
-                    self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
-                    Step::PlanServer(action)
                 }
             },
             (Page::Agent(agent), _) => {

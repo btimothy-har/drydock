@@ -7,11 +7,24 @@ use std::time::Duration;
 
 use drydock_core::error::Result;
 
+use crate::cloudflare;
 use crate::model::App;
 use crate::op::{Item, OpClient};
 use crate::store::{Snapshot, Store, Want};
 
-use super::{AppRow, Home, ServerRow};
+use super::{AppRow, Cloudflare, Home, ServerRow};
+
+impl Cloudflare {
+    /// What the item says, in one `op` call. A read that fails is not a failure of Home: a
+    /// malformed item must not lock a person out, so the page says why it cannot be used.
+    pub fn read(op: &OpClient) -> Cloudflare {
+        match cloudflare::read(op) {
+            Ok(Some(kept)) => Cloudflare::Domains(kept.domains),
+            Ok(None) => Cloudflare::NotSet,
+            Err(error) => Cloudflare::Unreadable(error.message),
+        }
+    }
+}
 
 // What the store alone can say about a server or an app: its state is not checked live.
 const NOT_CHECKED: &str = "not checked";
@@ -45,6 +58,7 @@ impl Home {
                 .settings
                 .as_ref()
                 .map(|settings| settings.defaults.clone()),
+            cloudflare: Cloudflare::NotSet,
         }
     }
 

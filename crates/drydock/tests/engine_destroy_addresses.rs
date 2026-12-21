@@ -310,7 +310,7 @@ fn a_destroy_of_a_public_app_without_the_cloudflare_item_is_refused_before_any_t
 
     assert_eq!(
         refused.message,
-        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written."
+        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written."
     );
     assert_eq!(world.recorded("tofu-args"), calls);
 }
@@ -545,7 +545,7 @@ fn the_destroy_command_refuses_a_public_app_with_no_cloudflare_item_asking_and_w
 
     let (out, done) = command(&world, "--yes");
 
-    let refused = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.";
+    let refused = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.";
     assert_eq!((out.as_str(), done), ("", Err(Error::failure(refused))));
     assert_eq!(world.recorded("tofu-args"), calls);
     assert!(world.row().is_some());
