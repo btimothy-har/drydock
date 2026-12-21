@@ -7,6 +7,7 @@
 mod app;
 mod destroy;
 mod join;
+mod service;
 
 pub mod event;
 pub mod plan;
@@ -32,6 +33,7 @@ pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
+pub use service::Service;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -92,6 +94,10 @@ pub struct Engine<'a> {
     pub app_window: Duration,
     /// How long a destroy waits for the server to stop the tunnel connector.
     pub connector_window: Duration,
+    /// How long an add waits for its Service to answer, the pause between looks, and the look.
+    pub service_window: Duration,
+    pub service_pause: Duration,
+    service_check: &'a dyn Fn(&str) -> Service,
 }
 
 // What a killed run left in the server's folder: a state newer than the one the store holds.
@@ -304,6 +310,9 @@ impl<'a> Engine<'a> {
             join_pause: Duration::from_secs(10),
             app_window: Duration::from_secs(30 * 60),
             connector_window: Duration::from_secs(45),
+            service_window: Duration::from_secs(300),
+            service_pause: Duration::from_secs(5),
+            service_check: &service::answers_on_443,
         }
     }
 
@@ -311,6 +320,12 @@ impl<'a> Engine<'a> {
     /// login key pair is made and read through.
     pub fn with_op(mut self, op: &'a OpClient) -> Engine<'a> {
         self.op = Some(op);
+        self
+    }
+
+    /// The look an add's wait takes at a Service's name, in place of a connection to it.
+    pub fn with_service_check(mut self, check: &'a dyn Fn(&str) -> Service) -> Engine<'a> {
+        self.service_check = check;
         self
     }
 

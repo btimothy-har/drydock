@@ -120,16 +120,19 @@ const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
     1. 1Password create login key pair of tally (private half in vault drydock) (undo: remove app tally from orchard, then purge its account and home)\n\
     2. orchard create user tally (undo: remove app tally from orchard, then purge its account and home)\n\
     3. orchard create login tally (undo: remove app tally from orchard, then purge its account and home)\n\
-    4. 1Password record app tally on orchard\n\
+    4. Tailscale wait Service \"tally\" answers (undo: remove app tally from orchard, then purge its account and home)\n\
+    5. 1Password record app tally on orchard\n\
     prepare: read 1Password, plan; nothing changes\n\
-    1/4 1Password create login key pair of tally (private half in vault drydock)\n\
-    1/4 done\n\
-    2/4 orchard create user tally\n\
-    2/4 done\n\
-    3/4 orchard create login tally\n\
-    3/4 done\n\
-    4/4 1Password record app tally on orchard\n\
-    4/4 done\n\
+    1/5 1Password create login key pair of tally (private half in vault drydock)\n\
+    1/5 done\n\
+    2/5 orchard create user tally\n\
+    2/5 done\n\
+    3/5 orchard create login tally\n\
+    3/5 done\n\
+    4/5 Tailscale wait Service \"tally\" answers\n\
+    4/5 done\n\
+    5/5 1Password record app tally on orchard\n\
+    5/5 done\n\
     note: Next: you deploy as user app-tally; its login key is the 1Password item login key orchard tally\n\
     finished: done\n";
 

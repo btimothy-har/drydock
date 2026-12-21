@@ -16,14 +16,16 @@
 //!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
 #![allow(dead_code)]
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
 
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Step, Verb};
-use drydock::engine::{Action, Engine};
+use drydock::engine::{Action, Engine, Service};
 use drydock::model::{App, ServerFile};
 use drydock::op::OpClient;
 use drydock::server_tree;
@@ -212,6 +214,12 @@ pub struct Apps {
     op: Option<OpClient>,
     dir: PathBuf,
     fault: Cell<Option<Fault>>,
+    // What the wait's looks find, in turn and then `Answers`; the hosts they were taken at; and
+    // how long the wait lasts, which is no time unless a test sets it.
+    says: Rc<RefCell<VecDeque<Service>>>,
+    hosts: Rc<RefCell<Vec<String>>>,
+    window: Cell<Duration>,
+    check: Box<dyn Fn(&str) -> Service>,
 }
 
 pub fn app(name: &str) -> AppName {
@@ -395,11 +403,24 @@ impl Apps {
         world.set("staged", &format!("{}\n", server_tree::name()));
         world.set("built", "");
         let op = Some(world.op_client());
+        let says = Rc::new(RefCell::new(VecDeque::new()));
+        let hosts = Rc::new(RefCell::new(Vec::new()));
+        let check = {
+            let (says, hosts) = (Rc::clone(&says), Rc::clone(&hosts));
+            Box::new(move |host: &str| {
+                hosts.borrow_mut().push(host.to_owned());
+                says.borrow_mut().pop_front().unwrap_or(Service::Answers)
+            })
+        };
         Apps {
             world,
             op,
             dir,
             fault: Cell::new(None),
+            says,
+            hosts,
+            window: Cell::new(Duration::ZERO),
+            check,
         }
     }
 
@@ -436,11 +457,28 @@ impl Apps {
     }
 
     pub fn engine(&self) -> Engine<'_> {
-        let engine = self.world.engine_without_op();
-        match &self.op {
+        let engine = self
+            .world
+            .engine_without_op()
+            .with_service_check(&*self.check);
+        let mut engine = match &self.op {
             Some(op) => engine.with_op(op),
             None => engine,
-        }
+        };
+        engine.service_window = self.window.get();
+        engine.service_pause = Duration::ZERO;
+        engine
+    }
+
+    /// The wait's looks find `says` in turn, then an answer, for as long as `window`.
+    pub fn service_says(&self, says: &[Service], window: Duration) {
+        self.says.borrow_mut().extend(says);
+        self.window.set(window);
+    }
+
+    /// The hosts the wait looked at.
+    pub fn service_hosts(&self) -> Vec<String> {
+        self.hosts.borrow().clone()
     }
 
     /// The server has never run: its probe finds nothing.

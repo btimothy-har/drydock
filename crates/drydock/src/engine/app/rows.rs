@@ -33,6 +33,8 @@ pub(super) struct Built {
     // it.
     pub(super) apply: Range<usize>,
     pub(super) by_hand: Range<usize>,
+    // The row that waits for the Service to answer, for a private name.
+    pub(super) wait: Option<usize>,
     // The token the state held when the plan was made, which the server's request carries.
     pub(super) token: Option<WireToken>,
 }
@@ -158,9 +160,9 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
 }
 
 // The plan's rows, in the order the run takes them: the key pair, the addresses OpenTofu makes
-// and the ones approved by hand, the server's, the purge's, the key item's removal, the record's.
-// A purge writes the record before it deletes the key item and tells the record's row last (see
-// remove.rs).
+// and the ones approved by hand, the server's, the wait for the Service, the purge's, the key
+// item's removal, the record's. A purge writes the record before it deletes the key item and
+// tells the record's row last (see remove.rs).
 pub(super) fn app_plan(
     job: &Job,
     record: &ServerFile,
@@ -202,6 +204,14 @@ pub(super) fn app_plan(
         ));
     }
     let server_rows = first..steps.len();
+    let wait = wanted.and_then(|w| w.private.as_ref()).map(|name| {
+        steps.push(step(
+            Account::Tailscale,
+            Verb::Wait,
+            format!(r#"Service "{name}" answers"#),
+        ));
+        steps.len() - 1
+    });
     // An app new to the record is undone by removing it; the record's row has no undo.
     if held.is_none() {
         let undo = format!("remove app {app} from {server}, then purge its account and home");
@@ -232,6 +242,7 @@ pub(super) fn app_plan(
         server_step_names,
         apply,
         by_hand,
+        wait,
         token,
     }
 }

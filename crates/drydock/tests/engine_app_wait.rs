@@ -1,0 +1,111 @@
+//! The wait of a private add for its Service to answer: what it tells, and how it ends. Over the
+//! stand-in vault, `tofu`, `curl` and a stand-in `ssh` that is a server.
+
+mod app_rig;
+mod common;
+mod engine_rig;
+mod support;
+
+use std::cell::Cell;
+use std::time::Duration;
+
+use app_rig::{Apps, Entry, SERVICE_TALLY, notes, stop_from, story, tally};
+use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
+use drydock::engine::event::Ending;
+use engine_rig::what_failed;
+
+const HOST: &str = "tally.example-tailnet.ts.net";
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[test]
+fn the_wait_tells_what_it_sees_as_it_changes_and_ends_when_the_name_answers() {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps.service_says(
+        &[NameUnresolved, NameUnresolved, NotAnswering, Answers],
+        HOUR,
+    );
+
+    let went = apps.add(&tally());
+
+    assert_eq!(went.ending(), Ending::Done);
+    assert_eq!(
+        notes(&went.events)[1..3],
+        [
+            r#"Service "tally": the name does not resolve yet (usually its host is not approved)"#,
+            r#"Service "tally": approved, not answering (port 443)"#
+        ]
+    );
+    assert_eq!(apps.service_hosts(), [HOST; 4]);
+}
+
+#[test]
+fn a_wait_that_ends_fails_saying_what_to_do_and_leaves_the_entry() {
+    let unresolved = format!(
+        r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of Service "tally" in Tailscale's console, then run the same command again"#
+    );
+    let silent = format!(
+        "{HOST} resolves but port 443 does not answer: usually the policy has no grant from this Mac to the apps' tag: check the grant line of your policy, then run the same command again"
+    );
+    // (case, what the name does, the window, the ask a stop is heard from, the looks at the name,
+    // the stops asked, how it ends, the words)
+    let rows = [
+        (
+            "an unresolved name",
+            NameUnresolved,
+            Duration::ZERO,
+            usize::MAX,
+            1,
+            4,
+            Ending::Failed,
+            unresolved,
+        ),
+        (
+            "a name that does not answer",
+            NotAnswering,
+            Duration::ZERO,
+            usize::MAX,
+            1,
+            4,
+            Ending::Failed,
+            silent,
+        ),
+    ];
+    for (case, says, window, stop, looks, asks, ending, failure) in rows {
+        let apps = Apps::new();
+        apps.finds(&[(SERVICE_TALLY, "create")]);
+        apps.service_says(&[says, says][..looks], window);
+
+        let (from, asked) = (stop_from(stop), Cell::new(0));
+
+        let went = apps.go(&tally(), &|| {
+            asked.set(asked.get() + 1);
+            from()
+        });
+
+        assert_eq!(went.ending(), ending, "{case}");
+        assert_eq!(
+            story(&went.events),
+            format!(
+                "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, failed 5, start 6, done 6, {ending:?}"
+            ),
+            "{case}"
+        );
+        assert_eq!(what_failed(&went.events), failure, "{case}");
+        assert_eq!(apps.leaves().entry, Entry::Key, "{case}");
+        assert_eq!(apps.service_hosts().len(), looks, "{case}");
+        assert_eq!(asked.get(), asks, "{case}");
+
+        let rerun = apps.plan(&tally()).0.unwrap();
+        let again = apps.add(&tally());
+
+        let rerun: Vec<_> = rerun.steps.iter().map(|row| row.target.as_str()).collect();
+        assert_eq!(
+            rerun,
+            [r#"Service "tally" answers"#, "app tally on orchard"],
+            "{case}"
+        );
+        assert_eq!(again.ending(), Ending::Done, "{case}");
+        assert_eq!(apps.world.applies(), 1, "{case}");
+    }
+}

@@ -32,6 +32,7 @@ const LOOM: [(&str, &str); 4] = [
     ),
 ];
 const STALE: &str = "the plan changed since it was shown; nothing was done: open it again";
+const WAIT: &str = r#"Service "tally" answers"#;
 
 fn loom() -> Action {
     add("loom", Some(18100), Some("loom"), Some("loom.example.test"))
@@ -76,6 +77,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
         )
     };
     let connector = "Server install tunnel connector";
+    let wait = |name| format!(r#"Tailscale wait Service "{name}" answers"#);
     let loom = loom();
     let loom_found = LOOM.to_vec();
     let cases = [
@@ -90,7 +92,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &service("tally", "create", "add 1, change 0, destroy 0"),
                     &approve("tally"),
                 ],
-                &[],
+                &[&wait("tally")],
             ),
         ),
         (
@@ -101,7 +103,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             rows(
                 "tally",
                 &[&service("tally", "change", "add 0, change 1, destroy 0")],
-                &[],
+                &[&wait("tally")],
             ),
         ),
         (
@@ -115,7 +117,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &service("tally", "replace", "add 1, change 0, destroy 1"),
                     &approve("tally"),
                 ],
-                &[],
+                &[&wait("tally")],
             ),
         ),
         (
@@ -141,7 +143,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &cloudflare("loom.example.test", 3),
                     &approve("loom"),
                 ],
-                &[connector],
+                &[connector, &wait("loom")],
             ),
         ),
     ];
@@ -202,7 +204,7 @@ fn an_add_makes_its_address_first_then_the_server_does_its_part() {
     assert_eq!(went.ending(), Ending::Done);
     assert_eq!(
         story(&went.events),
-        "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, Done"
+        "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, start 6, done 6, Done"
     );
     assert_eq!(
         notes(&went.events)[0],
@@ -248,6 +250,18 @@ fn an_add_makes_its_address_first_then_the_server_does_its_part() {
     assert_eq!(apps.outside_apps().1, serial + 1);
     assert!(!apps.world.server_folder_exists());
     assert!(!format!("{:?}{:?}", went.plan, went.events).contains("OpenTofu"));
+}
+
+#[test]
+fn no_stop_is_asked_after_the_servers_call_of_an_add_with_no_wait() {
+    let apps = Apps::new();
+    apps.finds(&CLOUDFLARE);
+    server_makes(&apps, "lantern");
+    apps.world.set("apply-makes-token", "tok-9f2");
+
+    let went = apps.go(&lantern(), &app_rig::stop_from(3));
+
+    assert_eq!(went.ending(), Ending::Done);
 }
 
 #[test]
@@ -333,7 +347,7 @@ fn a_public_add_cut_before_its_server_call_is_finished_with_the_token_it_made() 
 #[test]
 fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
     let service = r#"Service "tally" (add 1, change 0, destroy 0)"#;
-    let done = "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
+    let done = "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, start 6, done 6, Done";
     // A knob set before the first run and unset before the second; the first row of the rerun's
     // plan; and the applies of both runs.
     let cuts = [
@@ -341,7 +355,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the key",
             None,
             1,
-            "prepare, start 0, done 0, start 5, done 5, Stopped",
+            "prepare, start 0, done 0, start 6, done 6, Stopped",
             service,
             1,
         ),
@@ -349,7 +363,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "the Service is not made",
             Some(("apply-fails", "refused")),
             9,
-            "prepare, start 0, done 0, start 1, failed 1, start 5, done 5, Failed",
+            "prepare, start 0, done 0, start 1, failed 1, start 6, done 6, Failed",
             service,
             2,
         ),
@@ -357,7 +371,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the Service",
             None,
             2,
-            "prepare, start 0, done 0, start 1, done 1, start 5, done 5, Stopped",
+            "prepare, start 0, done 0, start 1, done 1, start 6, done 6, Stopped",
             "user tally",
             1,
         ),
@@ -365,18 +379,19 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "the server's call fails",
             Some(("server-fails", "user")),
             9,
-            "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, failed 3, start 5, done 5, Failed",
+            "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, failed 3, start 6, done 6, Failed",
             "user tally",
             1,
         ),
         (
-            "no cut: the add is done",
+            "a stop heard after the server's call",
             None,
-            9,
-            done,
-            "app tally on orchard",
+            3,
+            "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 6, done 6, Stopped",
+            WAIT,
             1,
         ),
+        ("no cut: the add is done", None, 9, done, WAIT, 1),
     ];
     for (cut, knob, stop_from, first, from, applies) in cuts {
         let apps = Apps::new();

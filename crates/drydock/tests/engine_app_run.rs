@@ -14,8 +14,7 @@ use drydock::engine::event::{Ending, Event};
 use drydock::model::App;
 use engine_rig::what_failed;
 
-const DONE: &str =
-    "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done";
+const DONE: &str = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
 
 const NEXT: &str = "Next: you deploy as user app-tally; its login key is the 1Password item login key orchard tally";
 
@@ -244,7 +243,10 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
             note("baseline made"),
         ]
     );
-    assert_eq!(story(&went.events[8..]), "start 2, done 2, Done");
+    assert_eq!(
+        story(&went.events[8..]),
+        "start 2, done 2, start 3, done 3, Done"
+    );
     assert_eq!(
         went.calls,
         [
@@ -286,10 +288,10 @@ fn a_server_step_that_fails_ends_the_add_after_its_record_with_the_key_kept() {
             message,
         }
     }
-    const FIRST: &str = "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed";
+    const FIRST: &str = "prepare, start 0, done 0, start 1, failed 1, start 4, done 4, Failed";
     const LATER: &str =
-        "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 3, done 3, Failed";
-    const INSTALL: &str = "prepare, start 0, done 0, start 1, failed 1, start 2, done 2, Failed";
+        "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 4, done 4, Failed";
+    const INSTALL: &str = "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed";
     let says = |doc: &'static str| move |apps: &Apps| apps.apply_says(doc);
     let cases = vec![
         case(
@@ -434,6 +436,6 @@ fn the_first_server_step_starts_before_the_server_is_asked_and_the_rest_after() 
 
     assert_eq!(
         applied.into_inner(),
-        [(0, false), (1, false), (2, true), (3, true)]
+        [(0, false), (1, false), (2, true), (3, true), (4, true)]
     );
 }
