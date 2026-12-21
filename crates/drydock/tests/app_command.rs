@@ -220,6 +220,32 @@ fn a_dry_run_of_an_add_prints_its_plan_and_changes_nothing() {
 }
 
 #[test]
+fn a_dry_run_of_a_public_add_with_the_cloudflare_item_prints_the_address_row_and_changes_nothing() {
+    let apps = Apps::new();
+    apps.finds(&[
+        (TUNNEL, "create"),
+        (ROUTE, "create"),
+        (RECORD_LANTERN, "create"),
+    ]);
+    let set_up = apps.calls().len();
+
+    let (out, done) = run(
+        &apps,
+        "add orchard lantern --public lantern.example.test --dry-run",
+    );
+
+    let plan = "Add app lantern to orchard (port 10620, public lantern.example.test)\n\
+        1. 1Password create login key pair of lantern (private half in vault drydock)\n\
+        2. Cloudflare create tunnel orchard, the route and DNS record lantern.example.test (add 3, change 0, destroy 0)\n\
+        3. orchard install tunnel connector\n\
+        4. 1Password record app lantern on orchard\n\
+        Undo: remove app lantern from orchard, then purge its account and home\n";
+    assert_eq!(out, plan);
+    assert_eq!(done, Ok(()));
+    assert!(only_reads(&apps.calls_after(set_up)));
+}
+
+#[test]
 fn a_public_add_with_no_cloudflare_item_is_refused_in_the_plan_asking_and_writing_nothing() {
     let refused = Error::failure(
         "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
