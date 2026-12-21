@@ -1,13 +1,13 @@
 //! `AddApp` and `RemoveApp`. An add plans the app's entry in the server's record, its login key
-//! pair, the addresses OpenTofu would make for it and the ones approved by hand, and what the
-//! server's program says it would change; a remove plans the server's part and,
-//! with `purge`, the app's home and its key item. The run (`run.rs`, `remove.rs`) keeps an order
-//! in which a crash leaves nothing pointing at nothing: an add writes the entry without its key,
-//! then the key item (made once, read on every rerun), then the entry with the key, then asks the
-//! server; a remove asks the server, purges, takes the entry out, then deletes the key item. An
-//! app changes the record's `apps` and the server, never the machine: it reads the server's
-//! folder for what a killed run left in it; an add also reads OpenTofu's plan over the apps'
-//! addresses and refuses it when it reaches the machine, and a remove runs no OpenTofu.
+//! pair, the addresses OpenTofu makes for it and the ones approved by hand, and what the server's
+//! program says it would change; a remove plans the server's part and, with `purge`, the app's
+//! home and its key item. The run (`run.rs`, `remove.rs`) keeps an order in which a crash leaves
+//! nothing pointing at nothing: an add writes the entry without its key, then the key item (made
+//! once, read on every rerun), then the entry with the key, then the addresses (one OpenTofu
+//! apply, its state stored), then asks the server; a remove asks the server, purges, takes the
+//! entry out, then deletes the key item. An add changes the record's `apps`, the server and its
+//! own addresses, never the machine: OpenTofu runs over the apps' addresses only, and a plan that
+//! reaches the machine is refused. A remove runs no OpenTofu.
 
 mod address;
 mod key;
@@ -29,6 +29,7 @@ use crate::model::{App, ServerFile};
 use crate::op::OpClient;
 use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
+use crate::tofu::Tofu;
 use crate::workdir::Lock;
 use rows::{Built, app_plan, describe, request_for};
 
@@ -122,7 +123,8 @@ impl<'a> Engine<'a> {
         if let Some(left) = self.leftovers(p, &job)? {
             return Ok(left);
         }
-        self.build_app(lock, p, &job).map(|(_, built)| built.plan)
+        self.build_app(lock, p, &job, false)
+            .map(|(_, _, built)| built.plan)
     }
 
     // The client the login key items are made, read and deleted through.
@@ -133,8 +135,15 @@ impl<'a> Engine<'a> {
     }
 
     // The plan and what it was made from, with the login every call to the server of the action
-    // goes over: its key is in the agent for `app_window`.
-    fn build_app(&self, lock: &Lock, p: &Prepared, job: &Job) -> Result<(Login<'a>, Built)> {
+    // goes over (its key is in the agent for `app_window`) and the OpenTofu that made the address
+    // rows of an add, whose plan is kept to apply when `save`.
+    fn build_app(
+        &self,
+        lock: &Lock,
+        p: &Prepared,
+        job: &Job,
+        save: bool,
+    ) -> Result<(Login<'a>, Option<Tofu<'a>>, Built)> {
         let record = &p.record;
         match &job.change {
             Change::Add(wanted) => {
@@ -166,13 +175,14 @@ impl<'a> Engine<'a> {
             }
         }
         let mut request = request_for(record, job, true)?;
-        let (address, token) = match job.wanted() {
+        let (tofu, address, token) = match job.wanted() {
             Some(wanted) => {
                 // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
                 let mut after = record.clone();
                 after.apps.insert(job.app.clone(), wanted.clone());
                 after.check()?;
-                let (tofu, changes) = self.check_addresses(lock, p, job, wanted, &after.apps)?;
+                let (tofu, changes) =
+                    self.check_addresses(lock, p, job, wanted, &after.apps, save)?;
                 // The token the state holds already, which the server is asked with.
                 let token = match any_public(&after.apps) {
                     true => tofu.run_token()?.as_ref().map(WireToken::from_secret),
@@ -180,9 +190,10 @@ impl<'a> Engine<'a> {
                 }
                 .transpose()?;
                 request.tunnel_token.clone_from(&token);
-                (address_rows(job.server, &changes, &after.apps), token)
+                let address = address_rows(job.server, &changes, &after.apps);
+                (Some(tofu), address, token)
             }
-            None => (Vec::new(), None),
+            None => (None, Vec::new(), None),
         };
         let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(
@@ -205,6 +216,7 @@ impl<'a> Engine<'a> {
             )));
         }
         let vault = self.op.map(OpClient::vault);
-        Ok((login, app_plan(job, record, vault, planned, address, token)))
+        let built = app_plan(job, record, vault, planned, address, token);
+        Ok((login, tofu, built))
     }
 }

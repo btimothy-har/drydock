@@ -8,6 +8,9 @@
 //! - `apply-fails`: the apply writes its state, says this and fails; `apply-writes-nothing`
 //!   leaves the state out;
 //! - `run-token`: the tunnel's run token that `tofu output` holds;
+//! - `tofu-says`: what the apply prints before its summary;
+//! - `apply-settles`: a successful apply leaves nothing more for the plan to find;
+//! - `logs-tofu`: `tofu apply` and `tofu output` are also lines of `calls`, among the `op` and `ssh` ones;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zone-<domain>` and `record-<host>`.
@@ -57,6 +60,7 @@ pwd -P >>"$d/tofu-cwd"
 state=terraform.tfstate out= last=
 for a in "$@"; do case $a in -state=*) state=${a#-state=} ;; -out=*) out=${a#-out=} ;; esac; last=$a; done
 [ "$1" = init ] || echo "$state" >>"$d/tofu-state"
+[ -e "$d/logs-tofu" ] && case $1 in apply|output) echo "tofu $1" >>"$d/calls" ;; esac
 case $1 in
 plan)
     [ -n "$out" ] && echo "$*" >"$out"
@@ -80,6 +84,8 @@ apply)
         echo "{\"type\":\"diagnostic\",\"diagnostic\":{\"severity\":\"error\",\"summary\":\"$(cat "$d/apply-fails")\"}}"
         exit 1
     fi
+    [ -e "$d/apply-settles" ] && rm -f "$d/plan-summary"
+    [ -e "$d/tofu-says" ] && cat "$d/tofu-says"
     echo '{"type":"change_summary","changes":{"add":2,"change":0,"remove":0}}' ;;
 output)
     if [ -e "$d/run-token" ]; then

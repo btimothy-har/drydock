@@ -15,6 +15,7 @@ use crate::model::App;
 use crate::op::server::login_key_title;
 use crate::remote::{Planned, Remote};
 use crate::store::Write;
+use crate::tofu::Tofu;
 
 // The run's events, and how it ends.
 pub(super) struct Course<'r> {
@@ -113,6 +114,17 @@ pub(super) fn refuse_unless_shown(held: &Prepared, planned: &Plan, shown: &Plan)
     ))
 }
 
+// What the person does for a row they approve by hand, in the words of the row: where, and that
+// the tailnet's policy may have done it already.
+fn console_note(row: &str) -> String {
+    let (what, unless) = row.split_once(", unless ").unwrap_or((row, ""));
+    let what = what.replace(" as host ", " as the host ");
+    match unless {
+        "" => format!("{what} in Tailscale's console"),
+        policy => format!("{what} in Tailscale's console, unless {policy} automatically"),
+    }
+}
+
 impl<'a> Engine<'a> {
     pub(in crate::engine) fn run_app(
         &self,
@@ -129,7 +141,7 @@ impl<'a> Engine<'a> {
             refuse_unless_shown(&held, &left, shown)?;
             return self.finish_removal(&job, emit, stop);
         }
-        let (login, built) = self.build_app(&lock, &held, &job)?;
+        let (login, tofu, built) = self.build_app(&lock, &held, &job, true)?;
         refuse_unless_shown(&held, &built.plan, shown)?;
         let remote = Remote::new(&login);
         let mut c = Course::new(emit, stop);
@@ -149,9 +161,22 @@ impl<'a> Engine<'a> {
                         return Err(e);
                     }
                 }
-                if !built.makes_key
-                    || (c.step(0, || self.key_pair(&mut held, &job, wanted)) && c.asked())
+                let tofu = tofu.as_ref().expect("an add plans its addresses");
+                // The stop is asked after the key and after the addresses, each only when its
+                // step ran.
+                let key_done = !built.makes_key
+                    || (c.step(0, || self.key_pair(&mut held, &job, wanted)) && c.asked());
+                if key_done
+                    && (built.apply.is_empty()
+                        || (self.apply_address(&mut held, tofu, action, &built, &mut c)
+                            && c.asked()))
                 {
+                    for step in built.by_hand.clone() {
+                        c.emit(Event::StepByHand { step });
+                        c.emit(Event::Note {
+                            message: console_note(&built.plan.steps[step].target),
+                        });
+                    }
                     self.call_server(&held, &job, &remote, &built, &mut c);
                 }
                 Ok(())
@@ -206,6 +231,28 @@ impl<'a> Engine<'a> {
             ..wanted.clone()
         };
         self.write_entry(held, job, Some(keyed))
+    }
+
+    // OpenTofu's one apply makes every address row; its lines are told on the first, and the
+    // other rows have nothing left to do. Whether the run goes on.
+    fn apply_address(
+        &self,
+        held: &mut Prepared,
+        tofu: &Tofu,
+        action: &Action,
+        built: &Built,
+        c: &mut Course,
+    ) -> bool {
+        let rows = built.apply.clone();
+        c.start(rows.start);
+        match self.apply(held, tofu, action, false, rows.start, &mut *c.out) {
+            Ok(()) => rows.for_each(|step| {
+                c.start(step);
+                c.emit(Event::StepDone { step });
+            }),
+            Err(e) => c.fail(rows.start, e.message),
+        }
+        c.go_on()
     }
 
     // The first server step is started, the call is made, and then its answer is told in plan

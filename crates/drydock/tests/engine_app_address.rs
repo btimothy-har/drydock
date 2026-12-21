@@ -1,5 +1,5 @@
-//! What an add makes of the app's addresses: the rows of its plan and the title. Over the
-//! stand-in vault, `tofu`, `curl` and a stand-in `ssh` that is a server.
+//! What an add makes of the app's addresses: the rows of its plan and the title, and the order
+//! of its run. Over the stand-in vault, `tofu`, `curl` and a stand-in `ssh` that is a server.
 
 mod app_rig;
 mod common;
@@ -7,11 +7,13 @@ mod engine_rig;
 mod support;
 
 use app_rig::{
-    Apps, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, lantern, only_reads, tally,
+    Apps, Entry, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, lantern, notes, only_reads,
+    story, tally,
 };
 use drydock::engine::Action;
+use drydock::engine::event::{Ending, Event};
 use drydock::store::{StateFile, Write};
-use engine_rig::{orchard_name, state_text};
+use engine_rig::{orchard_name, state_text, what_failed};
 
 const CLOUDFLARE: [(&str, &str); 3] = [
     (TUNNEL, "create"),
@@ -27,8 +29,6 @@ const LOOM: [(&str, &str); 4] = [
         "create",
     ),
 ];
-const NOT_ADDRESSED: &str =
-    "This action does not make the address: the app will not answer by its name.";
 const STALE: &str = "the plan changed since it was shown; nothing was done: open it again";
 
 fn loom() -> Action {
@@ -160,7 +160,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             .map(|s| format!("{:?} {} {}", s.account, s.verb, s.target))
             .collect();
         assert_eq!(shown, want, "{case}");
-        assert_eq!(plan.title, format!("{title}\n{NOT_ADDRESSED}"), "{case}");
+        assert_eq!(plan.title, title, "{case}");
         let undo = Some(format!(
             "remove app {app} from orchard, then purge its account and home"
         ));
@@ -172,6 +172,79 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
         assert!(only_reads(&calls) && apps.world.applies() == 0, "{case}");
         assert!(!apps.world.recorded("tofu-args").contains("-out"), "{case}");
     }
+}
+
+#[test]
+fn an_add_of_both_names_makes_them_in_one_apply() {
+    let apps = Apps::new();
+    apps.finds(&LOOM);
+    server_makes(&apps, "loom");
+
+    let went = apps.add(&loom());
+
+    assert_eq!(went.ending(), Ending::Done);
+    assert_eq!(apps.world.applies(), 1);
+}
+
+#[test]
+fn an_add_makes_its_address_first_then_the_server_does_its_part() {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    let says = r#"{"@message":"Service tally: creation complete","type":"apply_complete"}"#;
+    apps.world.set("tofu-says", &format!("{says}\n"));
+    let (_, serial, _) = apps.outside_apps();
+
+    let went = apps.add(&tally());
+
+    assert_eq!(went.ending(), Ending::Done);
+    assert_eq!(
+        story(&went.events),
+        "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, Done"
+    );
+    assert_eq!(
+        notes(&went.events)[0],
+        r#"approve orchard as the host of Service "tally" in Tailscale's console, unless the tailnet's policy approves it automatically"#
+    );
+    let by_hand = went
+        .events
+        .iter()
+        .position(|e| *e == Event::StepByHand { step: 2 });
+    let after = &went.events[by_hand.unwrap() + 1..];
+    assert!(matches!(&after[0], Event::Note { message } if message.starts_with("approve")));
+    assert_eq!(after[1], Event::StepStarted { step: 3 });
+    let told = Event::Output {
+        step: 1,
+        line: "Service tally: creation complete".to_owned(),
+    };
+    assert!(went.events.contains(&told));
+    let apps_input =
+        r#"TF_VAR_apps={"tally":{"port":18080,"private":"tally","public":null,"zone":null}}"#;
+    assert!(apps.world.recorded("tofu-env").contains(apps_input));
+    // The entry, the key, the apply, the state, and only then the server.
+    assert_eq!(
+        went.calls,
+        [
+            "op list",
+            "op get",
+            "op other",
+            "ssh-add",
+            "ssh probe",
+            "ssh plan",
+            "op edit",
+            "op get",
+            "op create",
+            "op edit",
+            "tofu apply",
+            "op edit",
+            "op other",
+            "ssh probe",
+            "ssh apply"
+        ]
+    );
+    assert_eq!(apps.world.applies(), 1);
+    assert_eq!(apps.outside_apps().1, serial + 1);
+    assert!(!apps.world.server_folder_exists());
+    assert!(!format!("{:?}{:?}", went.plan, went.events).contains("OpenTofu"));
 }
 
 #[test]
@@ -187,6 +260,24 @@ fn a_plan_shown_with_a_service_is_refused_once_opentofu_finds_none_to_make() {
     assert_eq!(refused.unwrap_err().message, STALE);
     assert!(only_reads(&apps.calls_after(mark)));
     assert_eq!(apps.world.applies(), 0);
+}
+
+#[test]
+fn a_failed_address_apply_halts_before_the_server_and_stores_the_state_it_moved() {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps.world.set("apply-fails", "Service refused");
+    let (_, serial, _) = apps.outside_apps();
+
+    let went = apps.add(&tally());
+
+    assert_eq!(
+        what_failed(&went.events),
+        "tofu apply failed: Service refused"
+    );
+    assert!(!went.calls.contains(&"ssh apply".to_owned()));
+    assert_eq!(apps.outside_apps().1, serial + 1);
+    assert_eq!(apps.leaves().entry, Entry::Key);
 }
 
 #[test]

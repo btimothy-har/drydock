@@ -21,11 +21,8 @@ use serde_json::Value;
 
 const UNDO: Option<&str> = Some("remove app tally from orchard, then purge its account and home");
 
-const NOT_ADDRESSED: &str =
-    "This action does not make the address: the app will not answer by its name.";
-
 fn title() -> String {
-    format!("Add app tally to orchard (port 18080, private tally)\n{NOT_ADDRESSED}")
+    "Add app tally to orchard (port 18080, private tally)".to_owned()
 }
 
 fn key_row(undo: Option<&str>) -> Step {
