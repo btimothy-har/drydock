@@ -564,6 +564,7 @@ fn a_tofu_child_inherits_no_tf_or_vendor_variable_of_the_shell_but_an_op_child_d
         return;
     }
 
+    let _standins = Standins::new();
     let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
     copy.args([
         "--exact",
