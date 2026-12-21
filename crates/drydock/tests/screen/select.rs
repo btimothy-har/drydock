@@ -33,6 +33,7 @@ fn home_of(servers: Servers) -> Home {
         vault: VAULT.to_owned(),
         servers: servers.iter().map(|(name, apps)| row(name, apps)).collect(),
         note: None,
+        defaults: None,
     }
 }
 
@@ -346,6 +347,21 @@ fn only_up_down_j_and_k_move_the_mark_and_no_other_key_changes_what_home_shows()
             "{event:?}"
         );
     }
+}
+
+#[test]
+fn the_new_server_form_takes_j_and_k_as_text_and_home_comes_back_with_its_mark() {
+    let mut screen = screen_of(HARBOR_AND_ORCHARD);
+    screen.key(key(KeyCode::Down));
+
+    screen.key(press('n'));
+    screen.key(press('j'));
+    screen.key(press('k'));
+    let form = text(&screen);
+    screen.key(key(KeyCode::Esc));
+
+    assert!(form.contains("jk"), "{form}");
+    assert_eq!(screen.selected(), app("harbor", "lantern"));
 }
 
 #[test]

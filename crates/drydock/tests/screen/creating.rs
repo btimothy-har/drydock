@@ -141,6 +141,7 @@ fn a_made_item_leads_to_the_home_the_creation_read_from_the_store() {
             apps: Vec::new(),
         }],
         note: None,
+        defaults: None,
     };
 
     screen.on(Msg::Created(Ok(home)));

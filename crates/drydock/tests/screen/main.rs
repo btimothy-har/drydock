@@ -5,8 +5,12 @@ mod checks;
 mod creating;
 mod first_start;
 mod home;
+mod new_server;
+mod pick;
+mod scrolling;
 mod select;
 mod unlock;
+mod views;
 
 #[path = "../support/mod.rs"]
 mod support;
@@ -70,6 +74,7 @@ pub fn unlock() -> Screen {
         vault: VAULT.to_owned(),
         servers: Vec::new(),
         note: None,
+        defaults: None,
     })
 }
 
