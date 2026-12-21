@@ -187,6 +187,8 @@ pub enum Fault {
     KeyWrite,
     /// The deletion of the login key item.
     KeyItemDelete,
+    /// The third write of the row, the state an apply made.
+    StateWrite,
 }
 
 /// What one run did.
@@ -516,6 +518,7 @@ impl Apps {
             Fault::EntryWrite => ("edit", 0),
             Fault::KeyWrite => ("edit", 1),
             Fault::KeyItemDelete => ("delete", 0),
+            Fault::StateWrite => ("edit", 2),
         };
         self.world
             .set(&format!("fail-op-{kind}"), &format!("{skip}\nboom\n"));

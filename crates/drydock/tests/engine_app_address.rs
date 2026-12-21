@@ -7,8 +7,8 @@ mod engine_rig;
 mod support;
 
 use app_rig::{
-    Apps, Entry, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, lantern, notes, only_reads,
-    story, tally,
+    Apps, Entry, Fault, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, User, add, lantern, notes,
+    only_reads, story, tally,
 };
 use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
@@ -248,6 +248,78 @@ fn an_add_makes_its_address_first_then_the_server_does_its_part() {
 }
 
 #[test]
+fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
+    let service = r#"Service "tally" (add 1, change 0, destroy 0)"#;
+    let done = "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
+    // A knob set before the first run and unset before the second; the first row of the rerun's
+    // plan; and the applies of both runs.
+    let cuts = [
+        (
+            "a stop heard after the key",
+            None,
+            1,
+            "prepare, start 0, done 0, start 5, done 5, Stopped",
+            service,
+            1,
+        ),
+        (
+            "the Service is not made",
+            Some(("apply-fails", "refused")),
+            9,
+            "prepare, start 0, done 0, start 1, failed 1, start 5, done 5, Failed",
+            service,
+            2,
+        ),
+        (
+            "a stop heard after the Service",
+            None,
+            2,
+            "prepare, start 0, done 0, start 1, done 1, start 5, done 5, Stopped",
+            "user tally",
+            1,
+        ),
+        (
+            "the server's call fails",
+            Some(("server-fails", "user")),
+            9,
+            "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, failed 3, start 5, done 5, Failed",
+            "user tally",
+            1,
+        ),
+        (
+            "no cut: the add is done",
+            None,
+            9,
+            done,
+            "app tally on orchard",
+            1,
+        ),
+    ];
+    for (cut, knob, stop_from, first, from, applies) in cuts {
+        let apps = Apps::new();
+        apps.finds(&[(SERVICE_TALLY, "create")]);
+        knob.iter().for_each(|(k, v)| apps.world.set(k, v));
+
+        let cut_run = apps.go(&tally(), &app_rig::stop_from(stop_from));
+        knob.iter().for_each(|(k, _)| apps.world.unset(k));
+        let rerun = apps.plan(&tally()).0.unwrap();
+        let again = apps.add(&tally());
+
+        assert_eq!(story(&cut_run.events), first, "{cut}");
+        assert_eq!(rerun.steps[0].target, from, "{cut}");
+        assert_eq!(again.ending(), Ending::Done, "{cut}");
+        assert_eq!(apps.world.applies(), applies, "{cut}");
+        let leaves = apps.leaves();
+        assert_eq!(
+            (leaves.entry, leaves.items, leaves.user),
+            (Entry::Key, 1, User::Active),
+            "{cut}"
+        );
+        assert_eq!(apps.record().apps.len(), 1, "{cut}");
+    }
+}
+
+#[test]
 fn a_plan_shown_with_a_service_is_refused_once_opentofu_finds_none_to_make() {
     let apps = Apps::new();
     apps.finds(&[(SERVICE_TALLY, "create")]);
@@ -260,6 +332,33 @@ fn a_plan_shown_with_a_service_is_refused_once_opentofu_finds_none_to_make() {
     assert_eq!(refused.unwrap_err().message, STALE);
     assert!(only_reads(&apps.calls_after(mark)));
     assert_eq!(apps.world.applies(), 0);
+}
+
+#[test]
+fn a_run_cut_between_its_apply_and_the_store_stores_what_it_left_and_does_not_make_the_service_again()
+ {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps.fails(Fault::StateWrite);
+    let cut = apps.add(&tally());
+
+    let rerun = apps.plan(&tally()).0.unwrap();
+    let again = apps.add(&tally());
+
+    assert_eq!(cut.ending(), Ending::Failed);
+    assert_eq!(
+        rerun.steps[0].target,
+        "server orchard, left by an earlier run"
+    );
+    assert_eq!(rerun.steps[1].target, "user tally");
+    assert_eq!(again.ending(), Ending::Done);
+    assert_eq!(apps.world.applies(), 1);
+    let leaves = apps.leaves();
+    assert_eq!(
+        (leaves.entry, leaves.items, leaves.user),
+        (Entry::Key, 1, User::Active)
+    );
+    assert_eq!(apps.record().apps.len(), 1);
 }
 
 #[test]
