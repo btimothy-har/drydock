@@ -183,7 +183,7 @@ fn what_an_app_action_says_names_no_command_drydock_lacks() {
         "Finish removing app tally",
         "left alone: app-tally",
         "tally is not on orchard",
-        "Next: you deploy as user app-tally",
+        "To deploy: ssh app-tally@orchard",
     ] {
         assert!(
             texts.iter().any(|text| text.contains(expected)),

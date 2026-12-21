@@ -757,8 +757,8 @@ fn a_done_add_marks_its_steps_and_tells_its_note_and_enter_leaves_for_the_home_r
 
     ran(&mut screen, 3, Ending::Done, after);
 
-    let line = format!("  Note: {NOTE}");
-    let tail = ["", "  Done: every step ran.", "", &line];
+    let line = format!("  {NOTE}");
+    let tail = ["", "  Done: 3 of 3 steps ran.", "", &line];
     let expected = add_run_page("done", ["✓", "✓", "✓"], &tail, DONE_BAR);
     assert_eq!(text(&screen), expected);
     assert!(is_stay(screen.key(key(KeyCode::Enter))));

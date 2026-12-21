@@ -320,11 +320,7 @@ fn a_step_still_running_when_the_run_ended_is_named_in_its_row_and_the_details()
     heard(&mut screen, [started(0), done(0), started(1)]);
     screen.on(Msg::Ran(Ok(with_orchard())));
 
-    assert!(
-        text(&screen).contains(
-            "  As drydock saw it: step 1 done, step 2 was running, steps 3-4 not reached."
-        )
-    );
+    assert!(text(&screen).contains("  step 1 done, step 2 running, steps 3-4 not reached"));
     screen.key(press('d'));
     assert!(text(&screen).contains("was running when the run ended"));
 }
@@ -404,17 +400,9 @@ fn marks(screen: &Screen, steps: usize) -> String {
 #[test]
 fn a_step_by_hand_has_its_own_mark_and_the_done_line_says_how_many_are_yours() {
     for (hand, shown, done_line) in [
-        (0, "✓", "  Done: every step ran."),
-        (
-            1,
-            "✓☐",
-            "  Done: drydock's steps ran. 1 step is yours by hand, marked ☐.",
-        ),
-        (
-            2,
-            "✓☐☐",
-            "  Done: drydock's steps ran. 2 steps are yours by hand, marked ☐.",
-        ),
+        (0, "✓", "  Done: 1 of 1 steps ran."),
+        (1, "✓☐", "  Done: 1 of 2 steps ran. 1 by hand, marked ☐."),
+        (2, "✓☐☐", "  Done: 1 of 3 steps ran. 2 by hand, marked ☐."),
     ] {
         let mut screen = run_with_hand_steps(hand);
         assert_eq!(marks(&screen, 1 + hand), shown);
@@ -488,7 +476,7 @@ fn a_step_that_ended_by_hand_is_marked_and_counted_like_a_plan_row_by_hand() {
 
     assert_eq!(marks(&screen, 3), "✓☐✓");
     assert!(
-        text(&screen).contains("  Done: drydock's steps ran. 1 step is yours by hand, marked ☐."),
+        text(&screen).contains("  Done: 2 of 3 steps ran. 1 by hand, marked ☐."),
         "{}",
         text(&screen)
     );

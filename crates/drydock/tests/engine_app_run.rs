@@ -16,7 +16,8 @@ use engine_rig::what_failed;
 
 const DONE: &str = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
 
-const NEXT: &str = "Next: you deploy as user app-tally; its login key is the 1Password item login key orchard tally";
+const NEXT: &str =
+    "To deploy: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"";
 
 const SAYS_USER_ONLY: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created"}],"notes":[],"failed":null}"#;
 
@@ -231,20 +232,27 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
         message: message.to_owned(),
     };
     assert_eq!(
-        went.events[..8],
+        went.events[..9],
         [
             Event::Preparing,
             Event::StepStarted { step: 0 },
             Event::StepDone { step: 0 },
             Event::StepStarted { step: 1 },
             Event::StepDone { step: 1 },
-            note("user: tally (created)"),
-            note("login: tally (created)"),
+            Event::Output {
+                step: 1,
+                line: "user: tally created".to_owned()
+            },
+            Event::Output {
+                step: 1,
+                line: "login: tally created".to_owned()
+            },
+            note("orchard ran 2 steps"),
             note("baseline made"),
         ]
     );
     assert_eq!(
-        story(&went.events[8..]),
+        story(&went.events[9..]),
         "start 2, done 2, start 3, done 3, Done"
     );
     assert_eq!(
