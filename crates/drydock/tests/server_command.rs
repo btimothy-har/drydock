@@ -19,11 +19,12 @@ use engine_rig::{World, orchard, orchard_in, story};
 const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
-    1. Vultr create server orchard (add 2, change 0, destroy 0) (undo: drydock server destroy orchard)\n\
+    1. Vultr create server orchard (add 2, change 0, destroy 0)\n\
     2. Tailscale wait orchard joins the tailnet\n\
     3. orchard check admin login\n\
     4. orchard install drydock-server, built on the server; skipped when it already holds this version\n\
-    5. 1Password record server orchard\n";
+    5. 1Password record server orchard\n\
+    Undo: drydock server destroy orchard\n";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -207,7 +208,7 @@ fn with_no_yes_and_no_question_to_ask_the_plan_is_shown_and_nothing_is_done() {
     // The words, the answer on a terminal (none: no terminal) and the lines the plan has. A
     // `--json` run is never asked, even on a terminal.
     for (line, terminal, lines) in [
-        ("new orchard", None, 6),
+        ("new orchard", None, 7),
         ("new orchard --json", Some("y\n"), 1),
     ] {
         let world = World::in_memory();

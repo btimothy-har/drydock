@@ -117,11 +117,12 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
 }
 
 const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
-    1. 1Password create login key pair of tally (private half in vault drydock) (undo: remove app tally from orchard, then purge its account and home)\n\
-    2. orchard create user tally (undo: remove app tally from orchard, then purge its account and home)\n\
-    3. orchard create login tally (undo: remove app tally from orchard, then purge its account and home)\n\
-    4. Tailscale wait Service \"tally\" answers (undo: remove app tally from orchard, then purge its account and home)\n\
+    1. 1Password create login key pair of tally (private half in vault drydock)\n\
+    2. orchard create user tally\n\
+    3. orchard create login tally\n\
+    4. Tailscale wait Service \"tally\" answers\n\
     5. 1Password record app tally on orchard\n\
+    Undo: remove app tally from orchard, then purge its account and home\n\
     prepare: read 1Password, plan; nothing changes\n\
     1/5 1Password create login key pair of tally (private half in vault drydock)\n\
     1/5 done\n\
@@ -187,6 +188,19 @@ fn a_remove_of_the_last_public_app_prints_the_connectors_stop_first_and_runs_it_
     let (out, done) = run(&apps, "remove orchard lantern --yes");
 
     assert_eq!(out, LAST_PUBLIC_REMOVED);
+    assert_eq!(done, Ok(()));
+}
+
+#[test]
+fn a_plan_with_nothing_to_undo_prints_no_undo_line() {
+    let apps = Apps::added();
+
+    let (out, done) = run(&apps, "remove orchard tally --dry-run");
+
+    assert_eq!(
+        out,
+        "Remove app tally from orchard\n1. orchard remove user tally\n2. 1Password record app tally on orchard\n"
+    );
     assert_eq!(done, Ok(()));
 }
 
