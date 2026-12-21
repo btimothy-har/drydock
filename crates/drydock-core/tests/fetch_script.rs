@@ -208,8 +208,9 @@ fn each_cpu_is_checked_against_its_own_hash_only() {
 }
 
 #[test]
-fn a_stage_that_holds_the_build_is_left_alone_before_anything_is_asked_or_downloaded() {
+fn a_stage_that_holds_the_build_is_left_alone_even_on_a_server_without_nix() {
     let server = Server::of_cpu("x86_64");
+    fs::remove_file(server.dir.join("nix")).unwrap();
     let bin = server.dir.join("stage/result/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("drydock-server"), "#!/bin/sh\n").unwrap();
