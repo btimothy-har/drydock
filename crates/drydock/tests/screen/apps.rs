@@ -93,8 +93,33 @@ fn form() -> Screen {
     screen
 }
 
-// The form filled in: a port of `None` is left as offered, any other is typed over the offer.
-pub fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Screen {
+// The form of orchard on a Home whose Cloudflare item names `domains`.
+pub fn form_with(domains: &[&str]) -> Screen {
+    let zones = domains
+        .iter()
+        .map(|name| Zone::try_from((*name).to_owned()).unwrap());
+    let mut screen = Screen::new(Home::default());
+    screen.on(Msg::Unlocked(Ok(Some(Home {
+        cloudflare: Cloudflare::Domains(zones.collect()),
+        ..home_of(&[tally()])
+    }))));
+    screen.key(press('a'));
+    screen
+}
+
+// The form of lantern with Public on the first domain of the item.
+pub fn public_lantern() -> Screen {
+    let mut screen = form_with(&["example.test", "other.test"]);
+    type_text(&mut screen, "lantern");
+    for _ in 0..3 {
+        tab(&mut screen);
+    }
+    screen.key(press(' '));
+    screen
+}
+
+// The form with the name filled in and the port left as offered, or typed over the offer.
+pub fn filled(name: &str, port: Option<&str>) -> Screen {
     let mut screen = form();
     type_text(&mut screen, name);
     tab(&mut screen);
@@ -104,10 +129,6 @@ pub fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Sc
         }
         type_text(&mut screen, port);
     }
-    tab(&mut screen);
-    type_text(&mut screen, private);
-    tab(&mut screen);
-    type_text(&mut screen, public);
     screen
 }
 
@@ -174,7 +195,7 @@ fn purge_plan() -> Plan {
 
 // The form of loom filled in, Enter pressed and the engine's answer heard.
 fn add_planned(answer: Result<Plan>) -> Screen {
-    let mut screen = filled("loom", None, "loom", "");
+    let mut screen = filled("loom", None);
     screen.key(key(KeyCode::Enter));
     screen.on(Msg::ServerPlanned(answer));
     screen
@@ -245,8 +266,11 @@ fn a_on_a_server_or_an_app_opens_the_add_form_of_that_server_with_a_port_free_of
         );
         assert_eq!(shown[2], "  App name      _", "{case}");
         assert_eq!(shown[3], format!("  Port          {port}"), "{case}");
-        assert_eq!(shown[4], "  Private name  (empty: not private)", "{case}");
-        assert_eq!(shown[5], "  Public name   (empty: not public)", "{case}");
+        assert_eq!(shown[4], "  Private       [x]", "{case}");
+        assert_eq!(
+            shown[5], "  Public        off  (set up Cloudflare: c on Home)",
+            "{case}"
+        );
     }
 }
 
@@ -390,12 +414,13 @@ fn p_asks_for_no_plan_where_the_plan_is_not_a_removal_that_keeps_or_is_not_shown
 #[test]
 fn typing_fills_the_field_in_focus_and_tab_down_back_tab_and_up_move_it_round() {
     let tab = KeyCode::Tab;
-    let table: [(&str, &[KeyCode], usize); 5] = [
-        ("tab", &[tab], 1),
-        ("down", &[KeyCode::Down], 1),
-        ("back tab wraps to the last", &[KeyCode::BackTab], 3),
-        ("up wraps to the last", &[KeyCode::Up], 3),
-        ("tab wraps to the first", &[tab, tab, tab, tab], 0),
+    // The row the typed letter lands on, none for the two fields that are chosen, not typed.
+    let table: [(&str, &[KeyCode], Option<usize>); 5] = [
+        ("tab", &[tab], Some(1)),
+        ("down", &[KeyCode::Down], Some(1)),
+        ("back tab wraps to the last", &[KeyCode::BackTab], None),
+        ("up wraps to the last", &[KeyCode::Up], None),
+        ("tab wraps to the first", &[tab, tab, tab, tab], Some(0)),
     ];
     for (case, keys, field) in table {
         let mut screen = form();
@@ -407,18 +432,125 @@ fn typing_fills_the_field_in_focus_and_tab_down_back_tab_and_up_move_it_round() 
 
         let shown = rows(&screen, 80, 24);
         let cursor = shown.iter().position(|row| row.ends_with("z_"));
-        assert_eq!(cursor, Some(2 + field), "{case}");
+        assert_eq!(cursor, field.map(|field| 2 + field), "{case}");
     }
 }
 
 #[test]
+fn private_is_on_to_begin_with_and_space_switches_it_off_and_on_where_it_is_in_focus() {
+    let mut screen = form();
+    assert_eq!(rows(&screen, 80, 24)[4], "  Private       [x]");
+    tab(&mut screen);
+    tab(&mut screen);
+    assert_eq!(
+        rows(&screen, 80, 24)[4],
+        "  Private       [x]  (Space switches)"
+    );
+
+    screen.key(press(' '));
+    assert_eq!(
+        rows(&screen, 80, 24)[4],
+        "  Private       [ ]  (Space switches)"
+    );
+
+    screen.key(press(' '));
+    assert_eq!(
+        rows(&screen, 80, 24)[4],
+        "  Private       [x]  (Space switches)"
+    );
+}
+
+#[test]
+fn space_and_the_arrows_choose_public_off_or_a_domain_of_the_item_round_the_ends() {
+    let (space, left, right) = (press(' '), key(KeyCode::Left), key(KeyCode::Right));
+    let table = [
+        ("off to begin with", vec![], "off  (Space chooses)"),
+        ("space", vec![space], "loom.example.test  (Space chooses)"),
+        (
+            "space twice",
+            vec![space, space],
+            "loom.other.test  (Space chooses)",
+        ),
+        (
+            "space round the end",
+            vec![space, space, space],
+            "off  (Space chooses)",
+        ),
+        ("right", vec![right], "loom.example.test  (Space chooses)"),
+        (
+            "left round the start",
+            vec![left],
+            "loom.other.test  (Space chooses)",
+        ),
+    ];
+    for (case, keys, shown) in table {
+        let mut screen = form_with(&["example.test", "other.test"]);
+        type_text(&mut screen, "loom");
+        for _ in 0..3 {
+            tab(&mut screen);
+        }
+
+        for code in keys {
+            screen.key(code);
+        }
+
+        assert_eq!(
+            rows(&screen, 80, 24)[5],
+            format!("  Public        {shown}"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_public_choices_name_the_app_typed_so_far() {
+    let mut screen = form_with(&["example.test"]);
+    assert_eq!(rows(&screen, 80, 24)[5], "  Public        off");
+    for _ in 0..3 {
+        tab(&mut screen);
+    }
+    screen.key(press(' '));
+    assert_eq!(
+        rows(&screen, 80, 24)[5],
+        "  Public        <app>.example.test  (Space chooses)"
+    );
+
+    screen.key(key(KeyCode::BackTab));
+    screen.key(key(KeyCode::BackTab));
+    screen.key(key(KeyCode::BackTab));
+    type_text(&mut screen, "lo");
+
+    assert_eq!(rows(&screen, 80, 24)[5], "  Public        lo.example.test");
+}
+
+#[test]
+fn with_no_domain_to_choose_from_public_is_off_and_hears_no_key() {
+    let mut screen = form();
+    for _ in 0..3 {
+        tab(&mut screen);
+    }
+    let before = text(&screen);
+
+    for code in [press(' '), key(KeyCode::Left), key(KeyCode::Right)] {
+        screen.key(code);
+
+        assert_eq!(text(&screen), before);
+    }
+    assert_eq!(
+        rows(&screen, 80, 24)[5],
+        "  Public        off  (set up Cloudflare: c on Home)"
+    );
+}
+
+#[test]
 fn a_value_wider_than_the_field_shows_its_last_49_characters() {
-    let mut screen = filled("loom", None, "", &"a".repeat(60));
+    let mut screen = form();
+    type_text(&mut screen, &"a".repeat(60));
 
     type_text(&mut screen, "bcdef");
 
     let tail = format!("{}bcdef_", "a".repeat(44));
-    assert_eq!(rows(&screen, 80, 24)[5], format!("  Public name   {tail}"));
+    assert_eq!(rows(&screen, 80, 24)[2], format!("  App name      {tail}"));
 }
 
 #[test]
@@ -426,11 +558,47 @@ fn a_value_wider_than_the_field_shows_its_last_49_characters() {
 fn enter_on_a_good_form_asks_for_the_plan_with_the_port_left_to_the_engine_until_it_is_edited() {
     let offer = offered().to_string();
     let table = [
-        ("an untouched port", filled("loom", None, "loom", ""), add("loom", None, Some("loom"), None)),
-        ("the offer typed over itself", filled("loom", Some(&offer), "", ""), add("loom", Some(offered()), None, None)),
-        ("another port", filled("loom", Some("12345"), "", "loom.example.test"), add("loom", Some(12345_u32.try_into().unwrap()), None, Some("loom.example.test"))),
+        ("an untouched port", filled("loom", None), add("loom", None, Some("loom"), None)),
+        ("the offer typed over itself", filled("loom", Some(&offer)), add("loom", Some(offered()), Some("loom"), None)),
+        ("another port", filled("loom", Some("12345")), add("loom", Some(12345_u32.try_into().unwrap()), Some("loom"), None)),
     ];
     for (case, mut screen, expected) in table {
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanServer(action) = step else {
+            panic!("{case}: {step:?}")
+        };
+        assert_eq!(action, expected, "{case}");
+    }
+}
+
+#[test]
+fn enter_derives_the_private_and_public_names_from_the_switch_and_the_choice() {
+    let (space, tabs) = (press(' '), key(KeyCode::Tab));
+    let table = [
+        (
+            "private off",
+            vec![tabs, tabs, space],
+            add("loom", None, None, None),
+        ),
+        (
+            "a domain chosen",
+            vec![tabs, tabs, tabs, space],
+            add("loom", None, Some("loom"), Some("loom.example.test")),
+        ),
+        (
+            "private off and the second domain chosen",
+            vec![tabs, tabs, space, tabs, space, space],
+            add("loom", None, None, Some("loom.other.test")),
+        ),
+    ];
+    for (case, keys, expected) in table {
+        let mut screen = form_with(&["example.test", "other.test"]);
+        type_text(&mut screen, "loom");
+        for code in keys {
+            screen.key(code);
+        }
+
         let step = screen.key(key(KeyCode::Enter));
 
         let Step::PlanServer(action) = step else {
@@ -466,13 +634,11 @@ fn one_character_or_one_backspace_in_the_port_makes_it_the_persons_and_is_checke
 #[rustfmt::skip]
 fn a_refused_field_keeps_the_form_names_the_reason_and_takes_the_focus() {
     let table = [
-        ("a bad name before a bad port", filled("Loom", Some("x"), "Bad Name", "nodots"), 0, "app name \"Loom\" must match"),
-        ("a port emptied", filled("loom", Some(""), "", ""), 1, "Give the port the app listens on"),
-        ("a port that is no number", filled("loom", Some("x"), "", ""), 1, "port \"x\" must be a number"),
-        ("a port out of the range", filled("loom", Some("70000"), "", ""), 1, "port 70000 must be 10000-19999"),
-        ("a port past any number", filled("loom", Some("99999999999"), "", ""), 1, "port 99999999999 must be 10000-19999"),
-        ("a bad private name", filled("loom", None, "Bad Name", ""), 2, "service name \"Bad Name\" must match"),
-        ("a bad public name", filled("loom", None, "", "nodots"), 3, "hostname \"nodots\" must be"),
+        ("a bad name before a bad port", filled("Loom", Some("x")), 0, "app name \"Loom\" must match"),
+        ("a port emptied", filled("loom", Some("")), 1, "Give the port the app listens on"),
+        ("a port that is no number", filled("loom", Some("x")), 1, "port \"x\" must be a number"),
+        ("a port out of the range", filled("loom", Some("70000")), 1, "port 70000 must be 10000-19999"),
+        ("a port past any number", filled("loom", Some("99999999999")), 1, "port 99999999999 must be 10000-19999"),
     ];
     for (case, mut screen, focus, reason) in table {
         let step = screen.key(key(KeyCode::Enter));
@@ -487,7 +653,7 @@ fn a_refused_field_keeps_the_form_names_the_reason_and_takes_the_focus() {
 
 #[test]
 fn the_next_key_clears_the_reason_a_refused_field_was_given() {
-    let mut screen = filled("Loom", None, "", "");
+    let mut screen = filled("Loom", None);
     screen.key(key(KeyCode::Enter));
     assert!(text(&screen).contains("must match"));
 
@@ -555,8 +721,8 @@ fn a_plan_the_engine_refuses_for_an_add_puts_the_form_back_with_the_reason() {
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
     assert_eq!(shown[2], "  App name      loom");
-    assert_eq!(shown[3], format!("  Port          {}", offered()));
-    assert_eq!(shown[4], "  Private name  loom");
+    assert_eq!(shown[3], format!("  Port          {}_", offered()));
+    assert_eq!(shown[4], "  Private       [x]");
     assert_eq!(shown[7], format!("  The plan could not be made: {WHY}"));
 }
 

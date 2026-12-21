@@ -125,7 +125,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         Page::NewApp(form) => (
             format!(" drydock ─ add app to \"{}\"", form.server),
             draw_server::app_form_rows(form),
-            "Tab next field   Enter review   Esc cancel".to_owned(),
+            "Tab next field   Space switch   Enter review   Esc cancel".to_owned(),
         ),
         Page::Pick(pick) => (
             draw_server::pick_header(pick),

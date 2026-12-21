@@ -8,7 +8,7 @@ use drydock::vendor::Check;
 use drydock_core::error::Error;
 use drydock_core::types::Zone;
 
-use super::apps::filled;
+use super::apps::public_lantern;
 use super::home;
 use super::*;
 
@@ -228,7 +228,7 @@ fn what_the_page_kept_or_found_is_what_c_lists_afterwards() {
 
 #[test]
 fn a_public_add_refused_for_want_of_cloudflare_is_the_forms_error_and_opens_no_page() {
-    let mut screen = filled("lantern", None, "", "lantern.example.test");
+    let mut screen = public_lantern();
     assert!(matches!(
         screen.key(key(KeyCode::Enter)),
         Step::PlanServer(_)
