@@ -1,6 +1,7 @@
 //! The screen as a person sees it: pages drawn into a fixed-size test terminal and compared as
 //! text, and what each key and each message from a worker does.
 
+mod agent;
 mod checks;
 mod creating;
 mod first_start;
