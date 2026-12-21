@@ -84,3 +84,16 @@ jobs:
           test -x /tmp/profile/home-path/bin/cloudflared
       - name: Run the scenario
         run: crates/drydock-server/tests/container/run.sh /tmp/drydock-server/bin/drydock-server /tmp/openssh
+      # A static program built by cargo, put in the store as a release's program would be: the
+      # scenario's program has to be in /nix/store, and the units run it from there.
+      - name: Build the server as a static musl program and put it in the store
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl \
+            --manifest-path crates/drydock-server/Cargo.toml --target-dir /tmp/musl
+          mkdir -p /tmp/musl-tool/bin
+          cp /tmp/musl/x86_64-unknown-linux-musl/release/drydock-server /tmp/musl-tool/bin/
+          file /tmp/musl-tool/bin/drydock-server | grep -Eq "statically linked|static-pie linked"
+          nix store add --name drydock-server /tmp/musl-tool >/tmp/musl-store-path
+      - name: Run the scenario with the musl program
+        run: crates/drydock-server/tests/container/run.sh "$(cat /tmp/musl-store-path)/bin/drydock-server" /tmp/openssh
