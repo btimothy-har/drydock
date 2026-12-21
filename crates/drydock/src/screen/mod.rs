@@ -1,6 +1,6 @@
 //! The screen an owner works in: unlock, first start, Home, and a new server or a destroy with its
 //! plan and run. `Screen` is the state of the pages and what a key or a message from a worker does
-//! to it.
+//! to it; `run` is the terminal around it.
 
 mod agent;
 mod draw;
@@ -11,6 +11,7 @@ mod load;
 mod new_server;
 mod pick;
 mod plan_run;
+mod run;
 mod scroll;
 mod select;
 mod work;
@@ -36,6 +37,7 @@ pub use load::{HeldItem, read_home};
 use new_server::NewServer;
 use pick::Pick;
 use plan_run::{Kept, Review, Run, Said, Shown};
+pub use run::run;
 pub use select::Selected;
 pub use work::{
     create_action, create_worker, list_action, plan_action, plan_server, run_action, run_server,
