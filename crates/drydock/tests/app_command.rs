@@ -1,0 +1,206 @@
+//! `drydock app add` and `drydock app remove`: the words they take, and the run of each over the
+//! shared plan and run of the plain commands.
+
+mod app_rig;
+mod common;
+mod engine_rig;
+mod support;
+
+use std::io::Cursor;
+
+use app_rig::{Apps, add, remove_tally};
+use common::runner_of;
+use drydock::commands::app;
+use drydock::commands::server::{self, Request};
+use drydock_core::error::Error;
+
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private <name>] [--public <host>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
+
+fn words(line: &str) -> Vec<String> {
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+fn run(apps: &Apps, line: &str) -> (String, Result<(), Error>) {
+    let request = app::parse(&words(line)).unwrap();
+    let mut out = Vec::new();
+    let done = server::drive(
+        &request,
+        &runner_of(&[]),
+        &apps.engine(),
+        false,
+        &mut Cursor::new(""),
+        &mut out,
+    );
+    (String::from_utf8(out).unwrap(), done)
+}
+
+#[test]
+fn a_mistake_in_the_command_line_is_a_usage_error() {
+    let rows = [
+        ("", USAGE),
+        ("list orchard tally", USAGE),
+        ("add orchard", USAGE),
+        ("add orchard tally extra", USAGE),
+        ("remove orchard tally --port 18080", USAGE),
+        ("remove orchard tally --private tally", USAGE),
+        ("remove orchard tally --public tally.example.test", USAGE),
+        ("add orchard tally --purge", USAGE),
+        ("add orchard tally --port 0", "port 0 must be"),
+        ("add orchard tally --port 70000", "port 70000 must be"),
+        ("add orchard tally --port x", "--port must be a number"),
+        ("add Orchard tally", "server name \"Orchard\" must match"),
+        ("add orchard Tally", "app name \"Tally\" must match"),
+        (
+            "add orchard tally --private Tally",
+            "service name \"Tally\" must match",
+        ),
+        (
+            "add orchard tally --public Tally.example",
+            "hostname \"Tally.example\" must be",
+        ),
+        (
+            "add orchard tally --secret API_KEY",
+            "unknown option --secret",
+        ),
+        ("add orchard tally --yes --yes", "--yes given twice"),
+        ("add orchard tally --base main", "unknown option --base"),
+    ];
+    for (line, message) in rows {
+        let refused = app::parse(&words(line)).unwrap_err();
+
+        assert!(refused.message.starts_with(message), "{line}: {refused:?}");
+        assert_eq!(refused, Error::usage(refused.message.clone()), "{line}");
+    }
+}
+
+#[test]
+fn the_words_of_an_add_or_a_remove_make_the_request() {
+    let flags = |request: Request| (request.dry_run, request.yes, request.json);
+    let table = [
+        (
+            "add orchard tally --port 18080",
+            add("tally", Some(18080), None, None),
+            (false, false, false),
+        ),
+        (
+            "add orchard tally",
+            add("tally", None, None, None),
+            (false, false, false),
+        ),
+        (
+            "add orchard tally --port 18080 --private tally --public tally.example.test --dry-run --yes --json",
+            add(
+                "tally",
+                Some(18080),
+                Some("tally"),
+                Some("tally.example.test"),
+            ),
+            (true, true, true),
+        ),
+        (
+            "remove orchard tally",
+            remove_tally(false),
+            (false, false, false),
+        ),
+        (
+            "remove orchard tally --purge",
+            remove_tally(true),
+            (false, false, false),
+        ),
+    ];
+    for (line, action, expected) in table {
+        let request = app::parse(&words(line)).unwrap();
+
+        assert_eq!(request.action, action, "{line}");
+        assert_eq!(flags(request), expected, "{line}");
+    }
+}
+
+const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
+    This action does not make the address: the app will not answer by its name.\n\
+    1. 1Password create login key pair of tally (private half in vault drydock) (undo: remove app tally from orchard, then purge its account and home)\n\
+    2. orchard create user tally (undo: remove app tally from orchard, then purge its account and home)\n\
+    3. orchard create login tally (undo: remove app tally from orchard, then purge its account and home)\n\
+    4. 1Password record app tally on orchard\n\
+    prepare: read 1Password, plan; nothing changes\n\
+    1/4 1Password create login key pair of tally (private half in vault drydock)\n\
+    1/4 done\n\
+    2/4 orchard create user tally\n\
+    2/4 done\n\
+    3/4 orchard create login tally\n\
+    3/4 done\n\
+    4/4 1Password record app tally on orchard\n\
+    4/4 done\n\
+    note: Next: you deploy as user app-tally; its login key is the 1Password item login key orchard tally\n\
+    finished: done\n";
+
+#[test]
+fn an_add_with_no_port_prints_its_plan_and_each_event_and_how_to_deploy() {
+    let apps = Apps::new();
+
+    let (out, done) = run(&apps, "add orchard tally --private tally --yes");
+
+    assert_eq!(out, ADDED);
+    assert_eq!(done, Ok(()));
+}
+
+#[test]
+fn a_purge_takes_out_the_app_an_add_made_and_a_remove_of_an_app_that_is_not_there_does_nothing() {
+    let apps = Apps::added();
+
+    let (_, purged) = run(&apps, "remove orchard tally --purge --yes");
+    let (out, absent) = run(&apps, "remove orchard tally --yes");
+
+    assert_eq!(purged, Ok(()));
+    assert_eq!(apps.entry(), None);
+    assert_eq!(out, "");
+    assert_eq!(absent, Err(Error::failure("tally is not on orchard")));
+}
+
+#[test]
+fn on_a_terminal_an_add_or_a_remove_is_asked_yes_or_no_and_not_for_the_servers_name() {
+    // The words, the world the question is asked in, the answer, and the last line printed.
+    type Made = fn() -> Apps;
+    let rows: [(&str, Made, &str, &str); 3] = [
+        (
+            "add orchard tally --private tally",
+            Apps::new,
+            "n\n",
+            "Nothing was done.",
+        ),
+        (
+            "add orchard tally --private tally",
+            Apps::new,
+            "y\n",
+            "finished: done",
+        ),
+        (
+            "remove orchard tally --purge",
+            Apps::added,
+            "y\n",
+            "finished: done",
+        ),
+    ];
+    for (line, world, answer, last) in rows {
+        let apps = world();
+        let request = app::parse(&words(line)).unwrap();
+        let mut out = Vec::new();
+
+        let done = server::drive(
+            &request,
+            &runner_of(&[]),
+            &apps.engine(),
+            true,
+            &mut Cursor::new(answer),
+            &mut out,
+        );
+
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(done, Ok(()), "{line} {answer:?}");
+        assert!(out.contains("Do this? [y/N] "), "{out}");
+        assert!(
+            out.ends_with(&format!("{last}\n")),
+            "{line} {answer:?}: {out}"
+        );
+    }
+}
