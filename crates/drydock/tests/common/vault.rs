@@ -8,20 +8,29 @@
 
 pub const VAULT_OP: &str = r##"#!/bin/sh
 d=${0%/*}
-n=$(cat "$d/count" 2>/dev/null || echo 0)
+# The shell builtins `read` and the parameter expansions stand in for `cat`, `basename` and the
+# like wherever a call would start many processes: a call that reads every item was 150 ms.
+n=0
+[ ! -f "$d/count" ] || read -r n <"$d/count"
 n=$((n + 1))
 echo "$n" >"$d/count"
 for a in "$@"; do printf '%s\n' "$a"; done >"$d/argv.$n"
 cat >"$d/stdin.$n"
 v=$d/vault
-mkdir -p "$v"
+[ -d "$v" ] || mkdir -p "$v"
 tab=$(printf '\t')
+nl='
+'
 
 fail() { printf '[ERROR] %s\n' "$1" >&2; exit 1; }
 escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+# Reads the first line of the file $1 into the variable $2, empty when the file is.
+first() { eval "$2="; IFS= read -r "$2" <"$1" || true; }
 by_title() {
   for dir in "$v"/*/; do
-    [ -f "$dir/title" ] && [ "$(cat "$dir/title")" = "$1" ] && { printf '%s' "${dir%/}"; return 0; }
+    [ -f "$dir/title" ] || continue
+    first "$dir/title" found
+    [ "$found" = "$1" ] && { printf '%s' "${dir%/}"; return 0; }
   done
   return 1
 }
@@ -29,7 +38,7 @@ by_title() {
 find_item() {
   if [ -f "$v/$1/title" ]; then printf '%s' "$v/$1"; else by_title "$1"; fi
 }
-bump() { echo $(($(cat "$1/version") + 1)) >"$1/version"; }
+bump() { first "$1/version" version; echo $((version + 1)) >"$1/version"; }
 
 # Fills the item in $1 from the template of a create: its title, its category and its fields,
 # which are all hidden ones, one value to a label.
@@ -69,22 +78,24 @@ assign() {
     *.*) section=${name%%.*}; label=${name#*.} ;;
     *) section=; label=$name ;;
   esac
-  touch "$1/fields"
-  : >"$1/fields.new"
+  [ -f "$1/fields" ] || : >"$1/fields"
+  kept=
   while IFS="$tab" read -r s l val; do
-    [ "$s" = "$section" ] && [ "$l" = "$label" ] || printf '%s\t%s\t%s\n' "$s" "$l" "$val" >>"$1/fields.new"
+    [ "$s" = "$section" ] && [ "$l" = "$label" ] || kept=$kept$s$tab$l$tab$val$nl
   done <"$1/fields"
-  [ $mode = set ] && printf '%s\t%s\t%s\n' "$section" "$label" "$value" >>"$1/fields.new"
-  mv "$1/fields.new" "$1/fields"
+  [ $mode = set ] && kept=$kept$section$tab$label$tab$value$nl
+  printf '%s' "$kept" >"$1/fields"
 }
 
 show() {
+  first "$1/title" title; first "$1/version" version; first "$1/category" category; first "$1/tags" tags
   printf '{"id":"%s","title":"%s","version":%s,"category":"%s","tags":["%s"],"fields":[' \
-    "$(basename "$1")" "$(cat "$1/title")" "$(cat "$1/version")" "$(cat "$1/category")" "$(cat "$1/tags")"
+    "${1##*/}" "$title" "$version" "$category" "$tags"
   sep=
   while IFS="$tab" read -r s l val; do
+    case $val in *[\\\"]*) val=$(escape "$val") ;; esac
     printf '%s{"id":"f","type":"STRING","label":"%s","value":"%s","section":{"id":"s","label":"%s"}}' \
-      "$sep" "$l" "$(escape "$val")" "$s"
+      "$sep" "$l" "$val" "$s"
     sep=,
   done <"$1/fields"
   printf '],"files":[]}\n'
@@ -106,9 +117,11 @@ case "$1 $2" in
     sep=
     for dir in "$v"/*/; do
       [ -f "$dir/title" ] || continue
-      category=$(tr 'a-z ' 'A-Z_' <"$dir/category")
+      first "$dir/title" title; first "$dir/category" category; first "$dir/tags" tags
+      category=$(printf '%s' "$category" | tr 'a-z ' 'A-Z_')
+      id=${dir%/}
       printf '%s{"id":"%s","title":"%s","category":"%s","tags":["%s"]}' \
-        "$sep" "$(basename "$dir")" "$(cat "$dir/title")" "$category" "$(cat "$dir/tags")"
+        "$sep" "${id##*/}" "$title" "$category" "$tags"
       sep=,
     done
     printf ']\n' ;;
