@@ -8,7 +8,7 @@ mod support;
 
 use std::io::Cursor;
 
-use app_rig::{Apps, LANTERN, RECORD_LANTERN, ROUTE, TUNNEL, add, remove_tally};
+use app_rig::{Apps, LANTERN, RECORD_LANTERN, ROUTE, TUNNEL, add, only_reads, remove_tally};
 use common::runner_of;
 use drydock::commands::app;
 use drydock::commands::server::{self, Request};
@@ -202,6 +202,17 @@ fn a_plan_with_nothing_to_undo_prints_no_undo_line() {
         "Remove app tally from orchard\n1. orchard remove user tally\n2. 1Password record app tally on orchard\n"
     );
     assert_eq!(done, Ok(()));
+}
+
+#[test]
+fn a_dry_run_of_an_add_prints_its_plan_and_changes_nothing() {
+    let apps = Apps::new();
+
+    let (out, done) = run(&apps, "add orchard tally --private tally --dry-run");
+
+    assert_eq!(out, ADDED.split("prepare:").next().unwrap());
+    assert_eq!(done, Ok(()));
+    assert!(only_reads(&apps.calls()));
 }
 
 #[test]

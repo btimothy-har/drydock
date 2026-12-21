@@ -151,6 +151,7 @@ fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
     // What standard error starts with: an approvals line would come before the message.
     let rows = [
         ("frobnicate", "drydock: unknown command \"frobnicate\"\n"),
+        ("cloudflare", "drydock: unknown command \"cloudflare\"\n"),
         ("server new", "drydock: usage: drydock server new <name>"),
         ("app", "drydock: usage: drydock app add <server> <app>"),
         (
