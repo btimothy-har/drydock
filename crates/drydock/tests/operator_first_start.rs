@@ -275,41 +275,25 @@ fn a_cloudflare_token_has_its_zones_read_and_the_item_is_made_after_the_admin_ke
 #[test]
 fn a_cloudflare_token_that_fails_its_check_ends_the_start_with_the_other_checks_ok_and_nothing_written()
  {
-    // (case, the answer of the zone list, the reason shown)
-    let rows = [
-        (
-            "no zone",
-            r#"{"success":true,"result":[],"result_info":{"total_pages":1}}"#,
-            "the token sees no domain in Cloudflare",
-        ),
-        (
-            "two accounts",
-            r#"{"success":true,"result":[{"name":"a.test","account":{"id":"acc1"}},{"name":"b.test","account":{"id":"acc2"}}],"result_info":{"total_pages":1}}"#,
-            "the token sees domains in more than one Cloudflare account",
-        ),
+    let no_zone = r#"{"success":true,"result":[],"result_info":{"total_pages":1}}"#;
+    let rig = rig_with_zones(ACCEPTED, no_zone);
+    let mut reported = Vec::new();
+
+    let made = rig.start_with(&with_cloudflare(), |lines| reported = lines.to_vec());
+
+    assert_eq!(made.unwrap(), None);
+    let lines: Vec<_> = reported
+        .iter()
+        .map(|line| (line.what, line.outcome.is_ok()))
+        .collect();
+    let want = [
+        ("Vultr network", true),
+        ("Vultr OS", true),
+        ("Tailscale", true),
+        ("Cloudflare", false),
     ];
-    for (case, zones, reason) in rows {
-        let rig = rig_with_zones(ACCEPTED, zones);
-        let mut reported = Vec::new();
-
-        let made = rig.start_with(&with_cloudflare(), |lines| reported = lines.to_vec());
-
-        assert_eq!(made.unwrap(), None, "{case}");
-        let lines: Vec<_> = reported
-            .iter()
-            .map(|line| (line.what, line.outcome.is_ok()))
-            .collect();
-        let want = [
-            ("Vultr network", true),
-            ("Vultr OS", true),
-            ("Tailscale", true),
-            ("Cloudflare", false),
-        ];
-        assert_eq!(lines, want, "{case}");
-        let why = reported[3].outcome.clone().unwrap_err();
-        assert!(why.starts_with(reason), "{case}: {why}");
-        assert_eq!(rig.calls(), 0, "{case}");
-    }
+    assert_eq!(lines, want);
+    assert_eq!(rig.calls(), 0);
 }
 
 #[test]

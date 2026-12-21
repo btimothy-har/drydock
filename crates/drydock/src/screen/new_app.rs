@@ -10,8 +10,8 @@ use crate::engine::{Action, free_port};
 use super::{Home, Step};
 
 pub const LABELS: [&str; 4] = ["App name", "Port", "Private", "Public"];
-const PRIVATE: usize = 2;
-const PUBLIC: usize = 3;
+pub const PRIVATE: usize = 2;
+pub const PUBLIC: usize = 3;
 
 /// A port no app of `server` on Home has, for the form to start with.
 pub fn free_port_on(home: &Home, server: &ServerName) -> Option<Port> {
@@ -71,7 +71,7 @@ impl NewApp {
         let held = key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        let typed = self.focus < PRIVATE;
+        let typed = self.typing();
         match key.code {
             KeyCode::Tab | KeyCode::Down => self.focus = (self.focus + 1) % LABELS.len(),
             KeyCode::BackTab | KeyCode::Up => {
@@ -138,6 +138,11 @@ impl NewApp {
                 Step::Stay
             }
         }
+    }
+
+    /// Whether the focus is on one of the two typed fields, the others being switches.
+    pub fn typing(&self) -> bool {
+        self.focus < PRIVATE
     }
 
     // Space and the arrows move the switch and the choice; the typed fields do not hear them.

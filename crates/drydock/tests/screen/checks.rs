@@ -14,12 +14,18 @@ const REFUSED: &str = "Vultr refused the call or did not answer: check the API k
 
 // The first-start form with the four required fields typed and the focus on the last, then Ctrl-s.
 fn checking() -> Screen {
+    checking_with("")
+}
+
+// The same, with `token` typed in the optional Cloudflare field.
+fn checking_with(token: &str) -> Screen {
     let mut screen = unlock();
     missing(&mut screen);
     for value in ["vk1", "orchard-net", "tsid", "tss"] {
         type_text(&mut screen, value);
         screen.key(key(KeyCode::Tab));
     }
+    type_text(&mut screen, token);
     screen.key(key(KeyCode::BackTab));
     assert!(matches!(screen.key(ctrl('s')), Step::Create(_)));
     screen
@@ -202,7 +208,7 @@ fn four_failed_checks_with_the_cloudflare_one_wrapped_fit_the_page_with_the_form
 #[test]
 fn when_a_cloudflare_check_is_ok_too_the_page_says_the_cloudflare_item_is_made_before_the_operator_item()
  {
-    let mut screen = checking();
+    let mut screen = checking_with("cf_TOKEN-0123.abc");
     let mut lines = all_ok();
     lines.push(ok(
         "Cloudflare",

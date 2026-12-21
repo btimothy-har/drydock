@@ -18,6 +18,9 @@ pub const LABELS: [&str; 5] = [
 // The fields before it must all be filled.
 const REQUIRED: usize = 4;
 
+/// The optional field.
+pub const CLOUDFLARE: usize = 4;
+
 // The fields whose typing is never drawn.
 pub const MASKED: [usize; 3] = [0, 3, 4];
 
@@ -83,7 +86,7 @@ impl Form {
                         cloudflare,
                     }),
                     Err(error) => {
-                        self.failure = Some(error.message);
+                        self.failure = Some(format!("{}: {}", LABELS[CLOUDFLARE], error.message));
                         Step::Stay
                     }
                 }

@@ -12,7 +12,7 @@ use crate::op::SSH_KEY_ITEM;
 use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
 
-use super::form::{Form, HINTS, LABELS, MASKED};
+use super::form::{CLOUDFLARE, Form, HINTS, LABELS, MASKED};
 use super::{Agent, Home, Page, Screen, Selected, Unlock, draw_plan_run, draw_server};
 
 const WIDTH: u16 = 80;
@@ -125,7 +125,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         Page::NewApp(form) => (
             format!(" drydock ─ add app to \"{}\"", form.server),
             draw_server::app_form_rows(form),
-            "Tab next field   Space switch   Enter review   Esc cancel".to_owned(),
+            draw_server::app_form_bar(form).to_owned(),
         ),
         Page::Pick(pick) => (
             draw_server::pick_header(pick),
@@ -266,7 +266,7 @@ fn creating_rows(form: &Form, vault: &str) -> Vec<String> {
         String::new(),
         "  Making the operator item …".to_owned(),
         String::new(),
-        if form.checks.iter().any(|check| check.what == "Cloudflare") {
+        if !form.values[CLOUDFLARE].is_empty() {
             format!(
                 "  The settings, \"{SSH_KEY_ITEM}\", \"{}\", then the operator item,",
                 cloudflare::ITEM

@@ -300,21 +300,8 @@ fn the_approval_of_a_new_service_is_a_footnote_of_its_row_and_no_row_of_the_plan
 }
 
 #[test]
-fn the_json_of_an_add_has_the_approval_as_the_footnote_of_its_step_and_no_step_by_hand() {
-    let (out, done) = run(
-        &needing_approval(),
-        "add orchard tally --private --yes --json",
-    );
-
-    assert_eq!(done, Ok(()));
-    let plan = out.lines().next().unwrap();
-    let footnote = format!(r#""footnote":"{}""#, APPROVE.replace('"', "\\\""));
-    assert!(plan.contains(&footnote), "{plan}");
-    assert!(!out.contains("by_hand"), "{out}");
-}
-
-#[test]
-fn a_step_without_a_footnote_has_no_footnote_key_in_the_json_of_a_plan() {
+fn the_json_of_an_add_has_the_approval_as_the_footnote_of_its_step_and_no_footnote_key_on_the_others()
+ {
     let (out, done) = run(
         &needing_approval(),
         "add orchard tally --private --dry-run --json",
@@ -322,13 +309,19 @@ fn a_step_without_a_footnote_has_no_footnote_key_in_the_json_of_a_plan() {
 
     assert_eq!(done, Ok(()));
     let plan: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
-    let has_key: Vec<bool> = plan["steps"]
+    let footnotes: Vec<Option<&serde_json::Value>> = plan["steps"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|step| step.get("footnote").is_some())
+        .map(|step| step.get("footnote"))
         .collect();
-    assert_eq!(has_key, [false, true, false, false, false, false]);
+    let approval = serde_json::json!(APPROVE);
+    assert_eq!(
+        footnotes,
+        [None, Some(&approval), None, None, None, None],
+        "{plan}"
+    );
+    assert!(!out.contains("by_hand"), "{out}");
 }
 
 #[test]
