@@ -279,10 +279,10 @@ fn every_failure_exits_1_with_one_sentence_installs_nothing_and_leaves_no_scratc
             downloaded: true,
         },
         Failure {
-            case: "a missing release or asset",
+            case: "an HTTP error, a missing asset or a server error alike",
             cpu: "x86_64",
             setup: |s| curl_exits_with(s, "22"),
-            said: |s| format!("the release has no server program at {}\n", url(s)),
+            said: |s| format!("GitHub answered with an error for {}\n", url(s)),
             nix_calls: 0,
             downloaded: true,
         },

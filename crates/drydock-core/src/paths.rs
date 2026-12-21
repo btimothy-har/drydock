@@ -95,7 +95,7 @@ macro_rules! fetch_script {
             "mkdir -p \"$t/p/bin\" || die \"could not make a scratch folder for the download\"; ",
             "status=0; curl --fail --silent --show-error --location --proto =https --tlsv1.2 --max-time 120 ",
             "--output \"$t/p/bin/drydock-server\" \"$url\" || status=$?; ",
-            "if [ \"$status\" -eq 22 ]; then die \"the release has no server program at $url\"; ",
+            "if [ \"$status\" -eq 22 ]; then die \"GitHub answered with an error for $url\"; ",
             "elif [ \"$status\" -ne 0 ]; then die \"the server program could not be downloaded from $url: GitHub may be unreachable\"; fi; ",
             "printf \"%s  %s\\n\" \"$sha\" \"$t/p/bin/drydock-server\" | sha256sum -c - >/dev/null 2>&1 || ",
             "die \"the server program downloaded for $cpu does not match the hash this drydock was released with; ",
