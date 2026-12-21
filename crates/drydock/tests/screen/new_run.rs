@@ -356,16 +356,11 @@ pub(super) fn with_orchard() -> Home {
     }
 }
 
-// The Home page of `with_orchard`, the note under the table.
-fn home_with_orchard(note: Option<&str>) -> String {
+// The Home page of `with_orchard`: a run leaves no note on it.
+fn home_with_orchard() -> String {
     let rule = rule();
     let server = format!("> {:<18}{:<49}not checked", "orchard", "sgp vc2-1c-2gb");
-    let note = note.map(|note| format!("  Note: {note}"));
-    let mut top = vec![HEADER, &rule, HEAD, &server];
-    if let Some(note) = &note {
-        top.extend(["", note]);
-    }
-    page(&top, BAR_WITH_ROWS)
+    page(&[HEADER, &rule, HEAD, &server], BAR_WITH_ROWS)
 }
 
 // The run page after Ctrl-c if `stop`, then `events` and the store read back.
@@ -741,7 +736,7 @@ fn an_ended_page_hears_only_the_keys_it_names_and_ctrl_c_quits_at_the_first_pres
 }
 
 #[test]
-fn leaving_an_ended_run_shows_the_home_it_made_or_the_home_it_had() {
+fn leaving_an_ended_run_shows_the_home_it_made_or_the_home_it_had_and_no_note_of_the_run() {
     let mut push = through_done();
     push.pop();
     push.extend([failed(3, WRITE_FAILED), finished(Ending::Failed)]);
@@ -749,8 +744,6 @@ fn leaving_an_ended_run_shows_the_home_it_made_or_the_home_it_had() {
     push_and_note.extend(through_done_with(Ending::Done));
     push_and_note.pop();
     push_and_note.extend([failed(3, WRITE_FAILED), finished(Ending::Failed)]);
-    let mut two_notes = vec![note("the first")];
-    two_notes.extend(done_events());
     let before = text(&unlocked());
     // The page, the key that leaves it, and the Home that follows.
     let table = [
@@ -758,44 +751,28 @@ fn leaving_an_ended_run_shows_the_home_it_made_or_the_home_it_had() {
             "done, by Enter",
             done_page(),
             key(KeyCode::Enter),
-            home_with_orchard(Some(NOTE)),
+            home_with_orchard(),
         ),
+        ("done, by q", done_page(), press('q'), home_with_orchard()),
+        ("stopped", stopped_page(), press('q'), home_with_orchard()),
+        ("failed", failed_page(), press('q'), home_with_orchard()),
         (
-            "done, by q",
-            done_page(),
-            press('q'),
-            home_with_orchard(Some(NOTE)),
-        ),
-        (
-            "stopped",
-            stopped_page(),
-            press('q'),
-            home_with_orchard(None),
-        ),
-        ("failed", failed_page(), press('q'), home_with_orchard(None)),
-        (
-            "the record failed: its message",
+            "the record failed",
             ended(false, push, Ok(with_orchard())),
             press('q'),
-            home_with_orchard(Some(WRITE_FAILED)),
+            home_with_orchard(),
         ),
         (
-            "the record failed and a note came: the note",
+            "the record failed and a note came",
             ended(false, push_and_note, Ok(with_orchard())),
             press('q'),
-            home_with_orchard(Some(NOTE)),
-        ),
-        (
-            "two notes came: the last",
-            ended(false, two_notes, Ok(with_orchard())),
-            press('q'),
-            home_with_orchard(Some(NOTE)),
+            home_with_orchard(),
         ),
         (
             "ended without saying how",
             unsaid_page(),
             press('q'),
-            home_with_orchard(None),
+            home_with_orchard(),
         ),
         (
             "refused: no change",
@@ -865,7 +842,7 @@ fn r_plans_the_same_action_again_and_what_the_engine_answers_is_heard_as_for_a_n
         let expected = if case == "refused" {
             text(&unlocked())
         } else {
-            home_with_orchard(None)
+            home_with_orchard()
         };
         assert_eq!(text(&shown), expected, "{case}");
     }
@@ -908,7 +885,7 @@ fn a_run_page_hears_only_the_runs_messages_and_an_ended_one_hears_none() {
     );
     assert_eq!(text(&over), before);
     over.key(press('q'));
-    assert_eq!(text(&over), home_with_orchard(Some(NOTE)));
+    assert_eq!(text(&over), home_with_orchard());
 }
 
 fn scrolled_to_the_end(screen: &mut Screen) {

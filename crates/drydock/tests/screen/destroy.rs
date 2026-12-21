@@ -415,7 +415,7 @@ fn when_no_plan_can_be_made_home_says_so() {
     let shown = text(&screen);
     assert!(shown.contains("vault ops"), "{shown}");
     assert!(
-        shown.contains("Note: The plan could not be made: 1Password is not answering"),
+        shown.contains("  The plan could not be made: 1Password is not answering"),
         "{shown}"
     );
 }

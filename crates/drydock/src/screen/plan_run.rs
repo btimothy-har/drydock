@@ -384,8 +384,7 @@ impl Run {
             self.prepare = Some(Mark::Done);
         }
         match (self.ending, result) {
-            (ending, Ok(mut home)) => {
-                home.note = self.note_for_home();
+            (ending, Ok(home)) => {
                 self.over = Some(match ending {
                     Some(ending) => Over::Ended {
                         ending,
@@ -417,17 +416,6 @@ impl Run {
                 None
             }
         }
-    }
-
-    // What Home says of the run: the last note, else why the record failed.
-    fn note_for_home(&self) -> Option<String> {
-        self.notes
-            .last()
-            .cloned()
-            .or_else(|| match self.marks.last() {
-                Some(Mark::Failed(message)) => Some(message.clone()),
-                _ => None,
-            })
     }
 
     // The view asked for, or the steps when it is the one already shown.

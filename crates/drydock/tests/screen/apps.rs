@@ -447,7 +447,7 @@ fn a_plan_the_engine_refuses_for_a_remove_goes_home_with_the_reason_and_the_mark
     let screen = remove_planned(Err(Error::failure("tally is not on orchard")));
 
     assert_eq!(table(&screen), "  orchard|>  └ tally|  harbor");
-    assert!(text(&screen).contains("Note: The plan could not be made: tally is not on orchard"));
+    assert!(text(&screen).contains("  The plan could not be made: tally is not on orchard"));
 }
 
 #[test]

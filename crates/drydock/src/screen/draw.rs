@@ -317,7 +317,7 @@ fn home_rows(home: &Home, marked: Option<&Selected>) -> Vec<String> {
     if let Some(note) = &home.note {
         rows.push(String::new());
         rows.extend(
-            wrapped(&broken(&format!("Note: {note}"), TEXT_WIDTH), TEXT_WIDTH)
+            wrapped(&broken(note, TEXT_WIDTH), TEXT_WIDTH)
                 .iter()
                 .map(|row| format!("  {row}")),
         );
