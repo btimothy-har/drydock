@@ -91,7 +91,7 @@ pub fn review_bar(review: &Review) -> String {
         }
         (Some(_), None) => match removal_words(&review.action) {
             Some((_, false)) => "y remove   P delete its data too   n cancel   ? help",
-            Some((_, true)) => "y delete it all   n cancel   ? help",
+            Some((_, true)) => "y delete its data and key   n cancel   ? help",
             None => "y do it   n cancel   ? help",
         }
         .to_owned(),
@@ -398,7 +398,10 @@ pub fn help_rows(page: &Page) -> Vec<String> {
                 "do the plan: the one yes (after the last row was on screen)",
             )];
             if review.offers_full_removal() {
-                keys.push(("P", "delete its data and login key too (cannot be undone)"));
+                keys.push((
+                    "P",
+                    "plan the full removal, which deletes its data and login key too",
+                ));
             }
             keys.push(("n or Esc", "cancel and go back to Home"));
             (keys, "Nothing is changed before the yes.")

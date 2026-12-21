@@ -18,7 +18,7 @@ use super::*;
 
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
 const KEEP_BAR: &str = "y remove   P delete its data too   n cancel   ? help";
-const PURGE_BAR: &str = "y delete it all   n cancel   ? help";
+const PURGE_BAR: &str = "y delete its data and key   n cancel   ? help";
 const DONE_BAR: &str = "Enter or q back to home   d details   l output   ? help";
 const BEFORE_BAR: &str = "Ctrl-c stop before the first step   d details   l output   ? help";
 const NOT_MADE: &str =
@@ -158,14 +158,16 @@ fn remove_plan() -> Plan {
     }
 }
 
+// What the engine plans for the full removal: the same title, the purge after the server's
+// removal, and the key item's removal before the record.
 fn purge_plan() -> Plan {
     Plan {
-        title: "Remove app tally from orchard and delete its data".to_owned(),
+        title: "Remove app tally from orchard".to_owned(),
         steps: vec![
             plan_step(Server, Remove, "app tally", None),
             plan_step(Server, Remove, "purge tally: its home and its id", None),
-            plan_step(OnePassword, Record, "app tally on orchard", None),
             plan_step(OnePassword, Remove, "login key pair of tally", None),
+            plan_step(OnePassword, Record, "app tally on orchard", None),
         ],
     }
 }
@@ -312,12 +314,12 @@ fn p_on_the_plan_of_a_remove_asks_for_the_plan_of_the_full_removal_and_shows_it_
     let top = [
         &header,
         &rule(),
-        "  Remove app tally from orchard and delete its data",
+        "  Remove app tally from orchard",
         "",
         "  1.  orchard    remove   app tally",
         "  2.  orchard    remove   purge tally: its home and its id",
-        "  3.  1Password  record   app tally on orchard",
-        "  4.  1Password  remove   login key pair of tally",
+        "  3.  1Password  remove   login key pair of tally",
+        "  4.  1Password  record   app tally on orchard",
         "",
         "  Deleted: the app's data on orchard and its login key in 1Password. This",
         "  cannot be undone.",
@@ -327,6 +329,25 @@ fn p_on_the_plan_of_a_remove_asks_for_the_plan_of_the_full_removal_and_shows_it_
         "  Deletes from 1Password: 1",
     ];
     assert_eq!(text(&screen), page(&top, PURGE_BAR));
+}
+
+#[test]
+fn the_plan_of_the_full_removal_must_be_looked_through_again_after_the_plan_before_it_was() {
+    let long = |step: &str| Plan {
+        title: "Remove app tally from orchard".to_owned(),
+        steps: (0..25)
+            .map(|_| plan_step(Server, Remove, step, None))
+            .collect(),
+    };
+    let mut screen = remove_planned(Ok(long("app tally")));
+    screen.key(key(KeyCode::PageDown));
+    screen.key(press('P'));
+    screen.on(Msg::ServerPlanned(Ok(long("purge tally"))));
+
+    let step = screen.key(press('y'));
+
+    assert!(is_stay(step));
+    assert!(text(&screen).contains("look through to the last row first"));
 }
 
 #[test]
@@ -687,7 +708,7 @@ fn the_help_of_a_removal_plan_lists_p_only_where_the_removal_keeps_the_apps_data
     for (case, mut screen, listed) in cases {
         screen.key(press('?'));
 
-        let row = "  P            delete its data and login key too (cannot be undone)";
+        let row = "  P            plan the full removal, which deletes its data and login key too";
         let found = text(&screen).lines().any(|shown| shown == row);
         assert_eq!(found, listed, "{case}");
     }
