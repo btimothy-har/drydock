@@ -157,6 +157,9 @@ case "$1 $2" in
     dir=$(find_item "$3") || fail "\"$3\" isn't an item in the \"drydock\" vault"
     rm -r "$dir" ;;
   "inject ")
+    [ -f "$d/inject-nothing" ] && exit 0
+    # The real `op inject` leaves control bytes out of what it prints (a template that began
+    # its files with 0x1e got them back without it), whichever way they came in.
     while IFS= read -r line; do
       case $line in
         "{{ op://"*" }}")
@@ -167,7 +170,8 @@ case "$1 $2" in
           cat "$v/$id/$field"; printf '\n' ;;
         *) printf '%s\n' "$line" ;;
       esac
-    done <"$d/stdin.$n" ;;
+    done <"$d/stdin.$n" >"$d/injected.$n"
+    tr -d '\000-\010\013-\037' <"$d/injected.$n" ;;
   *) fail "the stand-in vault does not know: $*" ;;
 esac
 "##;
