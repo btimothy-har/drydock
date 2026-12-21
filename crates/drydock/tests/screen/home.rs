@@ -93,10 +93,10 @@ fn a_note_is_shown_under_the_table_and_wrapped_at_76_characters() {
 
     assert_eq!(short[3], "  No servers yet.");
     assert_eq!(short[4], "");
-    assert_eq!(short[5], "  Note: step 3 failed: boom");
+    assert_eq!(short[5], "  step 3 failed: boom");
     assert_eq!(short[6], "");
-    assert_eq!(long[5], format!("  Note: {}", ["word"; 14].join(" ")));
-    assert_eq!(long[6], format!("  {}", ["word"; 6].join(" ")));
+    assert_eq!(long[5], format!("  {}", ["word"; 15].join(" ")));
+    assert_eq!(long[6], format!("  {}", ["word"; 5].join(" ")));
 }
 
 #[test]
