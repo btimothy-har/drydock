@@ -1,0 +1,102 @@
+//! What an app's addresses ask of OpenTofu: the apps a server wants, rendered for the
+//! description's `apps` variable with the zone of each public host.
+
+use std::collections::BTreeMap;
+
+use drydock_core::error::{Error, Result};
+use drydock_core::process::Secret;
+use drydock_core::types::{AppName, Hostname, Port, ServiceName, Zone};
+use serde::Serialize;
+
+use super::Inputs;
+use crate::cloudflare::{Credential, ITEM};
+use crate::model::{App, Settings};
+
+// Environment variables reach `tofu` as variables of the description or as the provider's
+// credential, which `ps` cannot show.
+const APPS: &str = "TF_VAR_apps";
+pub(super) const CLOUDFLARE_TOKEN: &str = "CLOUDFLARE_API_TOKEN";
+
+// Said after what is wrong with a public host: both ways out end in the same item.
+fn edit_cloudflare() -> String {
+    format!("edit the item \"{ITEM}\" in 1Password, or set Cloudflare up on the drydock screen")
+}
+
+#[derive(Serialize)]
+struct Wanted<'a> {
+    port: Port,
+    private: Option<&'a ServiceName>,
+    public: Option<&'a Hostname>,
+    zone: Option<&'a Zone>,
+}
+
+/// What the description's address layers are fed: the server's apps as JSON (a secret only in
+/// how it travels) with the zone of each public host, the settings' tag for the Services and,
+/// when a Cloudflare credential is given, its account for the tunnel and its token.
+pub struct Addresses {
+    apps: Secret,
+    app_tag: String,
+    cloudflare: Option<(String, Secret)>,
+}
+
+// The longest domain the host is, or is under.
+pub fn zone_of<'a>(host: &Hostname, domains: &'a [Zone]) -> Option<&'a Zone> {
+    domains
+        .iter()
+        .filter(|d| host.as_str() == d.as_str() || host.as_str().ends_with(&format!(".{d}")))
+        .max_by_key(|d| d.as_str().len())
+}
+
+impl Addresses {
+    /// A public host with no credential, or under none of its domains, is refused here, before
+    /// any `tofu` runs.
+    pub fn new(
+        settings: &Settings,
+        apps: &BTreeMap<AppName, App>,
+        cloudflare: Option<Credential>,
+    ) -> Result<Addresses> {
+        let mut wanted: BTreeMap<&AppName, Wanted> = BTreeMap::new();
+        for (name, app) in apps {
+            let zone = match (&app.public, &cloudflare) {
+                (None, _) => None,
+                (Some(host), None) => {
+                    return Err(Error::failure(format!(
+                        "{host} needs Cloudflare, which is not set up: {}",
+                        edit_cloudflare()
+                    )));
+                }
+                (Some(host), Some(credential)) => {
+                    let zone = zone_of(host, &credential.domains).ok_or_else(|| {
+                        Error::failure(format!(
+                            "{host} is under none of the domains of the Cloudflare item: {}",
+                            edit_cloudflare()
+                        ))
+                    })?;
+                    Some(zone)
+                }
+            };
+            let app = Wanted {
+                port: app.port,
+                private: app.private.as_ref(),
+                public: app.public.as_ref(),
+                zone,
+            };
+            wanted.insert(name, app);
+        }
+        let json = serde_json::to_string(&wanted).expect("these types serialise");
+        Ok(Addresses {
+            apps: Secret::text(json)?,
+            app_tag: settings.tags.app.to_string(),
+            cloudflare: cloudflare.map(|c| (c.account.to_string(), c.token)),
+        })
+    }
+
+    pub fn add_to(self, inputs: &mut Inputs) {
+        inputs.vars.push(("tailscale_app_tag", self.app_tag));
+        if let Some((account, token)) = self.cloudflare {
+            inputs.vars.push(("cloudflare_account_id", account));
+            inputs.rendered.push((CLOUDFLARE_TOKEN, token));
+        }
+        inputs.rendered.push((APPS, self.apps));
+    }
+}

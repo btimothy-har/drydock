@@ -2,6 +2,7 @@
 //! file the caller names, its description is the recipe folder. The vendors' credentials reach
 //! `tofu` only in its environment, through `Cmd::env_secret`, never in an argument.
 
+pub mod address;
 pub mod machine;
 
 use std::fs::{DirBuilder, File, TryLockError};
@@ -219,6 +220,16 @@ impl<'a> Tofu<'a> {
         } else {
             Err(failure("init", &out, Vec::new()))
         }
+    }
+
+    /// The Cloudflare token the description is given, for the read-only lookups beside it.
+    pub fn cloudflare_token(&self) -> Option<&Secret> {
+        let named = |(name, _): &&(&str, Secret)| *name == address::CLOUDFLARE_TOKEN;
+        self.inputs
+            .rendered
+            .iter()
+            .find(named)
+            .map(|(_, token)| token)
     }
 
     // A umask of 077, so the state, its backup and the plan file are private to the owner whatever
