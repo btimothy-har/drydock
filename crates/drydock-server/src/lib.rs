@@ -9,6 +9,7 @@ pub mod journal;
 pub mod platform;
 mod report;
 mod tools;
+pub mod users;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;

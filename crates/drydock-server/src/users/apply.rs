@@ -1,0 +1,218 @@
+//! Making the changes of the plan, reporting each one when it is done.
+
+use std::collections::BTreeMap;
+use std::io;
+
+use super::super::journal::Journal;
+use super::super::services::service_set;
+use super::super::{Ctx, Report, require_root, tools};
+use super::plan::{Change, Observed, Verb, changes, observe, zero_commit};
+use super::{key_text, sshd_text, tmpfiles_text, user};
+use drydock_core::error::{Error, Result};
+use drydock_core::files;
+use drydock_core::process::{Cmd, Program};
+use drydock_core::request::DoneStep;
+use drydock_core::state::{State, StateApp, StateVersion};
+use drydock_core::types::AppName;
+
+const NOLOGIN: &str = "/usr/sbin/nologin";
+
+/// Runs a program that must succeed; `message` is the failure when it does not.
+fn must(ctx: &Ctx, cmd: Cmd, message: &str) -> Result<()> {
+    match ctx.runner.run(cmd) {
+        Ok(output) if output.status == 0 => Ok(()),
+        _ => Err(Error::failure(message)),
+    }
+}
+
+/// Runs a program whose failure only deserves a note; says whether it succeeded.
+fn should(ctx: &Ctx, report: &mut Report, cmd: Cmd, note: String) -> bool {
+    let done = matches!(ctx.runner.run(cmd), Ok(output) if output.status == 0);
+    if !done {
+        report.note(note);
+    }
+    done
+}
+
+fn linger(ctx: &Ctx, report: &mut Report, verb: &str, name: &str, note: &str) {
+    let cmd = Cmd::new(Program::Loginctl).arg(verb).arg(name);
+    should(ctx, report, cmd, format!("{note} {name}"));
+}
+
+fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName) -> Result<()> {
+    let name = user(app.as_str());
+    // Expire the account and empty the key first, so no new login can start while the
+    // sessions end.
+    if seen.accounts.uid_of(&name).is_some() {
+        let cmd = Cmd::new(Program::Usermod)
+            .args(["-e", "1", "-s", NOLOGIN])
+            .arg(&name);
+        must(ctx, cmd, &format!("usermod {name} failed"))?;
+    }
+    files::write_atomic(&ctx.paths.keys_dir().join(&name), b"", 0o644, 0o755)?;
+    linger(
+        ctx,
+        report,
+        "disable-linger",
+        &name,
+        "could not disable linger for",
+    );
+    // The account is closed already, so a session that cannot be ended is a note.
+    let end = Cmd::new(Program::Loginctl).arg("terminate-user").arg(&name);
+    should(
+        ctx,
+        report,
+        end,
+        format!("could not end the sessions of {name}"),
+    );
+    let folder = ctx.paths.secrets_dir().join(&name);
+    match std::fs::remove_dir_all(&folder) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(Error::failure(format!(
+            "cannot remove {}: {e}",
+            folder.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// An account that was retired is usable again; a no-op for one that never was.
+fn reopen(ctx: &Ctx, report: &mut Report, name: &str) -> Result<()> {
+    let cmd = Cmd::new(Program::Usermod)
+        .args(["-e", "", "-s", "/bin/bash"])
+        .arg(name);
+    must(ctx, cmd, &format!("usermod {name} failed"))?;
+    linger(
+        ctx,
+        report,
+        "enable-linger",
+        name,
+        "could not enable linger for",
+    );
+    Ok(())
+}
+
+fn sync_tmpfiles(ctx: &Ctx) -> Result<()> {
+    let path = ctx.paths.tmpfiles();
+    let want = tmpfiles_text(ctx.request);
+    if files::read_optional(&path)?.as_deref() != Some(&want) {
+        files::write_atomic(&path, want.as_bytes(), 0o644, 0o755)?;
+    }
+    // Every time: it is idempotent, and it makes a folder that is missing or has another
+    // group right again.
+    let cmd = Cmd::new(Program::SystemdTmpfiles)
+        .arg("--create")
+        .arg(&path);
+    must(ctx, cmd, "systemd-tmpfiles failed")
+}
+
+pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    let first = report.steps.len();
+    let done = make(ctx, report);
+    if done.is_err() {
+        // The folders are made by the last command of the run: when the run ends before it,
+        // they are not there.
+        let mine = report.steps.split_off(first);
+        let made = |step: &DoneStep| step.step.as_str() != "secrets-folder";
+        report.steps.extend(mine.into_iter().filter(made));
+    }
+    done
+}
+
+fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    require_root(ctx.runner, "apply")?;
+    let seen = observe(ctx)?;
+    let list = changes(&seen)?;
+    if list.contains(&Change::Tools) && !ctx.paths.nix_bin().exists() {
+        return Err(Error::failure(format!(
+            "tools: {} not found",
+            ctx.paths.nix_bin().display()
+        )));
+    }
+    let paths = ctx.paths;
+    let mut state = seen.state.clone().unwrap_or_else(|| State {
+        version: StateVersion,
+        vault: seen.request.vault.clone(),
+        drydock_commit: zero_commit(),
+        cloudflare_hash: None,
+        tunnel_applied: None,
+        apps: BTreeMap::new(),
+    });
+    for change in &list {
+        match change {
+            Change::Tools => tools::install(ctx)?,
+            Change::Sshd => {
+                let journal = Journal::new(paths.journal());
+                journal.start("sshd-reload")?;
+                files::write_atomic(&paths.sshd_dropin(), sshd_text().as_bytes(), 0o644, 0o755)?;
+                let reload = Cmd::new(Program::Systemctl).args(["reload", "ssh"]);
+                if should(ctx, report, reload, "could not reload sshd".to_owned()) {
+                    journal.done("sshd-reload")?;
+                }
+            }
+            Change::Vault(vault) => {
+                state.vault = Some(vault.clone());
+                state.save(&paths.state_file())?;
+            }
+            Change::Retire(app, _) => {
+                retire(ctx, report, &seen, app)?;
+                if let Some(recorded) = state.apps.get_mut(app) {
+                    recorded.retired = true;
+                }
+                state.save(&paths.state_file())?;
+            }
+            Change::Unknown(_) | Change::NoApparmor | Change::SecretsFolder(_) => {}
+            Change::App {
+                verb,
+                app,
+                uid,
+                entry,
+            } => {
+                let name = user(app.as_str());
+                match verb {
+                    Verb::Create => {
+                        let id = u32::from(*uid).to_string();
+                        let cmd = Cmd::new(Program::Useradd)
+                            .args(["-u", &id, "-m", "-K", "HOME_MODE=0700", "-s", "/bin/bash"])
+                            .arg(&name);
+                        must(ctx, cmd, &format!("useradd {name} failed"))?;
+                        linger(
+                            ctx,
+                            report,
+                            "enable-linger",
+                            &name,
+                            "could not enable linger for",
+                        );
+                    }
+                    Verb::Adopt | Verb::Restore => reopen(ctx, report, &name)?,
+                    Verb::Update => {}
+                }
+                state.apps.insert(
+                    app.clone(),
+                    StateApp {
+                        uid: *uid,
+                        secrets_item: entry.secrets_item.clone(),
+                        private: entry.private.clone(),
+                        retired: false,
+                    },
+                );
+                state.save(&paths.state_file())?;
+                // The app records its routes now, so the Services set for it are done.
+                let journal = Journal::new(paths.journal());
+                for route in &entry.private {
+                    journal.done(&service_set(&route.name))?;
+                }
+            }
+            Change::Key(app) => {
+                let key = seen.request.apps[app].login_key.as_str();
+                let file = paths.keys_dir().join(user(app.as_str()));
+                files::write_atomic(&file, key_text(key).as_bytes(), 0o644, 0o755)?;
+            }
+            Change::Commit => {
+                state.drydock_commit = seen.commit.clone();
+                state.save(&paths.state_file())?;
+            }
+        }
+        change.record(report);
+    }
+    sync_tmpfiles(ctx)
+}
