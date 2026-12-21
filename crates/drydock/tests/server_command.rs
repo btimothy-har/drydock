@@ -299,3 +299,17 @@ fn on_a_terminal_a_new_is_asked_yes_or_no_and_a_destroy_for_the_servers_name() {
         assert_eq!(after.lines().last(), Some(last), "{line} {answer:?}");
     }
 }
+
+#[test]
+fn a_destroy_after_a_killed_new_lists_the_server_it_left_behind_as_its_first_row() {
+    let world = World::in_memory().ready_to_destroy();
+    world.leave_a_killed_new();
+
+    let (out, done) = run(&world, "destroy orchard --dry-run", None);
+
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        out.lines().nth(1),
+        Some("1. 1Password record server orchard, left by an earlier run")
+    );
+}

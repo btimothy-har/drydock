@@ -7,10 +7,14 @@ mod engine_rig;
 mod support;
 
 use std::cell::Cell;
+use std::io::Cursor;
 use std::time::{Duration, Instant};
 
+use common::runner_of;
+use drydock::commands::server::{drive, parse};
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Step, Verb};
+use drydock_core::error::Error;
 use drydock_core::types::AppName;
 use engine_rig::destroy::{CLOUDFLARE_TOKEN, NOTHING_LEFT, destroy_orchard, step};
 use engine_rig::{Ran, World, orchard, story};
@@ -492,4 +496,57 @@ fn a_destroy_cut_anywhere_is_finished_by_running_it_again_and_leaves_no_key_item
         assert_eq!(world.vault_titles(), THE_REST_OF_THE_VAULT, "{cut:?}");
         assert!(world.row().is_none(), "{cut:?}");
     }
+}
+
+// What `drydock server destroy orchard <flags>` printed and returned, no terminal.
+fn command(world: &World, flags: &str) -> (String, Result<(), Error>) {
+    let line = format!("destroy orchard {flags}");
+    let request = parse(
+        &line
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    let done = drive(
+        &request,
+        &runner_of(&[]),
+        &world.engine(),
+        false,
+        &mut Cursor::new(""),
+        &mut out,
+    );
+    (String::from_utf8(out).unwrap(), done)
+}
+
+#[test]
+fn the_destroy_command_prints_the_connector_row_and_the_address_rows_before_the_machine() {
+    let (out, done) = command(&world(), "--dry-run");
+
+    assert_eq!(done, Ok(()));
+    let rows = "Remove server orchard (sgp, vc2-1c-2gb)\n\
+        1. orchard remove tunnel connector\n\
+        2. Tailscale remove Service \"tally\" (add 0, change 0, destroy 1)\n\
+        3. Cloudflare remove tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)\n\
+        4. Vultr remove server orchard (add 0, change 0, destroy 1)\n\
+        5. Tailscale remove machine orchard\n\
+        6. 1Password remove login key pair of lantern\n\
+        7. 1Password remove login key pair of ledger\n\
+        8. 1Password remove server orchard\n";
+    assert_eq!(out, rows);
+}
+
+#[test]
+fn the_destroy_command_refuses_a_public_app_with_no_cloudflare_item_asking_and_writing_nothing() {
+    let world = World::over_vault().made_for_a_destroy();
+    world.give_apps();
+    let calls = world.recorded("tofu-args");
+
+    let (out, done) = command(&world, "--yes");
+
+    let refused = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.";
+    assert_eq!((out.as_str(), done), ("", Err(Error::failure(refused))));
+    assert_eq!(world.recorded("tofu-args"), calls);
+    assert!(world.row().is_some());
 }
