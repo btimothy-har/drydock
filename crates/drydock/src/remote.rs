@@ -29,12 +29,11 @@ pub const UNREACHABLE: &str = "server unreachable";
 const SSH_FAILED: i32 = 255;
 const STDERR_LINES: usize = 10;
 
-/// What a plan found: the server's steps, or no built server code to ask, and whether the server
-/// holds a build of other server code (a server whose build is gone counts as holding none).
+/// What a plan found: the server's steps, or no built server code to ask.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Planned {
     Steps(Outcome),
-    NotInstalled { holds_other_build: bool },
+    NotInstalled,
 }
 
 pub struct Remote<'a> {
@@ -51,9 +50,7 @@ impl<'a> Remote<'a> {
     pub fn plan(&self, request: &Request) -> Result<Planned> {
         let built = self.built()?;
         if built.as_deref() != Some(server_tree::name().as_str()) {
-            return Ok(Planned::NotInstalled {
-                holds_other_build: built.is_some(),
-            });
+            return Ok(Planned::NotInstalled);
         }
         self.program(plan_cmd(), request).map(Planned::Steps)
     }

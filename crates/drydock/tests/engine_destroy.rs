@@ -48,7 +48,7 @@ fn a_destroy_plan_removes_the_server_then_its_machine_from_tailscale_then_its_it
             step(
                 Account::Vultr,
                 Verb::Remove,
-                "server orchard (add 0, change 0, destroy 1)",
+                "server: orchard (add 0, change 0, destroy 1)",
             ),
             machine,
             item,
@@ -67,7 +67,7 @@ fn a_destroy_plan_removes_the_server_then_its_machine_from_tailscale_then_its_it
         last.verb,
         last.target
     );
-    assert_eq!(words, "1Password remove server orchard");
+    assert_eq!(words, "1Password remove server: orchard");
 }
 
 #[test]

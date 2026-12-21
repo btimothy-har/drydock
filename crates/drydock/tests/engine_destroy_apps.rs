@@ -76,14 +76,10 @@ fn a_destroy_plan_of_a_server_with_apps_removes_its_machine_then_each_login_key_
         step(
             Account::Vultr,
             Verb::Remove,
-            "server orchard (add 0, change 0, destroy 1)",
+            "server: orchard (add 0, change 0, destroy 1)",
         ),
         machine,
-        step(
-            Account::OnePassword,
-            Verb::Remove,
-            "login key pair of lantern",
-        ),
+        step(Account::OnePassword, Verb::Remove, "ssh key: lantern"),
         item,
     ];
     assert_eq!(plan.steps, expected);

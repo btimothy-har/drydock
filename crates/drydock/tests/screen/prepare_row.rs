@@ -164,7 +164,7 @@ fn a_rerun_that_first_records_what_a_killed_run_left_shows_that_row_first_and_pr
     let rows = [
         " drydock ─ new server \"orchard\" ─ running",
         &rule,
-        "  ✓   1Password  record   server orchard, left by an earlier run",
+        "  ✓   1Password  record   server: orchard (left by an earlier run)",
         "  …   prepare             read 1Password, plan; nothing changes",
         "  ·   Vultr      create   server orchard (add 2, change 0, destroy 0)",
         "  ·   Tailscale  wait     orchard joins the tailnet",

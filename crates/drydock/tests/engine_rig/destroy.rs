@@ -60,8 +60,8 @@ pub fn step(account: Account, verb: Verb, target: &str) -> Step {
 /// The steps of a destroy after the server's own: the machine leaves Tailscale, the item goes.
 pub fn tailscale_then_the_item() -> [Step; 2] {
     [
-        step(Account::Tailscale, Verb::Remove, "machine orchard"),
-        step(Account::OnePassword, Verb::Remove, "server orchard"),
+        step(Account::Tailscale, Verb::Remove, "machine: orchard"),
+        step(Account::OnePassword, Verb::Remove, "server: orchard"),
     ]
 }
 

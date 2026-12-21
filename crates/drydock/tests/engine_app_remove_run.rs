@@ -10,8 +10,8 @@ mod support;
 use std::cell::RefCell;
 
 use app_rig::{
-    Apps, Entry, Fault, INSTALL_FIRST, INSTALL_OTHER, KEY_TITLE, LEFT_ALONE, Leaves, User, keys_of,
-    notes, purge_rows, record_row, remove_tally, row, story, tally,
+    Apps, Entry, Fault, INSTALL, KEY_TITLE, LEFT_ALONE, Leaves, User, keys_of, notes, purge_rows,
+    record_row, remove_tally, row, story, tally,
 };
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Step, Verb};
@@ -273,7 +273,7 @@ fn a_remove_on_a_server_without_the_build_installs_it_first_and_then_retires_the
             given: "it never ran",
             setup: Apps::server_never_ran,
             purge: false,
-            rows: || vec![install(INSTALL_FIRST), record_row()],
+            rows: || vec![install(INSTALL), record_row()],
             story: TWO,
             effects: &["ssh stage", "ssh build", "ssh apply"],
             left: left(Entry::None, 1, User::Retired),
@@ -284,7 +284,7 @@ fn a_remove_on_a_server_without_the_build_installs_it_first_and_then_retires_the
             purge: true,
             rows: || {
                 let [purge, key] = purge_rows();
-                vec![install(INSTALL_FIRST), purge, key, record_row()]
+                vec![install(INSTALL), purge, key, record_row()]
             },
             story: FOUR,
             effects: &["ssh stage", "ssh build", "ssh apply", "ssh purge"],
@@ -294,7 +294,7 @@ fn a_remove_on_a_server_without_the_build_installs_it_first_and_then_retires_the
             given: "it holds another build",
             setup: Apps::server_holds_another_build,
             purge: false,
-            rows: || vec![install(INSTALL_OTHER), record_row()],
+            rows: || vec![install(INSTALL), record_row()],
             story: TWO,
             effects: &["ssh stage", "ssh build", "ssh apply"],
             left: left(Entry::None, 1, User::Retired),

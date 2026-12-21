@@ -42,8 +42,7 @@ pub const KEY_TITLE: &str = "login key orchard tally";
 pub const NOT_DRYDOCKS: &str = "the item \"login key orchard tally\" in 1Password is not drydock's: rename or delete it, then run this again";
 
 /// The row of a server that has to be built first: it never ran, or it holds another build.
-pub const INSTALL_FIRST: &str = "install drydock-server on orchard (first time, a build of several minutes on a small server); the server's own steps are listed when it is done";
-pub const INSTALL_OTHER: &str = "install drydock-server on orchard (a build of several minutes on a small server); the server's own steps are listed when it is done";
+pub const INSTALL: &str = "drydock-server";
 
 /// What a purge tells of an account of the app's name that the server has no record of.
 pub const LEFT_ALONE: &str = "left alone: app-tally is an account the server has no record of";
@@ -343,29 +342,14 @@ pub fn row(account: Account, verb: Verb, target: &str, undo: Option<&str>) -> St
 
 /// The last row of a plan of `tally` on `orchard`.
 pub fn record_row() -> Step {
-    row(
-        Account::OnePassword,
-        Verb::Record,
-        "app tally on orchard",
-        None,
-    )
+    row(Account::OnePassword, Verb::Record, "app: tally", None)
 }
 
 /// The rows a purge of `tally` adds to the server's own: its home and its id, then its key item.
 pub fn purge_rows() -> [Step; 2] {
     [
-        row(
-            Account::Server,
-            Verb::Remove,
-            "purge tally: its home and its id",
-            None,
-        ),
-        row(
-            Account::OnePassword,
-            Verb::Remove,
-            "login key pair of tally",
-            None,
-        ),
+        row(Account::Server, Verb::Remove, "user and home: tally", None),
+        row(Account::OnePassword, Verb::Remove, "ssh key: tally", None),
     ]
 }
 

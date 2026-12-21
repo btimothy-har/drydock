@@ -111,11 +111,7 @@ fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry()
         let again = apps.add(&tally());
 
         let rerun: Vec<_> = rerun.steps.iter().map(|row| row.target.as_str()).collect();
-        assert_eq!(
-            rerun,
-            [r#"Service "tally" answers"#, "app tally on orchard"],
-            "{case}"
-        );
+        assert_eq!(rerun, ["response from service", "app: tally"], "{case}");
         assert_eq!(again.ending(), Ending::Done, "{case}");
         assert_eq!(apps.world.applies(), 1, "{case}");
     }

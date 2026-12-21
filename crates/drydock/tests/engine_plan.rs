@@ -31,23 +31,18 @@ fn a_plan_of_a_new_server_creates_it_waits_for_it_logs_in_installs_the_program_a
             step(
                 Account::Vultr,
                 Verb::Create,
-                "server orchard (add 2, change 0, destroy 0)",
+                "server: orchard (add 2, change 0, destroy 0)",
                 Some("drydock server destroy orchard"),
             ),
             step(
                 Account::Tailscale,
                 Verb::Wait,
-                "orchard joins the tailnet",
+                "orchard joins tailnet",
                 None,
             ),
             step(Account::Server, Verb::Check, "admin login", None),
-            step(
-                Account::Server,
-                Verb::Install,
-                "drydock-server, built on the server; skipped when it already holds this version",
-                None,
-            ),
-            step(Account::OnePassword, Verb::Record, "server orchard", None),
+            step(Account::Server, Verb::Install, "drydock-server", None),
+            step(Account::OnePassword, Verb::Record, "server: orchard", None),
         ],
     };
     assert_eq!(plan, expected);
@@ -92,7 +87,7 @@ fn a_server_the_store_holds_is_changed_and_not_undone_by_destroying_it() {
         step(
             Account::Vultr,
             Verb::Change,
-            "server orchard (add 0, change 1, destroy 0)",
+            "server: orchard (add 0, change 1, destroy 0)",
             None
         )
     );

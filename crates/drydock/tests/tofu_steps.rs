@@ -61,10 +61,7 @@ fn services_are_defined_in_one_step_and_each_new_one_needs_its_host_approved_by_
             "one created",
             vec![(svc("tally"), "create")],
             vec![
-                step(
-                    Verb::Create,
-                    "Service \"tally\" (add 1, change 0, destroy 0)",
-                ),
+                step(Verb::Create, "service: tally (add 1, change 0, destroy 0)"),
                 approve("tally"),
             ],
         ),
@@ -74,7 +71,7 @@ fn services_are_defined_in_one_step_and_each_new_one_needs_its_host_approved_by_
             vec![
                 step(
                     Verb::Create,
-                    "Service \"tally\", \"wiki\" (add 2, change 0, destroy 0)",
+                    "service: tally, wiki (add 2, change 0, destroy 0)",
                 ),
                 approve("tally"),
                 approve("wiki"),
@@ -85,7 +82,7 @@ fn services_are_defined_in_one_step_and_each_new_one_needs_its_host_approved_by_
             vec![(svc("tally"), "delete")],
             vec![step(
                 Verb::Remove,
-                "Service \"tally\" (add 0, change 0, destroy 1)",
+                "service: tally (add 0, change 0, destroy 1)",
             )],
         ),
         (
@@ -93,17 +90,14 @@ fn services_are_defined_in_one_step_and_each_new_one_needs_its_host_approved_by_
             vec![(svc("tally"), "update")],
             vec![step(
                 Verb::Change,
-                "Service \"tally\" (add 0, change 1, destroy 0)",
+                "service: tally (add 0, change 1, destroy 0)",
             )],
         ),
         (
             "one replaced",
             vec![(svc("tally"), "replace")],
             vec![
-                step(
-                    Verb::Replace,
-                    "Service \"tally\" (add 1, change 0, destroy 1)",
-                ),
+                step(Verb::Replace, "service: tally (add 1, change 0, destroy 1)"),
                 approve("tally"),
             ],
         ),
@@ -113,7 +107,7 @@ fn services_are_defined_in_one_step_and_each_new_one_needs_its_host_approved_by_
             vec![
                 step(
                     Verb::Change,
-                    "Service \"old\", \"tally\" (add 1, change 0, destroy 1)",
+                    "service: old, tally (add 1, change 0, destroy 1)",
                 ),
                 approve("tally"),
             ],
@@ -149,10 +143,7 @@ fn a_new_machine_needs_the_host_of_every_private_service_approved_changed_or_not
             TALLY_WIKI,
             vec![machine(), (svc("tally"), "create")],
             vec![
-                step(
-                    Verb::Create,
-                    "Service \"tally\" (add 1, change 0, destroy 0)",
-                ),
+                step(Verb::Create, "service: tally (add 1, change 0, destroy 0)"),
                 approve("tally"),
                 approve("wiki"),
             ],
@@ -162,10 +153,7 @@ fn a_new_machine_needs_the_host_of_every_private_service_approved_changed_or_not
             TALLY_WIKI,
             vec![machine(), (svc("wiki"), "update")],
             vec![
-                step(
-                    Verb::Change,
-                    "Service \"wiki\" (add 0, change 1, destroy 0)",
-                ),
+                step(Verb::Change, "service: wiki (add 0, change 1, destroy 0)"),
                 approve("tally"),
                 approve("wiki"),
             ],
@@ -175,10 +163,7 @@ fn a_new_machine_needs_the_host_of_every_private_service_approved_changed_or_not
             TALLY_WIKI,
             vec![machine(), (svc("tally"), "replace")],
             vec![
-                step(
-                    Verb::Replace,
-                    "Service \"tally\" (add 1, change 0, destroy 1)",
-                ),
+                step(Verb::Replace, "service: tally (add 1, change 0, destroy 1)"),
                 approve("tally"),
                 approve("wiki"),
             ],
@@ -188,10 +173,7 @@ fn a_new_machine_needs_the_host_of_every_private_service_approved_changed_or_not
             WIKI,
             vec![machine(), (svc("tally"), "delete")],
             vec![
-                step(
-                    Verb::Remove,
-                    "Service \"tally\" (add 0, change 0, destroy 1)",
-                ),
+                step(Verb::Remove, "service: tally (add 0, change 0, destroy 1)"),
                 approve("wiki"),
             ],
         ),
@@ -219,7 +201,7 @@ fn the_public_address_is_defined_in_one_step_naming_what_it_makes() {
             ],
             Some(cloudflare(
                 Verb::Create,
-                "tunnel orchard, the route and DNS record lantern.example.test (add 3, change 0, destroy 0)",
+                "address: lantern.example.test (add 3, change 0, destroy 0)",
             )),
         ),
         (
@@ -230,7 +212,7 @@ fn the_public_address_is_defined_in_one_step_naming_what_it_makes() {
             ],
             Some(cloudflare(
                 Verb::Change,
-                "the route and DNS record lantern2.example.test (add 1, change 1, destroy 0)",
+                "address: lantern2.example.test (add 1, change 1, destroy 0)",
             )),
         ),
         (
@@ -242,7 +224,7 @@ fn the_public_address_is_defined_in_one_step_naming_what_it_makes() {
             ],
             Some(cloudflare(
                 Verb::Remove,
-                "tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)",
+                "address: lantern.example.test (add 0, change 0, destroy 3)",
             )),
         ),
         (
@@ -253,7 +235,7 @@ fn the_public_address_is_defined_in_one_step_naming_what_it_makes() {
             ],
             Some(cloudflare(
                 Verb::Create,
-                "DNS records a.example.test and b.example.test (add 2, change 0, destroy 0)",
+                "address: a.example.test, b.example.test (add 2, change 0, destroy 0)",
             )),
         ),
         (
@@ -265,7 +247,7 @@ fn the_public_address_is_defined_in_one_step_naming_what_it_makes() {
             ],
             Some(cloudflare(
                 Verb::Create,
-                "DNS records a.example.test, b.example.test and c.example.test (add 3, change 0, destroy 0)",
+                "address: a.example.test, b.example.test, c.example.test (add 3, change 0, destroy 0)",
             )),
         ),
         (

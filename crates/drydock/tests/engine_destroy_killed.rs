@@ -68,7 +68,7 @@ fn a_destroy_killed_after_its_apply_is_finished_by_the_rerun_from_what_it_left()
     let left = step(
         Account::OnePassword,
         Verb::Record,
-        "server orchard, left by an earlier run",
+        "server: orchard (left by an earlier run)",
     );
     let [machine, item] = tailscale_then_the_item();
     assert_eq!(rerun.plan.steps, [left, machine, item]);
@@ -91,7 +91,7 @@ fn a_destroy_of_a_server_only_a_killed_new_left_in_the_folder_stores_it_first_an
 
     let ran = world.destroy();
 
-    let left = "server orchard, left by an earlier run";
+    let left = "server: orchard (left by an earlier run)";
     assert_eq!(ran.plan.steps[0].target, left);
     assert_eq!(ran.plan.steps[1].verb, Verb::Remove);
     assert_eq!(

@@ -83,7 +83,7 @@ fn a_plan_says_in_its_first_row_that_the_state_in_1password_did_not_match_its_ma
 
     assert_eq!(
         plan.steps[0].target,
-        "server orchard, left by an earlier run (the state 1Password holds for it does not match its own marks; the one left replaces it)"
+        "server: orchard (left by an earlier run; replaces a damaged copy)"
     );
 }
 

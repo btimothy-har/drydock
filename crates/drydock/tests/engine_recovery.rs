@@ -15,7 +15,7 @@ use engine_rig::{
     EDIT_MARKS, ONE_CHANGE, World, made, orchard, orchard_name, state_text, story, what_failed,
 };
 
-const LEFT_BEHIND: &str = "server orchard, left by an earlier run";
+const LEFT_BEHIND: &str = "server: orchard (left by an earlier run)";
 const DONE: &str =
     "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
 const KILLED_RUN: &str = "the_run_that_the_kill_test_starts";

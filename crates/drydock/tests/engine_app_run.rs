@@ -238,8 +238,8 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
             Event::StepDone { step: 0 },
             Event::StepStarted { step: 1 },
             Event::StepDone { step: 1 },
-            note("server: user tally created"),
-            note("server: login tally created"),
+            note("user: tally (created)"),
+            note("login: tally (created)"),
             note("baseline made"),
         ]
     );

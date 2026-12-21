@@ -10,8 +10,7 @@ mod support;
 use std::time::Duration;
 
 use app_rig::{
-    Apps, Entry, Fault, INSTALL_FIRST, INSTALL_OTHER, Leaves, User, add, app, held_app, keys_of,
-    only_reads, row, tally,
+    Apps, Entry, Fault, INSTALL, Leaves, User, add, app, held_app, keys_of, only_reads, row, tally,
 };
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
@@ -26,32 +25,27 @@ fn title() -> String {
 }
 
 fn key_row(undo: Option<&str>) -> Step {
-    let target = "login key pair of tally (private half in vault drydock)";
+    let target = "ssh key: tally";
     row(Account::OnePassword, Verb::Create, target, undo)
 }
 
 fn record_row() -> Step {
-    row(
-        Account::OnePassword,
-        Verb::Record,
-        "app tally on orchard",
-        None,
-    )
+    row(Account::OnePassword, Verb::Record, "app: tally", None)
 }
 
 fn wait_row(undo: Option<&str>) -> Step {
     row(
         Account::Tailscale,
         Verb::Wait,
-        r#"Service "tally" answers"#,
+        "response from service",
         undo,
     )
 }
 
 fn user_and_login(undo: Option<&str>) -> [Step; 2] {
     [
-        row(Account::Server, Verb::Create, "user tally", undo),
-        row(Account::Server, Verb::Create, "login tally", undo),
+        row(Account::Server, Verb::Create, "user: tally", undo),
+        row(Account::Server, Verb::Create, "login: tally", undo),
     ]
 }
 
@@ -90,7 +84,6 @@ fn an_add_is_planned_as_the_key_the_servers_steps_the_wait_and_the_record() {
 struct Install {
     given: &'static str,
     server: fn(&Apps),
-    row: &'static str,
 }
 
 #[test]
@@ -99,26 +92,19 @@ fn a_server_without_this_build_is_planned_as_its_install() {
         Install {
             given: "it never ran",
             server: Apps::server_never_ran,
-            row: INSTALL_FIRST,
         },
         Install {
             given: "it holds another build",
             server: Apps::server_holds_another_build,
-            row: INSTALL_OTHER,
         },
     ];
-    for Install {
-        given,
-        server,
-        row: install,
-    } in rows
-    {
+    for Install { given, server } in rows {
         let apps = Apps::new();
         server(&apps);
 
         let (plan, calls) = apps.plan(&tally());
 
-        let install = row(Account::Server, Verb::Install, install, UNDO);
+        let install = row(Account::Server, Verb::Install, INSTALL, UNDO);
         assert_eq!(
             plan.unwrap().steps,
             [key_row(UNDO), install, wait_row(UNDO), record_row()],
