@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
 use crate::files;
-use crate::paths::{NIX_BIN, build_script, locked, stage_script};
+use crate::paths::{NIX_BIN, build_script, fetch_script, locked, stage_script};
 use crate::types::{
-    AdminUser, AppName, CloudflareHash, CommitSha, DeployKey, HostAddress, WorkspaceLabel,
+    AdminUser, AppName, CloudflareHash, CommitSha, DeployKey, HostAddress, ReleaseVersion,
+    ServerRelease, Sha256, WorkspaceLabel,
 };
 
 mod detached;
@@ -862,7 +863,7 @@ macro_rules! remote_args {
     )*};
 }
 
-remote_args!(CommitSha, AppName, CloudflareHash);
+remote_args!(CommitSha, AppName, CloudflareHash, ReleaseVersion, Sha256);
 
 /// The text `ssh` runs on the server: fixed text and `RemoteArg`s only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -902,6 +903,17 @@ pub fn stage_cmd(commit: &CommitSha) -> RemoteCmd {
 /// exits `EXIT_LOCK_BUSY` at once when another run holds the lock.
 pub fn build_cmd() -> RemoteCmd {
     RemoteCmd::literal(locked!("sh -c '", build_script!(), "'"))
+}
+
+/// The remote text that, under the server's lock, downloads the release's server program for the
+/// server's CPU, checks it against the hash this program was released with and puts it in the
+/// Nix store, unless the stage holds a build; exits `EXIT_LOCK_BUSY` at once when another run
+/// holds the lock.
+pub fn fetch_cmd(release: &ServerRelease) -> RemoteCmd {
+    RemoteCmd::literal(locked!("sh -c '", fetch_script!(), "' sh"))
+        .arg(&release.version)
+        .arg(&release.sha256_x86_64)
+        .arg(&release.sha256_aarch64)
 }
 
 pub fn plan_cmd() -> RemoteCmd {

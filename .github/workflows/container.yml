@@ -97,3 +97,30 @@ jobs:
           nix store add --name drydock-server /tmp/musl-tool >/tmp/musl-store-path
       - name: Run the scenario with the musl program
         run: crates/drydock-server/tests/container/run.sh "$(cat /tmp/musl-store-path)/bin/drydock-server" /tmp/openssh
+      # The script a server runs to fetch its program, on the real store: only `curl` is a
+      # stand-in, copying the file the URL names, because a runner has no release to download.
+      # The right hash leaves a `result` in the store; another hash is refused and leaves none.
+      - name: The fetch script installs the checked program and refuses another
+        run: |
+          mkdir -p /tmp/release/v1.2.3 /tmp/fetch-stubs /tmp/stage /tmp/stage-bad
+          cp /tmp/musl-tool/bin/drydock-server /tmp/release/v1.2.3/drydock-server-x86_64-linux
+          cat >/tmp/fetch-stubs/curl <<'EOF'
+          #!/bin/sh
+          for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
+          cp "$a" "$out"
+          EOF
+          chmod +x /tmp/fetch-stubs/curl
+          cargo run --quiet --locked --manifest-path crates/drydock-core/Cargo.toml --example fetch_script >/tmp/fetch.sh
+          sed -e 's#https://github.com/btimothy-har/drydock/releases/download#/tmp/release#' \
+            -e 's#/var/lib/drydock/stage#/tmp/stage#g' /tmp/fetch.sh >/tmp/fetch-good.sh
+          grep -q /tmp/release /tmp/fetch-good.sh
+          grep -q /tmp/stage /tmp/fetch-good.sh
+          sed 's#/tmp/stage#/tmp/stage-bad#g' /tmp/fetch-good.sh >/tmp/fetch-bad.sh
+          good=$(sha256sum /tmp/release/v1.2.3/drydock-server-x86_64-linux | cut -d' ' -f1)
+          bad=$(printf '%064d' 0)
+          if PATH="/tmp/fetch-stubs:$PATH" sh /tmp/fetch-bad.sh 1.2.3 "$bad" "$bad"; then exit 1; fi
+          test ! -e /tmp/stage-bad/result
+          PATH="/tmp/fetch-stubs:$PATH" sh /tmp/fetch-good.sh 1.2.3 "$good" "$good"
+          readlink -f /tmp/stage/result | grep -q '^/nix/store/'
+      - name: Run the scenario with the fetched program
+        run: crates/drydock-server/tests/container/run.sh "$(readlink -f /tmp/stage/result)/bin/drydock-server" /tmp/openssh

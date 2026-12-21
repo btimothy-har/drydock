@@ -65,6 +65,56 @@ pub(crate) use build_script;
 /// `sh -c '..'`.
 pub const BUILD_SCRIPT: &str = build_script!();
 
+/// Where the release's server programs are downloaded from: `<this>/v<version>/<asset>`.
+macro_rules! release_downloads {
+    () => {
+        "https://github.com/btimothy-har/drydock/releases/download"
+    };
+}
+pub(crate) use release_downloads;
+
+pub const RELEASE_DOWNLOADS: &str = release_downloads!();
+
+// Every failure is `exit 1` with a sentence of its own, whatever status the program that failed
+// ended with: the Mac gives a meaning to 99 (the lock) and 255 (ssh) and to no other status.
+macro_rules! fetch_script {
+    () => {
+        concat!(
+            "set -eu; die() { echo \"$1\" >&2; exit 1; }; ",
+            "if [ -x /var/lib/drydock/stage/result/bin/drydock-server ]; then exit 0; fi; ",
+            "nix=/nix/var/nix/profiles/default/bin/nix; ",
+            "[ -x \"$nix\" ] || die \"nix is not installed on this server yet: cloud-init may still be running\"; ",
+            "cpu=$(uname -m); ",
+            "case \"$cpu\" in x86_64) sha=$2;; aarch64) sha=$3;; ",
+            "*) die \"no server program for $cpu: the release has programs for x86_64 and aarch64 only\";; esac; ",
+            "url=\"",
+            $crate::paths::release_downloads!(),
+            "/v$1/drydock-server-$cpu-linux\"; ",
+            "t=$(mktemp -d) || die \"could not make a scratch folder for the download\"; ",
+            "trap \"rm -rf $t\" EXIT; ",
+            "mkdir -p \"$t/p/bin\" || die \"could not make a scratch folder for the download\"; ",
+            "status=0; curl --fail --silent --show-error --location --proto =https --tlsv1.2 --max-time 120 ",
+            "--output \"$t/p/bin/drydock-server\" \"$url\" || status=$?; ",
+            "if [ \"$status\" -eq 22 ]; then die \"GitHub answered with an error for $url\"; ",
+            "elif [ \"$status\" -ne 0 ]; then die \"the server program could not be downloaded from $url: GitHub may be unreachable\"; fi; ",
+            "printf \"%s  %s\\n\" \"$sha\" \"$t/p/bin/drydock-server\" | sha256sum -c - >/dev/null 2>&1 || ",
+            "die \"the server program downloaded for $cpu does not match the hash this drydock was released with; ",
+            "the server holds no program yet: run the same command again, or build drydock from a clone\"; ",
+            "chmod 0755 \"$t/p/bin/drydock-server\" || die \"could not make a scratch folder for the download\"; ",
+            "store=$(\"$nix\" store add --name drydock-server \"$t/p\") || ",
+            "die \"the server program could not be put in the Nix store\"; ",
+            "\"$nix\" build --out-link /var/lib/drydock/stage/result \"$store\" || ",
+            "die \"the server program could not be put in the Nix store\""
+        )
+    };
+}
+pub(crate) use fetch_script;
+
+/// The fixed text the Mac runs as root to install the release's server program: `$1` is the
+/// version, `$2` and `$3` the SHA-256 of the x86_64 and the aarch64 program. It holds no single
+/// quote, so it is quoted whole into `sh -c '..'`.
+pub const FETCH_SCRIPT: &str = fetch_script!();
+
 // The lock on the server: a stage, a build and an apply run one at a time, as root, under it.
 // A caller that finds it taken does not wait: `flock -n` exits `EXIT_LOCK_BUSY` at once, so
 // nothing queues on the server to run after its caller has gone; no program of the server exits

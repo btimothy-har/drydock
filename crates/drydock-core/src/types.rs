@@ -197,6 +197,30 @@ string_type!(
     |s: &str| lower_hex(s, 40)
 );
 string_type!(
+    Sha256,
+    "sha-256",
+    "must be 64 lowercase hex digits",
+    |s: &str| lower_hex(s, 64)
+);
+string_type!(
+    ReleaseVersion,
+    "release version",
+    "must match [0-9A-Za-z.+-]{1,64}",
+    |s: &str| (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
+);
+
+/// The server program of a release: the version its tag and assets carry and the SHA-256 of the
+/// program for each CPU a server can have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerRelease {
+    pub version: ReleaseVersion,
+    pub sha256_x86_64: Sha256,
+    pub sha256_aarch64: Sha256,
+}
+
+string_type!(
     CloudflareHash,
     "cloudflare hash",
     "must be sha256: and 64 lowercase hex digits",
