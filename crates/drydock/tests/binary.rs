@@ -1,0 +1,338 @@
+//! The `drydock` program as a shell runs it, over the engine rig's work folder and stand-ins and a
+//! stand-in `op` that keeps a vault and answers the operator item and the SSH Key item from files.
+
+mod common;
+mod engine_rig;
+mod support;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+
+use engine_rig::World;
+
+// `op item get <title>` answers from the file `item.<title>`, and says as `op` does when there is
+// none; any other call is the vault stand-in's.
+const OP: &str = r#"#!/bin/sh
+d=${0%/*}
+# A Ctrl-C to drydock's group in the middle of the first write of a server, as the terminal sends it.
+[ "$1 $2" = "item create" ] && [ -f "$d/interrupt-write" ] && { kill -s INT -- "-$(cat "$d/drydock-pgid")"; sleep 0.5; }
+# The same, in the store's listing of the server items while the plan is made; the listing
+# ignores the Ctrl-C, so only drydock's cancel ends it.
+[ "$1 $2" = "item list" ] && [ -f "$d/interrupt-list" ] && { trap '' INT; kill -s INT -- "-$(cat "$d/drydock-pgid")"; sleep 3 >/dev/null 2>&1; }
+if [ "$1 $2" = "item get" ] && [ "$3" != - ]; then
+    [ -f "$d/item.$3" ] || { echo "[ERROR] \"$3\" isn't an item in the \"drydock\" vault." >&2; exit 1; }
+    exec cat "$d/item.$3"
+fi
+exec "$d/vault-op" "$@"
+"#;
+
+const OPERATOR: &str = r#"{"id":"x","vault":{"id":"vault-a","name":"drydock"},"fields":[{"label":"vultr api key","value":"vultr-value"},{"label":"tailscale client id","value":"client-id-value"},{"label":"tailscale client secret","value":"client-secret-value"}]}"#;
+
+const ADMIN_KEY: &str = r#"{"id":"s","fields":[{"label":"private key","value":"private-login-key"},{"label":"public key","value":"ssh-ed25519 AAAAC3public"}]}"#;
+
+// OpenTofu as the rig has it, except that its apply first sends the Ctrl-Cs the file `interrupts`
+// counts to the drydock it runs under.
+const INTERRUPTING_TOFU: &str = r#"#!/bin/sh
+d=${0%/*}
+[ "$1" = apply ] && for _ in $(seq "$(cat "$d/interrupts")"); do kill -s INT -- "-$(cat "$d/drydock-pgid")"; sleep 0.5; done
+exec "$d/tofu-real" "$@"
+"#;
+
+// OpenTofu as the rig has it, except that its plan first sends one Ctrl-C to the drydock it runs
+// under, as a terminal does to the whole group, and then keeps running: it ignores the Ctrl-C, so
+// only drydock's own cancel can end it.
+const INTERRUPTING_PLAN: &str = r#"#!/bin/sh
+d=${0%/*}
+[ "$1" = plan ] && { trap '' INT; kill -s INT -- "-$(cat "$d/drydock-pgid")"; sleep 5 >/dev/null 2>&1; }
+exec "$d/tofu-real" "$@"
+"#;
+
+const FIRST_CTRL_C: &str =
+    "drydock: Ctrl-C: stopping after this step; drydock never cuts a step halfway\n";
+const SECOND_CTRL_C: &str =
+    "drydock: Ctrl-C again: still waiting for this step to finish; nothing is cut\n";
+
+type Lines = (String, String, Option<i32>);
+
+struct Rig {
+    world: World,
+    dir: PathBuf,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let world = World::over_vault();
+        let dir = world.work.parent().unwrap().to_owned();
+        let rig = Rig { world, dir };
+        rig.script("vault-op", &rig.world.recorded("op"));
+        rig.script("op", OP);
+        fs::write(rig.dir.join("item.operator"), OPERATOR).unwrap();
+        fs::write(rig.dir.join("item.admin key"), ADMIN_KEY).unwrap();
+        rig
+    }
+
+    fn script(&self, name: &str, body: &str) {
+        let path = self.dir.join(name);
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn ready_to_destroy(self) -> Rig {
+        Rig {
+            world: self.world.ready_to_destroy(),
+            dir: self.dir,
+        }
+    }
+
+    // The apply sends `times` Ctrl-Cs.
+    fn interrupt_in_apply(&self, times: &str) {
+        self.script("tofu-real", &self.world.recorded("tofu"));
+        self.script("tofu", INTERRUPTING_TOFU);
+        self.world.set("interrupts", times);
+    }
+
+    // The plan sends a Ctrl-C.
+    fn interrupt_in_plan(&self) {
+        self.script("tofu-real", &self.world.recorded("tofu"));
+        self.script("tofu", INTERRUPTING_PLAN);
+    }
+
+    // `drydock <line>` with no terminal, in a process group of its own as a terminal's Ctrl-C
+    // reaches it.
+    fn spawn(&self, line: &str) -> Child {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_drydock"));
+        command
+            .args(line.split_whitespace())
+            .env_remove("DRYDOCK_VAULT")
+            .env("XDG_STATE_HOME", self.dir.join("state"));
+        for (var, file) in [
+            ("DRYDOCK_OP", "op"),
+            ("DRYDOCK_TOFU", "tofu"),
+            ("DRYDOCK_SSH", "ssh"),
+            ("DRYDOCK_SSH_AGENT", "ssh-agent"),
+            ("DRYDOCK_SSH_ADD", "ssh-add"),
+            ("DRYDOCK_CURL", "curl"),
+        ] {
+            command.env(var, self.dir.join(file));
+        }
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        fs::write(self.dir.join("drydock-pgid"), child.id().to_string()).unwrap();
+        child
+    }
+
+    fn drydock(&self, line: &str) -> Lines {
+        let out = self.spawn(line).wait_with_output().unwrap();
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.status.code(),
+        )
+    }
+
+    // The server folders a run leaves in the state folder.
+    fn server_folders(&self) -> usize {
+        fs::read_dir(self.dir.join("state/drydock/servers"))
+            .unwrap()
+            .count()
+    }
+}
+
+#[test]
+fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
+    // What standard error starts with: an approvals line would come before the message.
+    let rows = [
+        (
+            "",
+            "drydock: drydock needs a command: server new <name> or server destroy <name>\n",
+        ),
+        ("frobnicate", "drydock: unknown command \"frobnicate\"\n"),
+        ("server new", "drydock: usage: drydock server new <name>"),
+        (
+            "server new orchard --nope",
+            "drydock: unknown option --nope\n",
+        ),
+    ];
+    let rig = Rig::new();
+
+    for (line, said) in rows {
+        let (out, err, code) = rig.drydock(line);
+
+        assert_eq!((out.as_str(), code), ("", Some(2)), "{line}");
+        assert!(err.starts_with(said), "{line}: {err}");
+    }
+}
+
+#[test]
+fn a_dry_run_prints_the_plan_and_reads_the_vault_in_two_calls_and_the_operator_item_in_two() {
+    let rig = Rig::new();
+    let before = rig.world.op_calls();
+
+    let (out, err, code) = rig.drydock("server new orchard --dry-run");
+
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.ends_with("4. 1Password record server orchard\n"),
+        "{out}"
+    );
+    assert_eq!(rig.world.op_calls() - before, 2, "the store's calls");
+    assert_eq!(err, "1Password approvals expected: 1 (4 op calls)\n");
+}
+
+#[test]
+fn a_json_run_says_no_approvals_line() {
+    let rig = Rig::new();
+
+    let (_, err, code) = rig.drydock("server new orchard --dry-run --json");
+
+    assert_eq!((err.as_str(), code), ("", Some(0)));
+}
+
+#[test]
+fn a_confirmed_new_records_the_server_and_leaves_no_state_in_the_state_folder() {
+    let rig = Rig::new();
+
+    let (out, err, code) = rig.drydock("server new orchard --yes");
+
+    assert_eq!(code, Some(0), "{err}");
+    let ends = "note: log in with: ssh admin@orchard\nfinished: done\n";
+    assert!(out.ends_with(ends), "{out}");
+    // The operator item in two calls, the plan in two, the run in five.
+    assert_eq!(err, "1Password approvals expected: 1 (9 op calls)\n");
+    assert!(rig.world.row().is_some());
+    assert_eq!(rig.server_folders(), 0);
+}
+
+#[test]
+fn ctrl_c_during_the_write_to_1password_does_not_cut_it_and_the_run_stops_after_its_step() {
+    let rig = Rig::new();
+    rig.world.set("interrupt-write", "");
+
+    let (out, err, code) = rig.drydock("server new orchard --yes");
+
+    assert!(out.ends_with("finished: stopped\n"), "{out}{err}");
+    assert_eq!(code, Some(1), "{err}");
+    assert!(rig.world.row().is_some(), "the write was cut: {err}");
+}
+
+#[test]
+fn a_destroy_deletes_the_servers_item_and_leaves_no_state_in_the_state_folder() {
+    let rig = Rig::new();
+    rig.drydock("server new orchard --yes");
+    let rig = rig.ready_to_destroy();
+
+    let (out, err, code) = rig.drydock("server destroy orchard --yes");
+
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.ends_with("finished: done\n"), "{out}");
+    // The operator item in two calls, the plan in three, the run in three reads and the delete.
+    assert_eq!(err, "1Password approvals expected: 1 (9 op calls)\n");
+    assert_eq!(rig.world.vault_titles(), ["settings"]);
+    assert_eq!(rig.server_folders(), 0);
+}
+
+#[test]
+fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
+    let rig = Rig::new();
+    fs::remove_file(rig.dir.join("item.operator")).unwrap();
+
+    let (out, err, code) = rig.drydock("server new orchard --yes");
+
+    let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (the screen does it, and this build has no screen yet)\n";
+    assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
+    assert_eq!(rig.world.vault_titles(), ["settings"]);
+}
+
+#[test]
+fn ctrl_c_during_a_step_ends_the_run_stopped_after_the_record_and_cuts_nothing() {
+    // How many Ctrl-Cs, and what was said of them.
+    let rows = [
+        ("1", FIRST_CTRL_C.to_owned()),
+        ("2", format!("{FIRST_CTRL_C}{SECOND_CTRL_C}")),
+    ];
+    for (times, said) in rows {
+        let rig = Rig::new();
+        rig.interrupt_in_apply(times);
+
+        let (out, err, code) = rig.drydock("server new orchard --yes");
+
+        assert!(out.ends_with("finished: stopped\n"), "{times}: {out}");
+        assert!(
+            !out.contains("2/4"),
+            "{times}: no step after the one running"
+        );
+        // The login step, which would write the host key, never ran: one write less than a run.
+        let approvals = "1Password approvals expected: 1 (8 op calls)\n";
+        let stopped =
+            "drydock: the run stopped after a step: run the same command again to finish it\n";
+        assert_eq!(err, format!("{said}{approvals}{stopped}"), "{times}");
+        assert_eq!(code, Some(1), "{times}");
+        assert_eq!(rig.world.applies(), 1, "{times}");
+    }
+}
+
+#[test]
+fn ctrl_c_while_the_plan_is_made_ends_with_130_and_leaves_no_state_in_the_state_folder() {
+    let rig = Rig::new();
+    rig.drydock("server new orchard --yes");
+    let rig = rig.ready_to_destroy();
+    rig.interrupt_in_plan();
+
+    let started = std::time::Instant::now();
+    let (out, err, code) = rig.drydock("server destroy orchard --yes");
+    // The plan would run for five seconds more: only drydock's cancel ends it sooner.
+    assert!(started.elapsed().as_secs() < 4, "{:?}", started.elapsed());
+
+    assert_eq!(out, "");
+    assert!(
+        err.ends_with("drydock: stopped by Ctrl-C: nothing was changed\n"),
+        "{err}"
+    );
+    assert_eq!(code, Some(130));
+    assert_eq!(rig.server_folders(), 0);
+    assert_eq!(rig.world.vault_titles(), ["server orchard", "settings"]);
+}
+
+#[test]
+fn ctrl_c_while_the_plan_is_made_ends_the_run_though_standard_error_cannot_be_written() {
+    let rig = Rig::new();
+    rig.drydock("server new orchard --yes");
+    let rig = rig.ready_to_destroy();
+    rig.interrupt_in_plan();
+
+    let started = std::time::Instant::now();
+    let mut child = rig.spawn("server destroy orchard --yes");
+    drop(child.stderr.take());
+    let status = child.wait().unwrap();
+
+    // The plan would run for five seconds more: only drydock's cancel ends it sooner.
+    assert!(started.elapsed().as_secs() < 4, "{:?}", started.elapsed());
+    assert_eq!(status.code(), Some(130));
+}
+
+#[test]
+fn ctrl_c_while_the_store_is_read_for_the_plan_ends_the_listing_and_goes_no_further() {
+    let rig = Rig::new();
+    rig.world.set("interrupt-list", "");
+    let before = rig.world.op_calls();
+
+    let started = std::time::Instant::now();
+    let (_, err, code) = rig.drydock("server new orchard --yes");
+    // The listing would run for three seconds more: only the cancel ends it sooner.
+    assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+
+    assert_eq!(code, Some(130), "{err}");
+    assert_eq!(
+        rig.world.op_calls() - before,
+        0,
+        "the listing never got to the vault"
+    );
+}
