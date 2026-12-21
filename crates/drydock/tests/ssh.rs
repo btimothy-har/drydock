@@ -234,6 +234,8 @@ fn ssh_resolves_drydocks_options_over_a_persons_own_configuration() {
         assert_eq!(value("globalknownhostsfile"), "/dev/null", "{strict}");
         assert_eq!(value("hostkeyalgorithms"), "ssh-ed25519", "{strict}");
         assert_eq!(value("forwardagent"), "no", "{strict}");
+        assert_eq!(value("serveraliveinterval"), "15", "{strict}");
+        assert_eq!(value("serveralivecountmax"), "4", "{strict}");
         assert_eq!(value("stricthostkeychecking"), strict);
         assert!(!resolved.contains("theirs"), "{strict}: {resolved}");
     }
