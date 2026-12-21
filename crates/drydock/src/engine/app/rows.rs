@@ -46,21 +46,33 @@ pub(super) fn describe(app: &App) -> String {
 }
 
 fn title(job: &Job) -> String {
-    format!(
-        "Add app {} to {} ({})\n{NOT_ADDRESSED}",
-        job.app,
-        job.server,
-        describe(&job.wanted)
-    )
+    match job.wanted() {
+        Some(wanted) => format!(
+            "Add app {} to {} ({})\n{NOT_ADDRESSED}",
+            job.app,
+            job.server,
+            describe(wanted)
+        ),
+        None => format!("Remove app {} from {}", job.app, job.server),
+    }
 }
 
-fn step(account: Account, verb: Verb, target: String) -> Step {
+pub(super) fn step(account: Account, verb: Verb, target: String) -> Step {
     Step {
         account,
         verb,
         target,
         undo: None,
     }
+}
+
+// The row that takes the app's login key pair out of 1Password.
+pub(super) fn key_removal(app: &AppName) -> Step {
+    step(
+        Account::OnePassword,
+        Verb::Remove,
+        format!("{LOGIN_KEY_PAIR_OF}{app}"),
+    )
 }
 
 // How a plan shows a step of the server's program, in words; the run matches by `ServerStep`.
@@ -71,16 +83,23 @@ pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
     }
 }
 
-// The request the server is asked with: the record as it will be after the add, built by the one
-// builder every action uses. An app of the record with no login key has nothing on the server
-// yet and is not in what is sent; only this app, when `planning`, carries the placeholder in
-// place of the key the add has yet to make.
+// The request the server is asked with: the record as it will be after the add or the removal,
+// built by the one builder every action uses. An app of the record with no login key has nothing
+// on the server yet and is not in what is sent; only this app, when `planning` an add, carries
+// the placeholder in place of the key the add has yet to make.
 pub(super) fn request_for(record: &ServerFile, job: &Job, planning: bool) -> Result<Request> {
     let mut after = record.clone();
-    after
-        .apps
-        .entry(job.app.clone())
-        .or_insert_with(|| job.wanted.clone());
+    match job.wanted() {
+        Some(wanted) => {
+            after
+                .apps
+                .entry(job.app.clone())
+                .or_insert_with(|| wanted.clone());
+        }
+        None => {
+            after.apps.remove(job.app);
+        }
+    }
     let mut keyless = Vec::new();
     for (name, app) in &mut after.apps {
         if app.login_key.is_none() {
@@ -136,14 +155,23 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
     }
 }
 
-// The plan's rows, in the order the run takes them: the key pair, the server's, the record's.
-// The rows of an app's address belong between the server's and the record's.
-pub(super) fn app_plan(job: &Job, record: &ServerFile, vault: &str, planned: Planned) -> Built {
+// The plan's rows: the key pair, the server's, the purge's, the key item's removal, the record's.
+// A purge writes the record before it deletes the key item and tells the record's row last (see
+// remove.rs). The rows of an app's address belong between the server's and the record's.
+pub(super) fn app_plan(
+    job: &Job,
+    record: &ServerFile,
+    vault: Option<&str>,
+    planned: Planned,
+) -> Built {
     let (app, server) = (job.app, job.server);
     let held = record.apps.get(app);
-    let makes_key = held.is_none_or(|held| held.login_key.is_none());
+    // Only an add makes the pair, and an add has its client, so it has the vault.
+    let key_vault = vault
+        .filter(|_| job.wanted().is_some() && held.is_none_or(|held| held.login_key.is_none()));
+    let makes_key = key_vault.is_some();
     let mut steps = Vec::new();
-    if makes_key {
+    if let Some(vault) = key_vault {
         let target = format!("{LOGIN_KEY_PAIR_OF}{app} (private half in vault {vault})");
         steps.push(step(Account::OnePassword, Verb::Create, target));
     }
@@ -154,6 +182,11 @@ pub(super) fn app_plan(job: &Job, record: &ServerFile, vault: &str, planned: Pla
     if held.is_none() {
         let undo = format!("remove app {app} from {server}, then purge its account and home");
         steps.iter_mut().for_each(|s| s.undo = Some(undo.clone()));
+    }
+    if job.purge() {
+        let target = format!("purge {app}: its home and its id");
+        steps.push(step(Account::Server, Verb::Remove, target));
+        steps.push(key_removal(app));
     }
     steps.push(step(
         Account::OnePassword,

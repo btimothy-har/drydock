@@ -43,6 +43,7 @@ pub fn heading(action: &Action) -> String {
     let words = match action {
         Action::New { name, .. } => format!("new server \"{name}\""),
         Action::AddApp { server, app, .. } => format!("add \"{app}\" to \"{server}\""),
+        Action::RemoveApp { app, server, .. } => format!("remove \"{app}\" from \"{server}\""),
         Action::Destroy { name } => format!("destroy \"{name}\""),
     };
     clipped(&words, HEADING_WIDTH)

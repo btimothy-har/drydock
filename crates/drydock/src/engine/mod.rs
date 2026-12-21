@@ -1,7 +1,8 @@
-//! The order of one action: the lock of the work folder, what the store holds and what a killed
-//! run left in the server's folder (settled before anything is touched), then the steps, then
-//! the record, which also runs after a step failed. `plan` changes nothing in the store or the
-//! accounts; `run` reads again and refuses a plan that is not the one shown.
+//! The order of one action: the lock of the work folder, what the store holds and, for a server
+//! action, what a killed run left in the server's folder (settled before anything is touched),
+//! then the steps, then the record, which also runs after a step failed. An app action takes the
+//! lock and reads the store and the server's login only (see `app`). `plan` changes nothing in the
+//! store or the accounts; `run` reads again and refuses a plan that is not the one shown.
 
 mod app;
 mod destroy;
@@ -49,6 +50,14 @@ pub enum Action {
         private: Option<ServiceName>,
         public: Option<Hostname>,
     },
+    /// Takes an app off a server, out of the record and the server. With `purge` the server also
+    /// deletes the app's home and its id, and the app's login key item goes: an app the record
+    /// no longer holds can still be purged, of what 1Password holds.
+    RemoveApp {
+        server: ServerName,
+        app: AppName,
+        purge: bool,
+    },
     /// Takes the machine down and the server's row out of the store.
     Destroy { name: ServerName },
 }
@@ -58,13 +67,13 @@ impl Action {
     pub fn name(&self) -> &ServerName {
         match self {
             Action::New { name, .. } | Action::Destroy { name } => name,
-            Action::AddApp { server, .. } => server,
+            Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => server,
         }
     }
 
     // The actions that change an app of a server's record, not the server.
     fn is_app(&self) -> bool {
-        matches!(self, Action::AddApp { .. })
+        matches!(self, Action::AddApp { .. } | Action::RemoveApp { .. })
     }
 }
 
@@ -156,7 +165,9 @@ fn record_of(
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
         }
-        Action::AddApp { .. } => unreachable!("an app action does not prepare a server's folder"),
+        Action::AddApp { .. } | Action::RemoveApp { .. } => {
+            unreachable!("an app action does not prepare a server's folder")
+        }
     };
     let Some(known) = known else {
         return Ok(ServerFile {
@@ -282,8 +293,8 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The 1Password client a destroy deletes its apps' login keys through, and an app's login
-    /// key pair is made and read through.
+    /// The 1Password client a destroy and an app purge delete login keys through, and an app's
+    /// login key pair is made and read through.
     pub fn with_op(mut self, op: &'a OpClient) -> Engine<'a> {
         self.op = Some(op);
         self

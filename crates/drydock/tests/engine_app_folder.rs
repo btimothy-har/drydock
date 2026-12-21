@@ -1,12 +1,12 @@
-//! An add changes the record and the server and nothing of the machine: it makes no folder for
-//! the server under the work folder and never runs OpenTofu.
+//! An app action changes the record and the server and nothing of the machine: it makes no folder
+//! for the server under the work folder and never runs OpenTofu.
 
 mod app_rig;
 mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, tally};
+use app_rig::{Apps, remove_tally, tally};
 
 struct Doing {
     given: &'static str,
@@ -14,7 +14,7 @@ struct Doing {
 }
 
 #[test]
-fn an_add_makes_no_folder_for_the_server_and_runs_no_tofu() {
+fn an_app_action_makes_no_folder_for_the_server_and_runs_no_tofu() {
     let rows = [
         Doing {
             given: "it is planned",
@@ -33,6 +33,14 @@ fn an_add_makes_no_folder_for_the_server_and_runs_no_tofu() {
             act: |apps| {
                 apps.apply_fails_at("user");
                 apps.add(&tally()).ending();
+            },
+        },
+        Doing {
+            given: "a purge is planned and runs",
+            act: |apps| {
+                apps.add(&tally());
+                apps.plan(&remove_tally(true)).0.unwrap();
+                apps.add(&remove_tally(true));
             },
         },
     ];

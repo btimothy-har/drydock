@@ -1,12 +1,12 @@
-//! What an add says to a person, in its plans, its notes, its failures and its refusals, names
-//! no command drydock lacks.
+//! What an app action says to a person, in its plans, its notes, its failures and its refusals,
+//! names no command drydock lacks.
 
 mod app_rig;
 mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, KEY_TITLE, add, app, held_app, tally};
+use app_rig::{Apps, Fault, KEY_TITLE, LEFT_ALONE, add, app, held_app, remove_tally, tally};
 use drydock::engine::event::Event;
 
 // The commands drydock has that a text may name.
@@ -31,7 +31,7 @@ fn commands_named(text: &str) -> Vec<Vec<&str>> {
         .collect()
 }
 
-// Every text of the plan an add shows and of what its run tells, or of the refusal of its plan.
+// Every text of the plan an action shows and of what its run tells, or of the refusal of its plan.
 fn texts_of(scenario: &Scenario) -> Vec<String> {
     let apps = (scenario.world)();
     let action = (scenario.action)();
@@ -67,7 +67,7 @@ fn held_other(port: u32, private: &str) -> Apps {
 }
 
 #[test]
-fn what_an_add_says_names_no_command_drydock_lacks() {
+fn what_an_app_action_says_names_no_command_drydock_lacks() {
     let scenarios = [
         scenario(Apps::new, tally),
         scenario(
@@ -135,6 +135,43 @@ fn what_an_add_says_names_no_command_drydock_lacks() {
             tally,
         ),
         scenario(Apps::new, || add("tally", Some(18080), None, None)),
+        scenario(Apps::added, || remove_tally(false)),
+        scenario(
+            || {
+                let apps = Apps::added();
+                apps.world.set("purge-says", LEFT_ALONE);
+                apps
+            },
+            || remove_tally(true),
+        ),
+        scenario(
+            || {
+                let apps = Apps::added();
+                apps.server_never_ran();
+                apps
+            },
+            || remove_tally(true),
+        ),
+        scenario(
+            || {
+                let apps = Apps::added();
+                apps.ssh_call_fails("purge", 1, "boom");
+                apps
+            },
+            || remove_tally(true),
+        ),
+        scenario(
+            || {
+                let apps = Apps::added();
+                apps.fails(Fault::KeyItemDelete);
+                apps
+            },
+            || remove_tally(true),
+        ),
+        scenario(Apps::holding_only_the_key_item, || remove_tally(true)),
+        scenario(Apps::new, || remove_tally(false)),
+        scenario(Apps::new, || remove_tally(true)),
+        scenario(|| Apps::added().without_op(), || remove_tally(true)),
     ];
 
     let texts: Vec<String> = scenarios.iter().flat_map(texts_of).collect();
@@ -142,6 +179,10 @@ fn what_an_add_says_names_no_command_drydock_lacks() {
     for expected in [
         "remove app tally from orchard, then purge its account and home",
         "run drydock server new orchard first",
+        "Remove app tally from orchard",
+        "Finish removing app tally",
+        "left alone: app-tally",
+        "tally is not on orchard",
         "Next: you deploy as user app-tally",
     ] {
         assert!(

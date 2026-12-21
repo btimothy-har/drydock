@@ -149,7 +149,7 @@ pub fn drive(
     // A script reads a `--json` run: nothing is asked of it.
     let asked = terminal && !request.json;
     let confirmed = match &request.action {
-        Action::New { .. } | Action::AddApp { .. } => {
+        Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => {
             confirm("Do this?", request.yes, asked, input, out)?
         }
         Action::Destroy { name } => confirm_name(name.as_str(), request.yes, asked, input, out)?,
