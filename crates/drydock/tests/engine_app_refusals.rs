@@ -8,13 +8,13 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use app_rig::{Apps, app, held_app, lantern, tally};
+use app_rig::{Apps, add, app, held_app, lantern, tally};
 use drydock::engine::Action;
 use drydock::engine::plan::Plan;
 use drydock::model::{App, ServerFile};
 use drydock::store::{StateFile, Write};
 use drydock_core::types::{Hostname, ServerName};
-use engine_rig::state_text;
+use engine_rig::{REPLACE_MACHINE, orchard_name, state_text};
 use support::server;
 
 type Refusal = (&'static str, fn(&Apps), Action, &'static str);
@@ -49,6 +49,46 @@ fn grove_holds(apps: &Apps, name: &str, held: App) {
 fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing_changed() {
     // (the case, what is given, the add, what it is refused with)
     let rows: Vec<Refusal> = vec![
+        (
+            "a public host and no Cloudflare item",
+            |_| (),
+            lantern(),
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+        ),
+        (
+            "a public app held and no Cloudflare item",
+            |apps| {
+                let mut record = apps.record();
+                let held = public_app("lantern.example.test", true);
+                record.apps.insert(app("lantern"), held);
+                let row = Write {
+                    server: orchard_name(),
+                    record,
+                    state: None,
+                };
+                apps.world.store().write(row).unwrap();
+            },
+            tally(),
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+        ),
+        (
+            "a public host under none of the item's domains",
+            |apps| apps.world.put_cloudflare_item(),
+            add("lantern", Some(18090), None, Some("lantern.other.test")),
+            "lantern.other.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
+        ),
+        (
+            "a public host that only ends as a domain's name does",
+            |apps| apps.world.put_cloudflare_item(),
+            add("lantern", Some(18090), None, Some("badexample.test")),
+            "badexample.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
+        ),
+        (
+            "a plan that also changes the machine",
+            |apps| apps.world.set("plan-summary", REPLACE_MACHINE),
+            tally(),
+            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; the plan of drydock server new orchard shows that change before it does anything",
+        ),
         (
             "a private name another server's app holds",
             |apps| grove_holds(apps, "wiki", held_app(18080, Some("tally"), false)),

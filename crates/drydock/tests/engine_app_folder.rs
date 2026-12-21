@@ -1,5 +1,5 @@
-//! An app action changes the record and the server and nothing of the machine: it makes no folder
-//! for the server under the work folder and never runs OpenTofu.
+//! An app action changes the record and the server and nothing of the machine: it leaves no folder
+//! for the server under the work folder, planned, run or failed.
 
 mod app_rig;
 mod common;
@@ -14,7 +14,7 @@ struct Doing {
 }
 
 #[test]
-fn an_app_action_makes_no_folder_for_the_server_and_runs_no_tofu() {
+fn an_app_action_leaves_no_folder_for_the_server_whether_planned_run_or_failed() {
     let rows = [
         Doing {
             given: "it is planned",
@@ -50,6 +50,5 @@ fn an_app_action_makes_no_folder_for_the_server_and_runs_no_tofu() {
         act(&apps);
 
         assert!(!apps.world.server_folder_exists(), "{given}");
-        assert_eq!(apps.world.recorded("tofu-args"), "", "{given}");
     }
 }

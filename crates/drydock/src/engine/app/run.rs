@@ -129,7 +129,7 @@ impl<'a> Engine<'a> {
             refuse_unless_shown(&held, &left, shown)?;
             return self.finish_removal(&job, emit, stop);
         }
-        let (login, built) = self.build_app(&held, &job)?;
+        let (login, built) = self.build_app(&lock, &held, &job)?;
         refuse_unless_shown(&held, &built.plan, shown)?;
         let remote = Remote::new(&login);
         let mut c = Course::new(emit, stop);

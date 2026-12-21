@@ -317,7 +317,7 @@ impl<'a> Engine<'a> {
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
         let mut plan = if action.is_app() {
-            self.plan_app(&p, action)?
+            self.plan_app(&lock, &p, action)?
         } else {
             let tofu = self.tofu(&lock, &p, action)?;
             self.build(&p, &tofu, action, false)?.0
