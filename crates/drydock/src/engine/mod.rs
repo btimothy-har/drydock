@@ -178,7 +178,7 @@ fn record_of(
     };
     if differs(region, &known.region) || differs(size, &known.size) {
         return Err(Error::failure(format!(
-            "{name} is already made in region {}, size {}; --region and --size cannot change it",
+            "{name} is already made in region {}, size {}; its region and size cannot be changed",
             known.region, known.size
         )));
     }

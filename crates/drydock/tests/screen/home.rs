@@ -4,8 +4,8 @@ use drydock_core::types::Port;
 
 use super::*;
 
-pub const BAR: &str = "q quit";
-pub const BAR_WITH_ROWS: &str = "Up/Down select   q quit";
+pub const BAR: &str = "n new server   q quit";
+pub const BAR_WITH_ROWS: &str = "Up/Down select   n new server   q quit";
 pub const HEADER: &str =
     " drydock                                                              vault ops";
 pub const HEAD: &str = "  SERVER / APP      ADDRESS                               PORT       STATE";
@@ -34,6 +34,7 @@ fn home(servers: Vec<ServerRow>) -> Screen {
         vault: VAULT.to_owned(),
         servers,
         note: None,
+        defaults: None,
     }))));
     screen
 }
@@ -81,6 +82,7 @@ fn a_note_is_shown_under_the_table_and_wrapped_at_76_characters() {
             vault: VAULT.to_owned(),
             servers: vec![],
             note: Some(note.to_owned()),
+            defaults: None,
         }))));
         rows(&screen, 80, 24)
     };
