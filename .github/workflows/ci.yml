@@ -1,7 +1,9 @@
 name: CI
 
+# A pull request's head runs once: a push runs only on main, where a merge lands.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -30,10 +32,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck -x -P SCRIPTDIR dev/scan dev/check-crate-age.sh dev/tests/crate-age/run.sh dev/tests/scan/run.sh
+      - run: shellcheck -x -P SCRIPTDIR dev/scan dev/check-crate-age.sh dev/test-groups dev/tests/crate-age/run.sh dev/tests/scan/run.sh dev/tests/test-groups/run.sh
       - run: shellcheck -x -P SCRIPTDIR recipe/check.sh recipe/check-pins.sh
       - run: shellcheck -x -P SCRIPTDIR server/setup.sh crates/drydock-server/tests/container/run.sh crates/drydock-server/tests/container/scenario.sh
       - run: dev/tests/crate-age/run.sh
+      - run: dev/tests/test-groups/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
       - run: dev/check-crate-age.sh crates/drydock/Cargo.lock
       - run: dev/check-crate-age.sh crates/drydock-core/Cargo.lock
@@ -45,7 +48,6 @@ jobs:
       matrix:
         crate:
           - crates/drydock-core
-          - crates/drydock
           - crates/drydock-server
     steps:
       # The runner's stable Rust, not a pinned one: a new release that fails a lint is the
@@ -57,3 +59,54 @@ jobs:
         working-directory: ${{ matrix.crate }}
       - run: cargo test --locked
         working-directory: ${{ matrix.crate }}
+
+  # The Mac program has 70 test binaries that take minutes one after another, so its tests
+  # run in groups side by side. dev/test-groups derives the groups from the crate's own test
+  # targets and fails when a test file would run in none.
+  drydock-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo fmt --check
+        working-directory: crates/drydock
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: crates/drydock
+      # Doctests cannot share a cargo run with the groups' test selection.
+      - run: cargo test --locked --doc
+        working-directory: crates/drydock
+
+  drydock-groups:
+    runs-on: ubuntu-latest
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: groups
+        run: echo "groups=$(dev/test-groups crates/drydock 4)" >>"$GITHUB_OUTPUT"
+
+  drydock-tests:
+    needs: drydock-groups
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.drydock-groups.outputs.groups) }}
+    name: drydock tests (${{ matrix.group.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo test --locked $ARGS
+        working-directory: crates/drydock
+        env:
+          ARGS: ${{ matrix.group.args }}
+
+  # The one check for the Mac program, under the name the merge rule requires: it passes only
+  # when the lint and every group passed, so a skipped group is a failure too.
+  drydock:
+    name: rust (crates/drydock)
+    needs: [drydock-lint, drydock-groups, drydock-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ needs.drydock-lint.result }} ${{ needs.drydock-groups.result }} ${{ needs.drydock-tests.result }}
