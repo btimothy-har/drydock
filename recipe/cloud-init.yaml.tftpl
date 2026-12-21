@@ -1,0 +1,95 @@
+#cloud-config
+# First boot of a drydock server: it makes the server enterable by key only, installs Tailscale
+# and joins the tailnet, raises the host firewall, and installs Nix. The only secret in this
+# file is the one-off Tailscale key.
+
+# 1. The server is entered as `admin`, by key only: no SSH passwords and no root login. The two
+# settings below and the sshd drop-in further down decide it, not the image's defaults.
+ssh_pwauth: false
+disable_root: true
+
+# 2. What the OS must supply.
+package_update: true
+packages:
+  - uidmap
+  - nftables
+  - sudo
+  - openssh-server
+  - rsync
+  - jq
+  - curl
+
+# 3. The two users: `admin` with your key and sudo, `drydock` with neither.
+users:
+  - name: admin
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - ${jsonencode(admin_ssh_public_key)}
+  - name: drydock
+    homedir: /home/drydock
+    shell: /bin/bash
+    lock_passwd: true
+
+write_files:
+  # 4. The host firewall: the private network can reach nothing here, only the tailnet can. No
+  # IPv6 or ICMP rule is needed: nothing uses IPv6 on the private network, so the default drop
+  # of IPv6 and ICMPv6 (neighbour discovery included) there costs nothing; ARP is not filtered
+  # here, and path MTU messages are `related` to established connections.
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    content: |
+      table inet drydock
+      delete table inet drydock
+      table inet drydock {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          ct state established,related accept
+          iif lo accept
+          iifname "tailscale0" accept
+          udp sport 67 udp dport 68 accept
+        }
+      }
+  # 5. sshd itself refuses root and passwords; it reads the first value it finds, so 00- wins.
+  - path: /etc/ssh/sshd_config.d/00-drydock-login.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+  # 6. Read once by `tailscale up`, then removed.
+  - path: /run/drydock-tailscale-authkey
+    permissions: "0600"
+    content: ${jsonencode(tailscale_auth_key)}
+  # 7. Who this server is. No secrets.
+  - path: /etc/drydock/host.env
+    permissions: "0644"
+    content: |
+      DRYDOCK_SERVER_NAME=${server_name}
+
+runcmd:
+  - set -eu
+  # HOME is unset under cloud-init and the Nix installer needs it.
+  - export HOME=/root
+  # 8. Tailscale, at its pinned version, joined with the one-off key.
+  - . /etc/os-release
+  - install -d -m 0755 /usr/share/keyrings
+  - curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$VERSION_CODENAME.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+  - curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/$VERSION_CODENAME.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list
+  - apt-get -o DPkg::Lock::Timeout=600 update
+  - apt-get -o DPkg::Lock::Timeout=600 install -y tailscale=${tailscale_version}
+  - apt-mark hold tailscale
+  - tailscale up --auth-key=file:/run/drydock-tailscale-authkey --hostname=${server_name}
+  - rm -f /run/drydock-tailscale-authkey
+  # 9. The firewall, only once the server is on the tailnet: a failed join then leaves it
+  # reachable on the private network instead of sealed off.
+  - systemctl enable --now nftables
+  # 10. Nix, from its pinned installer release, checked against its hash.
+  - curl -fsSL -o /tmp/nix-install https://releases.nixos.org/nix/nix-${nix_version}/install
+  - echo "${nix_installer_sha256}  /tmp/nix-install" | sha256sum -c -
+  - sh /tmp/nix-install --daemon --yes
+  - rm -f /tmp/nix-install
+  - echo "experimental-features = nix-command flakes" >> /etc/nix/nix.conf
+  # 11. `drydock` keeps its user units running with no login.
+  - loginctl enable-linger drydock
+  # 12. Stop here.

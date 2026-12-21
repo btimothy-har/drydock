@@ -31,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck -x -P SCRIPTDIR dev/scan dev/check-crate-age.sh dev/tests/crate-age/run.sh dev/tests/scan/run.sh
+      - run: shellcheck -x -P SCRIPTDIR recipe/check.sh recipe/check-pins.sh
       - run: dev/tests/crate-age/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
       - run: dev/check-crate-age.sh crates/drydock-core/Cargo.lock
