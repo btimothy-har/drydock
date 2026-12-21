@@ -3,8 +3,12 @@
 //! `apply` fill one `Report` with the steps, notes and failure of the platform and then of each
 //! row, and print it as one `Outcome` document.
 
+mod accounts;
+pub mod bundle;
 pub mod journal;
+pub mod platform;
 mod report;
+mod tools;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
