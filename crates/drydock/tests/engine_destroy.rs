@@ -1,8 +1,8 @@
 //! `server destroy` as the engine does it: what it plans, what it takes out of Tailscale and the
 //! store, and when it stores a state. Over the stand-ins of `server new`; no account is read and
-//! no machine is removed. The calls
-//! to 1Password and the apps' login keys are in engine_destroy_apps; what a destroy that did not
-//! finish leaves is in engine_destroy_killed.
+//! no machine is removed. The apps' addresses and public apps are in engine_destroy_addresses;
+//! the calls to 1Password and the apps' login keys are in engine_destroy_apps; what a destroy
+//! that did not finish leaves is in engine_destroy_killed.
 
 mod common;
 mod engine_rig;

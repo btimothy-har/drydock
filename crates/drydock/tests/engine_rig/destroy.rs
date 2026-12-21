@@ -31,6 +31,9 @@ pub const ONE_TO_DESTROY: &str =
 pub const NOTHING_LEFT: &str =
     r#"{"type":"change_summary","changes":{"add":0,"change":0,"remove":0}}"#;
 
+/// The token of the Cloudflare item `put_cloudflare_item` makes.
+pub const CLOUDFLARE_TOKEN: &str = "cf_TOKEN-0123.abc";
+
 const FORGET_REFUSED: &str = "forget-refuses";
 
 /// The folder of the world the child process works in.
@@ -245,12 +248,26 @@ impl World {
     /// `tally`, and the device its machine joined as.
     pub fn give_apps(&self) {
         let device_id = self.row().unwrap().record.device_id;
+        self.give_record(ServerFile {
+            device_id,
+            ..server()
+        });
+    }
+
+    /// The stand-in `op` as a client of its own, for a test that builds an engine itself.
+    pub fn op_client(&self) -> OpClient {
+        self.fake.child()
+    }
+
+    /// `orchard`'s row gets `record`, with no state; a login shows the host key the record holds.
+    pub fn give_record(&self, record: ServerFile) {
+        self.row();
+        if let Some(key) = &record.host_key {
+            self.set("shows", key.as_str().strip_prefix("ssh-ed25519 ").unwrap());
+        }
         let write = Write {
             server: orchard_name(),
-            record: ServerFile {
-                device_id,
-                ..server()
-            },
+            record,
             state: None,
         };
         self.store.write(write).unwrap();
@@ -273,15 +290,28 @@ impl World {
         self.store.write(write).unwrap();
     }
 
-    /// The stand-in `op` as the client an engine deletes login keys through.
-    pub fn op_client(&self) -> OpClient {
-        self.fake.child()
-    }
-
     /// An item of the vault stand-in as its owner makes it, carrying `tag`.
     pub fn put_item(&self, title: &str, tag: &str) {
         let make = ["item", "create", "--category", "secure note", "--title"];
         self.by_hand(&[&make[..], &[title, "--tags", tag, "--vault", "drydock"]].concat());
+    }
+
+    /// The item the public address of an app is made through, for the domain `example.test`. The
+    /// stand-in vault keeps a field's label only under a section.
+    pub fn put_cloudflare_item(&self) {
+        self.by_hand(&[
+            "item",
+            "create",
+            "--category",
+            "secure note",
+            "--title",
+            "cloudflare",
+            "--vault",
+            "drydock",
+            &format!("keep.cloudflare api token[text]={CLOUDFLARE_TOKEN}"),
+            "keep.domains[text]=example.test",
+            "keep.account[text]=example-account",
+        ]);
     }
 
     /// The titles of the items the vault stand-in holds, sorted.

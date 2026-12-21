@@ -18,16 +18,18 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
 
-use crate::model::{ServerFile, Settings};
+use crate::cloudflare::{self, Credential};
+use crate::model::{App, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::store::{ServerRow, StateFile, Store, Want, Write};
+use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
-use crate::tofu::{self, Mode, Summary, Tofu};
+use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
-use destroy::Removal;
+use destroy::{Removal, any_public};
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
 
@@ -555,17 +557,44 @@ impl<'a> Engine<'a> {
     // OpenTofu over the server's folder and the unpacked recipe. The machine's inputs are read
     // first, so a missing admin key is told before a missing credential.
     fn tofu(&self, lock: &Lock, p: &Prepared, action: &Action) -> Result<Tofu<'a>> {
+        let inputs = self.machine_inputs(p, action.name())?;
+        // The apps' addresses are in every plan, for OpenTofu would plan to destroy what an
+        // earlier run made if a run left them out.
+        let credential = self.credential_of(&p.record.apps)?;
+        self.tofu_over(lock, p, inputs, &p.record.apps, credential)
+    }
+
+    fn machine_inputs(&self, p: &Prepared, name: &ServerName) -> Result<Inputs<'a>> {
         let machine = Machine {
-            name: action.name(),
+            name,
             region: p.record.region.as_str(),
             size: p.record.size.as_str(),
             image: p.record.image.as_str(),
             network: p.settings.vultr.network.as_str(),
             tag: p.settings.tags.server.as_str(),
         };
-        let inputs = inputs(&machine, self.item)?;
+        inputs(&machine, self.item)
+    }
+
+    // OpenTofu over `apps` as its addresses.
+    fn tofu_over(
+        &self,
+        lock: &Lock,
+        p: &Prepared,
+        mut inputs: Inputs<'a>,
+        apps: &BTreeMap<AppName, App>,
+        credential: Option<Credential>,
+    ) -> Result<Tofu<'a>> {
+        Addresses::new(&p.settings, apps, credential)?.add_to(&mut inputs);
         let recipe = self.workdir.unpack_recipe(lock)?;
         Ok(Tofu::new(self.runner, recipe, p.dir().state_path(), inputs))
+    }
+
+    // The Cloudflare item, read when one of the apps is public.
+    fn credential_of(&self, apps: &BTreeMap<AppName, App>) -> Result<Option<Credential>> {
+        any_public(apps)
+            .then(|| cloudflare::required(self.need_op()?))
+            .transpose()
     }
 
     // Reads the plan again, keeping OpenTofu's plan for the apply. It must be the one shown, and

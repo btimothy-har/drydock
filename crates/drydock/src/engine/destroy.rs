@@ -1,11 +1,14 @@
-//! What ends a destroy: the machine leaves Tailscale, the apps' login keys leave 1Password, and
-//! the server's row and folder go.
+//! What ends a destroy: the machine leaves Tailscale, every login key item drydock made for the
+//! server leaves 1Password, and the server's row and folder go.
+
+use std::collections::BTreeMap;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{NonEmpty, ServerName};
+use drydock_core::types::{AppName, NonEmpty, ServerName};
 
 use super::Engine;
 use super::plan::Step;
+use crate::model::App;
 use crate::op::OpClient;
 use crate::workdir::ServerDir;
 
@@ -33,8 +36,14 @@ fn left_alone(name: &ServerName, tag: &str, which: &str) -> Removal {
     ))
 }
 
+/// Whether an app of the record is public, which is when the Cloudflare credential is read.
+pub(super) fn any_public(apps: &BTreeMap<AppName, App>) -> bool {
+    apps.values().any(|app| app.public.is_some())
+}
+
 impl Engine<'_> {
-    /// The 1Password client: a destroy lists the vault and deletes the login keys through it.
+    /// The 1Password client: a destroy lists the vault and deletes the login keys through it, and
+    /// any action reads the Cloudflare item through it when an app is public.
     pub(super) fn need_op(&self) -> Result<&OpClient> {
         self.op.ok_or_else(|| {
             Error::failure("this action needs 1Password: the engine was given no op client")
