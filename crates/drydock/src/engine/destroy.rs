@@ -1,5 +1,7 @@
-//! What ends a destroy: the machine leaves Tailscale, every login key item drydock made for the
-//! server leaves 1Password, and the server's row and folder go.
+//! What a destroy does with OpenTofu's one apply, and what ends it: the rows of the Services and
+//! Cloudflare objects the apply changes beside the machine, then the machine leaves Tailscale,
+//! every login key item drydock made for the server leaves 1Password, and the server's row and
+//! folder go.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +12,8 @@ use super::Engine;
 use super::plan::Step;
 use crate::model::App;
 use crate::op::OpClient;
+use crate::tofu::Summary;
+use crate::tofu::address::{define_public, define_service, machine_only};
 use crate::workdir::ServerDir;
 
 /// How the machine's removal from Tailscale ended.
@@ -39,6 +43,28 @@ fn left_alone(name: &ServerName, tag: &str, which: &str) -> Removal {
 /// Whether an app of the record is public, which is when the Cloudflare credential is read.
 pub(super) fn any_public(apps: &BTreeMap<AppName, App>) -> bool {
     apps.values().any(|app| app.public.is_some())
+}
+
+/// What a destroy's plan counts for the machine: the machine alone, unless the plan names no
+/// address object, which it is then as a whole.
+pub(super) fn machine_of(changes: &Summary) -> Summary {
+    let machine = machine_only(changes);
+    if machine.resources.len() == changes.resources.len() {
+        changes.clone()
+    } else {
+        machine
+    }
+}
+
+/// The rows for the Services (with their approvals) and the Cloudflare objects the plan changes.
+pub(super) fn address_rows(
+    name: &ServerName,
+    changes: &Summary,
+    apps: &BTreeMap<AppName, App>,
+) -> Vec<Step> {
+    let mut rows = define_service(name, changes, apps);
+    rows.extend(define_public(name, changes));
+    rows
 }
 
 impl Engine<'_> {

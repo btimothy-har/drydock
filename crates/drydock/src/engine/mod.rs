@@ -29,7 +29,7 @@ use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
-use destroy::{Removal, any_public};
+use destroy::{Removal, address_rows, any_public, machine_of};
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
 
@@ -200,10 +200,7 @@ fn record_of(
 
 // What the plan counts for the server, as its step words it.
 fn server_counts(name: &ServerName, own: &Summary) -> String {
-    format!(
-        "server {name} (add {}, change {}, destroy {})",
-        own.add, own.change, own.remove
-    )
+    format!("server {name} ({})", own.counts())
 }
 
 const NO_SETTINGS: &str = "1Password holds no settings yet: set drydock up first";
@@ -421,9 +418,22 @@ impl<'a> Engine<'a> {
 
         let record = shown.steps.len() - 1;
         let mut ending = Ending::Done;
+        // OpenTofu's one apply does what every row it shows says; the rows after the first
+        // have nothing left to do.
+        let mut applied = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
+            let by_the_apply = match s.account {
+                Account::Vultr | Account::Cloudflare => true,
+                Account::Tailscale => s.verb == Verb::Remove && !s.removes_the_machine(),
+                _ => false,
+            };
+            if by_the_apply && applied {
+                emit(Event::StepStarted { step });
+                emit(Event::StepDone { step });
+                continue;
+            }
             // Asked at the top, so a stop that came while the last step ran leaves nothing to stop.
             if stop() {
                 if step == 0 {
@@ -438,7 +448,8 @@ impl<'a> Engine<'a> {
             }
             emit(Event::StepStarted { step });
             let done = match s.account {
-                Account::Vultr => {
+                _ if by_the_apply => {
+                    applied = true;
                     let ready = if replaces {
                         self.remove_old_device(&p, name, &mut notes)
                     } else {
@@ -661,18 +672,16 @@ impl<'a> Engine<'a> {
         };
         let mut steps = Vec::new();
         let known = p.record.host_key.is_some() && !changes.machine_made;
-        if !changes.is_empty() {
-            let verb = match changes {
-                _ if destroy => Verb::Remove,
-                Summary {
-                    add: 0,
-                    remove: 1..,
-                    ..
-                } => Verb::Remove,
-                Summary { remove: 1.., .. } => Verb::Replace,
-                Summary { change: 0, .. } => Verb::Create,
-                _ => Verb::Change,
-            };
+        let machine;
+        let own: &Summary = if destroy {
+            steps.extend(address_rows(name, &changes, &p.record.apps));
+            machine = machine_of(&changes);
+            &machine
+        } else {
+            &changes
+        };
+        if !own.is_empty() {
+            let verb = if destroy { Verb::Remove } else { own.verb() };
             // A server the store holds before this step is not undone by destroying it; a
             // leftover is stored first, so the plan after it words this step as the one before.
             let undo = (!destroy && p.row.is_none() && p.left.is_none())
@@ -680,7 +689,7 @@ impl<'a> Engine<'a> {
             // A replace takes the old machine's device off the tailnet in this step, right before
             // the apply: the new machine then joins under the name, and the wait finds it and not
             // the old device.
-            let counts = server_counts(name, &changes);
+            let counts = server_counts(name, own);
             let target = if held && changes.machine_made {
                 format!("{counts}; the machine being replaced leaves the tailnet first")
             } else {
