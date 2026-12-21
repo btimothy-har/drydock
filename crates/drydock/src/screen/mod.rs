@@ -1,6 +1,7 @@
 //! The screen an owner works in: unlock, first start, Home, and a new server with its plan.
 //! `Screen` is the state of the pages and what a key or a message from a worker does to it.
 
+mod agent;
 mod draw;
 mod draw_plan_run;
 mod draw_server;
@@ -19,11 +20,13 @@ use drydock_core::error::Result;
 use drydock_core::types::Port;
 use ratatui::Frame;
 
+use crate::agent_file::Change;
 use crate::engine::Action;
 use crate::engine::plan::Plan;
 use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
+use agent::Agent;
 use form::Form;
 pub use load::{HeldItem, read_home};
 use new_server::NewServer;
@@ -65,6 +68,9 @@ pub enum Msg {
     Waiting(Duration),
     /// How the read of the operator item and the store ended; `None` when there is no item.
     Unlocked(Result<Option<Home>>),
+    /// What the worker found in 1Password's SSH agent file after an unlock or a first start: the
+    /// change it needs, nothing, or why the file could not be read. Heard once, on Home.
+    AgentFile(Result<Option<Change>>),
     /// How the first start ended after its checks: the Home read from the first settings, or why
     /// it stopped.
     Created(Result<Home>),
@@ -119,6 +125,8 @@ enum Page {
     Pick(Box<Pick>),
     /// The plan of the form's action: being made, then shown.
     Review(Box<Review>),
+    /// The offer to add the vault drydock to 1Password's SSH agent file, shown once.
+    Agent(Agent),
 }
 
 impl Page {
@@ -180,6 +188,11 @@ impl Screen {
                     self.page = Page::First(std::mem::take(form));
                 }
             }
+            (Page::Home, Msg::AgentFile(result)) => match result {
+                Ok(Some(change)) => self.page = Page::Agent(Agent { change }),
+                Ok(None) => {}
+                Err(error) => agent::unreadable(&mut self.home, error),
+            },
             (Page::Home, Msg::Reloaded(home)) => self.home = home,
             (Page::Pick(pick), Msg::Listed(wanted, listed)) if pick.waits_for(&wanted) => {
                 if let Err(message) = pick.show(listed) {
@@ -255,6 +268,18 @@ impl Screen {
                     || matches!(letter, Some('j' | 'k')) =>
             {
                 self.move_mark(matches!(key.code, KeyCode::Down) || letter == Some('j'));
+                Step::Stay
+            }
+            (Page::Agent(agent), _) => {
+                match (key.code, letter) {
+                    (_, Some('y')) => {
+                        agent.write(&mut self.home);
+                        self.page = Page::home();
+                    }
+                    (KeyCode::Esc, _) | (_, Some('n')) => self.page = Page::home(),
+                    (_, Some('?')) => self.help = true,
+                    _ => {}
+                }
                 Step::Stay
             }
             (Page::New(_), _) if key.code == KeyCode::Esc => {
