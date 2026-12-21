@@ -41,6 +41,10 @@ impl Home {
             vault: vault.to_owned(),
             servers,
             note: None,
+            defaults: snapshot
+                .settings
+                .as_ref()
+                .map(|settings| settings.defaults.clone()),
         }
     }
 

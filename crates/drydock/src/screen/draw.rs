@@ -12,7 +12,7 @@ use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
 
 use super::form::{Form, HINTS, LABELS, MASKED};
-use super::{Home, Page, Screen, Selected, Unlock};
+use super::{Home, Page, Screen, Selected, Unlock, draw_plan_run, draw_server};
 
 const WIDTH: u16 = 80;
 const HEIGHT: u16 = 24;
@@ -76,6 +76,12 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         frame.render_widget(Paragraph::new(shown), area);
         return;
     }
+    // The pick list alone uses a terminal wider than 80: its rows and both rules go to the width.
+    let width = if matches!(screen.page, Page::Pick(_)) && !screen.help {
+        area.width
+    } else {
+        WIDTH
+    };
     // The header, what lies between it and the bottom rule, and the key bar.
     let (header, body, bar) = match &screen.page {
         Page::Unlock(unlock) => (
@@ -96,9 +102,9 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         Page::Home => {
             let marked = screen.selected();
             let bar = if marked.is_some() {
-                "Up/Down select   q quit"
+                "Up/Down select   n new server   q quit"
             } else {
-                "q quit"
+                "n new server   q quit"
             };
             (
                 vault_header(&screen.home),
@@ -106,6 +112,29 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
                 bar.to_owned(),
             )
         }
+        Page::New(form) => (
+            " drydock ─ new server".to_owned(),
+            draw_server::form_rows(form),
+            draw_server::form_bar(form).to_owned(),
+        ),
+        Page::Pick(pick) => (
+            draw_server::pick_header(pick),
+            draw_server::pick_rows(pick, usize::from(width)),
+            draw_server::pick_bar(pick).to_owned(),
+        ),
+        Page::Review(review) => (
+            draw_plan_run::review_header(review),
+            draw_plan_run::review_rows(review),
+            draw_plan_run::review_bar(review),
+        ),
+    };
+    let (body, bar) = if screen.help {
+        (
+            draw_plan_run::help_rows(&screen.page),
+            "Any key closes this page".to_owned(),
+        )
+    } else {
+        (body, bar)
     };
     let mut rows = vec![Line::styled(
         header,
@@ -113,7 +142,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
     )];
     rows.extend(body.into_iter().map(Line::raw));
     rows.resize(usize::from(HEIGHT) - 2, Line::raw(""));
-    rows.push(Line::raw("─".repeat(WIDTH.into())));
+    rows.push(Line::raw("─".repeat(width.into())));
     rows.push(Line::styled(
         format!("  {bar}"),
         Style::new().add_modifier(Modifier::DIM),
@@ -121,7 +150,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
     // Whatever a row holds, nothing is drawn right of the width or below row 23.
     frame.render_widget(
         Paragraph::new(rows),
-        Rect::new(area.x, area.y, WIDTH, HEIGHT),
+        Rect::new(area.x, area.y, width, HEIGHT),
     );
 }
 

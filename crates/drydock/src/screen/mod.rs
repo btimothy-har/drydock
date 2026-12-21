@@ -1,9 +1,15 @@
-//! The screen an owner works in: unlock, first start and Home.
+//! The screen an owner works in: unlock, first start, Home, and a new server with its plan.
 //! `Screen` is the state of the pages and what a key or a message from a worker does to it.
 
 mod draw;
+mod draw_plan_run;
+mod draw_server;
 mod form;
 mod load;
+mod new_server;
+mod pick;
+mod plan_run;
+mod scroll;
 mod select;
 
 use std::time::Duration;
@@ -13,10 +19,16 @@ use drydock_core::error::Result;
 use drydock_core::types::Port;
 use ratatui::Frame;
 
+use crate::engine::Action;
+use crate::engine::plan::Plan;
+use crate::model::Defaults;
 use crate::operator::FirstStart;
-use crate::vendor::Check;
+use crate::vendor::{Check, Listed};
 use form::Form;
 pub use load::{HeldItem, read_home};
+use new_server::NewServer;
+use pick::Pick;
+use plan_run::{Kept, Review, Shown};
 pub use select::Selected;
 
 /// What Home shows: the servers the store holds.
@@ -27,6 +39,8 @@ pub struct Home {
     pub servers: Vec<ServerRow>,
     /// A line shown under the table.
     pub note: Option<String>,
+    /// The region and size a new server gets when the form leaves them empty: the settings'.
+    pub defaults: Option<Defaults>,
 }
 
 #[derive(Debug)]
@@ -45,7 +59,7 @@ pub struct AppRow {
     pub state: String,
 }
 
-/// What the workers (unlock and first start) tell the screen.
+/// What the workers (unlock, first start, plan and pick list) tell the screen.
 pub enum Msg {
     /// The time left before `op` is asked again.
     Waiting(Duration),
@@ -56,8 +70,22 @@ pub enum Msg {
     Created(Result<Home>),
     /// The read-only checks of the first start, as lines.
     Checked(Vec<Check>),
+    /// The engine's plan for the server asked for, or why no plan could be made.
+    ServerPlanned(Result<Plan>),
     /// Home read again: it replaces what Home shows, and is ignored on any other page.
     Reloaded(Home),
+    /// How the read of a pick list ended: the rows, or why they could not be read.
+    Listed(Wanted, Result<Vec<Listed>>),
+}
+
+/// What a pick list of the new-server form is read from Vultr for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    Regions,
+    /// The sizes sold in `region`, which is the Region field's text as it stood.
+    Sizes {
+        region: String,
+    },
 }
 
 /// What the caller does after a key.
@@ -67,6 +95,10 @@ pub enum Step {
     Retry,
     Quit,
     Create(FirstStart),
+    /// The caller asks the engine to plan the server: the form was filled in.
+    PlanServer(Action),
+    /// The caller reads this list from Vultr and answers with exactly one `Msg::Listed`.
+    List(Wanted),
 }
 
 enum Unlock {
@@ -82,11 +114,25 @@ enum Page {
     /// while the checks run and all ok while the item is made.
     Creating(Form),
     Home,
+    New(NewServer),
+    /// Vultr's list for a field of the form, which is kept behind it.
+    Pick(Box<Pick>),
+    /// The plan of the form's action: being made, then shown.
+    Review(Box<Review>),
+}
+
+impl Page {
+    // The Home a person comes back to from the new-server pages.
+    fn home() -> Page {
+        Page::Home
+    }
 }
 
 pub struct Screen {
     home: Home,
     page: Page,
+    /// The page's keys are on screen over the page; any key closes them.
+    help: bool,
     mark: select::Mark,
 }
 
@@ -96,6 +142,7 @@ impl Screen {
         Screen {
             home,
             page: Page::Unlock(Unlock::Waiting(None)),
+            help: false,
             mark: select::Mark::default(),
         }
     }
@@ -134,6 +181,21 @@ impl Screen {
                 }
             }
             (Page::Home, Msg::Reloaded(home)) => self.home = home,
+            (Page::Pick(pick), Msg::Listed(wanted, listed)) if pick.waits_for(&wanted) => {
+                if let Err(message) = pick.show(listed) {
+                    self.leave_pick(Some(message));
+                }
+            }
+            (Page::Review(review), Msg::ServerPlanned(planned)) if review.shown.is_none() => {
+                match planned {
+                    Ok(plan) => review.shown = Some(Shown { plan }),
+                    Err(error) => {
+                        let kept = std::mem::take(&mut review.kept);
+                        self.page =
+                            kept.back(format!("The plan could not be made: {}", error.message));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -143,13 +205,30 @@ impl Screen {
         matches!(self.page, Page::Creating(_))
     }
 
+    // Back to the form behind the pick list, with `error` on it.
+    fn leave_pick(&mut self, error: Option<String>) {
+        if let Page::Pick(pick) = self.swap_page(Page::home()) {
+            let mut form = pick.form;
+            form.error = error;
+            self.page = Page::New(form);
+        }
+    }
+
+    fn swap_page(&mut self, page: Page) -> Page {
+        std::mem::replace(&mut self.page, page)
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Step {
+        let helped = std::mem::take(&mut self.help);
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Step::Quit;
         }
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if helped {
+            return Step::Stay;
+        }
         let letter = match key.code {
             KeyCode::Char(c) if plain => Some(c),
             _ => None,
@@ -167,11 +246,54 @@ impl Screen {
                 *unlock = Unlock::Waiting(None);
                 Step::Retry
             }
+            (Page::Home, Some('n')) => {
+                self.page = Page::New(NewServer::new(self.home.defaults.clone()));
+                Step::Stay
+            }
             (Page::Home, _)
                 if (plain && matches!(key.code, KeyCode::Up | KeyCode::Down))
                     || matches!(letter, Some('j' | 'k')) =>
             {
                 self.move_mark(matches!(key.code, KeyCode::Down) || letter == Some('j'));
+                Step::Stay
+            }
+            (Page::New(_), _) if key.code == KeyCode::Esc => {
+                self.page = Page::home();
+                Step::Stay
+            }
+            (Page::New(form), _) => {
+                let step = form.key(&key);
+                match &step {
+                    Step::PlanServer(action) => {
+                        let kept = Kept::New(std::mem::take(form));
+                        self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
+                    }
+                    Step::List(wanted) => {
+                        let pick = Pick::new(std::mem::take(form), wanted.clone());
+                        self.page = Page::Pick(Box::new(pick));
+                    }
+                    _ => {}
+                }
+                step
+            }
+            (Page::Pick(pick), _) => {
+                if pick.key(key.code) {
+                    self.leave_pick(None);
+                }
+                Step::Stay
+            }
+            (Page::Review(review), _)
+                if review.shown.is_some() && (key.code == KeyCode::Esc || letter == Some('n')) =>
+            {
+                self.page = Page::home();
+                Step::Stay
+            }
+            (Page::Review(review), Some('?')) if review.shown.is_some() => {
+                self.help = true;
+                Step::Stay
+            }
+            (Page::Review(review), _) => {
+                review.scrolled(key.code, letter);
                 Step::Stay
             }
             _ => Step::Stay,
