@@ -1,0 +1,297 @@
+//! What Home is made of: the rows of what the store holds, and the unlock worker's one read of
+//! the operator item. Stand-ins for `op`; the store is in memory or the vault stand-in.
+
+mod common;
+mod screen_rig;
+mod support;
+#[path = "common/vault.rs"]
+mod vault;
+
+use std::time::Duration;
+
+use common::{FakeOp, NO_WAIT, stepping, wait};
+use drydock::model::ServerFile;
+use drydock::op::Approvals;
+use drydock::operator::read_item;
+use drydock::screen::{Home, read_home};
+use drydock::store::{ServerRow, Snapshot, Want};
+use serde_json::json;
+
+use screen_rig::{
+    CountingStore, fill, memory_store, named, op_calls, operator_op, operator_op_after, record,
+    vault_op_calls, vault_store,
+};
+use support::settings;
+
+const NOT_AN_ITEM: &str = "[ERROR] \"operator\" isn't an item in the \"drydock\" vault.\n";
+const NOT_A_VAULT: &str = "[ERROR] \"drydock\" isn't a vault in this account.\n";
+
+fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
+    Snapshot {
+        settings: with_settings.then(settings),
+        servers: servers
+            .iter()
+            .map(|(name, record)| {
+                let row = ServerRow {
+                    record: record.clone(),
+                    state_serial: 1,
+                    state_lineage: "l".to_owned(),
+                    version: 1,
+                    state: None,
+                    attached_serial: None,
+                };
+                (named(name), row)
+            })
+            .collect(),
+    }
+}
+
+// Each server as `name|address|state`, its apps after it as `  name|address|port|state`.
+fn rows(home: &Home) -> Vec<String> {
+    let mut rows = Vec::new();
+    for server in &home.servers {
+        rows.push(format!(
+            "{}|{}|{}",
+            server.name, server.address, server.state
+        ));
+        for app in &server.apps {
+            rows.push(format!(
+                "  {}|{}|{}|{}",
+                app.name, app.address, app.port, app.state
+            ));
+        }
+    }
+    rows
+}
+
+fn bare() -> ServerFile {
+    record(json!({}))
+}
+
+#[test]
+fn home_lists_each_server_with_the_region_and_size_it_was_made_with_in_name_order() {
+    let cases = [
+        (
+            "one server",
+            vec![("orchard", bare())],
+            vec!["orchard|region sgp, size vc2-1c-2gb|not checked"],
+        ),
+        ("no servers", vec![], vec![]),
+        (
+            "servers in the order of their names",
+            vec![("orchard", bare()), ("harbor", bare())],
+            vec![
+                "harbor|region sgp, size vc2-1c-2gb|not checked",
+                "orchard|region sgp, size vc2-1c-2gb|not checked",
+            ],
+        ),
+    ];
+
+    for (case, servers, expected) in cases {
+        let home = Home::from_snapshot(&snapshot(true, &servers), "drydock");
+
+        assert_eq!(rows(&home), expected, "{case}");
+    }
+}
+
+#[test]
+fn home_names_the_vault_and_carries_the_defaults_of_the_settings_when_there_are_some() {
+    let cases = [
+        ("with settings", true, Some(settings().defaults)),
+        ("without settings", false, None),
+    ];
+
+    for (case, with_settings, defaults) in cases {
+        let home = Home::from_snapshot(&snapshot(with_settings, &[]), "ops");
+
+        assert_eq!(
+            (home.vault.as_str(), home.note, home.defaults),
+            ("ops", None, defaults),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_apps_address_is_its_public_name_else_its_private_one_and_apps_run_in_name_order() {
+    let apps = json!({
+        "tally": {"port": 19000, "public": "tally.example.org", "secrets": []},
+        "lantern": {"port": 18000, "private": "lantern", "secrets": []},
+        "both": {"port": 17000, "public": "both.example.org", "private": "both", "secrets": []},
+        "bare": {"port": 16000, "secrets": []},
+    });
+    let servers = [("harbor", record(apps))];
+
+    let with_tailnet = Home::from_snapshot(&snapshot(true, &servers), "drydock");
+    let without = Home::from_snapshot(&snapshot(false, &servers), "drydock");
+
+    assert_eq!(
+        rows(&with_tailnet)[1..],
+        [
+            "  bare||16000|not checked",
+            "  both|public   both.example.org|17000|not checked",
+            "  lantern|private  lantern.example-tailnet.ts.net|18000|not checked",
+            "  tally|public   tally.example.org|19000|not checked",
+        ]
+    );
+    // No settings, no tailnet to name: the service alone.
+    assert_eq!(
+        rows(&without)[3],
+        "  lantern|private  lantern|18000|not checked"
+    );
+}
+
+#[test]
+fn reading_home_is_one_load_of_what_the_store_holds_and_nothing_else() {
+    let held = memory_store(&["orchard"]);
+    let store = CountingStore::over(&held);
+
+    let home = Home::read(&store, "drydock").unwrap();
+
+    assert_eq!(
+        rows(&home),
+        ["orchard|region sgp, size vc2-1c-2gb|not checked"]
+    );
+    assert_eq!(
+        (store.calls(), store.wants()),
+        (vec!["load"], vec![Want::default()])
+    );
+}
+
+#[test]
+fn a_store_that_cannot_be_read_is_the_stores_own_error_not_an_empty_home() {
+    let held = memory_store(&[]);
+    let store = CountingStore::over(&held).failing_loads_after(0);
+
+    let read = Home::read(&store, "drydock");
+
+    assert_eq!(read.unwrap_err().message, "boom");
+}
+
+#[test]
+fn reading_home_from_the_vault_costs_two_op_calls_and_one_when_the_vault_holds_nothing() {
+    // (op calls of the read, servers read, whether defaults were read)
+    fn read_of(held: &[&str]) -> (usize, usize, bool) {
+        let fake = FakeOp::new(&[]);
+        let store = vault_store(&fake, vault::VAULT_OP, &Approvals::default());
+        if !held.is_empty() {
+            fill(&store, held);
+        }
+        let before = vault_op_calls(&fake);
+
+        let home = Home::read(&store, "drydock").unwrap();
+
+        (
+            vault_op_calls(&fake) - before,
+            home.servers.len(),
+            home.defaults.is_some(),
+        )
+    }
+
+    assert_eq!(read_of(&["orchard"]), (2, 1, true));
+    assert_eq!(read_of(&[]), (1, 0, false));
+}
+
+#[test]
+fn the_operator_item_is_read_before_the_store_and_the_home_names_the_vault_of_the_client() {
+    let fake = operator_op(&[("vultr api key", "vk1")]);
+    let client = fake.client(NO_WAIT, &[("DRYDOCK_VAULT", "ops")]);
+    let held = memory_store(&["orchard"]);
+    let store = CountingStore::over(&held);
+    let mut waited = false;
+
+    let (home, item) = read_home(&client, &store, |_| waited = true)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(home.vault, "ops");
+    assert_eq!(
+        rows(&home),
+        ["orchard|region sgp, size vc2-1c-2gb|not checked"]
+    );
+    assert!(item.field("vultr api key").is_ok());
+    assert_eq!((op_calls(&fake), store.loads(), waited), (2, 1, false));
+}
+
+#[test]
+fn no_operator_item_is_no_home_and_the_store_is_not_asked() {
+    // (whether the answer is none, op calls, store calls)
+    fn answer_to(stderr: &str) -> (bool, usize, Vec<&'static str>) {
+        let fake = FakeOp::new(&[("", stderr, 1)]);
+        // A vault with the settings item and no operator item: a first start that stopped.
+        let held = memory_store(&[]);
+        let store = CountingStore::over(&held);
+
+        let answer = read_home(&fake.child(), &store, |_| {}).unwrap();
+
+        (answer.is_none(), op_calls(&fake), store.calls())
+    }
+
+    assert_eq!(answer_to(NOT_AN_ITEM), (true, 1, vec![]));
+    assert_eq!(answer_to(NOT_A_VAULT), (true, 1, vec![]));
+}
+
+#[test]
+fn the_wait_for_an_approval_is_told_to_the_caller_and_the_home_is_read_after_it() {
+    // Two unanswered prompts before the operator item answers.
+    let fake = operator_op_after(2, &[]);
+    let client = fake
+        .client(wait(60_000, 50), &[])
+        .with_clock(stepping(10_000));
+    let held = memory_store(&[]);
+    let mut left = Vec::new();
+
+    let read = read_home(&client, &held, |time| left.push(time)).unwrap();
+
+    assert!(read.is_some());
+    assert_eq!(left, [Duration::from_secs(50), Duration::from_secs(40)]);
+}
+
+#[test]
+fn a_store_that_cannot_be_read_is_an_error_even_when_the_operator_item_was_read() {
+    let fake = operator_op(&[]);
+    let held = memory_store(&[]);
+    let store = CountingStore::over(&held).failing_loads_after(0);
+
+    let read = read_home(&fake.child(), &store, |_| {});
+
+    assert_eq!(read.err().unwrap().message, "boom");
+}
+
+#[test]
+fn the_item_a_first_start_just_made_is_read_in_two_op_calls() {
+    let fake = operator_op(&[("vultr api key", "vk1")]);
+
+    let item = read_item(&fake.child()).unwrap();
+
+    assert!(item.field("vultr api key").is_ok());
+    assert_eq!(op_calls(&fake), 2);
+}
+
+#[test]
+fn a_vault_without_the_operator_item_says_the_first_start_is_not_done() {
+    let fake = FakeOp::new(&[("", NOT_AN_ITEM, 1)]);
+
+    let error = read_item(&fake.client(NO_WAIT, &[("DRYDOCK_VAULT", "ops")]))
+        .err()
+        .unwrap();
+
+    assert_eq!(
+        error.message,
+        "there is no operator item in vault ops: the first start has not been done (run drydock with no arguments to do it)"
+    );
+}
+
+#[test]
+fn the_operator_item_and_the_store_count_their_op_calls_in_one_tally() {
+    let fake = operator_op(&[]);
+    let approvals = Approvals::default();
+    let store = vault_store(&fake, vault::VAULT_OP, &approvals);
+    fill(&store, &["orchard"]);
+    let before = approvals.calls();
+    let client = fake.child().with_approvals(&approvals);
+
+    read_home(&client, &store, |_| {}).unwrap().unwrap();
+
+    assert_eq!(approvals.calls() - before, 4);
+}
