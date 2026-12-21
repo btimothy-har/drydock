@@ -10,8 +10,9 @@ use std::io::Cursor;
 use common::runner_of;
 use drydock::commands::server::{self, Request};
 use drydock::engine::event::Event;
-use drydock::engine::plan::Plan;
+use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock_core::error::Error;
+use drydock_core::types::ServerName;
 use engine_rig::destroy::destroy_orchard;
 use engine_rig::outputs::CREATING;
 use engine_rig::{World, orchard, orchard_in, story};
@@ -44,6 +45,36 @@ fn run(world: &World, line: &str, input: Option<&str>) -> (String, Result<(), Er
         &mut out,
     );
     (String::from_utf8(out).unwrap(), done)
+}
+
+#[test]
+fn a_plan_names_each_distinct_undo_sentence_once_in_the_order_its_rows_give_them() {
+    let step = |undo: Option<&str>| Step {
+        account: Account::OnePassword,
+        verb: Verb::Create,
+        target: "a key".to_owned(),
+        undo: undo.map(str::to_owned),
+    };
+    let plan = Plan {
+        title: "Plan".to_owned(),
+        steps: vec![
+            step(Some("first")),
+            step(None),
+            step(Some("second")),
+            step(Some("first")),
+        ],
+    };
+    let name = ServerName::try_from("orchard".to_owned()).unwrap();
+
+    assert_eq!(
+        server::plan_lines(&plan, &name),
+        "Plan\n\
+         1. 1Password create a key\n\
+         2. 1Password create a key\n\
+         3. 1Password create a key\n\
+         4. 1Password create a key\n\
+         Undo: first; second"
+    );
 }
 
 #[test]
