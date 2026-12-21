@@ -1,0 +1,501 @@
+//! The call to a server's program: what `Remote` sends to a stand-in `ssh` that models a
+//! server, with the tree this program carries.
+
+mod support;
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use drydock::remote::{Planned, Remote};
+use drydock::server_tree::{name, tar};
+use drydock::ssh::Login;
+use drydock_core::error::Result;
+use drydock_core::process::{
+    Runner, Secret, apply_cmd, build_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
+    stop_tunnel_cmd,
+};
+use drydock_core::request::{Outcome, Request};
+use drydock_core::types::AppName;
+use support::{Scratch, mac_with};
+
+// A server as far as the program can tell, by the last word of the remote text: the probe
+// answers the staged name once a build succeeded after the stage; the stage keeps its name and
+// its tar; the build and the program answer unless a file `fail-<kind>` holds an exit status
+// (its `err-<kind>` is then the standard error, and `prints` makes the program print the outcome
+// first); a file `echo` makes a call print its standard input on standard output, a file
+// `hang-<kind>` makes the call outlast any wait. A call's standard input is kept
+// as `stdin.<kind>`, its arguments in `argv`, its remote text in `texts`, and what the server
+// held when the program ran in `ran`.
+const SSH: &str = r#"#!/bin/sh
+d=${0%/*}
+for a; do last=$a; done
+printf '%s\n' "$@" >>"$d/argv"
+printf '%s\n' "$last" >>"$d/texts"
+case $last in
+  *"cat /var/lib/drydock/stage/COMMIT"*) kind=probe ;;
+  *"tar -x"*) kind=stage ;;
+  *"build --cores"*) kind=build ;;
+  *"drydock-server plan"*|*"drydock-server apply"*) kind=program ;;
+  *"drydock-server stop-tunnel"*) kind=stop ;;
+  *"drydock-server purge"*) kind=purge ;;
+  *) kind=other ;;
+esac
+cat >"$d/stdin.$kind"
+[ -e "$d/echo" ] && cat "$d/stdin.$kind"
+[ -e "$d/hang-$kind" ] && exec sleep 30
+if [ -e "$d/fail-$kind" ]; then
+  [ "$kind" = program ] && [ -e "$d/prints" ] && cat "$d/outcome"
+  cat "$d/err-$kind" >&2 2>/dev/null
+  exit "$(cat "$d/fail-$kind")"
+fi
+case $kind in
+  probe) if [ -e "$d/built" ]; then cat "$d/staged"; else exit 1; fi ;;
+  stage) rm -f "$d/built"; echo "${last##* }" >"$d/staged"; cp "$d/stdin.stage" "$d/stage.tar" ;;
+  build) touch "$d/built" ;;
+  program) printf '%s %s\n' "$(cat "$d/staged")" "$([ -e "$d/built" ] && echo built || echo unbuilt)" >>"$d/ran"; cat "$d/outcome" ;;
+  stop) echo "tunnel stopped" ;;
+  purge) echo "purged" ;;
+esac
+"#;
+
+const OUTCOME: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created","uid":20001}],"notes":["n"],"failed":null}"#;
+
+const REQUEST: &str = r#"{"version":1,"vault":null,"apps":{"tally":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-tally","port":18080,"private":"tally","secrets_item":null}},"tunnel_token":null,"vault_token":null}"#;
+
+const HOST: &str = "orchard.example.test";
+
+// A name no tree of this program has, for a server that holds the build of another tree.
+const ANOTHER_NAME: &str = "ffffffffffffffffffffffffffffffffffffffff";
+
+fn request() -> Request {
+    Request::parse(REQUEST).unwrap()
+}
+
+struct World {
+    scratch: Scratch,
+    runner: Runner,
+    key: Secret,
+}
+
+impl World {
+    // A server that holds nothing and an outcome for the program to print.
+    fn new() -> World {
+        let scratch = Scratch::new();
+        let key = scratch.path("key");
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let key = Secret::text(fs::read_to_string(key).unwrap()).unwrap();
+        let ssh = scratch.script("ssh", SSH);
+        fs::write(scratch.path("outcome"), OUTCOME).unwrap();
+        World {
+            scratch,
+            runner: mac_with(vec![("DRYDOCK_SSH", ssh)]),
+            key,
+        }
+    }
+
+    // One call over a login of its own, as each action makes; the remote texts it sent.
+    fn call<T>(&self, act: impl FnOnce(&Remote) -> Result<T>) -> (Result<T>, Vec<String>) {
+        let before = self.texts().len();
+        let login =
+            Login::start(&self.runner, &self.key, HOST, None, Duration::from_secs(5)).unwrap();
+        let result = act(&Remote::new(&login));
+        (result, self.texts()[before..].to_vec())
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.scratch
+            .read("texts")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.scratch.path(file)
+    }
+
+    // The name the stand-in server was last staged with.
+    fn staged_name(&self) -> String {
+        self.scratch.read("staged").trim().to_owned()
+    }
+
+    // Makes the stand-in's call `kind` exit with `status` after it said `said`.
+    fn fail(&self, kind: &str, status: i32, said: &str) {
+        fs::write(self.path(&format!("fail-{kind}")), status.to_string()).unwrap();
+        fs::write(self.path(&format!("err-{kind}")), said).unwrap();
+    }
+
+    // The server has the build of a tree this program does not carry.
+    fn holds_another_build(&self) {
+        fs::write(self.path("staged"), format!("{ANOTHER_NAME}\n")).unwrap();
+        fs::write(self.path("built"), "").unwrap();
+    }
+
+    fn loses_its_build(&self) {
+        fs::remove_file(self.path("built")).unwrap();
+    }
+}
+
+#[test]
+fn the_first_call_stages_the_tree_builds_it_and_then_runs_the_program() {
+    let world = World::new();
+
+    let (result, texts) = world.call(|remote| remote.apply(&request()));
+
+    assert_eq!(
+        texts,
+        [
+            probe_cmd().as_str(),
+            stage_cmd(&name()).as_str(),
+            build_cmd().as_str(),
+            apply_cmd().as_str()
+        ]
+    );
+    assert_eq!(world.staged_name(), name().as_str());
+    assert_eq!(fs::read(world.path("stage.tar")).unwrap(), tar().unwrap());
+    assert_eq!(
+        Request::parse(&world.scratch.read("stdin.program")).unwrap(),
+        request()
+    );
+    assert_eq!(result.unwrap(), Outcome::parse(OUTCOME).unwrap());
+}
+
+#[test]
+fn stopping_the_tunnel_stages_and_builds_a_server_that_lacks_the_tree_first_and_returns_the_servers_line()
+ {
+    let world = World::new();
+
+    let (result, texts) = world.call(|remote| remote.stop_tunnel());
+
+    assert_eq!(
+        texts,
+        [
+            probe_cmd().as_str(),
+            stage_cmd(&name()).as_str(),
+            build_cmd().as_str(),
+            stop_tunnel_cmd().as_str()
+        ]
+    );
+    assert_eq!(result.unwrap(), "tunnel stopped");
+}
+
+#[test]
+fn stopping_the_tunnel_with_the_build_the_server_holds_sends_only_the_stop() {
+    let world = World::new();
+    world.holds_another_build();
+
+    let (result, texts) = world.call(|remote| remote.stop_tunnel_held(Duration::from_secs(5)));
+
+    assert_eq!(texts, [stop_tunnel_cmd().as_str()]);
+    assert_eq!(result.unwrap(), "tunnel stopped");
+}
+
+#[test]
+fn a_server_that_does_not_answer_the_stop_in_time_is_given_up() {
+    let world = World::new();
+    fs::write(world.path("hang-stop"), "").unwrap();
+
+    // Long enough for a loaded machine to start the stand-in's shell before the call is given up.
+    let (result, texts) = world.call(|remote| remote.stop_tunnel_held(Duration::from_secs(2)));
+
+    assert!(result.is_err());
+    assert_eq!(texts, [stop_tunnel_cmd().as_str()]);
+}
+
+#[test]
+fn purging_an_app_runs_only_the_purge_and_returns_the_servers_line() {
+    let world = World::new();
+    let app = AppName::try_from("tally".to_owned()).unwrap();
+
+    let (result, texts) = world.call(|remote| remote.purge(&app));
+
+    assert_eq!(texts, [purge_cmd(&app).as_str()]);
+    assert_eq!(result.unwrap(), "purged");
+}
+
+#[test]
+fn a_plan_on_a_server_that_holds_this_tree_runs_only_the_plan_program() {
+    let world = World::new();
+    world.call(|remote| remote.apply(&request())).0.unwrap();
+
+    let (result, texts) = world.call(|remote| remote.plan(&request()));
+
+    assert_eq!(texts, [probe_cmd().as_str(), plan_cmd().as_str()]);
+    assert_eq!(
+        result.unwrap(),
+        Planned::Steps(Outcome::parse(OUTCOME).unwrap())
+    );
+}
+
+#[test]
+fn a_plan_on_a_server_that_does_not_hold_this_tree_sends_only_the_probe_and_is_not_installed() {
+    type Before = fn(&World);
+    // What the server held before: nothing, the build of another tree, a build it lost; and
+    // whether that means it ran before.
+    let rows: [(&str, Before, bool); 3] = [
+        ("nothing", |_| {}, false),
+        ("another tree", World::holds_another_build, true),
+        (
+            "a lost build",
+            |world| {
+                world.call(|remote| remote.apply(&request())).0.unwrap();
+                world.loses_its_build();
+            },
+            false,
+        ),
+    ];
+    for (held, before, holds_other_build) in rows {
+        let world = World::new();
+        before(&world);
+
+        let (result, texts) = world.call(|remote| remote.plan(&request()));
+
+        assert_eq!(texts, [probe_cmd().as_str()], "{held}");
+        assert_eq!(
+            result.unwrap(),
+            Planned::NotInstalled { holds_other_build },
+            "{held}"
+        );
+    }
+}
+
+#[test]
+fn a_plan_whose_probe_cannot_reach_the_server_is_unreachable_and_sends_nothing_more() {
+    let world = World::new();
+    world.fail("probe", 255, "ssh: connect to host failed\n");
+
+    let (result, texts) = world.call(|remote| remote.plan(&request()));
+
+    assert_eq!(
+        result.unwrap_err().message,
+        "server unreachable (status 255): ssh: connect to host failed"
+    );
+    assert_eq!(texts, [probe_cmd().as_str()]);
+}
+
+#[test]
+fn a_call_that_gives_no_document_is_a_failure_that_says_where_and_what_the_server_said() {
+    let twelve = (1..=12).map(|n| format!("l{n}\n")).collect::<String>();
+    let last_ten = (3..=12)
+        .map(|n| format!("l{n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let many = format!("server unreachable (status 1): {last_ten}");
+    // (the call that fails, its status, what it said, whether the program printed an outcome
+    // first, the message, how many remote texts were sent)
+    let rows = [
+        (
+            "probe",
+            255,
+            "ssh: connect to host failed\n",
+            false,
+            "server unreachable (status 255): ssh: connect to host failed",
+            1,
+        ),
+        (
+            "program",
+            1,
+            "sudo: a password is required\n",
+            false,
+            "server unreachable (status 1): sudo: a password is required",
+            4,
+        ),
+        ("program", 1, "", true, "server unreachable (status 1)", 4),
+        (
+            "program",
+            255,
+            "",
+            false,
+            "server unreachable (status 255)",
+            4,
+        ),
+        ("program", 1, twelve.as_str(), false, many.as_str(), 4),
+        (
+            "program",
+            1,
+            "bad \u{1b}[31mred\n",
+            false,
+            "server unreachable (status 1): bad ?[31mred",
+            4,
+        ),
+        (
+            "stage",
+            1,
+            "tar: error\n",
+            false,
+            "the server code could not be staged (status 1): tar: error",
+            2,
+        ),
+        (
+            "stage",
+            255,
+            "",
+            false,
+            "server unreachable (status 255)",
+            2,
+        ),
+        (
+            "build",
+            1,
+            "error: out of memory\n",
+            false,
+            "the build on the server failed (status 1): error: out of memory",
+            3,
+        ),
+        (
+            "build",
+            255,
+            "",
+            false,
+            "server unreachable (status 255)",
+            3,
+        ),
+    ];
+    for (kind, status, said, prints, message, sent) in rows {
+        let world = World::new();
+        world.fail(kind, status, said);
+        if prints {
+            fs::write(world.path("prints"), "").unwrap();
+        }
+
+        let (result, texts) = world.call(|remote| remote.apply(&request()));
+
+        assert_eq!(result.unwrap_err().message, message, "{kind} {status}");
+        assert_eq!(texts.len(), sent, "{kind} {status}");
+    }
+}
+
+#[test]
+fn a_program_that_exits_0_with_no_outcome_is_refused_as_not_a_result() {
+    for printed in ["", r#"{"x":1}"#] {
+        let world = World::new();
+        fs::write(world.path("outcome"), printed).unwrap();
+
+        let (result, _) = world.call(|remote| remote.apply(&request()));
+
+        assert_eq!(
+            result.unwrap_err().message,
+            "the server's answer is not a result",
+            "{printed:?}"
+        );
+    }
+}
+
+#[test]
+fn control_characters_in_the_servers_notes_and_failure_message_never_reach_the_caller() {
+    let world = World::new();
+    let printed = r#"{"version":1,"steps":[],"notes":["a\u001b[31mred\nnext"],"failed":{"step":"user","message":"bad\u001b]0;x\u0007"}}"#;
+    fs::write(world.path("outcome"), printed).unwrap();
+
+    let (result, _) = world.call(|remote| remote.apply(&request()));
+
+    let outcome = result.unwrap();
+    assert_eq!(outcome.notes, ["a?[31mred\nnext"]);
+    assert_eq!(outcome.failed.unwrap().message, "bad?]0;x?");
+}
+
+#[test]
+fn a_failed_build_runs_no_program_and_the_next_call_stages_again() {
+    let world = World::new();
+    world.fail("build", 1, "error: out of memory\n");
+    let (failed, texts) = world.call(|remote| remote.apply(&request()));
+    assert!(failed.is_err());
+    assert_eq!(
+        texts,
+        [
+            probe_cmd().as_str(),
+            stage_cmd(&name()).as_str(),
+            build_cmd().as_str()
+        ]
+    );
+    fs::remove_file(world.path("fail-build")).unwrap();
+
+    let (result, texts) = world.call(|remote| remote.apply(&request()));
+
+    result.unwrap();
+    assert_eq!(
+        texts,
+        [
+            probe_cmd().as_str(),
+            stage_cmd(&name()).as_str(),
+            build_cmd().as_str(),
+            apply_cmd().as_str()
+        ]
+    );
+}
+
+#[test]
+fn tokens_reach_the_server_on_standard_input_and_nowhere_else() {
+    let world = World::new();
+    world.fail("program", 1, "sudo: a password is required\n");
+    fs::write(world.path("echo"), "").unwrap();
+    let json = REQUEST
+        .replace(
+            r#""tunnel_token":null"#,
+            r#""tunnel_token":"tunnel-secret-1""#,
+        )
+        .replace(r#""vault_token":null"#, r#""vault_token":"vault-secret-1""#);
+    let request = Request::parse(&json).unwrap();
+
+    let (result, _) = world.call(|remote| remote.apply(&request));
+
+    let sent = world.scratch.read("stdin.program");
+    let leaks = |text: &str| ["tunnel-secret-1", "vault-secret-1"].map(|t| text.contains(t));
+    assert_eq!(leaks(&sent), [true, true]);
+    assert_eq!(leaks(&world.scratch.read("argv")), [false, false]);
+    // The server printed the request on standard output; only what it said on standard error
+    // is shown.
+    let message = result.unwrap_err().message;
+    assert!(message.contains("a password is required"), "{message}");
+    assert_eq!(leaks(&message), [false, false]);
+}
+
+#[derive(Clone, Copy)]
+enum Event {
+    Call,
+    ServerHoldsAnotherBuild,
+    ServerLosesItsBuild,
+}
+
+#[test]
+fn in_every_order_of_calls_and_server_changes_the_program_runs_on_the_build_of_this_tree() {
+    use Event::*;
+    // (the events, and for each call whether the server is staged again)
+    let rows: [(&[Event], &[bool]); 4] = [
+        (&[Call, Call], &[true, false]),
+        (&[Call, ServerLosesItsBuild, Call], &[true, true]),
+        (&[Call, ServerHoldsAnotherBuild, Call], &[true, true]),
+        (
+            &[Call, ServerHoldsAnotherBuild, Call, Call],
+            &[true, true, false],
+        ),
+    ];
+    for (events, restages) in rows {
+        let world = World::new();
+        let mut staged = Vec::new();
+        for event in events {
+            match event {
+                Call => {
+                    let (result, texts) = world.call(|remote| remote.apply(&request()));
+                    result.unwrap();
+                    staged.push(texts.iter().filter(|t| t.contains("tar -x")).count() == 1);
+                }
+                ServerHoldsAnotherBuild => world.holds_another_build(),
+                ServerLosesItsBuild => world.loses_its_build(),
+            }
+        }
+        assert_eq!(staged, restages);
+        // Every run of the program, and there was one per call, found this tree built.
+        let ran = world.scratch.read("ran");
+        let built = format!("{} built", name());
+        assert_eq!(ran.lines().count(), staged.len());
+        assert!(ran.lines().all(|line| line == built), "{ran}");
+    }
+}
