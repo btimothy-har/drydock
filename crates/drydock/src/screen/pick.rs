@@ -81,6 +81,7 @@ impl Pick {
             }
             (KeyCode::Enter, Some(shown)) => {
                 self.form.values[field] = shown.rows[shown.cursor].id.clone();
+                self.form.edited[field] = true;
                 return true;
             }
             _ => {}
