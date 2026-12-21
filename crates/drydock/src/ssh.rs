@@ -109,6 +109,13 @@ impl<'a> Login<'a> {
         Cmd::new(Program::Ssh)
             .args(["-F", "/dev/null", "-T"])
             .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"])
+            // A path that dies silently ends the ssh in about a minute, not when TCP gives up.
+            .args([
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=4",
+            ])
             // Only the agent's key is offered: no ~/.ssh/id_* of the person's.
             .args(["-o", "IdentityFile=none"])
             // The first sight records one ed25519 key and nothing adds others to the file.
