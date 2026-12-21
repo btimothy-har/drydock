@@ -1,4 +1,5 @@
-//! The rows of a page that are more than the screen holds: which of them show.
+//! The rows of a page that are more than the screen holds: which of them show, and whether the
+//! last one has been on screen.
 
 use crossterm::event::KeyCode;
 
@@ -8,6 +9,9 @@ pub const BODY: usize = 20;
 #[derive(Default)]
 pub struct Scroll {
     top: usize,
+    reached_end: bool,
+    /// A `y` came before the last row was on screen: the page says why it waited.
+    waited: bool,
 }
 
 // What a page of `total` rows shows of them: all, or one less than the room, which leaves a row to
@@ -29,7 +33,18 @@ impl Scroll {
             _ => return false,
         };
         self.top = top.min(total - page);
+        self.waited = false;
+        // Only a page longer than the room has an end to reach: the 3 rows of the waiting page
+        // that comes before a plan must not count as one.
+        self.reached_end |= total > BODY && self.top + page == total;
         true
+    }
+
+    /// Whether every row has been on screen; when not, the next draw says why `y` waited.
+    pub fn seen(&mut self, total: usize) -> bool {
+        let seen = total <= BODY || self.reached_end;
+        self.waited = !seen;
+        seen
     }
 
     /// The rows that show: `rows` itself when it fits, else a window of it and a last row saying
@@ -47,7 +62,11 @@ impl Scroll {
             (above, 0) => format!("{above} more above"),
             (above, below) => format!("{above} more above, {below} more below"),
         };
-        out.push(format!("  {place}   Up/Down or j/k, PgUp/PgDn scroll"));
+        out.push(if self.waited {
+            format!("  {place}: look through to the last row first")
+        } else {
+            format!("  {place}   Up/Down or j/k, PgUp/PgDn scroll")
+        });
         out
     }
 }

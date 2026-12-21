@@ -1,4 +1,4 @@
-//! The screen an owner works in: unlock, first start, Home, and a new server with its plan.
+//! The screen an owner works in: unlock, first start, Home, and a new server with its plan and run.
 //! `Screen` is the state of the pages and what a key or a message from a worker does to it.
 
 mod agent;
@@ -22,6 +22,7 @@ use ratatui::Frame;
 
 use crate::agent_file::Change;
 use crate::engine::Action;
+use crate::engine::event::Event;
 use crate::engine::plan::Plan;
 use crate::model::Defaults;
 use crate::operator::FirstStart;
@@ -31,7 +32,7 @@ use form::Form;
 pub use load::{HeldItem, read_home};
 use new_server::NewServer;
 use pick::Pick;
-use plan_run::{Kept, Review, Shown};
+use plan_run::{Kept, Review, Run, Said, Shown};
 pub use select::Selected;
 
 /// What Home shows: the servers the store holds.
@@ -62,7 +63,7 @@ pub struct AppRow {
     pub state: String,
 }
 
-/// What the workers (unlock, first start, plan and pick list) tell the screen.
+/// What the workers (unlock, first start, plan, run and pick list) tell the screen.
 pub enum Msg {
     /// The time left before `op` is asked again.
     Waiting(Duration),
@@ -78,10 +79,19 @@ pub enum Msg {
     Checked(Vec<Check>),
     /// The engine's plan for the server asked for, or why no plan could be made.
     ServerPlanned(Result<Plan>),
-    /// Home read again: it replaces what Home shows, and is ignored on any other page.
+    /// One event of the run of the server's plan, as the engine reports it.
+    Progress(Event),
+    /// How the run ended: the Home read again from the store, or why the run was refused before
+    /// any step started (at most the preparing event came before it) or why the store could not
+    /// be read back (after `Finished`).
+    Ran(Result<Home>),
+    /// Home read again after an action: it replaces what Home shows, and is ignored on any
+    /// other page.
     Reloaded(Home),
     /// How the read of a pick list ended: the rows, or why they could not be read.
     Listed(Wanted, Result<Vec<Listed>>),
+    /// Time that passed since the last tick; a run that is not over counts it.
+    Tick(Duration),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
@@ -103,6 +113,10 @@ pub enum Step {
     Create(FirstStart),
     /// The caller asks the engine to plan the server: the form was filled in.
     PlanServer(Action),
+    /// The caller starts the run of this plan, the one the page showed.
+    Run(Action, Plan),
+    /// The caller tells the run to stop after the step it is on.
+    Stop,
     /// The caller reads this list from Vultr and answers with exactly one `Msg::Listed`.
     List(Wanted),
 }
@@ -125,6 +139,8 @@ enum Page {
     Pick(Box<Pick>),
     /// The plan of the form's action: being made, then shown.
     Review(Box<Review>),
+    /// The run of the plan that was shown, and what it came to.
+    Run(Box<Run>),
     /// The offer to add the vault drydock to 1Password's SSH agent file, shown once.
     Agent(Agent),
 }
@@ -209,6 +225,13 @@ impl Screen {
                     }
                 }
             }
+            (Page::Run(run), Msg::Progress(event)) if run.over.is_none() => run.event(event),
+            (Page::Run(run), Msg::Tick(elapsed)) => run.tick(elapsed),
+            (Page::Run(run), Msg::Ran(result)) if run.over.is_none() => {
+                if let Some(home) = run.ran(result) {
+                    self.home = home;
+                }
+            }
             _ => {}
         }
     }
@@ -234,7 +257,15 @@ impl Screen {
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let helped = std::mem::take(&mut self.help);
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return Step::Quit;
+            return match &mut self.page {
+                // A step of a run is never cut: the first press asks whether to stop after it and no
+                // press quits until the run is over.
+                Page::Run(run) if run.over.is_none() => {
+                    run.ctrl_c();
+                    Step::Stay
+                }
+                _ => Step::Quit,
+            };
         }
         let plain = !key
             .modifiers
@@ -317,10 +348,34 @@ impl Screen {
                 self.help = true;
                 Step::Stay
             }
-            (Page::Review(review), _) => {
-                review.scrolled(key.code, letter);
-                Step::Stay
-            }
+            (Page::Review(review), _) => match review.key(key.code, letter) {
+                Some(shown) => {
+                    let step = Step::Run(review.action.clone(), shown.plan.clone());
+                    let kept = std::mem::take(&mut review.kept);
+                    self.page =
+                        Page::Run(Box::new(Run::new(kept, review.action.clone(), shown.plan)));
+                    step
+                }
+                None => Step::Stay,
+            },
+            (Page::Run(run), _) => match run.key(key.code, letter) {
+                Said::Nothing => Step::Stay,
+                Said::Stop => Step::Stop,
+                Said::Help => {
+                    self.help = true;
+                    Step::Stay
+                }
+                Said::Home => {
+                    self.page = Page::home();
+                    Step::Stay
+                }
+                Said::Again => {
+                    let action = run.action.clone();
+                    let kept = std::mem::take(&mut run.kept);
+                    self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
+                    Step::PlanServer(action)
+                }
+            },
             _ => Step::Stay,
         }
     }

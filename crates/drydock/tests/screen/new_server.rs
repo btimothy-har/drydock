@@ -447,7 +447,7 @@ fn the_messages_of_the_unlock_and_creation_workers_change_neither_the_planning_p
 fn the_plan_is_drawn_with_its_title_its_steps_and_its_undo() {
     let screen = planned(orchard_plan());
 
-    assert_eq!(text(&screen), plan_page("n cancel   ? help"));
+    assert_eq!(text(&screen), plan_page("y do it   n cancel   ? help"));
 }
 
 #[test]
