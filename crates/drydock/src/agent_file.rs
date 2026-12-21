@@ -10,42 +10,45 @@ use std::path::{Path, PathBuf};
 use drydock_core::error::{Error, Result};
 
 const FILE: &str = ".config/1Password/ssh/agent.toml";
-const ENTRY: &str = "[[ssh-keys]]\nvault = \"drydock\"\n";
 const PRIVATE: &str = "[[ssh-keys]]\nvault = \"Private\"\n";
 
-/// What to put in the file so that it offers the vault drydock.
+/// What to put in the file so that it offers the vault drydock keeps its keys in.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Change {
     pub path: PathBuf,
+    pub vault: String,
     /// The whole file when `creates`, else the lines added at its end.
     pub text: String,
     pub creates: bool,
 }
 
-/// Whether some line of `text` reads `vault = "drydock"`, apart from comments and other vaults.
-pub fn has_drydock_vault(text: &str) -> bool {
+/// Whether some line of `text` reads `vault = "<vault>"`, apart from comments and other vaults.
+pub fn has_vault(text: &str, vault: &str) -> bool {
+    let quoted = format!("\"{vault}\"");
     text.lines().any(|line| {
         line.trim()
             .strip_prefix("vault")
             .and_then(|rest| rest.trim_start().strip_prefix('='))
-            .is_some_and(|rest| rest.trim_start() == "\"drydock\"")
+            .is_some_and(|rest| rest.trim_start() == quoted)
     })
 }
 
 /// What the file under `home` needs, or `None` when it offers the vault already. A file that
 /// cannot be read as text is an error: it is never written over.
-pub fn pending(home: &Path) -> Result<Option<Change>> {
+pub fn pending(home: &Path, vault: &str) -> Result<Option<Change>> {
     let path = home.join(FILE);
+    let entry = format!("[[ssh-keys]]\nvault = \"{vault}\"\n");
     let (text, creates) = match fs::read_to_string(&path) {
-        Ok(existing) if has_drydock_vault(&existing) => return Ok(None),
-        Ok(existing) if existing.is_empty() => (format!("{PRIVATE}\n{ENTRY}"), false),
-        Ok(existing) if existing.ends_with('\n') => (format!("\n{ENTRY}"), false),
-        Ok(_) => (format!("\n\n{ENTRY}"), false),
-        Err(error) if error.kind() == ErrorKind::NotFound => (format!("{PRIVATE}\n{ENTRY}"), true),
+        Ok(existing) if has_vault(&existing, vault) => return Ok(None),
+        Ok(existing) if existing.is_empty() => (format!("{PRIVATE}\n{entry}"), false),
+        Ok(existing) if existing.ends_with('\n') => (format!("\n{entry}"), false),
+        Ok(_) => (format!("\n\n{entry}"), false),
+        Err(error) if error.kind() == ErrorKind::NotFound => (format!("{PRIVATE}\n{entry}"), true),
         Err(error) => return Err(Error::failure(error.to_string())),
     };
     Ok(Some(Change {
         path,
+        vault: vault.to_owned(),
         text,
         creates,
     }))

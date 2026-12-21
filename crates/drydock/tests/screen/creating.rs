@@ -204,3 +204,14 @@ fn an_answer_nobody_asked_for_changes_nothing_and_the_unlock_messages_are_not_he
 
     assert_eq!(text(&making), before);
 }
+
+#[test]
+fn after_a_first_start_the_agent_file_is_offered_over_home_too() {
+    let home = super::support::Scratch::new();
+    let mut screen = creating();
+    screen.on(Msg::Created(Ok(Home::default())));
+
+    screen.on(super::agent::agent_file(&home.0));
+
+    assert_eq!(text(&screen), super::agent::made_page());
+}

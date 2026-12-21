@@ -12,7 +12,7 @@ use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
 
 use super::form::{Form, HINTS, LABELS, MASKED};
-use super::{Home, Page, Screen, Selected, Unlock, draw_plan_run, draw_server};
+use super::{Agent, Home, Page, Screen, Selected, Unlock, draw_plan_run, draw_server};
 
 const WIDTH: u16 = 80;
 const HEIGHT: u16 = 24;
@@ -127,10 +127,14 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             draw_plan_run::review_rows(review),
             draw_plan_run::review_bar(review),
         ),
+        Page::Agent(agent) => (agent.header(), agent.rows(), Agent::BAR.to_owned()),
     };
     let (body, bar) = if screen.help {
         (
-            draw_plan_run::help_rows(&screen.page),
+            match &screen.page {
+                Page::Agent(_) => Agent::help_rows(),
+                page => draw_plan_run::help_rows(page),
+            },
             "Any key closes this page".to_owned(),
         )
     } else {
