@@ -1,6 +1,7 @@
 //! The Mac side of drydock: the program an owner runs.
 
 pub mod agent_file;
+pub mod engine;
 pub mod model;
 pub mod op;
 pub mod operator;

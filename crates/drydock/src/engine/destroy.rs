@@ -1,0 +1,129 @@
+//! What ends a destroy: the machine leaves Tailscale, the apps' login keys leave 1Password, and
+//! the server's row and folder go.
+
+use drydock_core::error::{Error, Result};
+use drydock_core::types::{NonEmpty, ServerName};
+
+use super::Engine;
+use super::plan::Step;
+use crate::op::OpClient;
+use crate::workdir::ServerDir;
+
+/// How the machine's removal from Tailscale ended.
+pub(super) enum Removal {
+    Removed,
+    /// The tailnet lists no machine of the name: it is gone already, or never joined.
+    Absent(String),
+    /// Not taken: the note says what a person does instead.
+    ByHand(String),
+}
+
+/// What the person does in Tailscale's console when drydock could not remove the machine.
+fn by_hand(name: &ServerName, reason: &str) -> Removal {
+    Removal::ByHand(format!(
+        "remove machine {name} by hand in Tailscale's console ({reason})"
+    ))
+}
+
+/// The machines of the name that drydock leaves alone, for it cannot tell which of them is the
+/// server's: they may be another server's, in use.
+fn left_alone(name: &ServerName, tag: &str, which: &str) -> Removal {
+    Removal::ByHand(format!(
+        "Tailscale lists machines named {name} with the tag {tag}{which}: in Tailscale's console, remove only a machine no other server uses"
+    ))
+}
+
+impl Engine<'_> {
+    /// The client the apps' login keys are deleted through; a server without apps needs none.
+    pub(super) fn need_op(&self, name: &ServerName) -> Result<&OpClient> {
+        self.op.ok_or_else(|| {
+            Error::failure(format!(
+                "{name} has apps, whose login keys are deleted through 1Password: the engine was given no op client"
+            ))
+        })
+    }
+
+    /// Removes the machine the server's record holds from Tailscale, and only that one: another
+    /// server's machine can carry the same name. A replace (`sole`) takes no other machine of the
+    /// name beside it, for the new machine would be taken for one of them. It returns no error:
+    /// when the record holds no machine, or none listed is it, or `sole` and another is listed,
+    /// or Tailscale is in trouble, drydock removes none and the note tells a person what to do in
+    /// the console. A destroy goes on with the note, and a replace stops on it. No machine of
+    /// the name at all is a note too, and not by hand: it is gone already. A removal Tailscale
+    /// carried out but did not answer in time ends by hand too; the machine is then gone, and a
+    /// run again finds none.
+    pub(super) fn remove_machine(
+        &self,
+        name: &ServerName,
+        tag: &str,
+        recorded: Option<&NonEmpty>,
+        sole: bool,
+    ) -> Removal {
+        self.try_remove(name, tag, recorded, sole)
+            .unwrap_or_else(|e| by_hand(name, &e.message))
+    }
+
+    /// Deletes the login key item of the app a step names.
+    pub(super) fn remove_login_key(&self, name: &ServerName, step: &Step) -> Result<()> {
+        let app = step
+            .removes_a_login_key()
+            .expect("a destroy's 1Password rows name the apps' login keys");
+        self.need_op(name)?.delete_login_key(name, &app)
+    }
+
+    fn try_remove(
+        &self,
+        name: &ServerName,
+        tag: &str,
+        recorded: Option<&NonEmpty>,
+        sole: bool,
+    ) -> Result<Removal> {
+        let client = self.tailscale()?;
+        let listed = client.find(name.as_str(), tag)?;
+        if listed.is_empty() {
+            return Ok(Removal::Absent(format!(
+                "no machine named {name} with the tag {tag} was on the tailnet"
+            )));
+        }
+        let found = recorded.and_then(|id| listed.iter().find(|d| d.id == id.as_str()));
+        let device = match (found, recorded) {
+            (Some(device), _) if !sole || listed.len() == 1 => device,
+            (Some(_), _) => {
+                let which = ", besides the one recorded for this server, and the new machine would be taken for one of the others";
+                return Ok(left_alone(name, tag, which));
+            }
+            (None, Some(_)) => {
+                let which = ", and none is the machine recorded for this server";
+                return Ok(left_alone(name, tag, which));
+            }
+            (None, None) => {
+                let which = ", and no machine is recorded for this server";
+                return Ok(left_alone(name, tag, which));
+            }
+        };
+        client.delete(&device.id)?;
+        Ok(Removal::Removed)
+    }
+
+    /// Called once OpenTofu has destroyed what the state tracked: the row goes first, and the
+    /// folder after it, whatever it holds, for the state of a destroyed server is rightly newer
+    /// than the row that is going. A row that cannot go keeps the folder, which the rerun
+    /// starts from.
+    pub(super) fn forget(&self, dir: ServerDir, name: &ServerName) -> Result<()> {
+        let folder = dir.folder().to_owned();
+        let Err(e) = self.store.forget(name) else {
+            return dir.clear();
+        };
+        // Ended by the usual rule: a state newer than the row stays.
+        let _ = dir.release();
+        let kept = if folder.exists() {
+            format!(", and the state stays in {}", folder.display())
+        } else {
+            String::new()
+        };
+        Err(Error::failure(format!(
+            "{}; the item for {name} is still in 1Password{kept}: run the same command again",
+            e.message
+        )))
+    }
+}
