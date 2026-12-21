@@ -76,6 +76,16 @@ pub enum Cloudflare {
     Unreadable(String),
 }
 
+impl Cloudflare {
+    /// The domains the item names; none when it is not set or cannot be used.
+    pub fn domains(&self) -> Vec<Zone> {
+        match self {
+            Cloudflare::Domains(zones) => zones.clone(),
+            Cloudflare::NotSet | Cloudflare::Unreadable(_) => Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ServerRow {
     pub name: String,
@@ -361,7 +371,8 @@ impl Screen {
                 if let Some(selected) = self.selected() {
                     let server = selected.server().clone();
                     let port = new_app::free_port_on(&self.home, &server);
-                    self.page = Page::NewApp(NewApp::new(server, port));
+                    let domains = self.home.cloudflare.domains();
+                    self.page = Page::NewApp(NewApp::new(server, port, domains));
                 }
                 Step::Stay
             }
@@ -436,7 +447,7 @@ impl Screen {
                 let step = form.key(&key);
                 if let Step::PlanServer(action) = &step {
                     // The form goes with the page, to come back to if the plan is refused.
-                    let blank = NewApp::new(form.server.clone(), None);
+                    let blank = NewApp::new(form.server.clone(), None, Vec::new());
                     let kept = Kept::App(std::mem::replace(form, blank));
                     self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
                 }

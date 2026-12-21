@@ -38,14 +38,19 @@ pub fn form_bar(form: &NewServer) -> &'static str {
 pub fn app_form_rows(form: &NewApp) -> Vec<String> {
     let mut rows = vec![rule()];
     for (i, label) in new_app::LABELS.iter().enumerate() {
-        let value = &form.values[i];
-        let skip = chars(value).saturating_sub(VALUE_WIDTH);
-        let mut shown: String = value.chars().skip(skip).collect();
-        if i == form.focus {
-            shown.push('_');
-        } else if value.is_empty() {
-            shown = new_app::HINTS[i].to_owned();
-        }
+        let shown = match i {
+            0 | 1 => {
+                let value = &form.values[i];
+                let skip = chars(value).saturating_sub(VALUE_WIDTH);
+                let mut shown: String = value.chars().skip(skip).collect();
+                if i == form.focus {
+                    shown.push('_');
+                }
+                shown
+            }
+            2 => form.private_shown(),
+            _ => form.public_shown(),
+        };
         rows.push(format!("  {label:<14}{shown}"));
     }
     if let Some(error) = &form.error {

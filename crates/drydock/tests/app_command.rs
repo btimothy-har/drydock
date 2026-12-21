@@ -18,7 +18,7 @@ use drydock::commands::server::{self, Request};
 use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
 use drydock_core::error::Error;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private <name>] [--public <host>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -46,21 +46,18 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("add orchard", USAGE),
         ("add orchard tally extra", USAGE),
         ("remove orchard tally --port 18080", USAGE),
-        ("remove orchard tally --private tally", USAGE),
-        ("remove orchard tally --public tally.example.test", USAGE),
+        ("remove orchard tally --private", USAGE),
+        ("remove orchard tally --public example.test", USAGE),
         ("add orchard tally --purge", USAGE),
         ("add orchard tally --port 0", "port 0 must be"),
         ("add orchard tally --port 70000", "port 70000 must be"),
         ("add orchard tally --port x", "--port must be a number"),
         ("add Orchard tally", "server name \"Orchard\" must match"),
         ("add orchard Tally", "app name \"Tally\" must match"),
+        ("add orchard tally --private tally", USAGE),
         (
-            "add orchard tally --private Tally",
-            "service name \"Tally\" must match",
-        ),
-        (
-            "add orchard tally --public Tally.example",
-            "hostname \"Tally.example\" must be",
+            "add orchard tally --public Example",
+            "hostname \"tally.Example\" must be",
         ),
         (
             "add orchard tally --secret API_KEY",
@@ -92,7 +89,7 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
             (false, false, false),
         ),
         (
-            "add orchard tally --port 18080 --private tally --public tally.example.test --dry-run --yes --json",
+            "add orchard tally --port 18080 --private --public example.test --dry-run --yes --json",
             add(
                 "tally",
                 Some(18080),
@@ -145,7 +142,7 @@ const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
 fn an_add_with_no_port_prints_its_plan_and_each_event_and_how_to_deploy() {
     let apps = Apps::new();
 
-    let (out, done) = run(&apps, "add orchard tally --private tally --yes");
+    let (out, done) = run(&apps, "add orchard tally --private --yes");
 
     assert_eq!(out, ADDED);
     assert_eq!(done, Ok(()));
@@ -212,7 +209,7 @@ fn a_plan_with_nothing_to_undo_prints_no_undo_line() {
 fn a_dry_run_of_an_add_prints_its_plan_and_changes_nothing() {
     let apps = Apps::new();
 
-    let (out, done) = run(&apps, "add orchard tally --private tally --dry-run");
+    let (out, done) = run(&apps, "add orchard tally --private --dry-run");
 
     assert_eq!(out, ADDED.split("prepare:").next().unwrap());
     assert_eq!(done, Ok(()));
@@ -229,10 +226,7 @@ fn a_dry_run_of_a_public_add_with_the_cloudflare_item_prints_the_address_row_and
     ]);
     let set_up = apps.calls().len();
 
-    let (out, done) = run(
-        &apps,
-        "add orchard lantern --public lantern.example.test --dry-run",
-    );
+    let (out, done) = run(&apps, "add orchard lantern --public example.test --dry-run");
 
     let plan = "Add app lantern to orchard (port 10620, public lantern.example.test)\n\
         1. 1Password create login key pair of lantern (private half in vault drydock)\n\
@@ -255,12 +249,31 @@ fn a_public_add_with_no_cloudflare_item_is_refused_in_the_plan_asking_and_writin
 
         let (out, done) = run(
             &apps,
-            &format!("add orchard lantern --public lantern.example.test {flag}"),
+            &format!("add orchard lantern --public example.test {flag}"),
         );
 
         assert_eq!((out.as_str(), done), ("", Err(refused.clone())), "{flag}");
         assert!(only_reads(&apps.calls()), "{flag}");
     }
+}
+
+#[test]
+fn a_public_domain_the_cloudflare_item_does_not_name_is_refused_in_the_plan_and_writes_nothing() {
+    let apps = Apps::new();
+    apps.finds(&[
+        (TUNNEL, "create"),
+        (ROUTE, "create"),
+        (RECORD_LANTERN, "create"),
+    ]);
+    let set_up = apps.calls().len();
+
+    let (out, done) = run(&apps, "add orchard lantern --public other.test --yes");
+
+    let refused = Error::failure(
+        "lantern.other.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
+    );
+    assert_eq!((out.as_str(), done), ("", Err(refused)));
+    assert!(only_reads(&apps.calls_after(set_up)));
 }
 
 // A private add whose Service is new: its host is approved by hand, as step 3 of 7.
@@ -272,10 +285,7 @@ fn needing_approval() -> Apps {
 
 #[test]
 fn a_step_to_do_by_hand_is_listed_run_past_and_explained_in_a_note() {
-    let (out, done) = run(
-        &needing_approval(),
-        "add orchard tally --private tally --yes",
-    );
+    let (out, done) = run(&needing_approval(), "add orchard tally --private --yes");
 
     assert_eq!(done, Ok(()));
     let lines: Vec<&str> = out.lines().collect();
@@ -295,7 +305,7 @@ fn a_step_to_do_by_hand_is_listed_run_past_and_explained_in_a_note() {
 fn the_json_of_an_add_marks_a_step_by_hand_in_the_plan_and_in_the_events() {
     let (out, done) = run(
         &needing_approval(),
-        "add orchard tally --private tally --yes --json",
+        "add orchard tally --private --yes --json",
     );
 
     assert_eq!(done, Ok(()));
@@ -312,7 +322,7 @@ fn the_wait_for_the_service_prints_a_note_for_each_change_of_what_it_sees_and_no
         Duration::from_secs(3600),
     );
 
-    let (out, done) = run(&apps, "add orchard tally --private tally --yes");
+    let (out, done) = run(&apps, "add orchard tally --private --yes");
 
     assert_eq!(done, Ok(()));
     let waits: Vec<&str> = out
@@ -334,13 +344,13 @@ fn on_a_terminal_an_add_or_a_remove_is_asked_yes_or_no_and_not_for_the_servers_n
     type Made = fn() -> Apps;
     let rows: [(&str, Made, &str, &str); 3] = [
         (
-            "add orchard tally --private tally",
+            "add orchard tally --private",
             Apps::new,
             "n\n",
             "Nothing was done.",
         ),
         (
-            "add orchard tally --private tally",
+            "add orchard tally --private",
             Apps::new,
             "y\n",
             "finished: done",

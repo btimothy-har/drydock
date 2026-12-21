@@ -8,11 +8,11 @@ use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName};
 use super::server::Request;
 use crate::engine::Action;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private <name>] [--public <host>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
 
 const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json", "purge"],
-    valued: &["port", "private", "public"],
+    flags: &["dry-run", "yes", "json", "purge", "private"],
+    valued: &["port", "public"],
     positionals: 0..=usize::MAX,
 };
 
@@ -29,7 +29,6 @@ pub fn parse(args: &[String]) -> Result<Request> {
     let action = match command.as_str() {
         "add" if !purge => Action::AddApp {
             server,
-            app,
             port: option("port")
                 .map(|port| {
                     let number = port
@@ -38,17 +37,19 @@ pub fn parse(args: &[String]) -> Result<Request> {
                     Port::try_from(number).map_err(Error::usage)
                 })
                 .transpose()?,
-            private: option("private")
-                .map(|name| ServiceName::try_from(name.clone()).map_err(Error::usage))
+            private: parsed
+                .flags
+                .contains("private")
+                .then(|| ServiceName::try_from(app.as_str().to_owned()).map_err(Error::usage))
                 .transpose()?,
             public: option("public")
-                .map(|host| Hostname::try_from(host.clone()).map_err(Error::usage))
+                .map(|domain| Hostname::try_from(format!("{app}.{domain}")).map_err(Error::usage))
                 .transpose()?,
+            app,
         },
         "remove"
-            if ["port", "private", "public"]
-                .iter()
-                .all(|name| option(name).is_none()) =>
+            if !parsed.flags.contains("private")
+                && ["port", "public"].iter().all(|name| option(name).is_none()) =>
         {
             Action::RemoveApp { server, app, purge }
         }
