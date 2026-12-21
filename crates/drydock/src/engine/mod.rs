@@ -29,7 +29,7 @@ use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
-use destroy::{Removal, address_rows, any_public, connector_row, machine_of};
+use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
 
@@ -421,6 +421,7 @@ impl<'a> Engine<'a> {
 
         let record = shown.steps.len() - 1;
         let mut ending = Ending::Done;
+        let destroy = matches!(action, Action::Destroy { .. });
         // OpenTofu's one apply does what every row it shows says; the rows after the first
         // have nothing left to do.
         let mut applied = false;
@@ -458,7 +459,15 @@ impl<'a> Engine<'a> {
                     } else {
                         Ok(())
                     };
-                    ready.and_then(|()| self.apply(&mut p, &tofu, action, renewed, step, emit))
+                    ready
+                        .and_then(|()| self.apply(&mut p, &tofu, action, renewed, step, emit))
+                        .map_err(|e| {
+                            if destroy && any_public(&p.record.apps) {
+                                explain_the_refusal(&tofu, name, &p.record.apps, e)
+                            } else {
+                                e
+                            }
+                        })
                 }
                 Account::Server if s.stops_the_connector() => {
                     notes.extend(self.stop_connector(&p, name));
@@ -504,7 +513,7 @@ impl<'a> Engine<'a> {
             emit(Event::StepDone { step });
         }
 
-        let destroyed = matches!(action, Action::Destroy { .. }) && ending == Ending::Done;
+        let destroyed = destroy && ending == Ending::Done;
         if finish_record(p, record, emit, |dir| {
             if destroyed {
                 self.forget(dir, name)

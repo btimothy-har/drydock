@@ -104,6 +104,16 @@ fn calls_since(world: &World, before: usize) -> impl Iterator<Item = String> {
     (before + 1..=world.op_calls()).map(|n| world.recorded(&format!("argv.{n}")))
 }
 
+fn failure_of(ran: &Ran) -> String {
+    ran.events
+        .iter()
+        .find_map(|event| match event {
+            Event::StepFailed { message, .. } => Some(message.clone()),
+            _ => None,
+        })
+        .expect("a step failed")
+}
+
 fn notes_of(ran: &Ran) -> Vec<&String> {
     ran.events
         .iter()
@@ -320,6 +330,110 @@ fn a_destroy_reads_no_cloudflare_item_when_no_app_is_public() {
         calls_since(&world, before).all(|call| !call.contains("cloudflare")),
         "the item was read"
     );
+}
+
+#[test]
+fn a_connected_tunnel_that_cloudflare_will_not_delete_is_told_with_what_the_state_still_holds() {
+    let world = world();
+    world.set(
+        "apply-fails",
+        "failed to delete the tunnel (code 1022): it has active connections",
+    );
+
+    let ran = world.destroy_with(&world.engine(), &|| false);
+
+    assert_eq!(ran.ending, Ending::Failed);
+    assert_eq!(
+        failure_of(&ran),
+        "Cloudflare still saw the tunnel connected, so it did not delete the tunnel. The failure was: \"tofu apply failed: failed to delete the tunnel (code 1022): it has active connections\". What the state still holds of this destroy: Service \"tally\" (add 0, change 0, destroy 1); tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3); server orchard (add 0, change 0, destroy 1). Everything else the apply was to remove is gone; the login keys and the machine were not touched. Run the same destroy again: it removes what is left."
+    );
+    assert_eq!(world.vault_titles().len(), 8, "no key item is deleted");
+}
+
+#[test]
+fn the_advice_for_a_connected_tunnel_is_given_only_for_cloudflares_code_on_the_tunnel() {
+    let rows = [
+        (
+            "the tunnel named with a capital",
+            "error deleting Cloudflare Tunnel: cannot delete (1022)",
+            true,
+        ),
+        (
+            "the code ending the sentence",
+            "tunnel delete: error 1022.",
+            true,
+        ),
+        (
+            "a part of a tunnel's id",
+            "failed to delete the tunnel a1b2c3d4-1022-4e5f-8a9b-0c1d2e3f4a5b: permission denied",
+            false,
+        ),
+        (
+            "digits inside an account id",
+            "failed to delete the tunnel in account ab1022cd: permission denied",
+            false,
+        ),
+        (
+            "a longer number",
+            "failed to delete the tunnel: code 10220",
+            false,
+        ),
+        (
+            "a word joined to the digits by an underscore",
+            "failed to delete the tunnel tunnel_1022: permission denied",
+            false,
+        ),
+        (
+            "the code of another object",
+            "failed to update the record (code 1022): it is locked",
+            false,
+        ),
+    ];
+
+    for (case, said, advised) in rows {
+        let world = world();
+        world.set("apply-fails", said);
+
+        let ran = world.destroy_with(&world.engine(), &|| false);
+
+        let told = failure_of(&ran);
+        assert_eq!(
+            told.starts_with("Cloudflare still saw the tunnel connected"),
+            advised,
+            "{case}: {told}"
+        );
+        if !advised {
+            assert_eq!(told, format!("tofu apply failed: {said}"), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_connected_tunnel_whose_leftovers_cannot_be_read_is_told_with_the_reason() {
+    let world = world();
+    world.apply_fails_and_plans_fail_after_it("the tunnel has connections: code 1022");
+
+    let ran = world.destroy_with(&world.engine(), &|| false);
+
+    let said = failure_of(&ran);
+    assert!(
+        said.starts_with("Cloudflare still saw the tunnel connected, so it did not delete the tunnel. The failure was: \"tofu apply failed: the tunnel has connections: code 1022\". What is left could not be read ("),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("). Run the same destroy again: it removes what is left."),
+        "{said}"
+    );
+}
+
+#[test]
+fn another_failure_of_the_apply_keeps_the_words_of_opentofu() {
+    let world = world();
+    world.set("apply-fails", "the vendor said no");
+
+    let ran = world.destroy_with(&world.engine(), &|| false);
+
+    assert_eq!(failure_of(&ran), "tofu apply failed: the vendor said no");
 }
 
 // Every way a destroy is cut: a stop asked at each of the five steps that ask (the connector's

@@ -1,7 +1,7 @@
 //! What a destroy does with OpenTofu's one apply and what ends it: the stop of the tunnel
-//! connector, the rows of the Services and Cloudflare objects the apply changes, then the machine
-//! leaves Tailscale, every login key item drydock made for the server leaves 1Password, and the
-//! server's row and folder go.
+//! connector, the rows of the Services and Cloudflare objects the apply changes, the words for a
+//! tunnel Cloudflare would not delete, then the machine leaves Tailscale, every login key item
+//! drydock made for the server leaves 1Password, and the server's row and folder go.
 
 use std::collections::BTreeMap;
 
@@ -9,13 +9,13 @@ use drydock_core::error::{Error, Result};
 use drydock_core::types::{AppName, NonEmpty, ServerName};
 
 use super::plan::{Account, Step, TUNNEL_CONNECTOR, Verb};
-use super::{Engine, Prepared};
+use super::{Engine, Prepared, server_counts};
 use crate::model::App;
 use crate::op::OpClient;
 use crate::remote::Remote;
 use crate::ssh::Login;
-use crate::tofu::Summary;
 use crate::tofu::address::{define_public, define_service, destroys_tunnel, machine_only};
+use crate::tofu::{Mode, Summary, Tofu};
 use crate::workdir::ServerDir;
 
 /// How the machine's removal from Tailscale ended.
@@ -79,6 +79,55 @@ pub(super) fn address_rows(
     let mut rows = define_service(name, changes, apps);
     rows.extend(define_public(name, changes));
     rows
+}
+
+/// Whether OpenTofu's failure is Cloudflare refusing to delete a tunnel it still sees connected:
+/// a message about a tunnel that holds the code 1022 as a whole word, so that an account, zone or
+/// tunnel id that happens to hold those digits is not taken for it.
+fn is_the_connected_tunnel(message: &str) -> bool {
+    message.to_lowercase().contains("tunnel")
+        && message
+            .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+            .any(|word| word == "1022")
+}
+
+/// Cloudflare refuses to delete a tunnel it still sees connected, and says so with its code
+/// 1022. What the state holds afterwards is read again, so that the person is told what a rerun
+/// removes; the failure stays in the message.
+pub(super) fn explain_the_refusal(
+    tofu: &Tofu,
+    name: &ServerName,
+    apps: &BTreeMap<AppName, App>,
+    refused: Error,
+) -> Error {
+    if !is_the_connected_tunnel(&refused.message) {
+        return refused;
+    }
+    let first = format!(
+        "Cloudflare still saw the tunnel connected, so it did not delete the tunnel. The failure was: \"{}\".",
+        refused.message
+    );
+    let rerun = "Run the same destroy again: it removes what is left.";
+    Error::failure(match tofu.plan(Mode::Destroy) {
+        Ok(left) => {
+            let mut held: Vec<String> = address_rows(name, &left, apps)
+                .into_iter()
+                .map(|row| row.target)
+                .collect();
+            let machine = machine_of(&left);
+            if !machine.is_empty() {
+                held.push(server_counts(name, &machine));
+            }
+            format!(
+                "{first} What the state still holds of this destroy: {}. Everything else the apply was to remove is gone; the login keys and the machine were not touched. {rerun}",
+                held.join("; ")
+            )
+        }
+        Err(e) => format!(
+            "{first} What is left could not be read ({}). {rerun}",
+            e.message
+        ),
+    })
 }
 
 impl Engine<'_> {
