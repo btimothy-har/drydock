@@ -1,0 +1,19 @@
+[package]
+name = "drydock-server"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "drydock_server"
+
+[[bin]]
+name = "drydock-server"
+path = "src/main.rs"
+
+[dependencies]
+drydock-core = { path = "../drydock-core" }
+serde_json = "=1.0.157"
+
+[lints.clippy]
+all = "deny"

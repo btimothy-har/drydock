@@ -1,0 +1,302 @@
+//! What the server program does. The platform (the bundle, the tool, the token, the profile,
+//! the units and the proof) comes first; the rows of `PHASES` follow it. `drydock-server plan` and
+//! `apply` fill one `Report` with the steps, notes and failure of the platform and then of each
+//! row, and print it as one `Outcome` document.
+
+pub mod journal;
+mod report;
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::io::{BufRead, Read, Write};
+use std::path::Path;
+
+use drydock_core::cli::{self, Spec};
+use drydock_core::error::{Error, Result};
+use drydock_core::paths::Paths;
+use drydock_core::process::{Cmd, Program, Runner, Secret};
+use drydock_core::request::{Request, RequestApp, WireToken};
+use drydock_core::state::{PrivateRoute, State};
+use drydock_core::types::{AppName, ServiceName, StageDir};
+use journal::Journal;
+
+pub use report::Report;
+
+/// What every phase is given. Reading and writing the state file is the business of the
+/// phase that needs it.
+pub struct Ctx<'a> {
+    pub paths: &'a Paths,
+    pub runner: &'a Runner,
+    pub stage: &'a Path,
+    /// What the Mac asked for, read once from standard input.
+    pub request: &'a Request,
+    /// The running program's own file, which says where in the Nix store the tool is.
+    pub exe: &'a Path,
+    /// Set by the services phase for the phases after it: the wanted Services that were set
+    /// by hand and are left alone, which the state must not record.
+    pub held_back: RefCell<BTreeSet<ServiceName>>,
+}
+
+pub struct Phase {
+    pub name: &'static str,
+    /// What this phase would do, as steps and notes on the report; an error ends the run.
+    pub plan: fn(&Ctx, &mut Report) -> Result<()>,
+    pub apply: fn(&Ctx, &mut Report) -> Result<()>,
+}
+
+/// Refuses an ordinary user: the commands that change the machine run under sudo, and the
+/// first thing each of them does is ask whose it is.
+pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
+    let root = matches!(
+        runner.run(Cmd::new(Program::Id).arg("-u")),
+        Ok(out) if out.status == 0 && out.stdout.trim_ascii() == b"0"
+    );
+    if root {
+        Ok(())
+    } else {
+        Err(Error::failure(format!("{command} must run as root")))
+    }
+}
+
+/// In the order they run, after the platform: the services first, because removing one
+/// needs its name in the state before the users phase rewrites it.
+pub const PHASES: &[Phase] = &[
+    Phase {
+        name: "services",
+        plan: services::plan,
+        apply: services::apply,
+    },
+    Phase {
+        name: "users",
+        plan: users::plan,
+        apply: users::apply,
+    },
+    Phase {
+        name: "tunnel",
+        plan: tunnel::plan,
+        apply: tunnel::apply,
+    },
+];
+
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> | set-hash <hash> | put-private <path> | stop-tunnel | secrets run|check|refresh <app>";
+
+const MAX_REQUEST_BYTES: u64 = 1_048_576;
+
+/// The app's private route as the state keeps it: its one private Service name at its port.
+pub(crate) fn wanted_route(app: &RequestApp) -> Option<PrivateRoute> {
+    app.private.clone().map(|name| PrivateRoute {
+        name,
+        port: app.port,
+    })
+}
+
+/// A token of the request as the `Secret` that may reach a child's standard input.
+pub(crate) fn secret_of(token: Option<&WireToken>) -> Result<Option<Secret>> {
+    token
+        .map(|t| Secret::token(String::from(t.clone())))
+        .transpose()
+}
+
+/// Reads the request to the end of standard input and refuses what is not a request, or
+/// what `op` could take for an option, before anything is printed or run.
+fn read_request(input: &mut impl BufRead) -> Result<Request> {
+    let mut bytes = Vec::new();
+    input
+        .take(MAX_REQUEST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::usage("request: cannot read standard input"))?;
+    if bytes.len() as u64 > MAX_REQUEST_BYTES {
+        return Err(Error::usage(format!(
+            "request: larger than {MAX_REQUEST_BYTES} bytes"
+        )));
+    }
+    if bytes.trim_ascii().is_empty() {
+        return Err(Error::usage(
+            "request: standard input is empty; plan and apply read the request on standard input",
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Error::usage("request: standard input is not UTF-8 text"))?;
+    let request = Request::parse(&text).map_err(|e| Error::usage(format!("request: {e}")))?;
+    if request
+        .vault
+        .as_ref()
+        .is_some_and(|v| v.as_str().starts_with('-'))
+    {
+        return Err(Error::usage(
+            "request: the vault name must not start with '-'",
+        ));
+    }
+    for (app, wanted) in &request.apps {
+        if wanted
+            .secrets_item
+            .as_ref()
+            .is_some_and(|i| i.as_str().starts_with('-'))
+        {
+            return Err(Error::usage(format!(
+                "request: the secrets item of app {app} must not start with '-'"
+            )));
+        }
+    }
+    Ok(request)
+}
+
+pub(crate) fn say(out: &mut (impl Write + ?Sized), line: &str) -> Result<()> {
+    writeln!(out, "{line}").map_err(|_| Error::failure("cannot write the output"))
+}
+
+/// The command line without the program name; the result is the exit code.
+pub fn run(
+    args: &[String],
+    paths: &Paths,
+    runner: &Runner,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<i32> {
+    let exe = std::env::current_exe()
+        .map_err(|_| Error::failure("cannot find the path of this program"))?;
+    run_with_exe(&exe, args, paths, runner, input, out)
+}
+
+/// `run` for a program that is at `exe`, so a test can put it in a scratch store.
+pub fn run_with_exe(
+    exe: &Path,
+    args: &[String],
+    paths: &Paths,
+    runner: &Runner,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<i32> {
+    run_phases(PHASES, exe, args, paths, runner, input, out)
+}
+
+/// `run_with_exe` with the rows of the phase table named, so a test of the platform alone
+/// can leave them out.
+pub fn run_phases(
+    phases: &[Phase],
+    exe: &Path,
+    args: &[String],
+    paths: &Paths,
+    runner: &Runner,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<i32> {
+    let Some((command, rest)) = args.split_first() else {
+        return Err(Error::usage(USAGE));
+    };
+    match command.as_str() {
+        "secrets" => secrets::run(rest, paths, runner, out),
+        "plan" | "apply" => {
+            let spec = Spec {
+                flags: &[],
+                valued: &["stage"],
+                positionals: 0..=0,
+            };
+            let parsed = cli::parse(&spec, rest.iter().cloned())?;
+            let stage = parsed
+                .values
+                .get("stage")
+                .ok_or_else(|| Error::usage(USAGE))?;
+            let stage = StageDir::try_from(stage.clone()).map_err(Error::usage)?;
+            let request = read_request(input)?;
+            // A state this server cannot read is refused before anything changes, as a document.
+            if let Err(error) = State::load(&paths.state_file()) {
+                let mut report = Report::default();
+                report.stop("state", error.message);
+                return report.print(out);
+            }
+            let ctx = Ctx {
+                paths,
+                runner,
+                stage: Path::new(stage.as_str()),
+                request: &request,
+                exe,
+                held_back: RefCell::default(),
+            };
+            match command.as_str() {
+                "plan" => plan(&ctx, phases, out),
+                _ => apply(&ctx, phases, out),
+            }
+        }
+        "purge" => {
+            let app = AppName::try_from(one_argument(rest)?).map_err(Error::usage)?;
+            admin::purge(paths, runner, &app, out)?;
+            Ok(0)
+        }
+        "set-hash" => {
+            let hash = admin::parse_hash_arg(&one_argument(rest)?)?;
+            admin::set_hash(paths, runner, &hash, out)?;
+            Ok(0)
+        }
+        "stop-tunnel" => {
+            no_arguments(rest)?;
+            tunnel::stop(paths, runner, out)?;
+            Ok(0)
+        }
+        "put-private" => {
+            tunnel::put_private(Path::new(&one_argument(rest)?), input)?;
+            Ok(0)
+        }
+        _ => Err(Error::usage(USAGE)),
+    }
+}
+
+fn no_arguments(args: &[String]) -> Result<()> {
+    let spec = Spec {
+        flags: &[],
+        valued: &[],
+        positionals: 0..=0,
+    };
+    cli::parse(&spec, args.iter().cloned()).map(drop)
+}
+
+fn one_argument(args: &[String]) -> Result<String> {
+    let spec = Spec {
+        flags: &[],
+        valued: &[],
+        positionals: 1..=1,
+    };
+    let mut parsed = cli::parse(&spec, args.iter().cloned())?;
+    Ok(parsed.positionals.remove(0))
+}
+
+/// Runs the rows in order into the report, stopping at the first that fails.
+pub fn run_rows(ctx: &Ctx, phases: &[Phase], applying: bool, report: &mut Report) -> bool {
+    phases.iter().all(|phase| {
+        report.run(phase.name, |r| {
+            if applying {
+                (phase.apply)(ctx, r)
+            } else {
+                (phase.plan)(ctx, r)
+            }
+        })
+    })
+}
+
+fn plan(ctx: &Ctx, phases: &[Phase], out: &mut impl Write) -> Result<i32> {
+    let mut report = Report::default();
+    let _ = report.run("platform", |r| platform::plan(ctx, r))
+        && run_rows(ctx, phases, false, &mut report);
+    report.print(out)
+}
+
+fn apply(ctx: &Ctx, phases: &[Phase], out: &mut impl Write) -> Result<i32> {
+    let mut report = Report::default();
+    let root = require_root(ctx.runner, "apply");
+    let _ = report.run("platform", |r| {
+        root.clone()?;
+        platform::apply(ctx, r)
+    }) && run_rows(ctx, phases, true, &mut report)
+        // Last, so that an app the phases just made has its secrets fetched by the unit.
+        && report.run("platform", |r| {
+            if secrets::missing(ctx.paths)? {
+                platform::start_secrets(ctx, r)?;
+            }
+            Ok(())
+        });
+    // A failed run is compacted too, so that the file keeps only what a rerun must finish.
+    if root.is_ok() {
+        report.run("journal", |_| Journal::new(ctx.paths.journal()).compact());
+    }
+    report.print(out)
+}
