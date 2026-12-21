@@ -1,5 +1,5 @@
 //! The Cloudflare credential: asked once at the first public address, checked read-only
-//! through `curl` and kept in its own 1Password item. The token is a
+//! through `curl`, kept in its own 1Password item and read back from it. The token is a
 //! `Secret` all along: it reaches `curl` and `op` on standard input only. The lookup of a DNS
 //! record by name is the one read an add makes before it creates one.
 
@@ -18,12 +18,22 @@ const ACCOUNT_FIELD: &str = "account";
 
 const ZONES: &str = "https://api.cloudflare.com/client/v4/zones";
 const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
+const EDIT: &str = "edit it in the 1Password app, or delete it there and add the address again";
 
 /// What the owner typed, before the check.
 #[derive(Debug)]
 pub struct Answers {
     pub token: Secret,
     pub domains: Vec<Zone>,
+}
+
+/// What the engine takes: the token, the named domains, and the account that owns them.
+#[derive(Debug)]
+pub struct Credential {
+    pub token: Secret,
+    /// Sorted, without duplicates, never empty.
+    pub domains: Vec<Zone>,
+    pub account: NonEmpty,
 }
 
 // Domains split on spaces and commas, lower-cased, sorted, without duplicates. An error says
@@ -183,4 +193,54 @@ pub fn keep(
         ))
     })?;
     Ok(Outcome::Made)
+}
+
+/// The kept credential: one `op` call, the second under the unlock's approval. `None` before
+/// the first public address.
+pub fn read(op: &OpClient) -> Result<Option<Credential>> {
+    let Some(item) = op.item(ITEM)? else {
+        return Ok(None);
+    };
+    let lacks = |label: &str| {
+        Error::failure(format!(
+            "the item \"{ITEM}\" has no field \"{label}\": {EDIT}"
+        ))
+    };
+    let domains = item.text(DOMAINS_FIELD).map_err(|_| lacks(DOMAINS_FIELD))?;
+    let domains = match zones(domains) {
+        Some(Ok(domains)) => domains,
+        None => {
+            return Err(Error::failure(format!(
+                "the item \"{ITEM}\" names no domain: {EDIT}"
+            )));
+        }
+        Some(Err(_)) => {
+            return Err(Error::failure(format!(
+                "the item \"{ITEM}\" has a domain that is not a name like example.test: edit it in the 1Password app"
+            )));
+        }
+    };
+    let account = item
+        .text(ACCOUNT_FIELD)
+        .ok()
+        .and_then(|account| NonEmpty::try_from(account.to_owned()).ok())
+        .ok_or_else(|| lacks(ACCOUNT_FIELD))?;
+    let token = item
+        .into_field(TOKEN_FIELD)
+        .map_err(|_| lacks(TOKEN_FIELD))?;
+    Ok(Some(Credential {
+        token,
+        domains,
+        account,
+    }))
+}
+
+/// For the plain commands, which never ask: the kept credential, or what is missing.
+pub fn required(op: &OpClient) -> Result<Credential> {
+    read(op)?.ok_or_else(|| {
+        Error::failure(format!(
+            "Cloudflare is not set up: there is no item \"{ITEM}\" in vault \"{}\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+            op.vault()
+        ))
+    })
 }

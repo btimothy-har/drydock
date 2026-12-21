@@ -4,7 +4,7 @@
 mod common;
 
 use common::{FakeOp, NO_WAIT, runner_of, stepping, wait};
-use drydock::cloudflare::{Answers, Outcome, keep};
+use drydock::cloudflare::{Answers, Outcome, keep, read, required};
 use drydock::op::OpClient;
 use drydock::vendor::Check;
 use drydock_core::error::Result;
@@ -288,4 +288,80 @@ fn nobody_approving_1password_ends_the_keep_before_curl_is_run() {
             .contains("did not approve this Mac")
     );
     assert!(op.curl_run(1).is_none());
+}
+
+#[test]
+fn the_kept_item_reads_back_as_the_credential_and_asks_op_once_and_curl_never() {
+    let op = FakeOp::new(&[(&item(&all_fields()), "", 0)]);
+
+    let credential = read(&op.child()).unwrap().unwrap();
+
+    let names: Vec<_> = credential
+        .domains
+        .iter()
+        .map(|zone| zone.as_str())
+        .collect();
+    assert_eq!(names, ["alpha.test", "beta.test"]);
+    assert_eq!(credential.account.as_str(), "acc123");
+    assert_eq!(op.reveal(&credential.token), TOKEN);
+    assert!(!format!("{credential:?}").contains(TOKEN));
+    assert_eq!(op.recorded("count").unwrap(), "1\n");
+    assert!(op.curl_run(1).is_none() && op.argv(2).is_none());
+}
+
+#[test]
+fn with_no_item_the_plain_path_says_what_is_missing_and_starts_nothing() {
+    let op = FakeOp::new(&[("", NOT_AN_ITEM, 1)]);
+
+    let none = read(&op.child()).unwrap();
+    let missing = required(&in_harbor(&op)).unwrap_err();
+
+    assert!(none.is_none());
+    assert_eq!(
+        missing.message,
+        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"harbor\". Add the public address on the drydock screen, in a terminal; nothing was asked or written."
+    );
+    assert!(op.curl_run(1).is_none() && op.argv(3).is_none());
+    assert_eq!(
+        op.argv(2).unwrap(),
+        words("item|get|cloudflare|--vault|harbor|--format|json")
+    );
+}
+
+#[test]
+fn an_item_that_lacks_a_field_or_holds_a_bad_domain_is_an_error_naming_what_to_do() {
+    let edit = "edit it in the 1Password app, or delete it there and add the address again";
+    let mut bad_domain = all_fields();
+    bad_domain[1].2 = "alpha.test Not-A-Name";
+    let mut cases = vec![(
+        "a bad domain",
+        item(&bad_domain),
+        "the item \"cloudflare\" has a domain that is not a name like example.test: edit it in the 1Password app".to_owned(),
+    )];
+    let mut no_domain = all_fields();
+    no_domain[1].2 = " , ";
+    cases.push((
+        "an emptied domain list",
+        item(&no_domain),
+        format!("the item \"cloudflare\" names no domain: {edit}"),
+    ));
+    for (i, label) in ["cloudflare api token", "domains", "account"]
+        .iter()
+        .enumerate()
+    {
+        let mut fields = all_fields();
+        fields.remove(i);
+        cases.push((
+            "a missing field",
+            item(&fields),
+            format!("the item \"cloudflare\" has no field \"{label}\": {edit}"),
+        ));
+    }
+    for (case, existing, want) in cases {
+        let op = FakeOp::new(&[(&existing, "", 0)]);
+
+        let error = read(&op.child()).unwrap_err();
+
+        assert_eq!(error.message, want, "{case}");
+    }
 }
