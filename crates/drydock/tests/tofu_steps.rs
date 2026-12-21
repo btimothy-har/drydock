@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 
 use drydock::engine::plan::{Account, Step, Verb};
 use drydock::model::{App, ServerFile};
-use drydock::tofu::address::define_service;
+use drydock::tofu::address::{define_public, define_service};
 use drydock::tofu::{Mode, Summary};
 use drydock_core::types::AppName;
-use tofu_rig::{LANTERN, TALLY_WIKI, WIKI, orchard, planned, world};
+use tofu_rig::{LANTERN, ROUTE, TALLY_WIKI, TUNNEL, WIKI, orchard, planned, record, world};
 
 fn plan_of(lines: &[(&str, &str)]) -> Summary {
     let world = world();
@@ -44,6 +44,13 @@ fn apps_of(apps: &str) -> BTreeMap<AppName, App> {
     ))
     .unwrap()
     .apps
+}
+
+fn cloudflare(verb: Verb, target: &str) -> Step {
+    Step {
+        account: Account::Cloudflare,
+        ..step(verb, target)
+    }
 }
 
 #[test]
@@ -198,4 +205,82 @@ fn a_new_machine_needs_the_host_of_every_private_service_approved_changed_or_not
 
         assert_eq!(steps, expected, "{case}");
     }
+}
+
+#[test]
+fn the_public_address_is_defined_in_one_step_naming_what_it_makes() {
+    let rows = [
+        (
+            "everything made for one host",
+            vec![
+                (TUNNEL.to_owned(), "create"),
+                (ROUTE.to_owned(), "create"),
+                (record("lantern.example.test"), "create"),
+            ],
+            Some(cloudflare(
+                Verb::Create,
+                "tunnel orchard, the route and DNS record lantern.example.test (add 3, change 0, destroy 0)",
+            )),
+        ),
+        (
+            "a second host",
+            vec![
+                (record("lantern2.example.test"), "create"),
+                (ROUTE.to_owned(), "update"),
+            ],
+            Some(cloudflare(
+                Verb::Change,
+                "the route and DNS record lantern2.example.test (add 1, change 1, destroy 0)",
+            )),
+        ),
+        (
+            "everything removed",
+            vec![
+                (TUNNEL.to_owned(), "delete"),
+                (ROUTE.to_owned(), "delete"),
+                (record("lantern.example.test"), "delete"),
+            ],
+            Some(cloudflare(
+                Verb::Remove,
+                "tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)",
+            )),
+        ),
+        (
+            "two records",
+            vec![
+                (record("b.example.test"), "create"),
+                (record("a.example.test"), "create"),
+            ],
+            Some(cloudflare(
+                Verb::Create,
+                "DNS records a.example.test and b.example.test (add 2, change 0, destroy 0)",
+            )),
+        ),
+        (
+            "three records",
+            vec![
+                (record("c.example.test"), "create"),
+                (record("a.example.test"), "create"),
+                (record("b.example.test"), "create"),
+            ],
+            Some(cloudflare(
+                Verb::Create,
+                "DNS records a.example.test, b.example.test and c.example.test (add 3, change 0, destroy 0)",
+            )),
+        ),
+        (
+            "only the machine changes",
+            vec![("vultr_instance.server".to_owned(), "create")],
+            None,
+        ),
+    ];
+
+    for (case, resources, expected) in rows {
+        let lines: Vec<(&str, &str)> = resources.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+
+        let step = define_public(&orchard(), &plan_of(&lines));
+
+        assert_eq!(step, expected, "{case}");
+    }
+    assert_eq!(define_public(&orchard(), &Summary::default()), None);
 }

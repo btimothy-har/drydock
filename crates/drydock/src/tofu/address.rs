@@ -277,6 +277,55 @@ pub fn define_service(
     steps
 }
 
+/// The step that defines, changes or removes the tunnel, its route and the DNS records a plan
+/// names; none when the plan holds no Cloudflare object. The step carries no undo.
+pub fn define_public(server: &ServerName, plan: &Summary) -> Option<Step> {
+    let of = |kind: &str| -> Vec<&Resource> {
+        plan.resources.iter().filter(|r| r.kind() == kind).collect()
+    };
+    let (tunnel, route, records) = (of(TUNNEL), of(ROUTE), of(RECORD));
+    let all: Vec<Resource> = [&tunnel, &route, &records]
+        .into_iter()
+        .flatten()
+        .map(|r| (*r).clone())
+        .collect();
+    if all.is_empty() {
+        return None;
+    }
+    let mut hosts: Vec<&str> = records.iter().filter_map(|r| r.key()).collect();
+    hosts.sort_unstable();
+    let mut objects = Vec::new();
+    if !tunnel.is_empty() {
+        objects.push(format!("tunnel {server}"));
+    }
+    if !route.is_empty() {
+        objects.push("the route".to_owned());
+    }
+    match hosts.as_slice() {
+        [] => {}
+        [one] => objects.push(format!("DNS record {one}")),
+        many => objects.push(format!("DNS records {}", and(many))),
+    }
+    let own = Summary::of(all);
+    Some(step(
+        Account::Cloudflare,
+        own.verb(),
+        format!("{} ({})", and(&objects), own.counts()),
+    ))
+}
+
+// "a", "a and b", "a, b and c".
+fn and<S: AsRef<str>>(words: &[S]) -> String {
+    match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
+        Some((only, _)) => only.as_ref().to_owned(),
+        None => String::new(),
+    }
+}
+
 fn step(account: Account, verb: Verb, target: String) -> Step {
     Step {
         account,
