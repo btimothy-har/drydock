@@ -28,10 +28,11 @@ pub mod outputs;
 mod vault;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use drydock::engine::event::{Ending, Event};
@@ -271,8 +272,18 @@ pub fn what_failed(events: &[Event]) -> String {
 
 // The operator item as 1Password gives it in the vault `vault_id`, and the SSH Key item holding
 // the admin key, built through a canned `op` that is gone before the world's own stand-ins
-// exist: one test holds one set at a time.
-fn operator_item(vault_id: &str) -> Item {
+// exist: one test holds one set at a time. The item never changes, and the two runs of `op`
+// it takes cost about 80 ms, so a test binary builds each once.
+fn operator_item(vault_id: &str) -> Arc<Item> {
+    static ITEMS: Mutex<BTreeMap<String, Arc<Item>>> = Mutex::new(BTreeMap::new());
+    let mut items = ITEMS.lock().unwrap_or_else(|e| e.into_inner());
+    let item = items
+        .entry(vault_id.to_owned())
+        .or_insert_with(|| Arc::new(build_operator_item(vault_id)));
+    Arc::clone(item)
+}
+
+fn build_operator_item(vault_id: &str) -> Item {
     let operator = json!({"id": "x", "title": "operator", "vault": {"id": vault_id, "name": "drydock"}, "fields": [
         {"label": "vultr api key", "value": "vultr-value"},
         {"label": "tailscale client id", "value": "client-id-value"},
@@ -299,12 +310,12 @@ pub struct World {
     pub work: PathBuf,
     pub workdir: Workdir,
     store: Box<dyn Store>,
-    item: Item,
+    item: Arc<Item>,
     // The operator item as a run under another vault of the same name, in another account, reads
     // it; built here because a canned `op` cannot be made once the world's stand-ins exist.
-    elsewhere: Item,
+    elsewhere: Arc<Item>,
     // The operator item as an answer that gives the vault no id.
-    unnamed: Item,
+    unnamed: Arc<Item>,
     runner: Runner,
     op: OpClient,
 }
