@@ -102,9 +102,10 @@ impl<'r> Course<'r> {
     }
 }
 
-// A plan made again under the lock the run holds is run only when it is the plan shown.
-pub(super) fn refuse_unless_shown(planned: &Plan, shown: &Plan) -> Result<()> {
-    if planned == shown {
+// A plan made again under the lock the run holds is run only when it is the plan shown and no
+// earlier run has left something to store first.
+pub(super) fn refuse_unless_shown(held: &Prepared, planned: &Plan, shown: &Plan) -> Result<()> {
+    if held.left.is_none() && planned == shown {
         return Ok(());
     }
     Err(Error::failure(
@@ -125,11 +126,11 @@ impl<'a> Engine<'a> {
         let mut held = self.prepare(&lock, action)?;
         let job = Job::of(action, &held.record)?;
         if let Some(left) = self.leftovers(&held, &job)? {
-            refuse_unless_shown(&left, shown)?;
+            refuse_unless_shown(&held, &left, shown)?;
             return self.finish_removal(&job, emit, stop);
         }
         let (login, built) = self.build_app(&held, &job)?;
-        refuse_unless_shown(&built.plan, shown)?;
+        refuse_unless_shown(&held, &built.plan, shown)?;
         let remote = Remote::new(&login);
         let mut c = Course::new(emit, stop);
         // A stop heard before the first step leaves nothing written.

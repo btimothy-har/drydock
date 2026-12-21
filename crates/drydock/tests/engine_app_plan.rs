@@ -407,6 +407,25 @@ fn a_plan_that_differs_from_the_one_shown_is_refused_before_anything_is_done() {
 }
 
 #[test]
+fn a_plan_shown_before_a_killed_run_left_a_state_is_refused_before_anything_is_done() {
+    let apps = Apps::new();
+    let shown = planned(&apps, &tally());
+    apps.world.leave_next_state();
+    let mark = apps.calls().len();
+
+    let refused = apps
+        .engine()
+        .run(&tally(), &shown, &mut |_| (), &|| false)
+        .unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "the plan changed since it was shown; nothing was done: open it again"
+    );
+    assert!(only_reads(&apps.calls_after(mark)));
+}
+
+#[test]
 fn an_add_is_planned_with_what_a_killed_run_left_in_the_folder_stored_first() {
     let apps = Apps::new();
     apps.world.leave_next_state();
