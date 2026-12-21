@@ -1,18 +1,19 @@
-//! What an add checks before it changes anything: that no other server holds the names it wants
-//! and that OpenTofu's plan over the apps reaches nothing but addresses and creates no Service
-//! the tailnet already holds.
+//! What an add checks before it changes anything: that no other server holds the names it wants,
+//! that OpenTofu's plan over the apps reaches nothing but addresses, and that the objects the plan
+//! creates are not already held in the vendors' accounts by someone else.
 
 use std::collections::BTreeMap;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::AppName;
+use drydock_core::types::{AppName, Zone};
 
 use super::Job;
 use crate::engine::{Engine, Prepared};
 use crate::model::App;
 use crate::tailscale::Client;
 use crate::tofu::Mode;
-use crate::tofu::address::{created_services, not_an_address};
+use crate::tofu::address::{created_hosts, created_services, not_an_address, zone_of};
+use crate::vendor::Vendors;
 use crate::workdir::Lock;
 
 // A name another server's app holds is one the tailnet or the zone would hold twice.
@@ -55,6 +56,7 @@ impl Engine<'_> {
     ) -> Result<()> {
         refuse_a_name_of_another_server(p, wanted)?;
         let credential = self.credential_of(apps)?;
+        let domains: Vec<Zone> = credential.iter().flat_map(|c| c.domains.clone()).collect();
         let inputs = self.machine_inputs(p, job.server)?;
         let tofu = self.tofu_over(lock, p, inputs, apps, credential)?;
         tofu.init()?;
@@ -77,6 +79,23 @@ impl Engine<'_> {
                 if client.has_service(name)? {
                     return Err(Error::failure(format!(
                         "a Service named {name} already exists in Tailscale and is not one this server made: choose another private name, or delete that Service in Tailscale's console if nothing uses it"
+                    )));
+                }
+            }
+        }
+        let hosts = created_hosts(&changes);
+        if let Some(token) = tofu.cloudflare_token() {
+            let public = apps.values().filter_map(|app| app.public.as_ref());
+            for (host, zone) in public.filter_map(|host| Some((host, zone_of(host, &domains)?))) {
+                if hosts.contains(&host.as_str())
+                    && Vendors::new(self.runner).cloudflare_has_record(
+                        token,
+                        zone,
+                        host.as_str(),
+                    )?
+                {
+                    return Err(Error::failure(format!(
+                        "a DNS record for {host} already exists in Cloudflare and is not one this server made: choose another host, or delete that record in the Cloudflare dashboard if nothing uses it"
                     )));
                 }
             }

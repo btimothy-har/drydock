@@ -256,6 +256,7 @@ pub fn lantern() -> Action {
 }
 
 pub const SERVICE_TALLY: &str = "tailscale_service.private[\"tally\"]";
+pub const RECORD_LANTERN: &str = "cloudflare_dns_record.public[\"lantern.example.test\"]";
 
 /// An app of a record: private at its own name, or else public at `host`.
 pub fn held_app(port: u32, private: Option<&str>, key: bool) -> App {

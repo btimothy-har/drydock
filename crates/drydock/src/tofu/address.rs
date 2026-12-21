@@ -201,6 +201,11 @@ pub fn created_services(plan: &Summary) -> Vec<&str> {
     created(plan, SERVICE)
 }
 
+/// The hosts of the DNS records the plan creates.
+pub fn created_hosts(plan: &Summary) -> Vec<&str> {
+    created(plan, RECORD)
+}
+
 /// The plan with the address objects left out and its counts made again from what is left, so
 /// that the machine's row counts the machine alone.
 pub fn machine_only(plan: &Summary) -> Summary {

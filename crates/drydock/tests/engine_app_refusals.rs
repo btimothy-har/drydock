@@ -8,7 +8,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use app_rig::{Apps, SERVICE_TALLY, add, app, held_app, lantern, tally};
+use app_rig::{Apps, RECORD_LANTERN, SERVICE_TALLY, add, app, held_app, lantern, tally};
 use drydock::engine::Action;
 use drydock::engine::plan::Plan;
 use drydock::model::{App, ServerFile};
@@ -19,6 +19,10 @@ use support::server;
 
 type Refusal = (&'static str, fn(&Apps), Action, &'static str);
 type Planned = (&'static str, fn(&Apps), Action);
+
+const ZONE: &str = r#"{"success":true,"result":[{"id":"zone1"}]}"#;
+const RECORD: &str = r#"{"success":true,"result":[{"id":"rec1"}]}"#;
+const NO_ZONE: &str = r#"{"success":true,"result":[]}"#;
 
 // What `tofu plan` prints for the one object `action`d.
 fn plans(addr: &str, action: &str) -> String {
@@ -52,6 +56,22 @@ fn grove_holds(apps: &Apps, name: &str, held: App) {
         state: Some(StateFile::parse(state_text(1, "line", "opaque").into_bytes()).unwrap()),
     };
     apps.world.store().write(row).unwrap();
+}
+
+// OpenTofu creates lantern's DNS record, and Cloudflare answers the look at the zone with `zone`
+// and the look at the record with `record`, when it answers at all.
+fn lantern_lookups(apps: &Apps, zone: Option<&str>, record: Option<&str>) {
+    apps.world.put_cloudflare_item();
+    apps.world
+        .set("plan-summary", &plans(RECORD_LANTERN, "create"));
+    for (look, answer) in [
+        ("zone-example.test", zone),
+        ("record-lantern.example.test", record),
+    ] {
+        if let Some(answer) = answer {
+            apps.world.set(&format!("curl-out.{look}"), answer);
+        }
+    }
 }
 
 #[test]
@@ -132,6 +152,30 @@ fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing
             tally(),
             "Tailscale would not list this tailnet's Services: a private name needs Services and an OAuth client that may read them; a public name alone needs neither",
         ),
+        (
+            "a host a DNS record holds",
+            |apps| lantern_lookups(apps, Some(ZONE), Some(RECORD)),
+            lantern(),
+            "a DNS record for lantern.example.test already exists in Cloudflare and is not one this server made: choose another host, or delete that record in the Cloudflare dashboard if nothing uses it",
+        ),
+        (
+            "a zone that will not list its records",
+            |apps| lantern_lookups(apps, None, None),
+            lantern(),
+            "Cloudflare would not list the records of example.test: the token needs permission to read DNS in that domain",
+        ),
+        (
+            "a record lookup the token may not make",
+            |apps| lantern_lookups(apps, Some(ZONE), None),
+            lantern(),
+            "Cloudflare would not list the records of example.test: the token needs permission to read DNS in that domain",
+        ),
+        (
+            "a zone the token cannot see",
+            |apps| lantern_lookups(apps, Some(NO_ZONE), None),
+            lantern(),
+            "the token cannot see the domain example.test in Cloudflare: check the token's zone and DNS permissions and its domain list",
+        ),
     ];
     for (case, given, action, said) in rows {
         let apps = Apps::new();
@@ -170,13 +214,15 @@ fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing
 
 #[test]
 fn an_add_of_an_address_this_server_already_made_is_planned_without_reading_the_vendor() {
-    let apps = Apps::new();
-    apps.world
-        .set("plan-summary", &plans(SERVICE_TALLY, "replace"));
+    for (add, made) in [(tally(), SERVICE_TALLY), (lantern(), RECORD_LANTERN)] {
+        let apps = Apps::new();
+        apps.world.put_cloudflare_item();
+        apps.world.set("plan-summary", &plans(made, "replace"));
 
-    let (planned, _) = apps.plan(&tally());
+        let (planned, _) = apps.plan(&add);
 
-    assert!(planned.is_ok(), "{planned:?}");
+        assert!(planned.is_ok(), "{made}: {planned:?}");
+    }
 }
 
 #[test]
