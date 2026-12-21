@@ -48,8 +48,8 @@ impl Scroll {
     }
 
     /// The rows that show: `rows` itself when it fits, else a window of it and a last row saying
-    /// how many are out of sight.
-    pub fn window(&self, mut rows: Vec<String>) -> Vec<String> {
+    /// how many are out of sight; `letters` is whether j and k scroll on this page.
+    pub fn window(&self, mut rows: Vec<String>, letters: bool) -> Vec<String> {
         let total = rows.len();
         let page = shown(total);
         if page == total {
@@ -65,7 +65,8 @@ impl Scroll {
         out.push(if self.waited {
             format!("  {place}: look through to the last row first")
         } else {
-            format!("  {place}   Up/Down or j/k, PgUp/PgDn scroll")
+            let keys = if letters { "Up/Down or j/k" } else { "Up/Down" };
+            format!("  {place}   {keys}, PgUp/PgDn scroll")
         });
         out
     }

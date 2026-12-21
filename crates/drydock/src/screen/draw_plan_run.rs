@@ -77,9 +77,18 @@ pub fn review_header(review: &Review) -> String {
 }
 
 pub fn review_bar(review: &Review) -> String {
-    match &review.shown {
-        None => "Ctrl-c quit".to_owned(),
-        Some(_) => "y do it   n cancel   ? help".to_owned(),
+    match (&review.shown, &review.typed) {
+        (None, _) => "Ctrl-c quit".to_owned(),
+        (Some(_), Some(typed)) if typed.refused => {
+            format!(
+                "That is not the name; type it again: {}_   Esc cancel",
+                typed.text
+            )
+        }
+        (Some(_), Some(typed)) => {
+            format!("Type the name, then Enter: {}_   Esc cancel", typed.text)
+        }
+        (Some(_), None) => "y do it   n cancel   ? help".to_owned(),
     }
 }
 
@@ -330,12 +339,27 @@ pub fn help_rows(page: &Page) -> Vec<String> {
             "output: what each step's program said; l or Esc goes back",
         ),
     ];
+    // A page that asks for a typed name takes every letter as text, so j and k do not scroll.
+    let asks_name = matches!(page, Page::Review(review) if review.asks_name());
     let scroll = [
-        ("Up/Down j/k", "scroll a row"),
+        (
+            if asks_name { "Up/Down" } else { "Up/Down j/k" },
+            "scroll a row",
+        ),
         ("PgUp/PgDn", "scroll a page"),
         ("?", "this page; any key closes it"),
     ];
     let (keys, after): (Vec<(&str, &str)>, &str) = match page {
+        Page::Review(_) if asks_name => (
+            vec![
+                (
+                    "Enter",
+                    "do the plan when the text typed is the server's name (after the last row was on screen)",
+                ),
+                ("Esc", "cancel and go back to Home"),
+            ],
+            "Nothing is changed before the yes.",
+        ),
         Page::Review(_) => (
             vec![
                 (

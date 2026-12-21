@@ -15,10 +15,16 @@ use super::new_server::NewServer;
 use super::scroll::Scroll;
 use super::{Home, Page};
 
+// What a server's name can be at most, so a name typed past its own length is still the text
+// that was typed and is refused, never cut to the name.
+const LONGEST_NAME: usize = 31;
+
 /// What the page that asked for an action keeps, to go back to when the plan cannot be made and
 /// to plan again from.
 pub enum Kept {
     New(NewServer),
+    /// Destroy is asked for from Home by a key: there is nothing to keep.
+    Home,
 }
 
 // Only so a page can be taken apart where it stands.
@@ -43,11 +49,18 @@ pub fn heading(action: &Action) -> String {
 }
 
 impl Kept {
-    /// The page the plan could not be made from, saying why: the form.
-    pub fn back(self, why: String) -> Page {
-        let Kept::New(mut form) = self;
-        form.error = Some(why);
-        Page::New(form)
+    /// The page the plan could not be made from, saying why: the form, or Home with a note.
+    pub fn back(self, why: String, home: &mut Home) -> Page {
+        match self {
+            Kept::New(mut form) => {
+                form.error = Some(why);
+                Page::New(form)
+            }
+            Kept::Home => {
+                home.note = Some(why);
+                Page::Home
+            }
+        }
     }
 }
 
@@ -57,15 +70,26 @@ pub struct Review {
     pub kept: Kept,
     pub action: Action,
     pub shown: Option<Shown>,
+    /// The name typed as the yes, for an action that asks for it.
+    pub typed: Option<Typed>,
     scroll: Scroll,
+}
+
+/// The name a person has typed so far, and whether the last Enter found it wrong.
+#[derive(Default)]
+pub struct Typed {
+    pub text: String,
+    pub refused: bool,
 }
 
 impl Review {
     pub fn new(kept: Kept, action: Action) -> Review {
+        let typed = matches!(action, Action::Destroy { .. }).then(Typed::default);
         Review {
             kept,
             action,
             shown: None,
+            typed,
             scroll: Scroll::default(),
         }
     }
@@ -76,18 +100,48 @@ impl Review {
         self.scroll.key(code, letter, total)
     }
 
-    /// What a key does on the shown plan: `y` is the yes, else the scroll keys move the rows.
-    /// The plan when this key was the yes; every yes goes through `confirm`.
+    /// Whether the keys of the shown plan go to a name being typed.
+    pub fn asks_name(&self) -> bool {
+        self.shown.is_some() && self.typed.is_some()
+    }
+
+    /// What a key does on the shown plan: it types or edits the name when the plan asks for one,
+    /// else `y` is the yes, else the scroll keys move the rows. The plan when this key was the
+    /// yes; every yes goes through `confirm`.
     pub fn key(&mut self, code: KeyCode, letter: Option<char>) -> Option<Shown> {
-        if letter == Some('y') {
-            return self.confirm();
+        if !self.asks_name() {
+            if letter == Some('y') {
+                return self.confirm();
+            }
+            self.scrolled(code, letter);
+            return None;
         }
-        self.scrolled(code, letter);
+        let name = self.action.name().as_str();
+        let typed = self.typed.as_mut()?;
+        typed.refused = false;
+        match (code, letter) {
+            (KeyCode::Backspace, _) => {
+                typed.text.pop();
+            }
+            (KeyCode::Enter, _) if typed.text == name => return self.confirm(),
+            (KeyCode::Enter, _) => {
+                typed.text.clear();
+                typed.refused = true;
+            }
+            (_, Some(c))
+                if (c.is_ascii_alphanumeric() || c == '-') && typed.text.len() <= LONGEST_NAME =>
+            {
+                typed.text.push(c);
+            }
+            _ => {
+                self.scrolled(code, None);
+            }
+        }
         None
     }
 
-    /// The plan, taken, when the person has seen every row of it: every confirmation goes
-    /// through this, and a refusal is said on the page.
+    /// The plan, taken, when the person has seen every row of it: every confirmation (a `y`, a
+    /// typed name) goes through this, and a refusal is said on the page.
     pub fn confirm(&mut self) -> Option<Shown> {
         let total = review_body(self).len();
         if self.shown.is_some() && self.scroll.seen(total) {
@@ -99,7 +153,7 @@ impl Review {
 
     /// The rows of the plan that show.
     pub fn window(&self, rows: Vec<String>) -> Vec<String> {
-        self.scroll.window(rows)
+        self.scroll.window(rows, !self.asks_name())
     }
 }
 
@@ -229,7 +283,8 @@ impl Run {
         } else {
             Mark::Started
         };
-        let prepare = matches!(action, Action::New { .. }).then_some(first);
+        let prepare =
+            matches!(action, Action::New { .. } | Action::Destroy { .. }).then_some(first);
         Run {
             kept,
             action,
@@ -255,7 +310,7 @@ impl Run {
 
     /// The rows of the run that show.
     pub fn window(&self, rows: Vec<String>) -> Vec<String> {
-        self.scroll.window(rows)
+        self.scroll.window(rows, true)
     }
 
     /// Ctrl-c on a run that is not over: the first asks whether to stop after the step, and

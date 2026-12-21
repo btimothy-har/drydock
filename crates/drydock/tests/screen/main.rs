@@ -4,10 +4,12 @@
 mod agent;
 mod checks;
 mod creating;
+mod destroy;
 mod first_start;
 mod home;
 mod new_run;
 mod new_server;
+mod orders;
 mod pick;
 mod prepare_row;
 mod scrolling;

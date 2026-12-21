@@ -160,8 +160,14 @@ fn the_marked_row_begins_with_an_arrow_in_the_two_columns_every_other_row_leaves
 
 #[test]
 fn the_key_bar_names_the_movement_keys_only_where_there_are_rows_to_select() {
+    let on_an_app = || {
+        let mut screen = screen_of(HARBOR_AND_ORCHARD);
+        screen.key(key(KeyCode::Down));
+        screen
+    };
     let cases = [
         (screen_of(HARBOR_AND_ORCHARD), BAR_WITH_ROWS),
+        (on_an_app(), "Up/Down select   n new server   q quit"),
         (screen_of(&[]), BAR),
     ];
 

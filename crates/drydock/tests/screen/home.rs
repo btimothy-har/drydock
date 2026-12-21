@@ -5,7 +5,7 @@ use drydock_core::types::Port;
 use super::*;
 
 pub const BAR: &str = "n new server   q quit";
-pub const BAR_WITH_ROWS: &str = "Up/Down select   n new server   q quit";
+pub const BAR_WITH_ROWS: &str = "Up/Down select   n new server   D destroy   q quit";
 pub const HEADER: &str =
     " drydock                                                              vault ops";
 pub const HEAD: &str = "  SERVER / APP      ADDRESS                               PORT       STATE";
