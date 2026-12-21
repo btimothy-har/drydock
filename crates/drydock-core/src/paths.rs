@@ -38,28 +38,70 @@ pub const LEDGER: &str = "/home/drydock/.local/state/drydock/ledger";
 pub const APPLIED_COMMIT: &str = "/home/drydock/.config/drydock/applied-commit";
 pub const OP_CHECKED: &str = "/home/drydock/.config/drydock/op-checked";
 
-// The text is a macro so `concat!` can build the remote command from it as a literal.
+// The text is a macro so `concat!` can build the remote command from it as a literal. A script
+// runs under the server's lock and looks at the stage again first: the Mac's probe ran before the
+// lock was taken, and another run may have finished the work since.
 macro_rules! stage_script {
     () => {
-        "set -eu; d=/var/lib/drydock; install -d -m 0755 -o root -g root \"$d\"; rm -rf \"$d/stage\"; mkdir -m 0755 \"$d/stage\" \"$d/stage/tree\"; tar -x -C \"$d/stage/tree\"; printf \"%s\\n\" \"$1\" >\"$d/stage/COMMIT\""
+        "set -eu; d=/var/lib/drydock; if [ -x \"$d/stage/result/bin/drydock-server\" ] && [ \"$(cat \"$d/stage/COMMIT\" 2>/dev/null)\" = \"$1\" ]; then cat >/dev/null; exit 0; fi; install -d -m 0755 -o root -g root \"$d\"; rm -rf \"$d/stage\"; mkdir -m 0755 \"$d/stage\" \"$d/stage/tree\"; tar -x -C \"$d/stage/tree\"; printf \"%s\\n\" \"$1\" >\"$d/stage/COMMIT\""
     };
 }
 pub(crate) use stage_script;
 
 /// The fixed text the Mac runs as root to replace the stage with the tree on standard input
-/// and the commit in `$1`. It holds no single quote, so it is quoted whole into `sh -c '..'`.
+/// and the commit in `$1`, unless the stage holds a build of that commit. It holds no single
+/// quote, so it is quoted whole into `sh -c '..'`.
 pub const STAGE_SCRIPT: &str = stage_script!();
 
 macro_rules! build_script {
     () => {
-        "set -eu; nix=/nix/var/nix/profiles/default/bin/nix; [ -x \"$nix\" ] || { echo \"nix is not installed on this server yet: cloud-init may still be running\" >&2; exit 1; }; avail=$(awk \"/^MemAvailable:/ {print \\$2}\" /proc/meminfo); [ \"$avail\" -ge 700000 ] || { echo \"not enough free memory to build: ${avail} kB available, 700000 kB needed\" >&2; exit 1; }; free=$(df -Pk /nix | awk \"NR==2 {print \\$4}\"); [ \"$free\" -ge 4000000 ] || { echo \"not enough free space on /nix to build: ${free} kB free, 4000000 kB needed\" >&2; exit 1; }; exec \"$nix\" build --cores 1 --max-jobs 1 --no-update-lock-file --out-link /var/lib/drydock/stage/result path:/var/lib/drydock/stage/tree#drydock-server"
+        "set -eu; if [ -x /var/lib/drydock/stage/result/bin/drydock-server ]; then exit 0; fi; nix=/nix/var/nix/profiles/default/bin/nix; [ -x \"$nix\" ] || { echo \"nix is not installed on this server yet: cloud-init may still be running\" >&2; exit 1; }; avail=$(awk \"/^MemAvailable:/ {print \\$2}\" /proc/meminfo); [ \"$avail\" -ge 700000 ] || { echo \"not enough free memory to build: ${avail} kB available, 700000 kB needed\" >&2; exit 1; }; free=$(df -Pk /nix | awk \"NR==2 {print \\$4}\"); [ \"$free\" -ge 4000000 ] || { echo \"not enough free space on /nix to build: ${free} kB free, 4000000 kB needed\" >&2; exit 1; }; exec \"$nix\" build --cores 1 --max-jobs 1 --no-update-lock-file --out-link /var/lib/drydock/stage/result path:/var/lib/drydock/stage/tree#drydock-server"
     };
 }
 pub(crate) use build_script;
 
-/// The fixed text the Mac runs as root to check the server can build, then build the tool.
-/// It holds no single quote, so it is quoted whole into `sh -c '..'`.
+/// The fixed text the Mac runs as root to build the tool, unless the stage holds a build, after
+/// checking that the server can build. It holds no single quote, so it is quoted whole into
+/// `sh -c '..'`.
 pub const BUILD_SCRIPT: &str = build_script!();
+
+// The lock on the server: a stage, a build and an apply run one at a time, as root, under it.
+// A caller that finds it taken does not wait: `flock -n` exits `EXIT_LOCK_BUSY` at once, so
+// nothing queues on the server to run after its caller has gone; no program of the server exits
+// with that status. The lock file is made, in `/run`, which always exists, with a umask that
+// makes it private to root, as any other account that could open it could hold it; the command
+// runs under the umask it was started with. `-o` keeps the lock out of the programs the command
+// starts, so one left running cannot hold it. Macros, as the scripts are, for `concat!`.
+macro_rules! lock_file {
+    () => {
+        "/run/drydock-stage.lock"
+    };
+}
+macro_rules! exit_lock_busy {
+    () => {
+        99
+    };
+}
+macro_rules! locked {
+    ($($text:expr),+) => {
+        concat!(
+            "sudo sh -c '(umask 077; : >>",
+            $crate::paths::lock_file!(),
+            "); exec flock \"$@\"' sh -o -n -E ",
+            $crate::paths::exit_lock_busy!(),
+            " ",
+            $crate::paths::lock_file!(),
+            " ",
+            $($text),+
+        )
+    };
+}
+pub(crate) use {exit_lock_busy, lock_file, locked};
+
+/// The file on the server that the lock is taken on.
+pub const LOCK_FILE: &str = lock_file!();
+/// What a stage, a build or an apply exits with, at once, when another run holds the lock.
+pub const EXIT_LOCK_BUSY: i32 = exit_lock_busy!();
 
 pub const PORT_MIN: u32 = 10000;
 pub const PORT_MAX: u32 = 19999;

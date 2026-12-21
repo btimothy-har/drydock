@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
 use crate::files;
-use crate::paths::{NIX_BIN, build_script, stage_script};
+use crate::paths::{NIX_BIN, build_script, locked, stage_script};
 use crate::types::{
     AdminUser, AppName, CloudflareHash, CommitSha, DeployKey, HostAddress, WorkspaceLabel,
 };
@@ -890,14 +890,18 @@ impl RemoteCmd {
     }
 }
 
-/// The remote text that replaces the stage of the commit; `STAGE_SCRIPT` has no single
-/// quote, so it survives the remote shell's quoting unchanged.
+/// The remote text that, under the server's lock, replaces the stage with the tree of the commit
+/// unless the stage already holds a build of it; `STAGE_SCRIPT` has no single quote, so it
+/// survives the remote shell's quoting unchanged. Exits `EXIT_LOCK_BUSY` at once when another run
+/// holds the lock.
 pub fn stage_cmd(commit: &CommitSha) -> RemoteCmd {
-    RemoteCmd::literal(concat!("sudo sh -c '", stage_script!(), "' sh")).arg(commit)
+    RemoteCmd::literal(locked!("sh -c '", stage_script!(), "' sh")).arg(commit)
 }
 
+/// The remote text that, under the server's lock, builds the staged tree unless a build is there;
+/// exits `EXIT_LOCK_BUSY` at once when another run holds the lock.
 pub fn build_cmd() -> RemoteCmd {
-    RemoteCmd::literal(concat!("sudo sh -c '", build_script!(), "'"))
+    RemoteCmd::literal(locked!("sh -c '", build_script!(), "'"))
 }
 
 pub fn plan_cmd() -> RemoteCmd {
@@ -906,10 +910,12 @@ pub fn plan_cmd() -> RemoteCmd {
     )
 }
 
+/// The remote text that, under the server's lock, applies the staged program's plan; exits
+/// `EXIT_LOCK_BUSY` at once when another run holds the lock.
 pub fn apply_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo /var/lib/drydock/stage/result/bin/drydock-server apply --stage /var/lib/drydock/stage",
-    )
+    RemoteCmd::literal(locked!(
+        "/var/lib/drydock/stage/result/bin/drydock-server apply --stage /var/lib/drydock/stage"
+    ))
 }
 
 /// The remote text that prints the name the stage was made with, when the stage's build is

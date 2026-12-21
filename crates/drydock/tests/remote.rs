@@ -69,6 +69,10 @@ const HOST: &str = "orchard.example.test";
 // A name no tree of this program has, for a server that holds the build of another tree.
 const ANOTHER_NAME: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
+// What a person is told when another run on the server holds the lock.
+const BUSY: &str =
+    "another run on the server is still working: run the same command again when it ends";
+
 fn request() -> Request {
     Request::parse(REQUEST).unwrap()
 }
@@ -357,6 +361,9 @@ fn a_call_that_gives_no_document_is_a_failure_that_says_where_and_what_the_serve
             "server unreachable (status 255)",
             3,
         ),
+        ("stage", 99, "", false, BUSY, 2),
+        ("build", 99, "", false, BUSY, 3),
+        ("program", 99, "", false, BUSY, 4),
     ];
     for (kind, status, said, prints, message, sent) in rows {
         let world = World::new();
