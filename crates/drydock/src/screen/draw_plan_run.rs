@@ -353,7 +353,7 @@ pub fn run_body(run: &Run) -> Vec<String> {
     if !run.notes.is_empty() {
         rows.push(String::new());
         for note in &run.notes {
-            rows.extend(indented(&format!("Note: {note}")));
+            rows.extend(indented(note));
         }
     }
     rows
@@ -547,15 +547,17 @@ fn outcome_rows(run: &Run) -> Vec<String> {
         Some(Over::Refused(message)) => indented(message),
         Some(Over::Silent) => unfinished(run, indented("The run ended without saying how.")),
         Some(Over::Ended { ending, .. }) => match ending {
-            Ending::Done => match run_hand_steps(run) {
-                0 => vec!["  Done: every step ran.".to_owned()],
-                n => {
-                    let steps = if n == 1 { "step is" } else { "steps are" };
-                    vec![format!(
-                        "  Done: drydock's steps ran. {n} {steps} yours by hand, marked {HAND}."
-                    )]
-                }
-            },
+            Ending::Done => {
+                let ran = run.marks.iter().filter(|m| matches!(m, Mark::Done)).count();
+                let by_hand = match run_hand_steps(run) {
+                    0 => String::new(),
+                    n => format!(" {n} by hand, marked {HAND}."),
+                };
+                vec![format!(
+                    "  Done: {ran} of {} steps ran.{by_hand}",
+                    run.marks.len()
+                )]
+            }
             Ending::Stopped => {
                 let before = &run.marks[..run.marks.len().saturating_sub(1)];
                 let when = match before.iter().rposition(|mark| matches!(mark, Mark::Done)) {
@@ -612,7 +614,7 @@ fn left_as_it_is(marks: &[Mark]) -> String {
         Mark::Done => "done",
         Mark::ByHand => "left to you by hand",
         Mark::Failed(_) => "failed",
-        Mark::Started => "was running",
+        Mark::Started => "running",
         Mark::Waiting => "not reached",
     };
     let mut groups: Vec<(usize, usize, &str)> = Vec::new();
@@ -635,18 +637,19 @@ fn left_as_it_is(marks: &[Mark]) -> String {
     groups.join(", ")
 }
 
-// A run that stopped, failed or ended without saying how: why, what is left as it is, whether the record was made, and what
-// a run again does.
+// A run that stopped, failed or ended without saying how: why, what is left as it is, whether the
+// record was made, and what a run again does.
 fn unfinished(run: &Run, mut rows: Vec<String>) -> Vec<String> {
-    rows.extend(indented(&format!(
-        "As drydock saw it: {}.",
-        left_as_it_is(&run.marks)
-    )));
+    rows.extend(indented(&left_as_it_is(&run.marks)));
     let recorded = matches!(run.marks.last(), Some(Mark::Done))
         || (run.records_what_was_left() && matches!(run.marks.first(), Some(Mark::Done)));
-    if recorded {
-        rows.push("  The change so far is recorded.".to_owned());
-    }
-    rows.push("  Running again does only what remains.".to_owned());
+    rows.push(
+        if recorded {
+            "  Saved so far. Run again for the rest."
+        } else {
+            "  Run again for the rest."
+        }
+        .to_owned(),
+    );
     rows
 }

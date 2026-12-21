@@ -185,7 +185,10 @@ fn a_rerun_stopped_in_its_preparation_says_that_what_a_killed_run_left_is_record
 
     let page = text(&screen);
 
-    assert!(page.contains("The change so far is recorded."), "{page}");
+    assert!(
+        page.contains("Saved so far. Run again for the rest."),
+        "{page}"
+    );
 }
 
 #[test]

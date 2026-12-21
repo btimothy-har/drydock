@@ -209,9 +209,9 @@ fn a_note_is_drawn_below_the_steps_wrapped_and_the_next_note_follows_it() {
 
     let tail = [
         "",
-        "  Note: the machine waits",
-        "  Note: word word word word word word word word word word word word word word",
-        "  word word",
+        "  the machine waits",
+        "  word word word word word word word word word word word word word word word",
+        "  word",
         &format!("  {}", "x".repeat(76)),
         &format!("  {}", "x".repeat(14)),
     ];
@@ -325,8 +325,8 @@ const NOTE: &str = "the machine joins the tailnet by itself";
 const REFUSED: &str = "the plan changed since it was shown; nothing was done: open it again";
 const WORD: &str = "the vendor said no";
 const WRITE_FAILED: &str = "not recorded: 1Password refused the write";
-const AGAIN: &str = "  Running again does only what remains.";
-const RECORDED: &str = "  The change so far is recorded.";
+const AGAIN: &str = "  Run again for the rest.";
+const SAVED_AGAIN: &str = "  Saved so far. Run again for the rest.";
 
 fn through_done() -> Vec<Msg> {
     vec![
@@ -436,12 +436,7 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
             run_page(
                 "done",
                 ["✓", "✓", "✓", "✓"],
-                &[
-                    "",
-                    "  Done: every step ran.",
-                    "",
-                    &format!("  Note: {NOTE}"),
-                ],
+                &["", "  Done: 4 of 4 steps ran.", "", &format!("  {NOTE}")],
                 DONE_BAR,
             ),
         ),
@@ -456,9 +451,8 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     "  Stopped after step 1 at your word.",
-                    "  As drydock saw it: step 1 done, steps 2-3 not reached, step 4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  step 1 done, steps 2-3 not reached, step 4 done",
+                    SAVED_AGAIN,
                 ],
                 AGAIN_BAR,
             ),
@@ -478,7 +472,7 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     "  Stopped before the first step at your word.",
-                    "  As drydock saw it: steps 1-4 not reached.",
+                    "  steps 1-4 not reached",
                     AGAIN,
                 ],
                 AGAIN_BAR,
@@ -518,9 +512,8 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     "  Stopped after step 3 at your word.",
-                    "  As drydock saw it: steps 1-4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  steps 1-4 done",
+                    SAVED_AGAIN,
                 ],
                 AGAIN_BAR,
             ),
@@ -536,9 +529,8 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     "  Stopped after step 1.",
-                    "  As drydock saw it: step 1 done, steps 2-3 not reached, step 4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  step 1 done, steps 2-3 not reached, step 4 done",
+                    SAVED_AGAIN,
                 ],
                 AGAIN_BAR,
             ),
@@ -554,7 +546,7 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     "  The run ended without saying how.",
-                    "  As drydock saw it: step 1 done, steps 2-4 not reached.",
+                    "  step 1 done, steps 2-4 not reached",
                     AGAIN,
                 ],
                 AGAIN_BAR,
@@ -571,9 +563,8 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     &format!("  Step 1 failed: {WORD}"),
-                    "  As drydock saw it: step 1 failed, steps 2-3 not reached, step 4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  step 1 failed, steps 2-3 not reached, step 4 done",
+                    SAVED_AGAIN,
                 ],
                 AGAIN_BAR,
             ),
@@ -589,7 +580,7 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     &format!("  Step 4 failed: {WRITE_FAILED}"),
-                    "  As drydock saw it: steps 1-3 done, step 4 failed.",
+                    "  steps 1-3 done, step 4 failed",
                     AGAIN,
                 ],
                 AGAIN_BAR,
@@ -609,9 +600,8 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                     &format!("  Step 2 failed: {}", ["word"; 12].join(" ")),
                     &format!("  {}", ["word"; 15].join(" ")),
                     &format!("  {}", ["word"; 3].join(" ")),
-                    "  As drydock saw it: steps 1-2 failed, step 3 not reached, step 4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  steps 1-2 failed, step 3 not reached, step 4 done",
+                    SAVED_AGAIN,
                 ],
                 AGAIN_BAR,
             ),
@@ -630,9 +620,8 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                     &format!("  {}", "x".repeat(76)),
                     &format!("  {}", "x".repeat(76)),
                     &format!("  {}", "x".repeat(8)),
-                    "  As drydock saw it: step 1 failed, steps 2-3 not reached, step 4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  step 1 failed, steps 2-3 not reached, step 4 done",
+                    SAVED_AGAIN,
                 ],
                 AGAIN_BAR,
             ),
@@ -648,11 +637,10 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 &[
                     "",
                     &format!("  Step 1 failed: {WORD}"),
-                    "  As drydock saw it: step 1 failed, steps 2-3 not reached, step 4 done.",
-                    RECORDED,
-                    AGAIN,
+                    "  step 1 failed, steps 2-3 not reached, step 4 done",
+                    SAVED_AGAIN,
                     "",
-                    &format!("  Note: {NOTE}"),
+                    &format!("  {NOTE}"),
                 ],
                 AGAIN_BAR,
             ),
@@ -680,7 +668,7 @@ fn an_ended_run_says_how_it_ended_and_what_to_do() {
                 ["✓", "✓", "✓", "✓"],
                 &[
                     "",
-                    "  Done: every step ran.",
+                    "  Done: 4 of 4 steps ran.",
                     "  1Password could not be read back: 1Password could not list the vault",
                 ],
                 DONE_BAR,

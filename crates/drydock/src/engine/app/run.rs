@@ -7,7 +7,7 @@ use std::time::Instant;
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::APP_USER_PREFIX;
 use drydock_core::request::{Did, Outcome, WireToken};
-use drydock_core::types::{AppName, ServiceName, StepName};
+use drydock_core::types::{AppName, ServerName, ServiceName, StepName};
 
 use super::rows::{Built, request_for, target_of};
 use super::{Change, Job};
@@ -79,8 +79,9 @@ impl<'r> Course<'r> {
         self.go_on()
     }
 
-    // What the server did on an install, which the plan could not list.
-    fn note_the_server(&mut self, outcome: Outcome) {
+    // What the server did on an install, which the plan could not list: its steps are the output
+    // of the install row, and one note counts them.
+    fn note_the_server(&mut self, outcome: Outcome, server: &ServerName, step: usize) {
         for done in &outcome.steps {
             let did = match done.did {
                 Did::Created => "created",
@@ -89,8 +90,14 @@ impl<'r> Course<'r> {
                 Did::Unchanged => "unchanged",
             };
             let target = target_of(&done.step, done.app.as_ref());
+            self.emit(Event::Output {
+                step,
+                line: format!("{target} {did}"),
+            });
+        }
+        if !outcome.steps.is_empty() {
             self.emit(Event::Note {
-                message: format!("{target} ({did})"),
+                message: format!("{server} ran {} steps", outcome.steps.len()),
             });
         }
         for message in outcome.notes {
@@ -208,8 +215,9 @@ impl<'a> Engine<'a> {
         if job.wanted().is_some() && c.go_on() {
             c.emit(Event::Note {
                 message: format!(
-                    "Next: you deploy as user {APP_USER_PREFIX}{app}; its login key is the 1Password item {title}",
+                    "To deploy: ssh {APP_USER_PREFIX}{app}@{server}   key: 1Password item \"{title}\"",
                     app = job.app,
+                    server = job.server,
                     title = login_key_title(job.server, job.app),
                 ),
             });
@@ -411,7 +419,7 @@ impl<'a> Engine<'a> {
             c.emit(Event::StepDone { step });
         }
         if matches!(built.planned, Planned::NotInstalled) {
-            c.note_the_server(outcome);
+            c.note_the_server(outcome, job.server, range.start);
         }
     }
 }
