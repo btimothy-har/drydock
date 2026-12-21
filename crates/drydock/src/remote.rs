@@ -1,0 +1,179 @@
+//! The call to a server's program: the server's tree is staged and built on the server when it is
+//! not there yet, then `drydock-server plan` or `apply` runs there with the request on standard
+//! input. When `ssh` fails or the program exits non-zero the call is "server unreachable" and
+//! nothing it printed is parsed; a stage or a build that fails on the server has its own message.
+//!
+//! The staged tree is the one this program carries (`server_tree`). Its name is what the stage's
+//! `COMMIT` file holds, so a server that holds that name holds that tree's build, and a change
+//! to the tree is the only thing that makes a server be staged again.
+
+use std::time::Duration;
+
+use drydock_core::error::{Error, Result};
+use drydock_core::process::{
+    Output, RemoteCmd, Secret, apply_cmd, build_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
+    stop_tunnel_cmd,
+};
+use drydock_core::request::{Outcome, Request};
+use drydock_core::types::{AppName, CommitSha};
+
+use crate::server_tree;
+use crate::ssh::Login;
+
+/// Starts the message of a call in which `ssh` failed or the program exited non-zero.
+pub const UNREACHABLE: &str = "server unreachable";
+
+// What `ssh` itself exits with when it cannot reach or log in to the host.
+const SSH_FAILED: i32 = 255;
+const STDERR_LINES: usize = 10;
+
+/// What a plan found: the server's steps, or no built server code to ask, and whether the server
+/// holds a build of other server code (a server whose build is gone counts as holding none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Planned {
+    Steps(Outcome),
+    NotInstalled { holds_other_build: bool },
+}
+
+pub struct Remote<'a> {
+    login: &'a Login<'a>,
+}
+
+impl<'a> Remote<'a> {
+    pub fn new(login: &'a Login<'a>) -> Remote<'a> {
+        Remote { login }
+    }
+
+    /// Asks the server's program what it would do. Nothing is sent to the server but the probe
+    /// and the request: a server without the built code is `NotInstalled`.
+    pub fn plan(&self, request: &Request) -> Result<Planned> {
+        let built = self.built()?;
+        if built.as_deref() != Some(server_tree::name().as_str()) {
+            return Ok(Planned::NotInstalled {
+                holds_other_build: built.is_some(),
+            });
+        }
+        self.program(plan_cmd(), request).map(Planned::Steps)
+    }
+
+    /// Stages and builds the server code first when the server does not hold it.
+    pub fn apply(&self, request: &Request) -> Result<Outcome> {
+        self.install_if_missing()?;
+        self.program(apply_cmd(), request)
+    }
+
+    /// Deletes the account and home of an app the server's program already retired (an `apply`
+    /// whose request no longer holds it). Returns what the server printed: the purge's own
+    /// line, or the note that the app has nothing to purge.
+    pub fn purge(&self, app: &AppName) -> Result<String> {
+        let out = self.login.run(&purge_cmd(app))?;
+        step(&out, "the purge on the server failed")?;
+        Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// Stops the tunnel connector and takes its run token away, so that Cloudflare sees no
+    /// connection when the tunnel is destroyed. Stages and builds the server code first when the
+    /// server does not hold it. Safe to repeat.
+    /// Returns the server's line: `tunnel stopped` or `tunnel: already stopped`.
+    pub fn stop_tunnel(&self) -> Result<String> {
+        self.install_if_missing()?;
+        let out = self.login.run(&stop_tunnel_cmd())?;
+        step(&out, "the tunnel could not be stopped on the server")?;
+        Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// `stop_tunnel` with the code the server holds: nothing is staged or built, so a server
+    /// that does not know the command fails it; a server that does not answer within
+    /// `time` is given up.
+    pub fn stop_tunnel_held(&self, time: Duration) -> Result<String> {
+        let out = self.login.run_within(&stop_tunnel_cmd(), time)?;
+        step(&out, "the tunnel could not be stopped on the server")?;
+        Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    fn install_if_missing(&self) -> Result<()> {
+        let name = server_tree::name();
+        if self.built()?.as_deref() == Some(name.as_str()) {
+            return Ok(());
+        }
+        self.install(&name)
+    }
+
+    fn program(&self, program: RemoteCmd, request: &Request) -> Result<Outcome> {
+        // The request may hold a token: it is held as a secret, and reaches `ssh` as standard input.
+        let input = Secret::text(serde_json::to_string(request)?)?;
+        let out = self.login.run_stdin_secret(&program, input)?;
+        if out.status != 0 {
+            return Err(failed(UNREACHABLE, out.status, &out));
+        }
+        let mut outcome = std::str::from_utf8(&out.stdout)
+            .ok()
+            .and_then(|text| Outcome::parse(text).ok())
+            .ok_or_else(|| Error::failure("the server's answer is not a result"))?;
+        // The server's free text reaches the person's terminal.
+        if let Some(failure) = &mut outcome.failed {
+            failure.message = plain(&failure.message);
+        }
+        outcome
+            .notes
+            .iter_mut()
+            .for_each(|note| *note = plain(note));
+        Ok(outcome)
+    }
+
+    // The name of the server code the server holds a build of, `None` when it holds none. Asked
+    // every call, so a server that was rebuilt since the last call is staged again.
+    fn built(&self) -> Result<Option<String>> {
+        let probe = self.login.run(&probe_cmd())?;
+        if probe.status == SSH_FAILED {
+            return Err(failed(UNREACHABLE, probe.status, &probe));
+        }
+        Ok((probe.status == 0).then(|| String::from_utf8_lossy(&probe.stdout).trim().to_owned()))
+    }
+
+    fn install(&self, name: &CommitSha) -> Result<()> {
+        let staged = self
+            .login
+            .run_stdin_bytes(&stage_cmd(name), server_tree::tar()?)?;
+        step(&staged, "the server code could not be staged")?;
+        let built = self.login.run(&build_cmd())?;
+        step(&built, "the build on the server failed")
+    }
+}
+
+// A stage or a build that ended: `ssh`'s own failure is an unreachable server, any other
+// status is the step's.
+fn step(out: &Output, what: &str) -> Result<()> {
+    match out.status {
+        0 => Ok(()),
+        SSH_FAILED => Err(failed(UNREACHABLE, out.status, out)),
+        status => Err(failed(what, status, out)),
+    }
+}
+
+// What a call failed at and the last lines it said: the sudo or the build message a person acts
+// on. Only standard error is shown, never standard output (the program's document may be
+// partial). That no token is in it holds because `drydock-server` takes tokens on standard input
+// and prints none; a change that makes it echo the request must change this.
+fn failed(what: &str, status: i32, out: &Output) -> Error {
+    let said = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = said.lines().collect();
+    let tail = plain(
+        lines[lines.len().saturating_sub(STDERR_LINES)..]
+            .join("\n")
+            .trim(),
+    );
+    if tail.is_empty() {
+        Error::failure(format!("{what} (status {status})"))
+    } else {
+        Error::failure(format!("{what} (status {status}): {tail}"))
+    }
+}
+
+/// Text from outside (a server, a vendor, a program) with its control characters, but the line
+/// break, replaced; the one word for what a person's screen may be shown.
+pub(crate) fn plain(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() && c != '\n' { '?' } else { c })
+        .collect()
+}
