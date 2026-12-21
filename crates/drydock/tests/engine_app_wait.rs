@@ -161,3 +161,26 @@ fn a_look_that_curl_cannot_finish_fails_the_wait_with_the_words_of_what_it_found
         assert_eq!(what_failed(&went.events), *failure, "exit {exit}");
     }
 }
+
+#[test]
+fn each_look_is_given_the_seconds_left_of_the_window_and_no_more() {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps.service_by_curl(7, Duration::from_secs(2));
+
+    let went = apps.add(&tally());
+
+    assert_eq!(went.ending(), Ending::Failed);
+    let given: Vec<u64> = apps
+        .curl_looks()
+        .lines()
+        .map(|look| {
+            let mut words = look
+                .split_whitespace()
+                .skip_while(|word| *word != "--max-time");
+            words.nth(1).unwrap().parse().unwrap()
+        })
+        .collect();
+    assert!(given.windows(2).all(|pair| pair[0] >= pair[1]), "{given:?}");
+    assert_eq!((given.first(), given.last()), (Some(&2), Some(&1)));
+}
