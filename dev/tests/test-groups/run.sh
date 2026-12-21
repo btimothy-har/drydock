@@ -24,7 +24,7 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; failures=$((failures + 1)); }
 names_of() { jq -r '.[].args' | tr ' ' '\n' | sed 's/^--//' | grep -vx test | sort; }
 
 out=$("$repo/dev/test-groups" "$crate" 2)
-[ "$(names_of <<<"$out" | tr '\n' ' ')" = "bins doc lib one three two wide " ] || fail "every test runs in exactly one group: $out"
+[ "$(names_of <<<"$out" | tr '\n' ' ')" = "bins lib one three two wide " ] || fail "every test runs in exactly one group: $out"
 [ "$(jq -r '.[] | select(.args | contains("--test wide")) | .args' <<<"$out")" = "--test wide" ] || fail "the heaviest test has a group to itself: $out"
 
 : >"$crate/tests/four.rs"

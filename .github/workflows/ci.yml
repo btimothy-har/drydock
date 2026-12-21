@@ -71,6 +71,9 @@ jobs:
         working-directory: crates/drydock
       - run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: crates/drydock
+      # Doctests cannot share a cargo run with the groups' test selection.
+      - run: cargo test --locked --doc
+        working-directory: crates/drydock
 
   drydock-groups:
     runs-on: ubuntu-latest
