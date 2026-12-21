@@ -6,9 +6,9 @@ mod common;
 mod tofu_rig;
 
 use drydock::engine::plan::Verb;
-use drydock::tofu::address::{Action, Resource, machine_only, not_an_address};
+use drydock::tofu::address::{Action, Resource, drift, machine_only, not_an_address};
 use drydock::tofu::{Mode, Summary};
-use tofu_rig::{ROUTE, SUMMARY_LINE, TUNNEL, change, drifted, planned, record, world};
+use tofu_rig::{ROUTE, SUMMARY_LINE, TALLY, TUNNEL, change, drifted, planned, record, world};
 
 fn resource(addr: &str, action: Action) -> Resource {
     Resource {
@@ -216,4 +216,81 @@ fn a_plan_of_address_objects_only_has_no_object_that_is_not_one() {
 
     assert_eq!(not_an_address(&plan), None);
     assert_eq!(machine_only(&plan), Summary::default());
+}
+
+#[test]
+fn drift_is_one_line_per_object_found_changed_outside_drydock() {
+    let world = world();
+    let out = [
+        drifted("tailscale_service.private[\"tally\"]", "update"),
+        drifted("tailscale_service.private[\"wiki\"]", "delete"),
+        drifted("vultr_instance.server", "update"),
+        drifted("tailscale_tailnet_key.join", "delete"),
+        drifted(&record("lantern.example.test"), "update"),
+        drifted(&record("lantern.example.test"), "delete"),
+        drifted(TUNNEL, "update"),
+        drifted(TUNNEL, "delete"),
+        drifted(ROUTE, "update"),
+        drifted(ROUTE, "delete"),
+    ]
+    .join("\n");
+    world.reply("last", &out, "", 0);
+
+    let summary = world.tofu("").plan(Mode::Apply).unwrap();
+
+    assert_eq!(
+        drift(&summary),
+        [
+            "Tailscale Service tally was edited in the admin console",
+            "Tailscale Service wiki was deleted in the admin console",
+            "vultr_instance.server was changed outside drydock",
+            "tailscale_tailnet_key.join was deleted outside drydock",
+            "Cloudflare record lantern.example.test was edited in the dashboard (its content now differs from what OpenTofu made)",
+            "Cloudflare record lantern.example.test was deleted in the dashboard",
+            "Cloudflare tunnel orchard was edited in the dashboard",
+            "Cloudflare tunnel orchard was deleted in the dashboard",
+            "Cloudflare route list of orchard was edited in the dashboard",
+            "Cloudflare route list of orchard was deleted in the dashboard",
+        ]
+    );
+    assert_eq!(drift(&Summary::default()), Vec::<String>::new());
+}
+
+#[test]
+fn an_object_that_already_exists_is_named_as_its_vendor_names_it() {
+    let rows = [
+        (
+            "a Service",
+            r#"tailscale_service.private[\"tally\"]"#,
+            "svc:tally",
+        ),
+        (
+            "a record",
+            r#"cloudflare_dns_record.public[\"lantern.example.test\"]"#,
+            "lantern.example.test",
+        ),
+        (
+            "a tunnel",
+            r#"cloudflare_zero_trust_tunnel_cloudflared.public[\"orchard\"]"#,
+            "tunnel orchard",
+        ),
+    ];
+
+    for (case, address, named) in rows {
+        let world = world();
+        let out = format!(
+            r#"{{"type":"diagnostic","diagnostic":{{"severity":"error","summary":"creating","detail":"{named} already exists","address":"{address}"}}}}"#
+        );
+        world.reply("last", &out, "", 1);
+
+        let error = world.tofu(TALLY).apply(&mut Vec::new()).unwrap_err();
+
+        assert_eq!(
+            error.message,
+            format!(
+                "`{named}` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again"
+            ),
+            "{case}"
+        );
+    }
 }

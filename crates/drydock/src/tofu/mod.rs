@@ -14,7 +14,7 @@ use drydock_core::process::{Cmd, Output, Program, Runner, Secret};
 use serde_json::Value;
 
 use crate::engine::plan::Verb;
-use address::{Action, Resource};
+use address::{Action, Resource, describe};
 
 // The files a command that changes a state prints to, beside the state.
 const OUT: &str = "tfout";
@@ -251,8 +251,8 @@ fn failure(what: &str, out: &Output, mut errors: Vec<Diagnostic>) -> Error {
         let text = format!("{} {}", d.summary, d.detail).to_lowercase();
         if text.contains("already exists") {
             return Error::failure(format!(
-                "`{}` already exists and is not drydock's: remove it by hand (in the vendor's console or its dashboard), then run again",
-                d.address.as_deref().unwrap_or("an object")
+                "`{}` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again",
+                describe(d.address.as_deref().unwrap_or(""))
             ));
         }
         if text.contains("state lock") {

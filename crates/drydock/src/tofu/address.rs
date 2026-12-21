@@ -153,6 +153,19 @@ fn key(addr: &str) -> Option<&str> {
     rest.strip_suffix("\"]")
 }
 
+/// An object in the words of an "already exists" failure.
+pub fn describe(addr: &str) -> String {
+    if addr.is_empty() {
+        return "an object".to_owned();
+    }
+    match (kind(addr), key(addr)) {
+        (SERVICE, Some(name)) => format!("svc:{name}"),
+        (RECORD, Some(host)) => host.to_owned(),
+        (TUNNEL, Some(name)) => format!("tunnel {name}"),
+        _ => addr.to_owned(),
+    }
+}
+
 fn is_address(resource: &Resource) -> bool {
     [SERVICE, TUNNEL, ROUTE, RECORD].contains(&resource.kind())
 }
@@ -177,4 +190,33 @@ pub fn machine_only(plan: &Summary) -> Summary {
         drift: plan.drift.clone(),
         ..Summary::of(own)
     }
+}
+
+/// One line for each object the plan found changed outside drydock.
+pub fn drift(plan: &Summary) -> Vec<String> {
+    plan.drift
+        .iter()
+        .map(|r| {
+            let deleted = r.action == Action::Delete;
+            let said = |name: &str, place: &str| {
+                let what = if deleted { "deleted" } else { "edited" };
+                format!("{name} was {what} in {place}")
+            };
+            match (r.kind(), r.key()) {
+                (SERVICE, Some(name)) => {
+                    said(&format!("Tailscale Service {name}"), "the admin console")
+                }
+                (RECORD, Some(host)) if !deleted => format!(
+                    "Cloudflare record {host} was edited in the dashboard (its content now differs from what OpenTofu made)"
+                ),
+                (RECORD, Some(host)) => said(&format!("Cloudflare record {host}"), "the dashboard"),
+                (TUNNEL, Some(name)) => said(&format!("Cloudflare tunnel {name}"), "the dashboard"),
+                (ROUTE, Some(name)) => {
+                    said(&format!("Cloudflare route list of {name}"), "the dashboard")
+                }
+                _ if deleted => format!("{} was deleted outside drydock", r.addr),
+                _ => format!("{} was changed outside drydock", r.addr),
+            }
+        })
+        .collect()
 }

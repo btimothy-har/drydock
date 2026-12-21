@@ -407,13 +407,13 @@ fn a_failed_command_says_what_a_person_can_act_on_and_never_repeats_a_credential
                 "vultr_instance.server",
             ),
             "",
-            "`vultr_instance.server` already exists and is not drydock's: remove it by hand (in the vendor's console or its dashboard), then run again",
+            "`vultr_instance.server` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again",
         ),
         (
             "an object whose address tofu leaves out",
             diagnostic("Error", "A tag with that name already exists.", ""),
             "",
-            "`an object` already exists and is not drydock's: remove it by hand (in the vendor's console or its dashboard), then run again",
+            "`an object` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again",
         ),
         (
             "the state lock held",
