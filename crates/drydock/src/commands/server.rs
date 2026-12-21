@@ -15,7 +15,7 @@ use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json"],
