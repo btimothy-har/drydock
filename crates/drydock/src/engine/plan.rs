@@ -16,6 +16,9 @@ pub const MACHINE: &str = "machine ";
 /// What the target of a step about an app's login key pair in 1Password starts with.
 pub const LOGIN_KEY_PAIR_OF: &str = "login key pair of ";
 
+/// What the target of the step that stops the tunnel connector of a server is.
+pub const TUNNEL_CONNECTOR: &str = "tunnel connector";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
@@ -75,6 +78,13 @@ impl Step {
         self.account == Account::Tailscale
             && self.verb == Verb::Remove
             && self.target.starts_with(MACHINE)
+    }
+
+    /// The step that stops the tunnel connector on the server, before its tunnel is deleted.
+    pub fn stops_the_connector(&self) -> bool {
+        self.account == Account::Server
+            && self.verb == Verb::Remove
+            && self.target == TUNNEL_CONNECTOR
     }
 
     /// The app whose login key pair this step removes from 1Password.

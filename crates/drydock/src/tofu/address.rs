@@ -179,6 +179,14 @@ pub fn not_an_address(plan: &Summary) -> Option<&Resource> {
     plan.resources.iter().find(|r| !is_address(r))
 }
 
+/// Whether the plan destroys a tunnel, whose connector must be stopped first: Cloudflare refuses
+/// to delete a tunnel that is connected.
+pub fn destroys_tunnel(plan: &Summary) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| r.kind() == TUNNEL && matches!(r.action, Action::Delete | Action::Replace))
+}
+
 /// The plan with the address objects left out and its counts made again from what is left, so
 /// that the machine's row counts the machine alone.
 pub fn machine_only(plan: &Summary) -> Summary {

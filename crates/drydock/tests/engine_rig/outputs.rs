@@ -33,6 +33,17 @@ impl World {
         self.set("plan-out-fails", "");
     }
 
+    /// From now on the apply fails with `why`, and every plan after that apply fails.
+    pub fn apply_fails_and_plans_fail_after_it(&self, why: &str) {
+        self.patch_tofu();
+        let patched = self.recorded("tofu").replace(
+            "    if [ -e \"$d/apply-fails\" ]; then\n",
+            "    if [ -e \"$d/apply-fails\" ]; then\n        : >\"$d/plan-fails\"\n",
+        );
+        self.fake.script("tofu", &patched);
+        self.set("apply-fails", why);
+    }
+
     fn patch_tofu(&self) {
         let patched = TOFU
             .replace(

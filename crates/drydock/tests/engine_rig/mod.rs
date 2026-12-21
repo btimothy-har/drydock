@@ -98,6 +98,13 @@ if [ -s "$known" ]; then
 else
     echo "$host ssh-ed25519 $shows" >"$known"
 fi
+# The server's stop of the tunnel connector: how many applies had run when it was called, and,
+# when asked, a stop that fails or that does not answer.
+case "$*" in *stop-tunnel*)
+    echo "$(grep -c '^apply ' "$d/tofu-args" 2>/dev/null || true)" >>"$d/stops-after-applies"
+    [ -e "$d/stop-fails" ] && { echo "sudo: a password is required" >&2; exit 1; }
+    [ -e "$d/stop-hangs" ] && exec sleep 30 ;;
+esac
 exit 0
 "#;
 
