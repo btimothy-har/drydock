@@ -8,7 +8,8 @@
 //! - `apply-fails`: the apply writes its state, says this and fails; `apply-writes-nothing`
 //!   leaves the state out;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
-//! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`.
+//! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`
+//!   and `services`.
 #![allow(dead_code)]
 
 pub mod destroy;
@@ -126,6 +127,7 @@ case $url in
 */v2/regions*) k=regions ;;
 */v2/plans*) k=plans ;;
 */v2/instances*) k=instances; [ -e "$d/curl-out.instances" ] || { echo '{"instances":[]}'; exit 0; } ;;
+*/services) k=services ;;
 esac
 [ "$k" = devices ] && [ -e "$d/devices-before-apply" ] && [ ! -e "$d/applied" ] && { cat "$d/devices-before-apply"; exit 0; }
 [ -e "$d/curl-out.$k" ] || exit 22

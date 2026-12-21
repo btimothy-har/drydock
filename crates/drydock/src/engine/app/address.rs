@@ -1,5 +1,6 @@
 //! What an add checks before it changes anything: that no other server holds the names it wants
-//! and that OpenTofu's plan over the apps reaches nothing but addresses.
+//! and that OpenTofu's plan over the apps reaches nothing but addresses and creates no Service
+//! the tailnet already holds.
 
 use std::collections::BTreeMap;
 
@@ -9,8 +10,9 @@ use drydock_core::types::AppName;
 use super::Job;
 use crate::engine::{Engine, Prepared};
 use crate::model::App;
+use crate::tailscale::Client;
 use crate::tofu::Mode;
-use crate::tofu::address::not_an_address;
+use crate::tofu::address::{created_services, not_an_address};
 use crate::workdir::Lock;
 
 // A name another server's app holds is one the tailnet or the zone would hold twice.
@@ -63,6 +65,21 @@ impl Engine<'_> {
                 other.addr,
                 server = job.server
             )));
+        }
+        let services = created_services(&changes);
+        if !services.is_empty() {
+            let client = Client::new(
+                self.runner,
+                self.item.field("tailscale client id")?,
+                self.item.field("tailscale client secret")?,
+            );
+            for name in services {
+                if client.has_service(name)? {
+                    return Err(Error::failure(format!(
+                        "a Service named {name} already exists in Tailscale and is not one this server made: choose another private name, or delete that Service in Tailscale's console if nothing uses it"
+                    )));
+                }
+            }
         }
         Ok(())
     }

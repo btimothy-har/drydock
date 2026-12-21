@@ -187,6 +187,20 @@ pub fn destroys_tunnel(plan: &Summary) -> bool {
         .any(|r| r.kind() == TUNNEL && matches!(r.action, Action::Delete | Action::Replace))
 }
 
+// The keys of the objects of `kind` the plan creates, which no state of this server holds yet.
+fn created<'a>(plan: &'a Summary, kind: &str) -> Vec<&'a str> {
+    plan.resources
+        .iter()
+        .filter(|r| r.kind() == kind && r.action == Action::Create)
+        .filter_map(Resource::key)
+        .collect()
+}
+
+/// The private names of the Services the plan creates.
+pub fn created_services(plan: &Summary) -> Vec<&str> {
+    created(plan, SERVICE)
+}
+
 /// The plan with the address objects left out and its counts made again from what is left, so
 /// that the machine's row counts the machine alone.
 pub fn machine_only(plan: &Summary) -> Summary {

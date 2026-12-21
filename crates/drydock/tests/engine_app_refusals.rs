@@ -8,7 +8,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use app_rig::{Apps, add, app, held_app, lantern, tally};
+use app_rig::{Apps, SERVICE_TALLY, add, app, held_app, lantern, tally};
 use drydock::engine::Action;
 use drydock::engine::plan::Plan;
 use drydock::model::{App, ServerFile};
@@ -19,6 +19,15 @@ use support::server;
 
 type Refusal = (&'static str, fn(&Apps), Action, &'static str);
 type Planned = (&'static str, fn(&Apps), Action);
+
+// What `tofu plan` prints for the one object `action`d.
+fn plans(addr: &str, action: &str) -> String {
+    let addr = addr.replace('"', "\\\"");
+    format!(
+        r#"{{"type":"planned_change","change":{{"resource":{{"addr":"{addr}"}},"action":"{action}"}}}}
+{{"type":"change_summary","changes":{{"add":1,"change":0,"remove":0}}}}"#
+    )
+}
 
 // The app public at `host`, with its login key when `key`.
 fn public_app(host: &str, key: bool) -> App {
@@ -101,6 +110,28 @@ fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing
             lantern(),
             "the host lantern.example.test is already used by app blog on grove: choose another host",
         ),
+        (
+            "a private name a Service of the tailnet holds",
+            |apps| {
+                apps.world
+                    .set("plan-summary", &plans(SERVICE_TALLY, "create"));
+                apps.world.set(
+                    "curl-out.services",
+                    r#"{"vipServices":[{"name":"svc:tally"}]}"#,
+                );
+            },
+            tally(),
+            "a Service named tally already exists in Tailscale and is not one this server made: choose another private name, or delete that Service in Tailscale's console if nothing uses it",
+        ),
+        (
+            "a tailnet that will not list its Services",
+            |apps| {
+                apps.world
+                    .set("plan-summary", &plans(SERVICE_TALLY, "create"))
+            },
+            tally(),
+            "Tailscale would not list this tailnet's Services: a private name needs Services and an OAuth client that may read them; a public name alone needs neither",
+        ),
     ];
     for (case, given, action, said) in rows {
         let apps = Apps::new();
@@ -138,8 +169,31 @@ fn an_add_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing
 }
 
 #[test]
+fn an_add_of_an_address_this_server_already_made_is_planned_without_reading_the_vendor() {
+    let apps = Apps::new();
+    apps.world
+        .set("plan-summary", &plans(SERVICE_TALLY, "replace"));
+
+    let (planned, _) = apps.plan(&tally());
+
+    assert!(planned.is_ok(), "{planned:?}");
+}
+
+#[test]
 fn an_add_of_names_no_other_holds_is_planned() {
-    let rows: [Planned; 2] = [
+    let rows: [Planned; 3] = [
+        (
+            "another Service on the tailnet",
+            |apps| {
+                apps.world
+                    .set("plan-summary", &plans(SERVICE_TALLY, "create"));
+                apps.world.set(
+                    "curl-out.services",
+                    r#"{"vipServices":[{"name":"svc:other"}]}"#,
+                );
+            },
+            tally(),
+        ),
         (
             "another private name on another server",
             |apps| grove_holds(apps, "wiki", held_app(18080, Some("wiki"), false)),
