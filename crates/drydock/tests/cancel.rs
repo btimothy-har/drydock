@@ -8,8 +8,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{FakeOp, wait_until};
-use drydock::screen::Workers;
+use common::{FakeOp, NO_WAIT, wait_until};
+use drydock::cloudflare::{Answers, Outcome};
+use drydock::op::OpClient;
+use drydock::screen::{Msg, Workers, keep_action};
 use drydock_core::error::Result;
 use drydock_core::process::{Cancel, Cmd, Program, Runner};
 
@@ -99,6 +101,58 @@ fn dropping_the_workers_kills_what_each_runs_and_waits_for_every_one() {
     for result in ended {
         assert_eq!(result.unwrap_err().message, "cancelled");
     }
+    for pid in op.recorded("runs").unwrap().lines() {
+        assert!(gone(pid), "{pid}");
+    }
+}
+
+#[test]
+fn dropping_the_workers_during_the_cloudflare_check_kills_curl_and_ends_it_failed_and_writes_nothing()
+ {
+    let op = FakeOp::new(&[
+        (
+            "",
+            "[ERROR] \"cloudflare\" isn't an item in the \"drydock\" vault.\n",
+            1,
+        ),
+        ("", "", 0),
+    ]);
+    let curl = op.script("curl", HANGS);
+    let op_path = op.path();
+    let answers = Answers::new("cf_TOKEN-0123.abc".to_owned(), "alpha.test").unwrap();
+    let (sent, heard) = mpsc::channel();
+    let mut workers = Workers::new();
+    workers.spawn(move |cancel| {
+        let runs = move |name: &str| match name {
+            "DRYDOCK_OP" => Some(op_path.clone().into()),
+            "DRYDOCK_CURL" => Some(curl.clone().into()),
+            _ => None,
+        };
+        let runner = Runner::mac_with(runs.clone()).with_cancel(&cancel);
+        let client = OpClient::new(Runner::mac_with(runs), NO_WAIT, |_| None);
+        keep_action(&runner, &client.with_cancel(&cancel), answers, &mut |msg| {
+            let _ = sent.send(msg);
+        });
+    });
+    started(&op, 1);
+    let began = Instant::now();
+
+    drop(workers);
+
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let told: Vec<_> = heard.try_iter().collect();
+    let [
+        Msg::CloudflareChecked(line),
+        Msg::CloudflareKept(Ok(Outcome::CheckFailed)),
+    ] = &told[..]
+    else {
+        panic!(
+            "expected the line then the end, got {} messages",
+            told.len()
+        );
+    };
+    assert_eq!(line.outcome, Err("cancelled".to_owned()));
+    assert!(op.argv(2).is_none());
     for pid in op.recorded("runs").unwrap().lines() {
         assert!(gone(pid), "{pid}");
     }
