@@ -1,0 +1,513 @@
+//! The store in 1Password: one Secure Note `settings`, and one Server item per server holding
+//! its record as text fields and its state as the attachment `state`. Every item carries the tag
+//! `drydock`; a load is two calls (a list, then the items the list names) and a third when
+//! a state is wanted.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use drydock_core::error::{Error, Result};
+use drydock_core::types::ServerName;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::{
+    FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot,
+    StateFile, Store, Want, Write, refuse_stale,
+};
+use crate::model::{ServerFile, Settings};
+use crate::op::OpClient;
+use crate::op::items::{Assign, is_tagged};
+
+const SETTINGS_TITLE: &str = "settings";
+const SERVER_PREFIX: &str = "server ";
+const MACHINE: &str = "machine";
+const SERIAL: &str = "state serial";
+const LINEAGE: &str = "state lineage";
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Text,
+    // A value that is not a string (a number, a list), kept as its JSON text.
+    Json,
+}
+
+// Which field of the model's JSON each labelled field of an item holds.
+type Row = (&'static str, &'static [&'static str], Kind);
+
+const SETTINGS: [Row; 7] = [
+    ("tailnet", &["tailnet"], Kind::Text),
+    ("tag server", &["tags", "server"], Kind::Text),
+    ("tag app", &["tags", "app"], Kind::Text),
+    ("vultr network", &["vultr", "network"], Kind::Text),
+    ("vultr os", &["vultr", "os"], Kind::Text),
+    ("default region", &["defaults", "region"], Kind::Text),
+    ("default size", &["defaults", "size"], Kind::Text),
+];
+
+const MACHINE_ROWS: [Row; 6] = [
+    ("region", &["region"], Kind::Text),
+    ("size", &["size"], Kind::Text),
+    ("image", &["image"], Kind::Text),
+    ("service account", &["secret_service_account"], Kind::Text),
+    ("host key", &["host_key"], Kind::Text),
+    ("tailnet device", &["device_id"], Kind::Text),
+];
+
+const APP_ROWS: [Row; 5] = [
+    ("port", &["port"], Kind::Json),
+    ("private", &["private"], Kind::Text),
+    ("public", &["public"], Kind::Text),
+    ("secrets", &["secrets"], Kind::Json),
+    ("login key", &["login_key"], Kind::Text),
+];
+
+const APP_SECTION: &str = "app ";
+
+/// A text field of an item: `(section, label)` and its value.
+type Fields = BTreeMap<(String, String), String>;
+
+// What the last load saw of the vault, which a write needs: the settings (the tailnet names a
+// server's URL) and, for each item drydock made, its id and the fields of drydock's own it holds
+// (so an edit deletes those the record no longer has and a write knows an item exists). An item
+// is only ever changed by that id: a title may be an item the owner made.
+#[derive(Default)]
+struct Known {
+    settings: Option<Settings>,
+    items: BTreeMap<String, Own>,
+}
+
+struct Own {
+    id: String,
+    fields: BTreeSet<(String, String)>,
+    // The serial and lineage of the state the item holds, for a server's item: what a write
+    // is held against (`refuse_stale`). The settings item holds no state.
+    marks: Option<(u64, String)>,
+}
+
+pub struct OnePasswordStore {
+    op: OpClient,
+    // `None` until the first load.
+    known: Mutex<Option<Known>>,
+}
+
+struct Put<'a> {
+    title: &'a str,
+    category: &'a str,
+    fields: &'a Fields,
+    // Set for an item that is made, never for one that is edited.
+    url: Option<&'a str>,
+    state: Option<&'a StateFile>,
+}
+
+impl OnePasswordStore {
+    pub fn new(op: OpClient) -> OnePasswordStore {
+        OnePasswordStore {
+            op,
+            known: Mutex::new(None),
+        }
+    }
+
+    fn known(&self) -> MutexGuard<'_, Option<Known>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Writes `fields` to the item: an edit when the last load saw it, a creation when it did not.
+    fn put(&self, known: &mut Known, put: Put) -> Result<()> {
+        let Put {
+            title,
+            category,
+            fields,
+            url,
+            state,
+        } = put;
+        let mut assigns: Vec<Assign> = fields
+            .iter()
+            .map(|((section, label), value)| Assign::Text {
+                section,
+                label,
+                value,
+            })
+            .collect();
+        let secret = state.map(StateFile::secret);
+        // The marks of the state outlive a write that carries none, in the item and here.
+        let marks = state
+            .map(|state| (state.serial(), state.lineage().to_owned()))
+            .or_else(|| known.items.get(title).and_then(|held| held.marks.clone()));
+        let mut next: BTreeSet<_> = fields.keys().cloned().collect();
+        let id = if let Some(held) = known.items.get(title) {
+            for key in held.fields.iter().filter(|key| !fields.contains_key(*key)) {
+                // The marks of the state outlive a write that carries none.
+                if is_mark(key) {
+                    next.insert(key.clone());
+                } else {
+                    assigns.push(Assign::Delete {
+                        section: &key.0,
+                        label: &key.1,
+                    });
+                }
+            }
+            self.op.edit_own_item(&held.id, &assigns, secret.as_ref())?;
+            held.id.clone()
+        } else {
+            if let Some(url) = url {
+                assigns.insert(0, Assign::Url(url));
+            }
+            self.op
+                .create_own_item(category, title, &assigns, secret.as_ref())?
+        };
+        known.items.insert(
+            title.to_owned(),
+            Own {
+                id,
+                fields: next,
+                marks,
+            },
+        );
+        Ok(())
+    }
+
+    // One call that reads the attachment of the item `id` and fails unless it is the state just
+    // written: the marks are fields of the item, and only the attachment can differ from them.
+    // The folder of a run is cleared only once this has passed.
+    fn read_back(&self, id: &str, server: &ServerName, written: &StateFile) -> Result<()> {
+        let files = self.op.read_state_files(&[id])?;
+        if files.first().is_some_and(|read| read == written.bytes()) {
+            Ok(())
+        } else {
+            Err(Error::failure(format!(
+                "1Password does not hold the state that was written for {server}: its item reads back another"
+            )))
+        }
+    }
+}
+
+fn is_mark((section, label): &(String, String)) -> bool {
+    section == MACHINE && (label == SERIAL || label == LINEAGE)
+}
+
+// The fields drydock writes: only these are deleted from an item, whatever an owner added.
+fn owned(section: &str, label: &str) -> bool {
+    let rows: &[Row] = if section == SETTINGS_TITLE {
+        &SETTINGS
+    } else if section == MACHINE {
+        &MACHINE_ROWS
+    } else if section.starts_with(APP_SECTION) {
+        &APP_ROWS
+    } else {
+        return false;
+    };
+    rows.iter().any(|(name, _, _)| *name == label)
+        || is_mark(&(section.to_owned(), label.to_owned()))
+}
+
+fn flatten(section: &str, value: &Value, rows: &[Row], out: &mut Fields) {
+    for (label, path, kind) in rows {
+        let Some(found) = path.iter().try_fold(value, |at, key| at.get(*key)) else {
+            continue;
+        };
+        let text = match (kind, found.as_str()) {
+            (Kind::Text, Some(text)) => text.to_owned(),
+            _ => found.to_string(),
+        };
+        out.insert((section.to_owned(), (*label).to_owned()), text);
+    }
+}
+
+// The reverse of `flatten`: the model's JSON that the fields of `section` hold.
+fn inflate(fields: &Fields, section: &str, rows: &[Row], into: &mut Value) -> Result<()> {
+    for (label, path, kind) in rows {
+        let Some(text) = fields.get(&(section.to_owned(), (*label).to_owned())) else {
+            continue;
+        };
+        let value = match kind {
+            Kind::Text => Value::String(text.clone()),
+            Kind::Json => serde_json::from_str(text).map_err(|_| {
+                Error::failure(format!("the field {label} of {section} is not JSON"))
+            })?,
+        };
+        let mut at = &mut *into;
+        for key in *path {
+            at = &mut at[*key];
+        }
+        *at = value;
+    }
+    Ok(())
+}
+
+fn settings_fields(settings: &Settings) -> Fields {
+    let mut fields = Fields::new();
+    let value = serde_json::to_value(settings).expect("settings serialize");
+    flatten(SETTINGS_TITLE, &value, &SETTINGS, &mut fields);
+    fields
+}
+
+fn server_fields(record: &ServerFile) -> Fields {
+    let mut fields = Fields::new();
+    let value = serde_json::to_value(record).expect("a server record serializes");
+    flatten(MACHINE, &value, &MACHINE_ROWS, &mut fields);
+    for (app, app_value) in value["apps"].as_object().into_iter().flatten() {
+        flatten(
+            &format!("{APP_SECTION}{app}"),
+            app_value,
+            &APP_ROWS,
+            &mut fields,
+        );
+    }
+    fields
+}
+
+struct Item {
+    id: String,
+    title: String,
+    version: u32,
+    fields: Fields,
+}
+
+fn item_of(value: &Value) -> Option<Item> {
+    let text = |v: &Value, key: &str| v.get(key)?.as_str().map(str::to_owned);
+    let fields = value["fields"]
+        .as_array()?
+        .iter()
+        .filter_map(|f| {
+            let section = text(f.get("section")?, "label")?;
+            Some(((section, text(f, "label")?), text(f, "value")?))
+        })
+        .collect();
+    Some(Item {
+        id: text(value, "id")?,
+        title: text(value, "title")?,
+        version: u32::try_from(value["version"].as_u64()?).ok()?,
+        fields,
+    })
+}
+
+fn ours(listed: &Value) -> bool {
+    let title = listed["title"].as_str().unwrap_or_default();
+    is_tagged(listed) && (title == SETTINGS_TITLE || title.starts_with(SERVER_PREFIX))
+}
+
+fn unreadable(title: &str, why: impl std::fmt::Display) -> Error {
+    Error::failure(format!("the item {title} cannot be read: {why}"))
+}
+
+// What an item reads as. The message of serde quotes the value a field holds when the model
+// refuses it, which can be a secret pasted in the wrong field, so the error says which field
+// was refused and never the message.
+fn read_item<T: DeserializeOwned>(item: &Item, what: &str, value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|refused| {
+        let message = refused.to_string();
+        let field = item
+            .fields
+            .iter()
+            .filter(|((section, label), _)| owned(section, label))
+            .find(|(_, text)| message.contains(&format!("{text:?}")));
+        match field {
+            Some(((section, label), _)) => unreadable(
+                &item.title,
+                format!("the field {label} of {section} is not valid"),
+            ),
+            None => unreadable(&item.title, format!("its fields do not make {what}")),
+        }
+    })
+}
+
+fn settings_of(item: &Item) -> Result<Settings> {
+    let mut value = json!({});
+    inflate(&item.fields, SETTINGS_TITLE, &SETTINGS, &mut value)?;
+    read_item(item, "the settings", value)
+}
+
+fn record_of(item: &Item) -> Result<ServerFile> {
+    let mut value = json!({ "apps": {} });
+    inflate(&item.fields, MACHINE, &MACHINE_ROWS, &mut value)?;
+    let apps: BTreeSet<&str> = item
+        .fields
+        .keys()
+        .filter_map(|(section, _)| section.strip_prefix(APP_SECTION))
+        .collect();
+    for app in apps {
+        inflate(
+            &item.fields,
+            &format!("{APP_SECTION}{app}"),
+            &APP_ROWS,
+            &mut value["apps"][app],
+        )?;
+    }
+    read_item(item, "a server record", value)
+}
+
+fn mark<'a>(item: &'a Item, label: &str) -> Result<&'a String> {
+    item.fields
+        .get(&(MACHINE.to_owned(), label.to_owned()))
+        .ok_or_else(|| unreadable(&item.title, format!("it has no {label}")))
+}
+
+impl Store for OnePasswordStore {
+    fn load(&self, want: &Want) -> Result<Snapshot> {
+        let listed: Vec<Value> = self.op.list_own_items()?.into_iter().filter(ours).collect();
+        let items = if listed.is_empty() {
+            Vec::new()
+        } else {
+            self.op.get_own_items(&listed)?
+        };
+
+        let mut known = Known::default();
+        let mut ids = BTreeMap::new();
+        let mut servers = BTreeMap::new();
+        for value in &items {
+            let item = item_of(value).ok_or_else(|| {
+                Error::failure("op item get printed an item without a title, an id and a version")
+            })?;
+            let own = Own {
+                id: item.id.clone(),
+                fields: item
+                    .fields
+                    .keys()
+                    .filter(|(s, l)| owned(s, l))
+                    .cloned()
+                    .collect(),
+                marks: None,
+            };
+            if known.items.insert(item.title.clone(), own).is_some() {
+                return Err(Error::failure(format!(
+                    "vault {} holds two items titled \"{}\": delete one in 1Password, then run this again",
+                    self.op.vault(),
+                    item.title
+                )));
+            }
+            if item.title == SETTINGS_TITLE {
+                known.settings = Some(settings_of(&item)?);
+                continue;
+            }
+            let name = item.title.strip_prefix(SERVER_PREFIX).unwrap_or_default();
+            let name =
+                ServerName::try_from(name.to_owned()).map_err(|e| unreadable(&item.title, e))?;
+            let row = ServerRow {
+                record: record_of(&item)?,
+                state_serial: mark(&item, SERIAL)?
+                    .parse()
+                    .map_err(|_| unreadable(&item.title, "its state serial is not a number"))?,
+                state_lineage: mark(&item, LINEAGE)?.clone(),
+                version: item.version,
+                state: None,
+                attached_serial: None,
+            };
+            if let Some(own) = known.items.get_mut(&item.title) {
+                own.marks = Some((row.state_serial, row.state_lineage.clone()));
+            }
+            ids.insert(name.clone(), item.id);
+            servers.insert(name, row);
+        }
+
+        let wanted: Vec<_> = servers
+            .iter_mut()
+            .filter(|(name, _)| want.states.contains(*name))
+            .collect();
+        if !wanted.is_empty() {
+            let wanted_ids: Vec<&str> =
+                wanted.iter().map(|(name, _)| ids[*name].as_str()).collect();
+            let files = self.op.read_state_files(&wanted_ids)?;
+            for ((_, row), bytes) in wanted.into_iter().zip(files) {
+                // An attachment that is not the state the marks say (a partial edit by hand, an
+                // empty file) is no state: the engine decides what a folder's state can do.
+                let attached = StateFile::parse(bytes).ok();
+                let says = attached.as_ref().is_some_and(|state| {
+                    (state.serial(), state.lineage()) == (row.state_serial, &*row.state_lineage)
+                });
+                row.attached_serial = attached
+                    .as_ref()
+                    .filter(|state| !says && state.lineage() == row.state_lineage)
+                    .map(StateFile::serial);
+                row.state = attached.filter(|_| says);
+            }
+        }
+
+        let settings = known.settings.clone();
+        *self.known() = Some(known);
+        Ok(Snapshot { settings, servers })
+    }
+
+    fn write(&self, write: Write) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
+        let title = format!("{SERVER_PREFIX}{}", write.server);
+        let created = !known.items.contains_key(&title);
+        if created && write.state.is_none() {
+            return Err(Error::failure(FIRST_WRITE_NEEDS_A_STATE));
+        }
+        if let (
+            Some(state),
+            Some(Own {
+                marks: Some(held), ..
+            }),
+        ) = (&write.state, known.items.get(&title))
+        {
+            refuse_stale(&write.server, (held.0, &held.1), state)?;
+        }
+        let url = match (&known.settings, created) {
+            (Some(settings), true) => Some(format!(
+                "{}.{}",
+                write.server.as_str(),
+                settings.tailnet.as_str()
+            )),
+            (None, true) => return Err(Error::failure(SETTINGS_BEFORE_SERVERS)),
+            (_, false) => None,
+        };
+        let mut fields = server_fields(&write.record);
+        if let Some(state) = &write.state {
+            let machine = |label: &str| (MACHINE.to_owned(), label.to_owned());
+            fields.insert(machine(SERIAL), state.serial().to_string());
+            fields.insert(machine(LINEAGE), state.lineage().to_owned());
+        }
+        self.put(
+            known,
+            Put {
+                title: &title,
+                category: "Server",
+                fields: &fields,
+                url: url.as_deref(),
+                state: write.state.as_ref(),
+            },
+        )?;
+        match &write.state {
+            Some(state) => self.read_back(&known.items[&title].id, &write.server, state),
+            None => Ok(()),
+        }
+    }
+
+    fn save_settings(&self, settings: &Settings) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
+        let fields = settings_fields(settings);
+        self.put(
+            known,
+            Put {
+                title: SETTINGS_TITLE,
+                category: "Secure Note",
+                fields: &fields,
+                url: None,
+                state: None,
+            },
+        )?;
+        known.settings = Some(settings.clone());
+        Ok(())
+    }
+
+    fn forget(&self, server: &ServerName) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
+        let title = format!("{SERVER_PREFIX}{server}");
+        if let Some(own) = known.items.get(&title) {
+            self.op.remove_own_item(&own.id)?;
+            known.items.remove(&title);
+        }
+        Ok(())
+    }
+}

@@ -2,3 +2,4 @@
 
 pub mod model;
 pub mod op;
+pub mod store;
