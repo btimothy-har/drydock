@@ -106,3 +106,87 @@ fn every_command_that_reads_the_description_gets_the_apps_and_the_token_in_its_e
         );
     }
 }
+
+#[test]
+fn the_cloudflare_credential_reaches_tofu_as_a_variable_and_a_secret_only_when_given() {
+    let rows = [
+        ("none given", TALLY, None, false),
+        ("given, no public app", TALLY, Some(&["example.test"]), true),
+        (
+            "given, a public app",
+            LANTERN,
+            Some(&["example.test"]),
+            true,
+        ),
+    ];
+    for (case, apps, domains, expected) in rows {
+        let world = world();
+        world.reply("last", "", "", 0);
+
+        world
+            .tofu_with(apps, domains.map(|d| credential(d)))
+            .unwrap()
+            .plan(Mode::Apply)
+            .unwrap();
+
+        let argv = world.recorded("argv.1");
+        let var = "-var=cloudflare_account_id=example-account";
+        assert_eq!(argv.lines().any(|l| l == var), expected, "{case}");
+        let env = world.recorded("env.1");
+        let token = "CLOUDFLARE_API_TOKEN=eyJhIjoiYiJ9";
+        assert_eq!(env.lines().any(|l| l == token), expected, "{case}");
+        assert!(
+            !argv.contains("eyJhIjoiYiJ9"),
+            "{case}: the token is in an argument"
+        );
+    }
+}
+
+#[test]
+fn a_public_host_must_be_under_a_domain_of_the_credential_and_the_credential_must_be_given() {
+    let edit =
+        r#"edit the item "cloudflare" in 1Password, or set Cloudflare up on the drydock screen"#;
+    let rows = [
+        (
+            "no domain has the suffix with a dot",
+            public("lantern", 18002, "notexample.test"),
+            Some(vec!["example.test"]),
+            format!("notexample.test is under none of the domains of the Cloudflare item: {edit}"),
+        ),
+        (
+            "another domain",
+            public("lantern", 18002, "lantern.other.test"),
+            Some(vec!["example.test"]),
+            format!(
+                "lantern.other.test is under none of the domains of the Cloudflare item: {edit}"
+            ),
+        ),
+        (
+            "no credential",
+            public("lantern", 18002, "lantern.example.test"),
+            None,
+            format!("lantern.example.test needs Cloudflare, which is not set up: {edit}"),
+        ),
+        (
+            "the first app in name order is named",
+            format!(
+                "{},{}",
+                public("lantern", 18002, "lantern.third.test"),
+                public("lamp", 18003, "lamp.other.test")
+            ),
+            Some(vec!["example.test"]),
+            format!("lamp.other.test is under none of the domains of the Cloudflare item: {edit}"),
+        ),
+    ];
+
+    for (case, apps, domains, expected) in rows {
+        let world = world();
+
+        let error = world
+            .tofu_with(&apps, domains.map(|d| credential(&d)))
+            .err()
+            .unwrap();
+
+        assert_eq!(error.message, expected, "{case}");
+    }
+}
