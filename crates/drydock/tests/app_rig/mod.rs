@@ -8,7 +8,7 @@
 //! - `user`: what the server holds of the app `tally`, `none`, `active`, `retired` or `purged`;
 //! - `built` and `staged`: the build the server holds, which a probe answers;
 //! - `outcome`: what the server's program prints for a plan or an apply, `apply-outcome` for
-//!   an apply alone, `apply-fails` the step an apply says failed, `purge-says` what a purge
+//!   an apply alone, `server-fails` the step an apply says failed, `purge-says` what a purge
 //!   prints;
 //! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
 //!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`);
@@ -126,8 +126,8 @@ plan|apply)
         steps='{"step":"user","app":"tally","did":"removed"}'
         next=retired
     fi
-    if [ "$kind" = apply ] && [ -e "$d/apply-fails" ]; then
-        printf '{"version":1,"steps":[],"notes":[],"failed":{"step":"%s","app":"tally","message":"useradd failed"}}\n' "$(cat "$d/apply-fails")"
+    if [ "$kind" = apply ] && [ -e "$d/server-fails" ]; then
+        printf '{"version":1,"steps":[],"notes":[],"failed":{"step":"%s","app":"tally","message":"useradd failed"}}\n' "$(cat "$d/server-fails")"
         exit 0
     fi
     [ "$kind" = apply ] && echo "$next" >"$d/user"
@@ -187,6 +187,8 @@ pub enum Fault {
     KeyWrite,
     /// The deletion of the login key item.
     KeyItemDelete,
+    /// The third write of the row, the state an apply made.
+    StateWrite,
 }
 
 /// What one run did.
@@ -344,6 +346,7 @@ pub fn only_reads(calls: &[String]) -> bool {
         "op list",
         "op get",
         "op other",
+        "tofu output",
         "ssh-add",
         "ssh probe",
         "ssh plan",
@@ -470,6 +473,8 @@ impl Apps {
         ));
         self.world.put_cloudflare_item();
         self.world.set("plan-summary", &said.join("\n"));
+        self.world.set("apply-settles", "");
+        self.world.set("logs-tofu", "");
         self.world.set("curl-out.services", r#"{"vipServices":[]}"#);
         let none = r#"{"success":true,"result":[]}"#;
         let zone = r#"{"success":true,"result":[{"id":"zone1"}]}"#;
@@ -494,11 +499,11 @@ impl Apps {
 
     /// The server's program is asked to apply and its answer says it fails at `step`.
     pub fn apply_fails_at(&self, step: &str) {
-        self.world.set("apply-fails", step);
+        self.world.set("server-fails", step);
     }
 
     pub fn apply_stops_failing(&self) {
-        let _ = fs::remove_file(self.dir.join("apply-fails"));
+        let _ = fs::remove_file(self.dir.join("server-fails"));
     }
 
     /// The next run of `go` is made to fail as `fault` says, after its plan.
@@ -513,6 +518,7 @@ impl Apps {
             Fault::EntryWrite => ("edit", 0),
             Fault::KeyWrite => ("edit", 1),
             Fault::KeyItemDelete => ("delete", 0),
+            Fault::StateWrite => ("edit", 2),
         };
         self.world
             .set(&format!("fail-op-{kind}"), &format!("{skip}\nboom\n"));

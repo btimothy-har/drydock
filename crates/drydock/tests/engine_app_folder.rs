@@ -1,12 +1,12 @@
-//! An app action changes the record and the server and nothing of the machine: it leaves no folder
-//! for the server under the work folder, planned, run or failed.
+//! An app action changes the record, the server and, for an add, its own addresses and nothing of
+//! the machine: it leaves no folder for the server under the work folder, planned, run or failed.
 
 mod app_rig;
 mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, remove_tally, tally};
+use app_rig::{Apps, SERVICE_TALLY, remove_tally, tally};
 
 struct Doing {
     given: &'static str,
@@ -46,6 +46,7 @@ fn an_app_action_leaves_no_folder_for_the_server_whether_planned_run_or_failed()
     ];
     for Doing { given, act } in rows {
         let apps = Apps::new();
+        apps.finds(&[(SERVICE_TALLY, "create")]);
 
         act(&apps);
 

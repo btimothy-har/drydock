@@ -117,7 +117,6 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
 }
 
 const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
-    This action does not make the address: the app will not answer by its name.\n\
     1. 1Password create login key pair of tally (private half in vault drydock) (undo: remove app tally from orchard, then purge its account and home)\n\
     2. orchard create user tally (undo: remove app tally from orchard, then purge its account and home)\n\
     3. orchard create login tally (undo: remove app tally from orchard, then purge its account and home)\n\

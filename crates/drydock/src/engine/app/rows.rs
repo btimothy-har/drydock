@@ -18,10 +18,6 @@ use crate::server_request;
 const PLACEHOLDER_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee placeholder";
 
-// An add always carries a private or a public name, and nothing makes the name answer.
-const NOT_ADDRESSED: &str =
-    "This action does not make the address: the app will not answer by its name.";
-
 // What the plan was made from, which the run goes on with.
 pub(super) struct Built {
     pub(super) plan: Plan,
@@ -33,6 +29,10 @@ pub(super) struct Built {
     // all of the server's own.
     pub(super) server_rows: Range<usize>,
     pub(super) server_step_names: Vec<ServerStep>,
+    // The rows OpenTofu's one apply does, and the rows of what the person approves by hand after
+    // it.
+    pub(super) apply: Range<usize>,
+    pub(super) by_hand: Range<usize>,
     // The token the state held when the plan was made, which the server's request carries.
     pub(super) token: Option<WireToken>,
 }
@@ -50,7 +50,7 @@ pub(super) fn describe(app: &App) -> String {
 fn title(job: &Job) -> String {
     match job.wanted() {
         Some(wanted) => format!(
-            "Add app {} to {} ({})\n{NOT_ADDRESSED}",
+            "Add app {} to {} ({})",
             job.app,
             job.server,
             describe(wanted)
@@ -157,9 +157,9 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
     }
 }
 
-// The plan's rows: the key pair, the rows of the addresses OpenTofu makes and then the ones
-// approved by hand, the server's, the purge's, the key item's removal, the record's. A purge
-// writes the record before it deletes the key item and tells the record's row last (see
+// The plan's rows, in the order the run takes them: the key pair, the addresses OpenTofu makes
+// and the ones approved by hand, the server's, the purge's, the key item's removal, the record's.
+// A purge writes the record before it deletes the key item and tells the record's row last (see
 // remove.rs).
 pub(super) fn app_plan(
     job: &Job,
@@ -182,8 +182,11 @@ pub(super) fn app_plan(
     }
     let (by_hand, made): (Vec<Step>, Vec<Step>) =
         address.into_iter().partition(|s| s.verb == Verb::ByHand);
+    let first = steps.len();
     steps.extend(made);
+    let apply = first..steps.len();
     steps.extend(by_hand);
+    let by_hand = apply.end..steps.len();
     let first = steps.len();
     steps.extend(server_rows(job, &planned));
     // The server lists its own tunnel steps once its request carries the token, so until the
@@ -227,6 +230,8 @@ pub(super) fn app_plan(
         makes_key,
         server_rows,
         server_step_names,
+        apply,
+        by_hand,
         token,
     }
 }
