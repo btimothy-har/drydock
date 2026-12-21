@@ -6,7 +6,7 @@ mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, Fault, KEY_TITLE, story, tally};
+use app_rig::{Apps, Fault, KEY_TITLE, NOT_DRYDOCKS, story, tally};
 use drydock::engine::event::Ending;
 use engine_rig::what_failed;
 
@@ -63,6 +63,17 @@ fn a_key_item_that_holds_no_public_key_fails_the_add_with_what_to_do() {
         what_failed(&went.events),
         "the item \"login key orchard tally\" holds no public key: delete it in 1Password, then run this again"
     );
+}
+
+#[test]
+fn a_key_item_the_owner_made_is_not_used_and_the_add_fails_naming_it() {
+    let apps = Apps::new();
+    apps.world.put_item(KEY_TITLE, "owner");
+
+    let went = apps.add(&tally());
+
+    assert_eq!(went.ending(), Ending::Failed);
+    assert_eq!(what_failed(&went.events), NOT_DRYDOCKS);
 }
 
 #[test]
