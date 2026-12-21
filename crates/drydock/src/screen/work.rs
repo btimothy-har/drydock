@@ -63,7 +63,12 @@ pub fn create_action(
     });
     match started {
         Ok(None) => {}
-        Ok(Some(())) => send(Msg::Created(Home::read(store, op.vault()))),
+        Ok(Some(())) => send(Msg::Created(Home::read(store, op.vault()).map(
+            |mut home| {
+                home.cloudflare = Cloudflare::read(op);
+                home
+            },
+        ))),
         Err(error) => send(Msg::Created(Err(error))),
     }
 }

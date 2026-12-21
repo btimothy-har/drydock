@@ -59,6 +59,7 @@ fn form_page(row8: &str, failure: &[&str]) -> String {
         "  Vultr private network     orchard-net",
         "  Tailscale client id       tsid",
         row8,
+        "  Cloudflare API token      (optional: for public addresses)",
     ];
     if !failure.is_empty() {
         top.push("");
@@ -92,10 +93,10 @@ fn a_failure_longer_than_a_row_is_wrapped_at_76_characters() {
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(
-        shown[10],
+        shown[11],
         "  The first start stopped: word word word word word word word word word word"
     );
-    assert_eq!(shown[11], format!("  {}", ["word"; 10].join(" ")));
+    assert_eq!(shown[12], format!("  {}", ["word"; 10].join(" ")));
 }
 
 #[test]

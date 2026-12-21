@@ -89,6 +89,7 @@ pub fn first() -> FirstStart {
         vultr_network: "orchard-net".to_owned(),
         tailscale_client_id: "tsid".to_owned(),
         tailscale_client_secret: secret("tss"),
+        cloudflare: None,
     }
 }
 

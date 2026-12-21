@@ -26,6 +26,13 @@ const EDIT: &str = "edit it in the 1Password app, or delete it there and add the
 const NO_ZONE: &str = "the token sees no domain in Cloudflare: give it Zone Read permission for the domains to use, and check the zones it covers";
 const TWO_ACCOUNTS: &str = "the token sees domains in more than one Cloudflare account: limit the token to one account, in Cloudflare";
 
+/// The zones a token sees and the one account that owns them.
+#[derive(Debug)]
+pub struct Found {
+    pub domains: Vec<Zone>,
+    pub account: NonEmpty,
+}
+
 /// What the engine takes: the token, the domains the token sees, and the account that owns them.
 #[derive(Debug)]
 pub struct Credential {
@@ -56,7 +63,7 @@ fn zones(text: &str) -> Option<std::result::Result<Vec<Zone>, usize>> {
 impl Vendors<'_> {
     /// Every zone the token can read, paged, with the one account that owns them all. A token
     /// that sees no zone, or zones of two accounts, is refused: the item holds one account.
-    pub fn cloudflare_zones(&self, token: &Secret) -> Result<(Vec<Zone>, NonEmpty)> {
+    pub fn cloudflare_zones(&self, token: &Secret) -> Result<Found> {
         let mut zones: Vec<Zone> = Vec::new();
         let mut account: Option<NonEmpty> = None;
         let mut page = 1;
@@ -91,7 +98,10 @@ impl Vendors<'_> {
         zones.sort();
         zones.dedup();
         account
-            .map(|account| (zones, account))
+            .map(|account| Found {
+                domains: zones,
+                account,
+            })
             .ok_or_else(|| Error::failure(NO_ZONE))
     }
 
@@ -138,6 +148,45 @@ pub enum Outcome {
     AlreadyThere(Vec<Zone>),
 }
 
+/// Lists the zones the token sees, with the line the check shows for it.
+pub fn look(vendors: &Vendors<'_>, token: &Secret) -> (Check, Option<Found>) {
+    match vendors.cloudflare_zones(token) {
+        Ok(found) => {
+            let count = found.domains.len();
+            let noun = if count == 1 { "domain" } else { "domains" };
+            let names: Vec<&str> = found.domains.iter().map(Zone::as_str).collect();
+            let note = format!("token valid; {count} {noun} found: {}", names.join(", "));
+            (line("Cloudflare", Ok(note)), Some(found))
+        }
+        Err(error) => (line("Cloudflare", Err(error)), None),
+    }
+}
+
+/// Makes the item with one write.
+pub fn make(op: &OpClient, token: &Secret, found: &Found) -> Result<()> {
+    let names: Vec<&str> = found.domains.iter().map(Zone::as_str).collect();
+    let token = Field {
+        label: TOKEN_FIELD,
+        value: Some(token),
+    };
+    op.create_item_with_text(
+        op.vault(),
+        ITEM,
+        &[token],
+        &[
+            (DOMAINS_FIELD, &names.join(" ")),
+            (ACCOUNT_FIELD, found.account.as_str()),
+        ],
+    )
+    // `op`'s own words are not shown: the template it was given holds the token.
+    .map_err(|_| {
+        Error::failure(format!(
+            "1Password did not make the item \"{ITEM}\": check 1Password and try again"
+        ))
+    })?;
+    Ok(())
+}
+
 /// Reads every zone the token can see, read-only; when that passes and no item is kept yet,
 /// makes the item with one write.
 pub fn keep(
@@ -149,46 +198,13 @@ pub fn keep(
     if let Some(kept) = read(op)? {
         return Ok(Outcome::AlreadyThere(kept.domains));
     }
-    let (domains, account) = match Vendors::new(runner).cloudflare_zones(&token) {
-        Ok(found) => {
-            let count = found.0.len();
-            let noun = if count == 1 { "domain" } else { "domains" };
-            let names: Vec<&str> = found.0.iter().map(Zone::as_str).collect();
-            report(&line(
-                "Cloudflare",
-                Ok(format!(
-                    "token valid; {count} {noun} found: {}",
-                    names.join(", ")
-                )),
-            ));
-            found
-        }
-        Err(error) => {
-            report(&line("Cloudflare", Err(error)));
-            return Ok(Outcome::CheckFailed);
-        }
+    let (check, found) = look(&Vendors::new(runner), &token);
+    report(&check);
+    let Some(found) = found else {
+        return Ok(Outcome::CheckFailed);
     };
-    let names: Vec<&str> = domains.iter().map(Zone::as_str).collect();
-    let token = Field {
-        label: TOKEN_FIELD,
-        value: Some(&token),
-    };
-    op.create_item_with_text(
-        op.vault(),
-        ITEM,
-        &[token],
-        &[
-            (DOMAINS_FIELD, &names.join(" ")),
-            (ACCOUNT_FIELD, account.as_str()),
-        ],
-    )
-    // `op`'s own words are not shown: the template it was given holds the token.
-    .map_err(|_| {
-        Error::failure(format!(
-            "1Password did not make the item \"{ITEM}\": check 1Password and try again"
-        ))
-    })?;
-    Ok(Outcome::Made(domains))
+    make(op, &token, &found)?;
+    Ok(Outcome::Made(found.domains))
 }
 
 /// The kept credential: one `op` call, the second under the unlock's approval. `None` before

@@ -7,6 +7,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
+use crate::cloudflare;
 use crate::op::SSH_KEY_ITEM;
 use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
@@ -266,7 +267,14 @@ fn creating_rows(form: &Form, vault: &str) -> Vec<String> {
         String::new(),
         "  Making the operator item …".to_owned(),
         String::new(),
-        format!("  The settings, the SSH Key item \"{SSH_KEY_ITEM}\", then the operator item,"),
+        if form.checks.iter().any(|check| check.what == "Cloudflare") {
+            format!(
+                "  The settings, \"{SSH_KEY_ITEM}\", \"{}\", then the operator item,",
+                cloudflare::ITEM
+            )
+        } else {
+            format!("  The settings, the SSH Key item \"{SSH_KEY_ITEM}\", then the operator item,")
+        },
         format!("  in vault \"{vault}\"."),
         "  1Password may ask once more.".to_owned(),
         String::new(),
