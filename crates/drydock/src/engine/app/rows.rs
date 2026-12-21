@@ -153,7 +153,7 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
                 "first time, "
             };
             let target = format!(
-                "install drydock-server on {} ({first}a build of about two minutes); the server's own steps are listed when it is done",
+                "install drydock-server on {} ({first}a build of several minutes on a small server); the server's own steps are listed when it is done",
                 job.server
             );
             vec![step(Account::Server, Verb::Install, target)]

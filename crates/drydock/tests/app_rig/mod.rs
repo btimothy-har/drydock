@@ -42,8 +42,8 @@ pub const KEY_TITLE: &str = "login key orchard tally";
 pub const NOT_DRYDOCKS: &str = "the item \"login key orchard tally\" in 1Password is not drydock's: rename or delete it, then run this again";
 
 /// The row of a server that has to be built first: it never ran, or it holds another build.
-pub const INSTALL_FIRST: &str = "install drydock-server on orchard (first time, a build of about two minutes); the server's own steps are listed when it is done";
-pub const INSTALL_OTHER: &str = "install drydock-server on orchard (a build of about two minutes); the server's own steps are listed when it is done";
+pub const INSTALL_FIRST: &str = "install drydock-server on orchard (first time, a build of several minutes on a small server); the server's own steps are listed when it is done";
+pub const INSTALL_OTHER: &str = "install drydock-server on orchard (a build of several minutes on a small server); the server's own steps are listed when it is done";
 
 /// What a purge tells of an account of the app's name that the server has no record of.
 pub const LEFT_ALONE: &str = "left alone: app-tally is an account the server has no record of";

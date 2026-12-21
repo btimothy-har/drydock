@@ -41,7 +41,7 @@ pub(super) fn prepared_page(
             "prepare"
         )
     }));
-    top.extend([
+    let rows = [
         format!(
             "  {}   Vultr      create   server orchard (add 2, change 0, destroy 0)",
             marks[0]
@@ -52,7 +52,14 @@ pub(super) fn prepared_page(
         ),
         format!("  {}   orchard    check    admin login", marks[2]),
         format!("  {}   1Password  record   server orchard", marks[3]),
-    ]);
+    ];
+    for (row, mark) in rows.into_iter().zip(marks) {
+        top.push(row);
+        // A step that is running says for how long, from the clock the run has.
+        if mark == "…" && state == "running" {
+            top.push(format!("{:26}running, 0 s so far", ""));
+        }
+    }
     top.extend(tail.iter().map(|row| (*row).to_owned()));
     let top: Vec<&str> = top.iter().map(String::as_str).collect();
     page(&top, bar)
