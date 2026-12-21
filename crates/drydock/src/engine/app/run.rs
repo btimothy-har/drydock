@@ -123,6 +123,10 @@ impl<'a> Engine<'a> {
         emit(Event::Preparing);
         let mut held = self.hold(action)?;
         let job = Job::of(action, &held.record)?;
+        if let Some(left) = self.leftovers(&held, &job)? {
+            refuse_unless_shown(&left, shown)?;
+            return self.finish_removal(&job, emit, stop);
+        }
         let (login, built) = self.build_app(&held, &job)?;
         refuse_unless_shown(&built.plan, shown)?;
         let remote = Remote::new(&login);

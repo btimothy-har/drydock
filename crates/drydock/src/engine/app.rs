@@ -125,6 +125,9 @@ impl<'a> Engine<'a> {
     pub(super) fn plan_app(&self, action: &Action) -> Result<Plan> {
         let held = self.hold(action)?;
         let job = Job::of(action, &held.record)?;
+        if let Some(left) = self.leftovers(&held, &job)? {
+            return Ok(left);
+        }
         self.build_app(&held, &job).map(|(_, built)| built.plan)
     }
 

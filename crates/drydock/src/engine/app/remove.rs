@@ -1,15 +1,56 @@
-//! What is particular to taking an app away: the order of a remove.
+//! What is particular to taking an app away: the plan and run of what 1Password still holds of an
+//! app the record no longer holds, and the order of a remove.
 
-use drydock_core::error::Result;
+use drydock_core::error::{Error, Result};
 
-use super::rows::Built;
+use super::key::refuse_foreign;
+use super::rows::{Built, key_removal};
 use super::run::Course;
 use super::{Held, Job};
 use crate::engine::Engine;
-use crate::engine::event::Event;
+use crate::engine::event::{Ending, Event};
+use crate::engine::plan::Plan;
+use crate::op::server::login_key_title;
 use crate::remote::Remote;
 
 impl Engine<'_> {
+    // The purge of an app the record no longer holds, planned from what 1Password holds: neither
+    // the record nor the server says what is left of it. `None` for any other action.
+    pub(super) fn leftovers(&self, held: &Held, job: &Job) -> Result<Option<Plan>> {
+        let (server, app) = (job.server, job.app);
+        if !job.purge() || held.record.apps.contains_key(app) {
+            return Ok(None);
+        }
+        let title = login_key_title(server, app);
+        let Some(item) = self.op_for_apps()?.item(title.as_str())? else {
+            return Err(Error::failure(format!(
+                "{app} is not on {server}, and 1Password holds nothing of it"
+            )));
+        };
+        refuse_foreign(&item, &title)?;
+        Ok(Some(Plan {
+            title: format!(
+                "Finish removing app {app} from {server}: what 1Password still holds; whatever of the app is left on the server is not touched"
+            ),
+            steps: vec![key_removal(app)],
+        }))
+    }
+
+    // The run of the leftovers plan. Its caller still holds the work folder's lock, so no add of
+    // the same app can record a key whose private half is then deleted.
+    pub(super) fn finish_removal(
+        &self,
+        job: &Job,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        let mut c = Course::new(emit, stop);
+        if c.asked() {
+            c.step(0, || self.delete_key(job));
+        }
+        Ok(c.finish())
+    }
+
     // The server, then (purging) the purge, the entry out of the record, and (purging) the key
     // item. The entry stays while the server still has the app's home to purge, so a rerun finds
     // the app by it; the key item goes after the entry, since a key in the record whose private
