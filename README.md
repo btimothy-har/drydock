@@ -7,6 +7,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 - `crates/drydock-core/`: code shared with the server program
 - `crates/drydock-server/`: the program that runs on a server
 - `recipe/`: what creates a server: OpenTofu and cloud-init
+- `server/`: what a server is built from: its small Nix setup and units
 - `dev/`: the repository's own checks and their tests
 
 ## Licence
