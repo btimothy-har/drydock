@@ -11,17 +11,16 @@ use serde::{Deserialize, Serialize};
 pub const ADMIN_LOGIN: &str = "admin login";
 
 /// What the target of the step that installs the server program on a new server is.
-pub const SERVER_INSTALL: &str =
-    "drydock-server, built on the server; skipped when it already holds this version";
+pub const SERVER_INSTALL: &str = "drydock-server";
 
 /// What the target of the step that removes the server's machine from Tailscale starts with.
-pub const MACHINE: &str = "machine ";
+pub const MACHINE: &str = "machine: ";
 
-/// What the target of a step about an app's login key pair in 1Password starts with.
-pub const LOGIN_KEY_PAIR_OF: &str = "login key pair of ";
+/// What the target of a step about an app's login key in 1Password starts with.
+pub const SSH_KEY: &str = "ssh key: ";
 
 /// What the target of the step that stops the tunnel connector of a server is.
-pub const TUNNEL_CONNECTOR: &str = "tunnel connector";
+pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,11 +41,10 @@ pub struct Step {
 }
 
 // What a step that records what a killed run left says after the servers it names.
-const LEFT_BEHIND: &str = ", left by an earlier run";
+const LEFT_BEHIND: &str = "(left by an earlier run";
 
 // What it says more when 1Password's own copy of a state did not match what its row says.
-const REPAIRS: &str =
-    " (the state 1Password holds for it does not match its own marks; the one left replaces it)";
+const REPAIRS: &str = "; replaces a damaged copy";
 
 impl Step {
     /// The first step of a plan made after a killed run left newer states of these servers
@@ -63,7 +61,7 @@ impl Step {
         Step {
             account: Account::OnePassword,
             verb: Verb::Record,
-            target: format!("{noun} {}{LEFT_BEHIND}{more}", names.join(", ")),
+            target: format!("{noun}: {} {LEFT_BEHIND}{more})", names.join(", ")),
             undo: None,
         }
     }
@@ -100,7 +98,7 @@ impl Step {
 
     /// The app whose login key pair this step removes from 1Password.
     pub fn removes_a_login_key(&self) -> Option<AppName> {
-        let app = self.target.strip_prefix(LOGIN_KEY_PAIR_OF)?;
+        let app = self.target.strip_prefix(SSH_KEY)?;
         (self.account == Account::OnePassword && self.verb == Verb::Remove)
             .then(|| AppName::try_from(app.to_owned()).ok())
             .flatten()

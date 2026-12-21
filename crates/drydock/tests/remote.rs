@@ -241,32 +241,23 @@ fn a_plan_on_a_server_that_holds_this_tree_runs_only_the_plan_program() {
 #[test]
 fn a_plan_on_a_server_that_does_not_hold_this_tree_sends_only_the_probe_and_is_not_installed() {
     type Before = fn(&World);
-    // What the server held before: nothing, the build of another tree, a build it lost; and
-    // whether that means it ran before.
-    let rows: [(&str, Before, bool); 3] = [
-        ("nothing", |_| {}, false),
-        ("another tree", World::holds_another_build, true),
-        (
-            "a lost build",
-            |world| {
-                world.call(|remote| remote.apply(&request())).0.unwrap();
-                world.loses_its_build();
-            },
-            false,
-        ),
+    // What the server held before: nothing, the build of another tree, a build it lost.
+    let rows: [(&str, Before); 3] = [
+        ("nothing", |_| {}),
+        ("another tree", World::holds_another_build),
+        ("a lost build", |world| {
+            world.call(|remote| remote.apply(&request())).0.unwrap();
+            world.loses_its_build();
+        }),
     ];
-    for (held, before, holds_other_build) in rows {
+    for (held, before) in rows {
         let world = World::new();
         before(&world);
 
         let (result, texts) = world.call(|remote| remote.plan(&request()));
 
         assert_eq!(texts, [probe_cmd().as_str()], "{held}");
-        assert_eq!(
-            result.unwrap(),
-            Planned::NotInstalled { holds_other_build },
-            "{held}"
-        );
+        assert_eq!(result.unwrap(), Planned::NotInstalled, "{held}");
     }
 }
 

@@ -90,7 +90,7 @@ impl<'r> Course<'r> {
             };
             let target = target_of(&done.step, done.app.as_ref());
             self.emit(Event::Note {
-                message: format!("server: {target} {did}"),
+                message: format!("{target} ({did})"),
             });
         }
         for message in outcome.notes {
@@ -410,7 +410,7 @@ impl<'a> Engine<'a> {
             }
             c.emit(Event::StepDone { step });
         }
-        if matches!(built.planned, Planned::NotInstalled { .. }) {
+        if matches!(built.planned, Planned::NotInstalled) {
             c.note_the_server(outcome);
         }
     }

@@ -292,11 +292,11 @@ pub fn define_service(
     let mut steps = Vec::new();
     if !services.is_empty() {
         let own = Summary::of(services.iter().map(|(_, r)| (*r).clone()).collect());
-        let names: Vec<String> = services.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+        let names: Vec<&str> = services.iter().map(|(n, _)| *n).collect();
         steps.push(step(
             Account::Tailscale,
             own.verb(),
-            format!("Service {} ({})", names.join(", "), own.counts()),
+            format!("service: {} ({})", names.join(", "), own.counts()),
         ));
     }
     steps.extend(approve.into_iter().map(|name| {
@@ -328,36 +328,17 @@ pub fn define_public(server: &ServerName, plan: &Summary) -> Option<Step> {
     }
     let mut hosts: Vec<&str> = records.iter().filter_map(|r| r.key()).collect();
     hosts.sort_unstable();
-    let mut objects = Vec::new();
-    if !tunnel.is_empty() {
-        objects.push(format!("tunnel {server}"));
-    }
-    if !route.is_empty() {
-        objects.push("the route".to_owned());
-    }
-    match hosts.as_slice() {
-        [] => {}
-        [one] => objects.push(format!("DNS record {one}")),
-        many => objects.push(format!("DNS records {}", and(many))),
-    }
+    let object = if hosts.is_empty() {
+        format!("tunnel: {server}")
+    } else {
+        format!("address: {}", hosts.join(", "))
+    };
     let own = Summary::of(all);
     Some(step(
         Account::Cloudflare,
         own.verb(),
-        format!("{} ({})", and(&objects), own.counts()),
+        format!("{object} ({})", own.counts()),
     ))
-}
-
-// "a", "a and b", "a, b and c".
-fn and<S: AsRef<str>>(words: &[S]) -> String {
-    match words.split_last() {
-        Some((last, rest)) if !rest.is_empty() => {
-            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
-            format!("{} and {}", rest.join(", "), last.as_ref())
-        }
-        Some((only, _)) => only.as_ref().to_owned(),
-        None => String::new(),
-    }
 }
 
 fn step(account: Account, verb: Verb, target: String) -> Step {

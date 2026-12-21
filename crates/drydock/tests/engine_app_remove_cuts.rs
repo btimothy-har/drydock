@@ -16,13 +16,14 @@ use drydock::engine::Action;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::Plan;
 
-const CONNECTOR: &str = "Server remove tunnel connector";
-const CLOUDFLARE: &str = "Cloudflare remove tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)";
-const USER_LANTERN: &str = "Server remove user lantern";
-const RECORD_OF_LANTERN: &str = "OnePassword record app lantern on orchard";
-const USER_TALLY: &str = "Server remove user tally";
-const RECORD_OF_TALLY: &str = "OnePassword record app tally on orchard";
-const LEFT: &str = "OnePassword record server orchard, left by an earlier run";
+const CONNECTOR: &str = "Server remove tunnel: connector";
+const CLOUDFLARE: &str =
+    "Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)";
+const USER_LANTERN: &str = "Server remove user: lantern";
+const RECORD_OF_LANTERN: &str = "OnePassword record app: lantern";
+const USER_TALLY: &str = "Server remove user: tally";
+const RECORD_OF_TALLY: &str = "OnePassword record app: tally";
+const LEFT: &str = "OnePassword record server: orchard (left by an earlier run)";
 
 // The server's plan and apply list both of the app's steps as removed.
 const BOTH_REMOVED: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"removed"},{"step":"login","app":"tally","did":"removed"}],"notes":[],"failed":null}"#;
@@ -190,9 +191,9 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
             first: "prepare, start 0, done 0, start 5, done 5, Stopped",
             rerun: vec![
                 USER_TALLY,
-                "Server remove login tally",
-                "Server remove purge tally: its home and its id",
-                "OnePassword remove login key pair of tally",
+                "Server remove login: tally",
+                "Server remove user and home: tally",
+                "OnePassword remove ssh key: tally",
                 RECORD_OF_TALLY,
             ],
             stops: 0,
@@ -267,7 +268,7 @@ fn an_add_of_an_app_after_its_remove_asks_for_the_approval_of_its_service_again(
     assert_eq!(shown.len(), 7, "{shown:?}");
     assert_eq!(
         shown[1],
-        r#"Tailscale create Service "tally" (add 1, change 0, destroy 0)"#
+        r#"Tailscale create service: tally (add 1, change 0, destroy 0)"#
     );
     assert_eq!(
         shown[2],

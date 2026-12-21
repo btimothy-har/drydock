@@ -66,34 +66,26 @@ fn world() -> World {
 
 fn rows_of_the_destroy() -> [Step; 8] {
     [
-        step(Account::Server, Verb::Remove, "tunnel connector"),
+        step(Account::Server, Verb::Remove, "tunnel: connector"),
         step(
             Account::Tailscale,
             Verb::Remove,
-            "Service \"tally\" (add 0, change 0, destroy 1)",
+            "service: tally (add 0, change 0, destroy 1)",
         ),
         step(
             Account::Cloudflare,
             Verb::Remove,
-            "tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)",
+            "address: lantern.example.test (add 0, change 0, destroy 3)",
         ),
         step(
             Account::Vultr,
             Verb::Remove,
-            "server orchard (add 0, change 0, destroy 1)",
+            "server: orchard (add 0, change 0, destroy 1)",
         ),
-        step(Account::Tailscale, Verb::Remove, "machine orchard"),
-        step(
-            Account::OnePassword,
-            Verb::Remove,
-            "login key pair of lantern",
-        ),
-        step(
-            Account::OnePassword,
-            Verb::Remove,
-            "login key pair of ledger",
-        ),
-        step(Account::OnePassword, Verb::Remove, "server orchard"),
+        step(Account::Tailscale, Verb::Remove, "machine: orchard"),
+        step(Account::OnePassword, Verb::Remove, "ssh key: lantern"),
+        step(Account::OnePassword, Verb::Remove, "ssh key: ledger"),
+        step(Account::OnePassword, Verb::Remove, "server: orchard"),
     ]
 }
 
@@ -349,7 +341,7 @@ fn a_connected_tunnel_that_cloudflare_will_not_delete_is_told_with_what_the_stat
     assert_eq!(ran.ending, Ending::Failed);
     assert_eq!(
         failure_of(&ran),
-        "Cloudflare still saw the tunnel connected, so it did not delete the tunnel. The failure was: \"tofu apply failed: failed to delete the tunnel (code 1022): it has active connections\". What the state still holds of this destroy: Service \"tally\" (add 0, change 0, destroy 1); tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3); server orchard (add 0, change 0, destroy 1). Everything else the apply was to remove is gone; the login keys and the machine were not touched. Run the same destroy again: it removes what is left."
+        "Cloudflare still saw the tunnel connected, so it did not delete the tunnel. The failure was: \"tofu apply failed: failed to delete the tunnel (code 1022): it has active connections\". What the state still holds of this destroy: service: tally (add 0, change 0, destroy 1); address: lantern.example.test (add 0, change 0, destroy 3); server: orchard (add 0, change 0, destroy 1). Everything else the apply was to remove is gone; the login keys and the machine were not touched. Run the same destroy again: it removes what is left."
     );
     assert_eq!(world.vault_titles().len(), 8, "no key item is deleted");
 }
@@ -526,14 +518,14 @@ fn the_destroy_command_prints_the_connector_row_and_the_address_rows_before_the_
 
     assert_eq!(done, Ok(()));
     let rows = "Remove server orchard (sgp, vc2-1c-2gb)\n\
-        1. orchard remove tunnel connector\n\
-        2. Tailscale remove Service \"tally\" (add 0, change 0, destroy 1)\n\
-        3. Cloudflare remove tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)\n\
-        4. Vultr remove server orchard (add 0, change 0, destroy 1)\n\
-        5. Tailscale remove machine orchard\n\
-        6. 1Password remove login key pair of lantern\n\
-        7. 1Password remove login key pair of ledger\n\
-        8. 1Password remove server orchard\n";
+        1. orchard remove tunnel: connector\n\
+        2. Tailscale remove service: tally (add 0, change 0, destroy 1)\n\
+        3. Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
+        4. Vultr remove server: orchard (add 0, change 0, destroy 1)\n\
+        5. Tailscale remove machine: orchard\n\
+        6. 1Password remove ssh key: lantern\n\
+        7. 1Password remove ssh key: ledger\n\
+        8. 1Password remove server: orchard\n";
     assert_eq!(out, rows);
 }
 

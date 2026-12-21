@@ -8,7 +8,7 @@ use drydock_core::request::{Did, Outcome, Request, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
-use crate::engine::plan::{Account, LOGIN_KEY_PAIR_OF, Plan, Step, TUNNEL_CONNECTOR, Verb};
+use crate::engine::plan::{Account, Plan, SERVER_INSTALL, SSH_KEY, Step, TUNNEL_CONNECTOR, Verb};
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
@@ -72,21 +72,38 @@ pub(super) fn step(account: Account, verb: Verb, target: String) -> Step {
     }
 }
 
-// The row that takes the app's login key pair out of 1Password.
+// The row that takes the app's login key out of 1Password.
 pub(super) fn key_removal(app: &AppName) -> Step {
     step(
         Account::OnePassword,
         Verb::Remove,
-        format!("{LOGIN_KEY_PAIR_OF}{app}"),
+        format!("{SSH_KEY}{app}"),
     )
 }
 
-// How a plan shows a step of the server's program, in words; the run matches by `ServerStep`.
+// How a plan shows a step of the server's program, as `kind: name`; the run matches by
+// `ServerStep`.
 pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
-    match app {
-        Some(app) => format!("{step} {app}"),
-        None => step.to_string(),
-    }
+    let (kind, name) = match (step.as_str(), app) {
+        ("bundle", _) => ("program", "drydock-server"),
+        ("tool", _) => ("command", "drydock-server"),
+        ("op-token", _) => ("token", "1Password"),
+        ("profile", _) => ("profile", "drydock"),
+        ("units", _) => ("service", "secrets"),
+        ("op-check", _) => ("access", "1Password"),
+        ("tools", _) => ("tools", "podman"),
+        ("sshd", _) => ("ssh", "app logins"),
+        ("vault", _) => ("vault", "name"),
+        ("key", Some(app)) => ("ssh key", app.as_str()),
+        ("secrets-folder", Some(app)) => ("secrets folder", app.as_str()),
+        ("tunnel-token", _) => ("tunnel", "token"),
+        ("tunnel-unit", _) => ("tunnel", "unit"),
+        ("tunnel-enable", _) => ("tunnel", "enable"),
+        ("tunnel-restart", _) => ("tunnel", "restart"),
+        (other, Some(app)) => (other, app.as_str()),
+        (other, None) => return other.to_owned(),
+    };
+    format!("{kind}: {name}")
 }
 
 // The request the server is asked with: the record as it will be after the add or the removal,
@@ -141,22 +158,13 @@ fn changes(outcome: &Outcome) -> impl Iterator<Item = (Verb, ServerStep)> + '_ {
 
 // The rows of the server's call: what its plan says it would change, or its install, with which
 // the server's own steps are done and then listed.
-fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
+fn server_rows(planned: &Planned) -> Vec<Step> {
     match planned {
         Planned::Steps(outcome) => changes(outcome)
             .map(|(verb, (name, app))| step(Account::Server, verb, target_of(&name, app.as_ref())))
             .collect(),
-        Planned::NotInstalled { holds_other_build } => {
-            let first = if *holds_other_build {
-                ""
-            } else {
-                "first time, "
-            };
-            let target = format!(
-                "install drydock-server on {} ({first}a build of several minutes on a small server); the server's own steps are listed when it is done",
-                job.server
-            );
-            vec![step(Account::Server, Verb::Install, target)]
+        Planned::NotInstalled => {
+            vec![step(Account::Server, Verb::Install, SERVER_INSTALL.into())]
         }
     }
 }
@@ -181,8 +189,8 @@ pub(super) fn app_plan(
         .filter(|_| job.wanted().is_some() && held.is_none_or(|held| held.login_key.is_none()));
     let makes_key = key_vault.is_some();
     let mut steps = Vec::new();
-    if let Some(vault) = key_vault {
-        let target = format!("{LOGIN_KEY_PAIR_OF}{app} (private half in vault {vault})");
+    if key_vault.is_some() {
+        let target = format!("{SSH_KEY}{app}");
         steps.push(step(Account::OnePassword, Verb::Create, target));
     }
     let (by_hand, made): (Vec<Step>, Vec<Step>) =
@@ -197,7 +205,7 @@ pub(super) fn app_plan(
     steps.extend(by_hand);
     let by_hand = apply.end..steps.len();
     let first = steps.len();
-    steps.extend(server_rows(job, &planned));
+    steps.extend(server_rows(&planned));
     // The server lists its own tunnel steps once its request carries the token, so until the
     // state holds one the plan lists the connector itself.
     if token.is_none()
@@ -211,11 +219,11 @@ pub(super) fn app_plan(
         ));
     }
     let server_rows = first..steps.len();
-    let wait = wanted.and_then(|w| w.private.as_ref()).map(|name| {
+    let wait = wanted.and_then(|w| w.private.as_ref()).map(|_| {
         steps.push(step(
             Account::Tailscale,
             Verb::Wait,
-            format!(r#"Service "{name}" answers"#),
+            "response from service".to_owned(),
         ));
         steps.len() - 1
     });
@@ -225,18 +233,18 @@ pub(super) fn app_plan(
         steps.iter_mut().for_each(|s| s.undo = Some(undo.clone()));
     }
     if job.purge() {
-        let target = format!("purge {app}: its home and its id");
+        let target = format!("user and home: {app}");
         steps.push(step(Account::Server, Verb::Remove, target));
         steps.push(key_removal(app));
     }
     steps.push(step(
         Account::OnePassword,
         Verb::Record,
-        format!("app {app} on {server}"),
+        format!("app: {app}"),
     ));
     let server_step_names = match &planned {
         Planned::Steps(outcome) => changes(outcome).map(|(_, name)| name).collect(),
-        Planned::NotInstalled { .. } => Vec::new(),
+        Planned::NotInstalled => Vec::new(),
     };
     Built {
         plan: Plan {

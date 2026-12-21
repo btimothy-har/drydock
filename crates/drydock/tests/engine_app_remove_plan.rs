@@ -16,7 +16,7 @@ use drydock::engine::plan::{Account, Plan, Verb};
 
 #[test]
 fn a_remove_is_planned_as_the_servers_steps_the_purge_and_the_record_and_changes_nothing() {
-    let user = || row(Account::Server, Verb::Remove, "user tally", None);
+    let user = || row(Account::Server, Verb::Remove, "user: tally", None);
     let [purge, key] = purge_rows();
     for (purging, rows) in [
         (false, vec![user(), record_row()]),

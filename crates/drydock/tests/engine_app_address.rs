@@ -32,7 +32,7 @@ const LOOM: [(&str, &str); 4] = [
     ),
 ];
 const STALE: &str = "the plan changed since it was shown; nothing was done: open it again";
-const WAIT: &str = r#"Service "tally" answers"#;
+const WAIT: &str = "response from service";
 
 fn loom() -> Action {
     add("loom", Some(18100), Some("loom"), Some("loom.example.test"))
@@ -49,22 +49,20 @@ fn server_makes(apps: &Apps, app: &str) {
 
 // The rows of an add of `app`, with the rows the address makes before the server's and after.
 fn rows(app: &str, before: &[&str], after: &[&str]) -> Vec<String> {
-    let mut rows = vec![format!(
-        "OnePassword create login key pair of {app} (private half in vault drydock)"
-    )];
+    let mut rows = vec![format!("OnePassword create ssh key: {app}")];
     rows.extend(before.iter().map(|row| row.to_string()));
     rows.extend([
-        format!("Server create user {app}"),
-        format!("Server create login {app}"),
+        format!("Server create user: {app}"),
+        format!("Server create login: {app}"),
     ]);
     rows.extend(after.iter().map(|row| row.to_string()));
-    rows.push(format!("OnePassword record app {app} on orchard"));
+    rows.push(format!("OnePassword record app: {app}"));
     rows
 }
 
 #[test]
 fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
-    let service = |name, verb, counts| format!(r#"Tailscale {verb} Service "{name}" ({counts})"#);
+    let service = |name, verb, counts| format!(r#"Tailscale {verb} service: {name} ({counts})"#);
     let approve = |name| {
         format!(
             r#"Tailscale by hand approve orchard as host of Service "{name}", unless the tailnet's policy approves it"#
@@ -72,12 +70,10 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
     };
     let tally_title = "Add app tally to orchard (port 18080, private tally)";
     let cloudflare = |host, added| {
-        format!(
-            "Cloudflare create tunnel orchard, the route and DNS record {host} (add {added}, change 0, destroy 0)"
-        )
+        format!("Cloudflare create address: {host} (add {added}, change 0, destroy 0)")
     };
-    let connector = "Server install tunnel connector";
-    let wait = |name| format!(r#"Tailscale wait Service "{name}" answers"#);
+    let connector = "Server install tunnel: connector";
+    let wait = "Tailscale wait response from service";
     let loom = loom();
     let loom_found = LOOM.to_vec();
     let cases = [
@@ -92,7 +88,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &service("tally", "create", "add 1, change 0, destroy 0"),
                     &approve("tally"),
                 ],
-                &[&wait("tally")],
+                &[wait],
             ),
         ),
         (
@@ -103,7 +99,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             rows(
                 "tally",
                 &[&service("tally", "change", "add 0, change 1, destroy 0")],
-                &[&wait("tally")],
+                &[wait],
             ),
         ),
         (
@@ -117,7 +113,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &service("tally", "replace", "add 1, change 0, destroy 1"),
                     &approve("tally"),
                 ],
-                &[&wait("tally")],
+                &[wait],
             ),
         ),
         (
@@ -143,7 +139,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &cloudflare("loom.example.test", 3),
                     &approve("loom"),
                 ],
-                &[connector, &wait("loom")],
+                &[connector, wait],
             ),
         ),
     ];
@@ -346,7 +342,7 @@ fn a_public_add_cut_before_its_server_call_is_finished_with_the_token_it_made() 
 
 #[test]
 fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
-    let service = r#"Service "tally" (add 1, change 0, destroy 0)"#;
+    let service = "service: tally (add 1, change 0, destroy 0)";
     let done = "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, start 6, done 6, Done";
     // A knob set before the first run and unset before the second; the first row of the rerun's
     // plan; and the applies of both runs.
@@ -372,7 +368,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             None,
             2,
             "prepare, start 0, done 0, start 1, done 1, start 6, done 6, Stopped",
-            "user tally",
+            "user: tally",
             1,
         ),
         (
@@ -380,7 +376,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             Some(("server-fails", "user")),
             9,
             "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, failed 3, start 6, done 6, Failed",
-            "user tally",
+            "user: tally",
             1,
         ),
         (
@@ -510,9 +506,9 @@ fn a_run_cut_between_its_apply_and_the_store_stores_what_it_left_and_does_not_ma
     assert_eq!(cut.ending(), Ending::Failed);
     assert_eq!(
         rerun.steps[0].target,
-        "server orchard, left by an earlier run"
+        "server: orchard (left by an earlier run)"
     );
-    assert_eq!(rerun.steps[1].target, "user tally");
+    assert_eq!(rerun.steps[1].target, "user: tally");
     assert_eq!(again.ending(), Ending::Done);
     assert_eq!(apps.world.applies(), 1);
     let leaves = apps.leaves();
@@ -555,7 +551,7 @@ fn a_public_add_cut_at_its_server_call_is_finished_with_the_token_the_state_hold
     let again = apps.add(&lantern());
 
     // The server lists its own tunnel steps now, so the plan makes no row of the connector.
-    assert!(rerun.steps.iter().all(|s| s.target != "tunnel connector"));
+    assert!(rerun.steps.iter().all(|s| s.target != "tunnel: connector"));
     assert_eq!(again.ending(), Ending::Done);
     assert_eq!(apps.world.applies(), 1);
     for sent in [apps.sent("plan"), apps.sent("apply")] {
@@ -580,6 +576,6 @@ fn a_public_add_is_planned_with_the_run_token_the_state_holds_and_without_the_co
     let (plan, _) = apps.plan(&lantern());
 
     let plan = plan.unwrap();
-    assert!(plan.steps.iter().all(|s| s.target != "tunnel connector"));
+    assert!(plan.steps.iter().all(|s| s.target != "tunnel: connector"));
     assert!(apps.sent("plan").contains(r#""tunnel_token":"tok-9f2""#));
 }

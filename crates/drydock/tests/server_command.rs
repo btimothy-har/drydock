@@ -20,11 +20,11 @@ use engine_rig::{World, orchard, orchard_in, story};
 const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
-    1. Vultr create server orchard (add 2, change 0, destroy 0)\n\
-    2. Tailscale wait orchard joins the tailnet\n\
+    1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
+    2. Tailscale wait orchard joins tailnet\n\
     3. orchard check admin login\n\
-    4. orchard install drydock-server, built on the server; skipped when it already holds this version\n\
-    5. 1Password record server orchard\n\
+    4. orchard install drydock-server\n\
+    5. 1Password record server: orchard\n\
     Undo: drydock server destroy orchard\n";
 
 fn words(line: &str) -> Vec<String> {
@@ -146,11 +146,11 @@ fn a_yes_runs_the_plan_and_prints_each_step_and_how_to_log_in() {
 
     assert_eq!(done, Ok(()));
     let steps = "prepare: read 1Password, plan; nothing changes\n\
-        1/5 Vultr create server orchard (add 2, change 0, destroy 0)\n1/5 done\n\
-        2/5 Tailscale wait orchard joins the tailnet\n2/5 done\n\
+        1/5 Vultr create server: orchard (add 2, change 0, destroy 0)\n1/5 done\n\
+        2/5 Tailscale wait orchard joins tailnet\n2/5 done\n\
         3/5 orchard check admin login\n3/5 done\n\
-        4/5 orchard install drydock-server, built on the server; skipped when it already holds this version\n4/5 done\n\
-        5/5 1Password record server orchard\n5/5 done\n\
+        4/5 orchard install drydock-server\n4/5 done\n\
+        5/5 1Password record server: orchard\n5/5 done\n\
         note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert_eq!(out, format!("{PLAN}{steps}"));
 }
@@ -310,6 +310,6 @@ fn a_destroy_after_a_killed_new_lists_the_server_it_left_behind_as_its_first_row
     assert_eq!(done, Ok(()));
     assert_eq!(
         out.lines().nth(1),
-        Some("1. 1Password record server orchard, left by an earlier run")
+        Some("1. 1Password record server: orchard (left by an earlier run)")
     );
 }

@@ -7,7 +7,7 @@ mod engine_rig;
 mod support;
 
 use app_rig::{
-    Apps, INSTALL_FIRST, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, app, only_reads,
+    Apps, INSTALL, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, app, only_reads,
     remove_app, remove_tally, story,
 };
 use drydock::engine::Action;
@@ -27,17 +27,17 @@ type Case<'a> = (
 #[test]
 fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
     let cloudflare = |what: &str, counts: &str| format!("Cloudflare {what} ({counts})");
-    let service = r#"Tailscale remove Service "tally" (add 0, change 0, destroy 1)"#;
+    let service = "Tailscale remove service: tally (add 0, change 0, destroy 1)";
     let last_out = cloudflare(
-        &format!("remove tunnel orchard, the route and DNS record {LANTERN}"),
+        &format!("remove address: {LANTERN}"),
         "add 0, change 0, destroy 3",
     );
     let one_of_two = cloudflare(
-        &format!("change the route and DNS record {LANTERN}"),
+        &format!("change address: {LANTERN}"),
         "add 0, change 1, destroy 1",
     );
-    let user = |app: &str| format!("Server remove user {app}");
-    let record = |app: &str| format!("OnePassword record app {app} on orchard");
+    let user = |app: &str| format!("Server remove user: {app}");
+    let record = |app: &str| format!("OnePassword record app: {app}");
     let all_three = [
         (TUNNEL, "delete"),
         (ROUTE, "delete"),
@@ -57,7 +57,7 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             all_three.to_vec(),
             remove_app("lantern", false),
             vec![
-                "Server remove tunnel connector".to_owned(),
+                "Server remove tunnel: connector".to_owned(),
                 last_out,
                 user("lantern"),
                 record("lantern"),
@@ -88,7 +88,7 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             remove_tally(false),
             vec![
                 service.to_owned(),
-                format!("Server install {INSTALL_FIRST}"),
+                format!("Server install {INSTALL}"),
                 record("tally"),
             ],
         ),
