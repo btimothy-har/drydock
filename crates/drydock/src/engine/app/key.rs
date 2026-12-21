@@ -4,6 +4,7 @@
 //! the item's one attachment, which is the only way the op client takes a value that is in no
 //! argument of the `op` call.
 
+use std::fmt::Display;
 use std::fs;
 
 use drydock_core::error::{Error, Result};
@@ -13,6 +14,7 @@ use drydock_core::types::DeployKey;
 
 use super::Job;
 use crate::engine::Engine;
+use crate::op::Item;
 use crate::op::items::Assign;
 use crate::op::server::login_key_title;
 use crate::private::PrivateDir;
@@ -28,6 +30,7 @@ impl Engine<'_> {
         let op = self.op_for_apps()?;
         let title = login_key_title(job.server, job.app);
         if let Some(item) = op.item(title.as_str())? {
+            refuse_foreign(&item, &title)?;
             return item
                 .field(PUBLIC_KEY)
                 .and_then(Secret::deploy_key)
@@ -48,6 +51,17 @@ impl Engine<'_> {
         op.create_own_item("Secure Note", title.as_str(), &assigns, Some(&private))?;
         Ok(key)
     }
+}
+
+// An item of the key's title that the owner made is neither used nor deleted: drydock's purge
+// deletes only the items it tagged, so the app's key would outlive its removal.
+pub(super) fn refuse_foreign(item: &Item, title: &impl Display) -> Result<()> {
+    if item.is_own() {
+        return Ok(());
+    }
+    Err(Error::failure(format!(
+        "the item \"{title}\" in 1Password is not drydock's: rename or delete it, then run this again"
+    )))
 }
 
 // A new pair, the private half first. `ssh-keygen` writes files, so they are made in a folder

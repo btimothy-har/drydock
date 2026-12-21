@@ -17,6 +17,8 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Cmd, Output, Program, Runner, Secret};
 use serde_json::{Value, json};
 
+use self::items::is_tagged;
+
 const TIMEOUT: &str = "authorization timeout";
 
 pub const DEFAULT_VAULT: &str = "drydock";
@@ -58,6 +60,8 @@ pub struct Item {
     fields: BTreeMap<String, Secret>,
     // The fields typed `STRING` (not hidden in 1Password), also as text: values that are names, not secrets.
     text: BTreeMap<String, String>,
+    // Whether the item carries drydock's tag, which tells the items drydock made from the owner's.
+    own: bool,
     // The admin key pair of the SSH Key item, private half first. It answers for the two admin
     // labels over the item's own fields, and is set through `&Item` so that a run which makes
     // the SSH Key item can go on with it.
@@ -96,6 +100,7 @@ impl Item {
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned),
+            own: is_tagged(&answer),
             fields,
             text,
             admin: OnceLock::new(),
@@ -117,6 +122,10 @@ impl Item {
                 self.vault
             ))
         })
+    }
+
+    pub fn is_own(&self) -> bool {
+        self.own
     }
 
     pub fn field(&self, label: &str) -> Result<&Secret> {
