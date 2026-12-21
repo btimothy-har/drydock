@@ -20,9 +20,10 @@ use drydock::engine::plan::{Account, Step, Verb};
 const BOTH_REMOVED: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"removed"},{"step":"login","app":"tally","did":"removed"}],"notes":[],"failed":null}"#;
 
 // What every remove's run has made of its calls once the server is asked.
-const SERVER_ASKED: [&str; 7] = [
+const SERVER_ASKED: [&str; 8] = [
     "op list",
     "op get",
+    "op other",
     "ssh-add",
     "ssh probe",
     "ssh plan",
@@ -71,7 +72,7 @@ fn a_remove_asks_the_server_then_takes_the_entry_out_and_a_purge_then_deletes_th
             purge: false,
             story: TWO,
             after_the_server: &["op edit"],
-            op_calls: 3,
+            op_calls: 4,
             left: left(Entry::None, 1, User::Retired),
         },
         Order {
@@ -80,7 +81,7 @@ fn a_remove_asks_the_server_then_takes_the_entry_out_and_a_purge_then_deletes_th
             purge: false,
             story: TWO,
             after_the_server: &["op edit"],
-            op_calls: 3,
+            op_calls: 4,
             left: left(Entry::None, 1, User::Retired),
         },
         Order {
@@ -89,7 +90,7 @@ fn a_remove_asks_the_server_then_takes_the_entry_out_and_a_purge_then_deletes_th
             purge: true,
             story: FOUR,
             after_the_server: &["ssh purge", "op edit", "op list", "op delete"],
-            op_calls: 5,
+            op_calls: 6,
             left: left(Entry::None, 0, User::Purged),
         },
         Order {
@@ -98,7 +99,7 @@ fn a_remove_asks_the_server_then_takes_the_entry_out_and_a_purge_then_deletes_th
             purge: true,
             story: FOUR,
             after_the_server: &["ssh purge", "op edit", "op list"],
-            op_calls: 4,
+            op_calls: 5,
             left: left(Entry::None, 0, User::Purged),
         },
     ];
@@ -355,9 +356,16 @@ fn a_purge_of_what_the_record_lacks_deletes_the_key_item_while_the_run_holds_the
     assert!(apps.world.workdir.lock().is_ok(), "the lock is let go");
     assert_eq!(
         apps.calls_after(mark),
-        ["op list", "op get", "op get", "op list", "op delete"]
+        [
+            "op list",
+            "op get",
+            "op other",
+            "op get",
+            "op list",
+            "op delete"
+        ]
     );
-    assert_eq!(apps.world.op_calls() - counted, 5);
+    assert_eq!(apps.world.op_calls() - counted, 6);
     assert_eq!(apps.leaves(), left(Entry::None, 0, User::None));
 }
 

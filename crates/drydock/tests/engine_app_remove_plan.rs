@@ -35,10 +35,17 @@ fn a_remove_is_planned_as_the_servers_steps_the_purge_and_the_record_and_changes
         assert_eq!(plan.steps, rows, "purge: {purging}");
         assert_eq!(
             calls,
-            ["op list", "op get", "ssh-add", "ssh probe", "ssh plan"],
+            [
+                "op list",
+                "op get",
+                "op other",
+                "ssh-add",
+                "ssh probe",
+                "ssh plan"
+            ],
             "purge: {purging}"
         );
-        assert_eq!(apps.world.op_calls() - before, 2, "purge: {purging}");
+        assert_eq!(apps.world.op_calls() - before, 3, "purge: {purging}");
         assert!(apps.entry().is_some(), "purge: {purging}");
     }
 }
@@ -76,8 +83,8 @@ fn a_purge_of_an_app_the_record_lacks_is_planned_from_what_1password_holds() {
     );
     let [_, key] = purge_rows();
     assert_eq!(plan.steps, [key]);
-    assert_eq!(calls, ["op list", "op get", "op get"]);
-    assert_eq!(apps.world.op_calls() - before, 3);
+    assert_eq!(calls, ["op list", "op get", "op other", "op get"]);
+    assert_eq!(apps.world.op_calls() - before, 4);
 }
 
 #[test]

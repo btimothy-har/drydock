@@ -4,8 +4,8 @@
 //! in which a crash leaves nothing pointing at nothing: an add writes the entry without its key,
 //! then the key item (made once, read on every rerun), then the entry with the key, then asks the
 //! server; a remove asks the server, purges, takes the entry out, then deletes the key item. An
-//! app changes the record's `apps` and the server, never the machine: nothing here reads the
-//! server's folder or runs OpenTofu.
+//! app changes the record's `apps` and the server, never the machine: it reads the server's
+//! folder only for what a killed run left in it, and runs no OpenTofu.
 
 mod key;
 mod remove;
@@ -20,13 +20,11 @@ use drydock_core::request::Outcome;
 use drydock_core::types::{AppName, Port, ServerName};
 
 use super::plan::Plan;
-use super::{Action, Engine, NO_SETTINGS};
-use crate::model::{App, ServerFile, Settings};
+use super::{Action, Engine, Prepared};
+use crate::model::{App, ServerFile};
 use crate::op::OpClient;
 use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
-use crate::store::Want;
-use crate::workdir::Lock;
 use rows::{Built, app_plan, describe, request_for};
 
 // What a person asked of one app.
@@ -113,47 +111,13 @@ pub fn free_port(server: &ServerName, taken: impl IntoIterator<Item = Port>) -> 
         .find(|port| !taken.contains(port))
 }
 
-// What an app action starts from: the work folder's lock, held to its end, and what the store
-// holds of the server.
-struct Held {
-    _lock: Lock,
-    settings: Settings,
-    record: ServerFile,
-}
-
 impl<'a> Engine<'a> {
-    pub(super) fn plan_app(&self, action: &Action) -> Result<Plan> {
-        let held = self.hold(action)?;
-        let job = Job::of(action, &held.record)?;
-        if let Some(left) = self.leftovers(&held, &job)? {
+    pub(super) fn plan_app(&self, p: &Prepared, action: &Action) -> Result<Plan> {
+        let job = Job::of(action, &p.record)?;
+        if let Some(left) = self.leftovers(p, &job)? {
             return Ok(left);
         }
-        self.build_app(&held, &job).map(|(_, built)| built.plan)
-    }
-
-    // The one place an app action takes the work folder's lock and reads the store.
-    fn hold(&self, action: &Action) -> Result<Held> {
-        let lock = self.workdir.lock()?;
-        let server = action.name();
-        let mut snapshot = self.store.load(&Want::default())?;
-        let settings = snapshot
-            .settings
-            .ok_or_else(|| Error::failure(NO_SETTINGS))?;
-        let record = snapshot
-            .servers
-            .remove(server)
-            .map(|row| row.record)
-            .filter(|record| record.host_key.is_some())
-            .ok_or_else(|| {
-                Error::failure(format!(
-                    "{server} has no entry with a recorded host key: run drydock server new {server} first"
-                ))
-            })?;
-        Ok(Held {
-            _lock: lock,
-            settings,
-            record,
-        })
+        self.build_app(p, &job).map(|(_, built)| built.plan)
     }
 
     // The client the login key items are made, read and deleted through.
@@ -165,8 +129,8 @@ impl<'a> Engine<'a> {
 
     // The plan and what it was made from, with the login every call to the server of the action
     // goes over: its key is in the agent for `app_window`.
-    fn build_app(&self, held: &Held, job: &Job) -> Result<(Login<'a>, Built)> {
-        let record = &held.record;
+    fn build_app(&self, p: &Prepared, job: &Job) -> Result<(Login<'a>, Built)> {
+        let record = &p.record;
         match &job.change {
             Change::Add(wanted) => {
                 self.op_for_apps()?;
@@ -203,7 +167,7 @@ impl<'a> Engine<'a> {
             after.apps.insert(job.app.clone(), wanted.clone());
             after.check()?;
         }
-        let host = format!("{}.{}", job.server, held.settings.tailnet);
+        let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(
             self.runner,
             self.item.field("admin key")?,
