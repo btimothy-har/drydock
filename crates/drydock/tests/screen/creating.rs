@@ -31,13 +31,16 @@ fn creating() -> Screen {
 #[test]
 fn only_the_creating_page_says_a_quit_waits_for_the_first_settings() {
     let mut screen = typed();
-    let before = screen.creating();
+    let before = screen.working();
 
     assert!(matches!(screen.key(ctrl('s')), Step::Create(_)));
-    let during = screen.creating();
+    let during = screen.working();
     failed_creation(&mut screen, BOOM);
 
-    assert_eq!((before, during, screen.creating()), (false, true, false));
+    assert_eq!(
+        (before, during, screen.working()),
+        (None, Some("the first start"), None)
+    );
 }
 
 fn failed_creation(screen: &mut Screen, message: &str) {

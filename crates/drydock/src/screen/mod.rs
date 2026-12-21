@@ -3,6 +3,7 @@
 //! to it; `run` is the terminal around it.
 
 mod agent;
+mod cloudflare_page;
 mod draw;
 mod draw_plan_run;
 mod draw_server;
@@ -26,6 +27,7 @@ use drydock_core::types::Port;
 use ratatui::Frame;
 
 use crate::agent_file::Change;
+use crate::cloudflare::{Answers, Outcome};
 use crate::engine::Action;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
@@ -33,6 +35,7 @@ use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
 use agent::Agent;
+use cloudflare_page::{CloudflarePage, Heard};
 use form::Form;
 pub use load::{HeldItem, read_home};
 use new_app::NewApp;
@@ -42,8 +45,8 @@ use plan_run::{Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
 pub use work::{
-    create_action, create_worker, list_action, plan_action, plan_server, run_action, run_server,
-    unlock_action,
+    create_action, create_worker, keep_action, list_action, plan_action, plan_server, run_action,
+    run_server, unlock_action,
 };
 pub use workers::Workers;
 
@@ -93,6 +96,11 @@ pub enum Msg {
     ServerPlanned(Result<Plan>),
     /// One event of the run of the server's plan, as the engine reports it.
     Progress(Event),
+    /// What the worker of the Cloudflare page found when it checked the token: its line, once.
+    CloudflareChecked(Check),
+    /// How the keeping ended, heard once per submission and last: the check failed (its line was
+    /// sent before), the item was made or was there, or why it could not be made.
+    CloudflareKept(Result<Outcome>),
     /// How the run ended: the Home read again from the store, or why the run was refused before
     /// any step started (at most the preparing event came before it) or why the store could not
     /// be read back (after `Finished`).
@@ -131,6 +139,9 @@ pub enum Step {
     Stop,
     /// The caller reads this list from Vultr and answers with exactly one `Msg::Listed`.
     List(Wanted),
+    /// The caller checks and keeps the Cloudflare credential, and answers with at most one
+    /// `Msg::CloudflareChecked` and then exactly one `Msg::CloudflareKept`.
+    KeepCloudflare(Answers),
 }
 
 enum Unlock {
@@ -157,6 +168,8 @@ enum Page {
     Run(Box<Run>),
     /// The offer to add the vault drydock to 1Password's SSH agent file, shown once.
     Agent(Agent),
+    /// The credential Cloudflare needs for the add that was refused, asked for over its form.
+    Cloudflare(Box<CloudflarePage>),
 }
 
 impl Page {
@@ -232,15 +245,20 @@ impl Screen {
             (Page::Review(review), Msg::ServerPlanned(planned)) if review.shown.is_none() => {
                 match planned {
                     Ok(plan) => review.shown = Some(Shown { plan }),
-                    Err(error) => {
-                        let kept = std::mem::take(&mut review.kept);
-                        self.page = kept.back(
-                            format!("The plan could not be made: {}", error.message),
-                            &mut self.home,
-                        );
-                    }
+                    Err(error) => match CloudflarePage::opened(review, &error) {
+                        Some(page) => self.page = Page::Cloudflare(Box::new(page)),
+                        None => {
+                            let kept = std::mem::take(&mut review.kept);
+                            self.page = kept.back(
+                                format!("The plan could not be made: {}", error.message),
+                                &mut self.home,
+                            );
+                        }
+                    },
                 }
             }
+            (Page::Cloudflare(page), Msg::CloudflareChecked(check)) => page.checked(check),
+            (Page::Cloudflare(page), Msg::CloudflareKept(outcome)) => page.ended(outcome),
             (Page::Run(run), Msg::Progress(event)) if run.over.is_none() => run.event(event),
             (Page::Run(run), Msg::Tick(elapsed)) => run.tick(elapsed),
             (Page::Run(run), Msg::Ran(result)) if run.over.is_none() => {
@@ -252,9 +270,13 @@ impl Screen {
         }
     }
 
-    /// Whether a first start is under way: a quit then stops it and waits for its worker to end.
-    pub fn creating(&self) -> bool {
-        matches!(self.page, Page::Creating(_))
+    /// What a quit waits for, when a worker is at work: the first start or the Cloudflare worker.
+    pub fn working(&self) -> Option<&'static str> {
+        match &self.page {
+            Page::Creating(_) => Some("the first start"),
+            Page::Cloudflare(page) => page.working(),
+            _ => None,
+        }
     }
 
     // Back to the form behind the pick list, with `error` on it.
@@ -345,6 +367,21 @@ impl Screen {
                 self.move_mark(matches!(key.code, KeyCode::Down) || letter == Some('j'));
                 Step::Stay
             }
+            (Page::Cloudflare(page), _) => match page.key(key.code, letter) {
+                Heard::Nothing => Step::Stay,
+                Heard::Submit(answers) => Step::KeepCloudflare(answers),
+                Heard::Declined => {
+                    let kept = std::mem::take(&mut page.kept);
+                    self.page = kept.back(cloudflare_page::declined(), &mut self.home);
+                    Step::Stay
+                }
+                Heard::Continue => {
+                    let action = page.action.clone();
+                    let kept = std::mem::take(&mut page.kept);
+                    self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
+                    Step::PlanServer(action)
+                }
+            },
             (Page::Agent(agent), _) => {
                 match (key.code, letter) {
                     (_, Some('y')) => {

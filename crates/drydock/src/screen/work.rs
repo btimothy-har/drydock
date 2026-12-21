@@ -7,6 +7,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
 
 use crate::agent_file;
+use crate::cloudflare::{Answers, keep};
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::op::{Item, OpClient};
@@ -65,6 +66,15 @@ pub fn create_action(
         Ok(Some(())) => send(Msg::Created(Home::read(store, op.vault()))),
         Err(error) => send(Msg::Created(Err(error))),
     }
+}
+
+/// Checks the Cloudflare credential and keeps it: the check's line when `keep` tells one, then
+/// exactly one `Msg::CloudflareKept`, which is the end of the submission.
+pub fn keep_action(runner: &Runner, op: &OpClient, answers: Answers, send: &mut dyn FnMut(Msg)) {
+    let kept = keep(runner, op, answers, |check| {
+        send(Msg::CloudflareChecked(check.clone()));
+    });
+    send(Msg::CloudflareKept(kept));
 }
 
 /// What a first start adds to `create_action`: once the Home is made, the offer of the agent file
