@@ -423,3 +423,22 @@ fn ctrl_c_quits_from_every_state_of_the_page() {
         assert!(is_quit(screen.key(ctrl('c'))), "{case}");
     }
 }
+
+#[test]
+fn esc_and_enter_start_no_second_worker_and_leave_no_page_while_it_works_or_after_it_ended() {
+    let mut keeping = checking();
+    keeping.on(ok_check());
+    let table = [
+        ("checking", checking(), vec![KeyCode::Esc, KeyCode::Enter]),
+        ("keeping", keeping, vec![KeyCode::Esc, KeyCode::Enter]),
+        ("kept", made(), vec![KeyCode::Esc]),
+        ("found", found(), vec![KeyCode::Esc]),
+    ];
+    for (case, mut screen, codes) in table {
+        let before = text(&screen);
+        for code in codes {
+            assert!(is_stay(screen.key(key(code))), "{case}");
+        }
+        assert_eq!(text(&screen), before, "{case}");
+    }
+}
