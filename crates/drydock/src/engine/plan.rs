@@ -79,7 +79,9 @@ impl Step {
 
     /// The step that installs the server program on a new server.
     pub fn installs_the_server(&self) -> bool {
-        self.account == Account::Server && self.target == SERVER_INSTALL
+        self.account == Account::Server
+            && self.verb == Verb::Install
+            && self.target == SERVER_INSTALL
     }
 
     /// The step that takes the server's machine out of Tailscale.

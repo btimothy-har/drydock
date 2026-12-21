@@ -93,7 +93,8 @@ pub struct Engine<'a> {
     /// How long each join step (the machine appears on the tailnet, it answers a login) waits, and the pause between tries.
     pub join_window: Duration,
     pub join_pause: Duration,
-    /// How long the one login of an app action keeps the admin key in its agent.
+    /// How long the one login of an app action, or of a new server's install, keeps the admin
+    /// key in its agent.
     pub app_window: Duration,
     /// How long a destroy, or the remove of the last public app, waits for the server to stop the
     /// tunnel connector.

@@ -27,7 +27,8 @@ const STOPPED: &str = "start 0, done 0, start 4, done 4, Stopped";
 const NEVER_JOINS: &str = "start 0, done 0, start 1, failed 1, start 4, done 4, Failed";
 const NO_DEVICE: &str = r#"{"devices":[]}"#;
 
-// A server the store holds, whose run changes nothing: it only waits, logs in and records.
+// A server the store holds, whose run changes nothing: it only waits, logs in, finds its build and
+// records.
 fn idle_server() -> World {
     let world = World::in_memory();
     world.go(&|| false);
