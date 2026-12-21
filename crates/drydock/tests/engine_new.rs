@@ -11,7 +11,7 @@ use engine_rig::{REPLACE_MACHINE, World, story, what_failed};
 
 const DONE: &str =
     "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
-const LOGIN_NOTE: &str = "log in with: ssh admin@orchard";
+const LOGIN_NOTE: &str = "to log in, run ssh admin@orchard";
 
 #[test]
 fn a_run_does_the_steps_in_order_and_ends_by_telling_how_to_log_in() {

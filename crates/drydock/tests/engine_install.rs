@@ -71,7 +71,7 @@ fn a_failed_build_fails_the_install_step_and_the_run_still_records_the_server() 
     assert!(
         !ran.events
             .iter()
-            .any(|e| matches!(e, Event::Note { message } if message.starts_with("log in with"))),
+            .any(|e| matches!(e, Event::Note { message } if message.starts_with("to log in"))),
         "{:?}",
         ran.events
     );

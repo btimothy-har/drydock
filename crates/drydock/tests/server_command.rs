@@ -151,7 +151,7 @@ fn a_yes_runs_the_plan_and_prints_each_step_and_how_to_log_in() {
         3/5 orchard check admin login\n3/5 done\n\
         4/5 orchard install drydock-server, built on the server; skipped when it already holds this version\n4/5 done\n\
         5/5 1Password record server orchard\n5/5 done\n\
-        note: log in with: ssh admin@orchard\nfinished: done\n";
+        note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert_eq!(out, format!("{PLAN}{steps}"));
 }
 

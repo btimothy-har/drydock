@@ -575,7 +575,7 @@ impl<'a> Engine<'a> {
         }
         if matches!(action, Action::New { .. }) && ending == Ending::Done {
             emit(Event::Note {
-                message: format!("log in with: ssh admin@{name}"),
+                message: format!("to log in, run ssh admin@{name}"),
             });
         }
         emit(Event::Finished { ending });
