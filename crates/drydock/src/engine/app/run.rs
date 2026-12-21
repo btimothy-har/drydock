@@ -7,10 +7,10 @@ use drydock_core::request::{Did, Outcome};
 use drydock_core::types::{AppName, StepName};
 
 use super::rows::{Built, request_for, target_of};
-use super::{Change, Held, Job};
+use super::{Change, Job};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Engine};
+use crate::engine::{Action, Engine, Prepared};
 use crate::model::App;
 use crate::op::server::login_key_title;
 use crate::remote::{Planned, Remote};
@@ -121,7 +121,8 @@ impl<'a> Engine<'a> {
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
         emit(Event::Preparing);
-        let mut held = self.hold(action)?;
+        let lock = self.workdir.lock()?;
+        let mut held = self.prepare(&lock, action)?;
         let job = Job::of(action, &held.record)?;
         if let Some(left) = self.leftovers(&held, &job)? {
             refuse_unless_shown(&left, shown)?;
@@ -175,7 +176,12 @@ impl<'a> Engine<'a> {
 
     // Puts the app's entry in the record the store holds, or takes it out when there is none,
     // and in `held`.
-    pub(super) fn write_entry(&self, held: &mut Held, job: &Job, entry: Option<App>) -> Result<()> {
+    pub(super) fn write_entry(
+        &self,
+        held: &mut Prepared,
+        job: &Job,
+        entry: Option<App>,
+    ) -> Result<()> {
         let mut record = held.record.clone();
         match entry {
             Some(entry) => record.apps.insert(job.app.clone(), entry),
@@ -192,7 +198,7 @@ impl<'a> Engine<'a> {
 
     // The public half is the entry's key; the entry is written with it, which makes the key
     // item and the record agree before the server is asked for anything.
-    fn key_pair(&self, held: &mut Held, job: &Job, wanted: &App) -> Result<()> {
+    fn key_pair(&self, held: &mut Prepared, job: &Job, wanted: &App) -> Result<()> {
         let public = self.login_key(job)?;
         let keyed = App {
             login_key: Some(public),
@@ -206,7 +212,7 @@ impl<'a> Engine<'a> {
     // fails; the steps after it are never reached and have no event.
     pub(super) fn call_server(
         &self,
-        held: &Held,
+        held: &Prepared,
         job: &Job,
         remote: &Remote,
         built: &Built,

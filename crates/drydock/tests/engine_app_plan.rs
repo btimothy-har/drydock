@@ -66,9 +66,16 @@ fn an_add_is_planned_as_the_key_the_servers_steps_and_the_record() {
     assert_eq!(plan.steps, [key_row(UNDO), user, login, record_row()],);
     assert_eq!(
         calls,
-        ["op list", "op get", "ssh-add", "ssh probe", "ssh plan"]
+        [
+            "op list",
+            "op get",
+            "op other",
+            "ssh-add",
+            "ssh probe",
+            "ssh plan"
+        ]
     );
-    assert_eq!(apps.world.op_calls() - before, 2);
+    assert_eq!(apps.world.op_calls() - before, 3);
 }
 
 struct Install {
@@ -110,7 +117,7 @@ fn a_server_without_this_build_is_planned_as_its_install() {
         );
         assert_eq!(
             calls,
-            ["op list", "op get", "ssh-add", "ssh probe"],
+            ["op list", "op get", "op other", "ssh-add", "ssh probe"],
             "{given}"
         );
     }
@@ -397,4 +404,15 @@ fn a_plan_that_differs_from_the_one_shown_is_refused_before_anything_is_done() {
             user: User::None
         }
     );
+}
+
+#[test]
+fn an_add_is_planned_with_what_a_killed_run_left_in_the_folder_stored_first() {
+    let apps = Apps::new();
+    apps.world.leave_next_state();
+
+    let plan = planned(&apps, &tally());
+
+    let stored_first = Step::left_behind(&[engine_rig::orchard_name()], false);
+    assert_eq!(plan.steps[0], stored_first);
 }

@@ -3,20 +3,20 @@
 
 use drydock_core::error::{Error, Result};
 
+use super::Job;
 use super::key::refuse_foreign;
 use super::rows::{Built, key_removal};
 use super::run::Course;
-use super::{Held, Job};
-use crate::engine::Engine;
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
+use crate::engine::{Engine, Prepared};
 use crate::op::server::login_key_title;
 use crate::remote::Remote;
 
 impl Engine<'_> {
     // The purge of an app the record no longer holds, planned from what 1Password holds: neither
     // the record nor the server says what is left of it. `None` for any other action.
-    pub(super) fn leftovers(&self, held: &Held, job: &Job) -> Result<Option<Plan>> {
+    pub(super) fn leftovers(&self, held: &Prepared, job: &Job) -> Result<Option<Plan>> {
         let (server, app) = (job.server, job.app);
         if !job.purge() || held.record.apps.contains_key(app) {
             return Ok(None);
@@ -59,7 +59,7 @@ impl Engine<'_> {
     // it was done. When it cannot be taken out, that is the record row's failure.
     pub(super) fn remove(
         &self,
-        held: &mut Held,
+        held: &mut Prepared,
         job: &Job,
         remote: &Remote,
         built: &Built,

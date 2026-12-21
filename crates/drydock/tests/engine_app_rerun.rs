@@ -158,13 +158,14 @@ fn a_rerun_writes_only_what_the_runs_before_it_did_not() {
             calls: &[
                 "op list",
                 "op get",
+                "op other",
                 "ssh-add",
                 "ssh probe",
                 "ssh plan",
                 "ssh probe",
                 "ssh apply",
             ],
-            op_calls: 2,
+            op_calls: 3,
         },
         Rerun {
             given: "the lookup of the key item failed",
@@ -174,6 +175,7 @@ fn a_rerun_writes_only_what_the_runs_before_it_did_not() {
             calls: &[
                 "op list",
                 "op get",
+                "op other",
                 "ssh-add",
                 "ssh probe",
                 "ssh plan",
@@ -183,7 +185,7 @@ fn a_rerun_writes_only_what_the_runs_before_it_did_not() {
                 "ssh probe",
                 "ssh apply",
             ],
-            op_calls: 5,
+            op_calls: 6,
         },
     ];
     for Rerun {

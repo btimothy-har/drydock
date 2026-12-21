@@ -169,8 +169,15 @@ fn record_of(
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
         }
-        Action::AddApp { .. } | Action::RemoveApp { .. } => {
-            unreachable!("an app action does not prepare a server's folder")
+        Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => {
+            return known
+                .filter(|record| record.host_key.is_some())
+                .cloned()
+                .ok_or_else(|| {
+                    Error::failure(format!(
+                        "{server} has no entry with a recorded host key: run drydock server new {server} first"
+                    ))
+                });
         }
     };
     let Some(known) = known else {
@@ -305,13 +312,14 @@ impl<'a> Engine<'a> {
     /// What the action would do, read from the store, the accounts and the recipe; nothing is
     /// held when it returns.
     pub fn plan(&self, action: &Action) -> Result<Plan> {
-        if action.is_app() {
-            return self.plan_app(action);
-        }
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
-        let tofu = self.tofu(&lock, &p, action)?;
-        let (mut plan, _) = self.build(&p, &tofu, action, false)?;
+        let mut plan = if action.is_app() {
+            self.plan_app(&p, action)?
+        } else {
+            let tofu = self.tofu(&lock, &p, action)?;
+            self.build(&p, &tofu, action, false)?.0
+        };
         if let Some(left) = &p.left {
             plan.steps.insert(
                 0,
@@ -337,15 +345,12 @@ impl<'a> Engine<'a> {
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
-        if action.is_app() {
-            return self.run_app(action, shown, emit, stop);
-        }
         let Some((_, rest)) = shown
             .steps
             .split_first()
             .filter(|(s, _)| s.is_left_behind())
         else {
-            return self.run_steps(action, shown, emit, stop);
+            return self.go(action, shown, emit, stop);
         };
         match self.store_what_was_left(action, emit)? {
             Err(message) => {
@@ -385,8 +390,22 @@ impl<'a> Engine<'a> {
             },
             other => other,
         };
-        let ended = self.run_steps(action, &now, &mut |event| emit(shift(event)), stop);
+        let ended = self.go(action, &now, &mut |event| emit(shift(event)), stop);
         ended.or_else(|e| step_one_failed(emit, e.message))
+    }
+
+    fn go(
+        &self,
+        action: &Action,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        if action.is_app() {
+            self.run_app(action, shown, emit, stop)
+        } else {
+            self.run_steps(action, shown, emit, stop)
+        }
     }
 
     // Stores what a killed run left: the folder's state and its record, in the store. The inner

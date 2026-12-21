@@ -36,6 +36,7 @@ fn an_add_stores_its_entry_then_makes_its_key_then_has_the_server_do_its_part() 
         [
             "op list",
             "op get",
+            "op other",
             "ssh-add",
             "ssh probe",
             "ssh plan",
@@ -47,7 +48,7 @@ fn an_add_stores_its_entry_then_makes_its_key_then_has_the_server_do_its_part() 
             "ssh apply"
         ]
     );
-    assert_eq!(went.op_calls, 6);
+    assert_eq!(went.op_calls, 7);
     let fields = apps.key_item("fields");
     let public = fields.trim_end().rsplit('\t').next().unwrap();
     assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" app-tally"));
@@ -249,6 +250,7 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
         [
             "op list",
             "op get",
+            "op other",
             "ssh-add",
             "ssh probe",
             "op edit",

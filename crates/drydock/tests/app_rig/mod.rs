@@ -328,11 +328,18 @@ pub fn purge_rows() -> [Step; 2] {
     ]
 }
 
-/// Whether `calls` only read: nothing was stored, made, deleted, staged, built or applied.
+/// Whether `calls` only read: nothing was stored, made, deleted, staged, built or applied. The
+/// state of the server is read from 1Password's attachment, which the stand-in counts as other.
 pub fn only_reads(calls: &[String]) -> bool {
-    calls
-        .iter()
-        .all(|call| ["op list", "op get", "ssh-add", "ssh probe", "ssh plan"].contains(&&**call))
+    let reads = [
+        "op list",
+        "op get",
+        "op other",
+        "ssh-add",
+        "ssh probe",
+        "ssh plan",
+    ];
+    calls.iter().all(|call| reads.contains(&&**call))
 }
 
 /// A stop that is heard from the `ask`th time it is asked, counting from 0.
