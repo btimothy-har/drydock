@@ -878,7 +878,6 @@ fn services_users_and_tunnel_are_planned_and_applied_as_one_run_in_the_order_of_
             r#"{"step":"vault","did":"changed"}"#,
             r#"{"step":"user","app":"hearth","did":"created","uid":20000}"#,
             r#"{"step":"key","app":"hearth","did":"changed"}"#,
-            r#"{"step":"secrets-folder","app":"hearth","did":"changed"}"#,
             UNIT_STEP,
             ENABLE_STEP,
             RESTART_STEP,

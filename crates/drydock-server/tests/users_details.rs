@@ -120,12 +120,42 @@ fn an_app_without_a_secrets_item_is_recorded_without_one_and_a_title_sent_later_
 
     assert_eq!(
         world.plan("users").unwrap(),
-        [user_step("alpha", "changed", 20000)]
+        [user_step("alpha", "changed", 20000), folder("alpha")]
     );
     world.apply("users").unwrap();
     assert_eq!(
         world.state_json()["apps"]["alpha"]["secrets_item"],
         "app-alpha"
+    );
+    let tmpfiles = fs::read_to_string(world.root.join("etc/tmpfiles.d/drydock.conf")).unwrap();
+    assert!(
+        tmpfiles.contains("d /run/drydock/secrets/app-alpha 0750 drydock app-alpha -\n"),
+        "{tmpfiles}"
+    );
+}
+
+#[test]
+fn an_app_without_a_secrets_item_gets_no_secrets_folder_step_and_no_tmpfiles_line() {
+    let world = World::new();
+    world.desired(&["alpha"]);
+    let mut request = world.request();
+    request["apps"]["alpha"]["secrets_item"] = Value::Null;
+    world.set_request(&request);
+
+    let planned = world.plan("users").unwrap();
+    let applied = world.apply("users").unwrap();
+
+    let tmpfiles = fs::read_to_string(world.root.join("etc/tmpfiles.d/drydock.conf")).unwrap();
+    assert_eq!(
+        (
+            planned.contains(&folder("alpha")),
+            applied.contains(&folder("alpha"))
+        ),
+        (false, false)
+    );
+    assert_eq!(
+        tmpfiles,
+        "d /run/drydock 0755 root root -\nd /run/drydock/secrets 0755 root root -\n"
     );
 }
 
@@ -147,7 +177,6 @@ fn a_server_with_an_app_and_no_vault_is_made_with_no_vault_step_and_records_none
             sshd_step(),
             user_step("alpha", "created", 20000),
             key("alpha"),
-            folder("alpha"),
         ]
     );
     assert_eq!(world.state_json()["vault"], Value::Null);

@@ -44,11 +44,16 @@ fn tmpfiles_line(app: &str) -> String {
     )
 }
 
-/// The tmpfiles file: the two parent folders, then one folder per wanted app.
+/// The tmpfiles file: the two parent folders, then one folder per wanted app that has a secrets
+/// item: the folder is where the secrets unit writes that app's secrets, and no other reader
+/// looks in it.
 fn tmpfiles_text(request: &Request) -> String {
     let (run_drydock, _) = SECRETS_DIR.rsplit_once('/').unwrap_or(("", SECRETS_DIR));
     let mut text = format!("d {run_drydock} 0755 root root -\nd {SECRETS_DIR} 0755 root root -\n");
-    for app in request.apps.keys() {
+    for (app, wanted) in &request.apps {
+        if wanted.secrets_item.is_none() {
+            continue;
+        }
         text.push_str(&tmpfiles_line(app.as_str()));
         text.push('\n');
     }

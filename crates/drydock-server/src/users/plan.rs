@@ -268,7 +268,7 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
         if !seen.keys_current.contains(app) {
             list.push(Change::Key(app.clone()));
         }
-        if !seen.folders_listed.contains(app) {
+        if wanted.secrets_item.is_some() && !seen.folders_listed.contains(app) {
             list.push(Change::SecretsFolder(app.clone()));
         }
     }
