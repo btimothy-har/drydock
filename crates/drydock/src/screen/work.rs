@@ -4,10 +4,10 @@
 use std::path::Path;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::process::Runner;
+use drydock_core::process::{Runner, Secret};
 
 use crate::agent_file;
-use crate::cloudflare::{Answers, keep};
+use crate::cloudflare::keep;
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::op::{Item, OpClient};
@@ -15,7 +15,7 @@ use crate::operator::{FirstStart, first_start, read_item};
 use crate::store::Store;
 use crate::vendor::{Listed, Vendors};
 
-use super::{HeldItem, Home, Msg, Wanted, read_home};
+use super::{Cloudflare, HeldItem, Home, Msg, Wanted, read_home};
 
 /// The rows of `wanted`, read from Vultr with the operator item's key.
 pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<Listed>> {
@@ -70,8 +70,8 @@ pub fn create_action(
 
 /// Checks the Cloudflare credential and keeps it: the check's line when `keep` tells one, then
 /// exactly one `Msg::CloudflareKept`, which is the end of the submission.
-pub fn keep_action(runner: &Runner, op: &OpClient, answers: Answers, send: &mut dyn FnMut(Msg)) {
-    let kept = keep(runner, op, answers, |check| {
+pub fn keep_action(runner: &Runner, op: &OpClient, token: Secret, send: &mut dyn FnMut(Msg)) {
+    let kept = keep(runner, op, token, |check| {
         send(Msg::CloudflareChecked(check.clone()));
     });
     send(Msg::CloudflareKept(kept));
@@ -107,8 +107,9 @@ pub fn unlock_action(
     send: &mut dyn FnMut(Msg),
 ) {
     let result = read_home(op, store, |left| send(Msg::Waiting(left))).map(|read| {
-        read.map(|(found, item)| {
+        read.map(|(mut found, item)| {
             held.keep(item);
+            found.cloudflare = Cloudflare::read(op);
             found
         })
     });

@@ -89,13 +89,13 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "a public host and no Cloudflare item",
             |_| (),
             lantern(),
-            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
         ),
         (
             "a public app held and no Cloudflare item",
             |apps| holds(apps, "lantern", public_app("lantern.example.test", true)),
             tally(),
-            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
         ),
         (
             "a public host under none of the item's domains",
@@ -128,7 +128,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "a remove of a public app and no Cloudflare item",
             |apps| holds(apps, "lantern", public_app("lantern.example.test", true)),
             remove_app("lantern", false),
-            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
         ),
         (
             "a remove whose plan would make the Service of an app that stays",

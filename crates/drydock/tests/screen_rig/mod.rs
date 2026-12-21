@@ -26,6 +26,15 @@ pub fn operator_op(fields: &[(&str, &str)]) -> FakeOp {
 
 /// The same after `unanswered` calls that 1Password did not answer in time.
 pub fn operator_op_after(unanswered: usize, fields: &[(&str, &str)]) -> FakeOp {
+    operator_op_then(unanswered, fields, &[])
+}
+
+/// The same, with `later` calls answered in turn after the two.
+pub fn operator_op_then(
+    unanswered: usize,
+    fields: &[(&str, &str)],
+    later: &[(&str, &str, i32)],
+) -> FakeOp {
     let fields: Vec<Value> = fields
         .iter()
         .map(|(label, value)| json!({"label": label, "value": value}))
@@ -40,6 +49,7 @@ pub fn operator_op_after(unanswered: usize, fields: &[(&str, &str)]) -> FakeOp {
     let mut replies = vec![("", TIMEOUT, 1); unanswered];
     replies.push((&operator, "", 0));
     replies.push((&admin, "", 0));
+    replies.extend_from_slice(later);
     FakeOp::new(&replies)
 }
 

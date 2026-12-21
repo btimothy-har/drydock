@@ -7,9 +7,10 @@ mod screen_rig;
 mod support;
 
 use common::{FakeOp, NO_WAIT};
-use drydock::screen::{HeldItem, Msg, plan_server, run_server, unlock_action};
+use drydock::screen::{Cloudflare, HeldItem, Msg, plan_server, run_server, unlock_action};
 use drydock_core::error::Error;
-use screen_rig::{CountingStore, memory_store, op_calls, operator_op};
+use drydock_core::types::Zone;
+use screen_rig::{CountingStore, memory_store, op_calls, operator_op, operator_op_then};
 use support::Scratch;
 
 const NOT_AN_ITEM: &str = "[ERROR] \"operator\" isn't an item in the \"drydock\" vault.\n";
@@ -52,7 +53,34 @@ fn an_unlock_keeps_the_item_it_read_so_a_plan_after_it_reads_none() {
 
     assert!(sent.is_empty());
     assert_eq!(key, Some(true));
-    assert_eq!(op_calls(&fake), 2);
+    // The operator item, the SSH Key item and the Cloudflare item are read by the unlock.
+    assert_eq!(op_calls(&fake), 3);
+}
+
+#[test]
+#[rustfmt::skip]
+fn an_unlock_reads_the_cloudflare_item_into_home_and_an_item_that_cannot_be_used_does_not_stop_it() {
+    let whole = r#"{"title":"cloudflare","fields":[{"label":"cloudflare api token","type":"CONCEALED","value":"cf_TOKEN-0123.abc"},{"label":"domains","type":"STRING","value":"other.test example.test"},{"label":"account","type":"STRING","value":"acc123"}]}"#;
+    let no_domains = r#"{"title":"cloudflare","fields":[]}"#;
+    let none = "[ERROR] \"cloudflare\" isn't an item in the \"ops\" vault.\n";
+    let unusable = r#"the item "cloudflare" has no field "domains": edit it in the 1Password app, or delete it there and add the address again"#;
+    let zones = ["example.test", "other.test"].map(|name| Zone::try_from(name.to_owned()).unwrap());
+    let table = [
+        ("an item", (whole, "", 0), Cloudflare::Domains(zones.to_vec())),
+        ("no item", ("", none, 1), Cloudflare::NotSet),
+        ("an item with no domains", (no_domains, "", 0), Cloudflare::Unreadable(unusable.to_owned())),
+    ];
+    for (case, reply, want) in table {
+        let fake = operator_op_then(0, &[], &[reply]);
+        let mut sent = Vec::new();
+
+        unlock_action(&fake.child(), &memory_store(&[]), &HeldItem::default(), None, &mut |msg| sent.push(msg));
+
+        let Some(Msg::Unlocked(Ok(Some(home)))) = sent.into_iter().next() else {
+            panic!("{case}: no Home");
+        };
+        assert_eq!(home.cloudflare, want, "{case}");
+    }
 }
 
 #[test]

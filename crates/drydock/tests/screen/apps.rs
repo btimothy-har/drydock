@@ -7,9 +7,9 @@ use drydock::engine::plan::Account::{OnePassword, Server};
 use drydock::engine::plan::Plan;
 use drydock::engine::plan::Verb::{Create, Record, Remove};
 use drydock::engine::{Action, free_port};
-use drydock::screen::{Home, Msg, Screen, ServerRow, Step};
+use drydock::screen::{Cloudflare, Home, Msg, Screen, ServerRow, Step};
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{Port, ServerName};
+use drydock_core::types::{Port, ServerName, Zone};
 
 use super::home;
 use super::new_run::{ASKING_BAR, done, failed, finished, heard, note, started};
@@ -54,7 +54,7 @@ fn servers(apps: &[(&str, Port)]) -> Vec<ServerRow> {
     ]
 }
 
-pub fn home_of(apps: &[(&str, Port)]) -> Home {
+fn home_of(apps: &[(&str, Port)]) -> Home {
     Home {
         servers: servers(apps),
         ..Home::default()
@@ -109,7 +109,7 @@ pub fn filled(name: &str, port: Option<&str>, private: &str, public: &str) -> Sc
     screen
 }
 
-pub fn add(app: &str, port: Option<Port>, private: Option<&str>, public: Option<&str>) -> Action {
+fn add(app: &str, port: Option<Port>, private: Option<&str>, public: Option<&str>) -> Action {
     Action::AddApp {
         server: server("orchard"),
         app: app.to_owned().try_into().unwrap(),
@@ -127,7 +127,7 @@ fn remove_tally() -> Action {
     }
 }
 
-pub fn add_plan() -> Plan {
+fn add_plan() -> Plan {
     Plan {
         title: format!("Add app loom to orchard (port 18080, private loom)\n{NOT_MADE}"),
         steps: vec![
@@ -170,7 +170,7 @@ fn running() -> Screen {
 }
 
 // The run heard through: `steps` done, then its `ending` and the Home read again.
-pub fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
+fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
     heard(screen, (0..steps).flat_map(|i| [started(i), done(i)]));
     heard(screen, [finished(ending), Msg::Ran(Ok(home))]);
 }
@@ -536,4 +536,24 @@ fn y_runs_the_removal_and_the_home_after_it_holds_no_app() {
     assert!(is_stay(screen.key(key(KeyCode::Enter))));
     // The mark keeps its position, which is harbor now.
     assert_eq!(table(&screen), "  orchard|> harbor");
+}
+
+#[test]
+fn what_home_knows_of_the_cloudflare_item_is_still_known_after_a_run_reads_home_again() {
+    let kept = Cloudflare::Domains(vec![Zone::try_from("example.test".to_owned()).unwrap()]);
+    let mut screen = Screen::new(Home::default());
+    screen.on(Msg::Unlocked(Ok(Some(Home {
+        cloudflare: kept,
+        ..home_of(&[tally()])
+    }))));
+    screen.key(press('j'));
+    screen.key(press('x'));
+    screen.on(Msg::ServerPlanned(Ok(remove_plan())));
+    screen.key(press('y'));
+    ran(&mut screen, 2, Ending::Done, home_of(&[]));
+    screen.key(key(KeyCode::Enter));
+
+    screen.key(press('c'));
+
+    assert!(text(&screen).contains("    example.test"));
 }

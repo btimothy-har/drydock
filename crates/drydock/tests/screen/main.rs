@@ -82,6 +82,7 @@ pub fn unlock() -> Screen {
         servers: Vec::new(),
         note: None,
         defaults: None,
+        ..Home::default()
     })
 }
 

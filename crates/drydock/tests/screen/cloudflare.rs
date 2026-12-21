@@ -1,55 +1,69 @@
-//! The page that asks for the Cloudflare credential when an add with a public name is refused
-//! because Cloudflare is not set up: when it opens, its fields, what it shows while the credential
-//! is checked and kept, and where each way out leads.
+//! The Cloudflare page opened by `c` on Home: the domains of the item when it is kept, else its
+//! token field, what it shows while the credential is checked and kept, and where each way out leads.
 
 use crossterm::event::KeyCode;
 use drydock::cloudflare::Outcome;
-use drydock::engine::event::Ending;
-use drydock::screen::{Msg, Screen, Step};
+use drydock::screen::{Cloudflare, Home, Msg, Screen, Step};
 use drydock::vendor::Check;
 use drydock_core::error::Error;
+use drydock_core::types::Zone;
 
-use super::apps::{add, add_plan, filled, home_of, ran};
+use super::apps::filled;
 use super::home;
 use super::*;
 
-const REFUSAL: &str = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"ops\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.";
+const REFUSAL: &str = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"ops\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.";
 const TOKEN: &str = "cf_TOKEN-0123.abc";
 const DOTS: &str = "•••••••••••••••••";
-const HINT: &str = "(like example.test, apart by spaces or commas)";
-const HEADER: &str = " drydock ─ add \"lantern\"";
-const ASKING_BAR: &str = "Enter continue   Esc cancel (the app can be added private only)";
+const HEADER: &str = " drydock ─ Cloudflare";
+const ASKING_BAR: &str = "Enter continue   Esc back";
+const BACK_BAR: &str = "Enter or Esc back to Home";
 const WORKING_BAR: &str = "Ctrl-c quit";
 const CHECKING: &str = "  Checking each credential, read-only:";
-const OK_LINE: &str = "   Cloudflare     ok   token valid; 1 domain in your account";
+const OK_LINE: &str = "   Cloudflare     ok   token valid; 1 domain found: example.test";
 const NOT_WRITTEN: &str = "  Nothing was written to 1Password. Fix what failed, then press Enter.";
 
-fn lantern() -> drydock::engine::Action {
-    add("lantern", None, None, Some("lantern.example.test"))
+fn zones(names: &[&str]) -> Vec<Zone> {
+    names
+        .iter()
+        .map(|name| Zone::try_from((*name).to_owned()).unwrap())
+        .collect()
 }
 
-// The add form of a public app, Enter pressed and the engine's refusal heard.
-fn refused() -> Screen {
-    let mut screen = filled("lantern", None, "", "lantern.example.test");
-    assert!(matches!(
-        screen.key(key(KeyCode::Enter)),
-        Step::PlanServer(_)
-    ));
-    screen.on(Msg::ServerPlanned(Err(Error::failure(REFUSAL))));
+// Home as the unlock read it, with what it found of the Cloudflare item.
+fn on_home(cloudflare: Cloudflare) -> Screen {
+    let mut screen = Screen::new(Home::default());
+    screen.on(Msg::Unlocked(Ok(Some(Home {
+        vault: VAULT.to_owned(),
+        cloudflare,
+        ..Home::default()
+    }))));
     screen
 }
 
-// The page with the token typed and the domains typed, Enter on the last field not yet pressed.
-fn asked(domains: &str) -> Screen {
-    let mut screen = refused();
+// The page of an item that is not set up, opened by `c`.
+fn asking() -> Screen {
+    let mut screen = on_home(Cloudflare::NotSet);
+    assert!(is_stay(screen.key(press('c'))));
+    screen
+}
+
+// The page of an item that is kept, opened by `c`.
+fn listing() -> Screen {
+    let mut screen = on_home(Cloudflare::Domains(zones(&["example.test", "other.test"])));
+    screen.key(press('c'));
+    screen
+}
+
+// The page with the token typed, Enter not yet pressed.
+fn asked() -> Screen {
+    let mut screen = asking();
     type_text(&mut screen, TOKEN);
-    screen.key(key(KeyCode::Enter));
-    type_text(&mut screen, domains);
     screen
 }
 
 fn submitted() -> (Screen, Step) {
-    let mut screen = asked("example.test");
+    let mut screen = asked();
     let step = screen.key(key(KeyCode::Enter));
     (screen, step)
 }
@@ -69,7 +83,7 @@ fn failed() -> Screen {
 fn ok_check() -> Msg {
     Msg::CloudflareChecked(Check {
         what: "Cloudflare",
-        outcome: Ok("token valid; 1 domain in your account".to_owned()),
+        outcome: Ok("token valid; 1 domain found: example.test".to_owned()),
     })
 }
 
@@ -80,21 +94,38 @@ fn failed_check() -> Msg {
     })
 }
 
-// `token` and `domains` are the two cells as drawn; `below` is what follows a blank row.
-fn asking_page(token: &str, domains: &str, below: &[&str]) -> String {
+fn made() -> Screen {
+    let mut screen = checking();
+    screen.on(ok_check());
+    screen.on(Msg::CloudflareKept(Ok(Outcome::Made(zones(&[
+        "example.test",
+    ])))));
+    screen
+}
+
+fn found() -> Screen {
+    let mut screen = checking();
+    screen.on(Msg::CloudflareKept(Ok(Outcome::AlreadyThere(zones(&[
+        "example.test",
+        "other.test",
+    ])))));
+    screen
+}
+
+// `token` is the cell as drawn; `below` is what follows a blank row.
+fn asking_page(token: &str, below: &[&str]) -> String {
     let rule = rule();
-    let token = format!("  Cloudflare API token      {token}");
-    let domains = format!("  Domains                   {domains}");
+    let token = format!("  Cloudflare API token      {token}_");
     let mut top = vec![
         HEADER,
         &rule,
-        "  Cloudflare is not set up, and lantern.example.test needs it.",
+        "  Cloudflare is not set up, and the public address of an app needs it.",
         "",
-        "  drydock checks the token against each domain, read-only, then keeps it in",
-        "  1Password as item \"cloudflare\" in vault \"ops\".",
+        "  drydock reads the domains the token can see in Cloudflare, read-only, then",
+        "  keeps the token and the domains in 1Password as item \"cloudflare\" in vault",
+        "  \"ops\".",
         "",
         &token,
-        &domains,
     ];
     if !below.is_empty() {
         top.push("");
@@ -108,155 +139,132 @@ fn checking_page() -> String {
     let top = [
         HEADER,
         &rule,
-        "  Checking the token against each domain, read-only …",
+        "  Reading the domains the token can see in Cloudflare, read-only …",
         "",
-        "  Nothing is written until the check is ok.",
+        "  Nothing is written until that is ok.",
     ];
     page(&top, WORKING_BAR)
 }
 
-#[test]
-fn a_public_add_refused_for_want_of_cloudflare_opens_the_page_over_its_form() {
-    let screen = refused();
-
-    assert_eq!(text(&screen), asking_page("_", HINT, &[]));
+fn listing_page(domains: &[&str]) -> String {
+    let rule = rule();
+    let listed: Vec<String> = domains.iter().map(|name| format!("    {name}")).collect();
+    let mut top = vec![
+        HEADER,
+        &rule,
+        "  Domains kept in 1Password (item \"cloudflare\" in vault \"ops\"):",
+    ];
+    top.extend(listed.iter().map(String::as_str));
+    top.extend([
+        "",
+        "  The API token is kept there too and is not shown.",
+        "  To change either, delete the item in 1Password and press c again.",
+    ]);
+    page(&top, BACK_BAR)
 }
 
 #[test]
-fn esc_gives_the_form_back_with_what_was_typed_and_says_the_app_can_be_added_private_only() {
-    let mut screen = asked("example.test");
-
-    let step = screen.key(key(KeyCode::Esc));
-
-    assert!(is_stay(step));
-    let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
-    assert_eq!(shown[2], "  App name      lantern");
-    assert_eq!(shown[5], "  Public name   lantern.example.test_");
-    assert_eq!(
-        shown[7],
-        "  Cloudflare is not set up: clear the public name to add the app private only"
-    );
-}
-
-// Enter pressed on the form of `screen`, the plan asked for and not yet heard.
-fn entered(mut screen: Screen) -> Screen {
-    screen.key(key(KeyCode::Enter));
-    screen
-}
-
-// Home with one app under the mark's server, `keys` pressed: `x` or `D` asks for a plan.
-fn home_pressed(keys: &str) -> Screen {
-    let tally = home::app("tally", "private", 18080);
-    let mut screen = home::home(vec![home::server("orchard", "ok", vec![tally])]);
-    for letter in keys.chars() {
-        screen.key(press(letter));
-    }
-    screen
-}
-
-#[test]
-fn a_refusal_in_the_words_of_cloudflare_opens_no_page_unless_a_public_add_was_asked() {
-    let words = Error::failure(REFUSAL);
-    let address =
-        Error::failure("lantern.example.test needs Cloudflare, which is not set up: no item");
+fn c_on_home_opens_the_page_for_what_the_item_says() {
+    let rule = rule();
+    let unusable = [
+        HEADER,
+        &rule,
+        "  The item \"cloudflare\" in vault \"ops\" cannot be used: it names no domain",
+    ];
     let table = [
+        ("no item", Cloudflare::NotSet, asking_page("", &[])),
         (
-            "a private add",
-            entered(filled("loom", None, "loom", "")),
-            words.clone(),
+            "an item",
+            Cloudflare::Domains(zones(&["example.test", "other.test"])),
+            listing_page(&["example.test", "other.test"]),
         ),
-        ("a removal", home_pressed("jx"), words.clone()),
-        ("a destroy", home_pressed("D"), words),
         (
-            "a public add refused for its address",
-            entered(filled("lantern", None, "", "lantern.example.test")),
-            address,
+            "an item that cannot be used",
+            Cloudflare::Unreadable("it names no domain".to_owned()),
+            page(&unusable, BACK_BAR),
         ),
     ];
-    for (case, mut screen, error) in table {
-        screen.on(Msg::ServerPlanned(Err(error)));
+    for (case, cloudflare, want) in table {
+        let mut screen = on_home(cloudflare);
 
-        let shown = text(&screen);
-        assert!(shown.contains("The plan could not be made: "), "{case}");
-        assert!(!shown.contains(ASKING_BAR), "{case}");
+        screen.key(press('c'));
+
+        assert_eq!(text(&screen), want, "{case}");
     }
 }
 
 #[test]
-fn a_replan_after_a_stopped_run_that_is_refused_opens_the_page_too() {
-    let mut screen = entered(filled("lantern", None, "", "lantern.example.test"));
-    screen.on(Msg::ServerPlanned(Ok(add_plan())));
-    screen.key(press('y'));
-    let home = Home {
-        vault: VAULT.to_owned(),
-        ..home_of(&[])
-    };
-    ran(&mut screen, 1, Ending::Stopped, home);
-    assert!(matches!(screen.key(press('r')), Step::PlanServer(_)));
+fn a_key_that_leaves_the_page_goes_back_to_home() {
+    let table = [
+        ("esc on the list", listing(), KeyCode::Esc),
+        ("enter on the list", listing(), KeyCode::Enter),
+        ("esc on the fields", asking(), KeyCode::Esc),
+        ("esc after the item was kept", made(), KeyCode::Esc),
+        ("enter after the item was kept", made(), KeyCode::Enter),
+        ("enter after the item was found", found(), KeyCode::Enter),
+    ];
+    for (case, mut screen, code) in table {
+        let step = screen.key(key(code));
+
+        assert!(is_stay(step), "{case}");
+        assert!(text(&screen).starts_with(home::HEADER), "{case}");
+    }
+}
+
+#[test]
+fn what_the_page_kept_or_found_is_what_c_lists_afterwards() {
+    let table = [
+        ("kept", made(), vec!["example.test"]),
+        ("found", found(), vec!["example.test", "other.test"]),
+    ];
+    for (case, mut screen, domains) in table {
+        screen.key(key(KeyCode::Enter));
+
+        screen.key(press('c'));
+
+        assert_eq!(text(&screen), listing_page(&domains), "{case}");
+    }
+}
+
+#[test]
+fn a_public_add_refused_for_want_of_cloudflare_is_the_forms_error_and_opens_no_page() {
+    let mut screen = filled("lantern", None, "", "lantern.example.test");
+    assert!(matches!(
+        screen.key(key(KeyCode::Enter)),
+        Step::PlanServer(_)
+    ));
 
     screen.on(Msg::ServerPlanned(Err(Error::failure(REFUSAL))));
 
-    assert_eq!(text(&screen), asking_page("_", HINT, &[]));
+    let shown = text(&screen);
+    assert!(shown.contains("The plan could not be made: Cloudflare is not set up"));
+    assert!(!shown.contains(HEADER));
 }
 
 #[test]
-fn the_token_is_typed_as_dots_the_domains_as_typed_and_backspace_takes_one_off() {
-    let mut screen = refused();
+fn the_token_is_typed_as_dots_and_backspace_takes_one_off() {
+    let mut screen = asking();
     type_text(&mut screen, "abcd");
+
     screen.key(key(KeyCode::Backspace));
-    assert_eq!(text(&screen), asking_page("•••_", HINT, &[]));
 
-    screen.key(key(KeyCode::Tab));
-    type_text(&mut screen, "Example.test, b.test");
-
-    assert_eq!(
-        text(&screen),
-        asking_page("•••", "Example.test, b.test_", &[])
-    );
+    assert_eq!(text(&screen), asking_page("•••", &[]));
 }
 
 #[test]
-fn tab_down_up_and_enter_on_the_token_move_to_the_domains() {
-    let table = [
-        ("tab", KeyCode::Tab),
-        ("down", KeyCode::Down),
-        ("enter on the token", KeyCode::Enter),
-        ("up wraps round", KeyCode::Up),
-    ];
-    for (case, code) in table {
-        let mut screen = refused();
-
-        let step = screen.key(key(code));
-        type_text(&mut screen, "z");
-
-        let shown = rows(&screen, 80, 24);
-        assert!(is_stay(step), "{case}");
-        assert_eq!(shown[8], "  Domains                   z_", "{case}");
-        assert_eq!(shown[7], "  Cloudflare API token", "{case}");
-    }
-}
-
-#[test]
-#[rustfmt::skip]
-fn enter_on_the_domains_with_a_wrong_answer_says_why_under_the_fields_and_starts_nothing() {
-    let table = [
-        ("no token", "", "example.test", "a token must be one or more of A-Za-z0-9._=+/-"),
-        ("no domain", TOKEN, "", "name at least one domain"),
-        ("a word that is not a name", TOKEN, "example.test not_a_name", "domain 2 is not a name like example.test"),
-    ];
-    for (case, token, domains, why) in table {
-        let mut screen = refused();
+fn enter_on_a_wrong_token_says_why_under_the_field_and_starts_nothing() {
+    let why = "a token must be one or more of A-Za-z0-9._=+/-";
+    let table = [("no token", ""), ("a token with a space", "cf_TOKEN 0123")];
+    for (case, token) in table {
+        let mut screen = asking();
         type_text(&mut screen, token);
-        screen.key(key(KeyCode::Tab));
-        type_text(&mut screen, domains);
 
         let step = screen.key(key(KeyCode::Enter));
 
         assert!(is_stay(step), "{case}");
         let shown = rows(&screen, 80, 24);
         assert_eq!(shown[10], format!("  {why}"), "{case}");
-        assert!(!text(&screen).contains("Checking the token"), "{case}");
+        assert!(!text(&screen).contains("Reading the domains"), "{case}");
     }
 }
 
@@ -315,26 +323,15 @@ fn a_check_that_passes_shows_that_the_credential_is_being_kept() {
 
 #[test]
 #[rustfmt::skip]
-fn a_kept_or_found_item_waits_for_enter_which_plans_the_add_again() {
+fn a_kept_or_found_item_is_told_and_waits_for_a_key_to_go_back() {
     let table = [
-        ("made", vec![ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))], 5, "  Kept in 1Password: item \"cloudflare\" in vault \"ops\"."),
-        ("already there", vec![Msg::CloudflareKept(Ok(Outcome::AlreadyThere))], 2, "  The item \"cloudflare\" is already in vault \"ops\": drydock uses it, and what"),
+        ("made", made(), 5, "  Kept in 1Password: item \"cloudflare\" in vault \"ops\"."),
+        ("already there", found(), 2, "  The item \"cloudflare\" is already in vault \"ops\": drydock uses it, and the"),
     ];
-    for (case, heard, at, line) in table {
-        let mut screen = checking();
-        for msg in heard {
-            screen.on(msg);
-        }
+    for (case, screen, at, line) in table {
         let shown = rows(&screen, 80, 24);
-        assert_eq!((shown[at].as_str(), shown[23].as_str()), (line, "  Enter continue"), "{case}");
 
-        let step = screen.key(key(KeyCode::Enter));
-
-        let Step::PlanServer(action) = step else {
-            panic!("{case}: {step:?}")
-        };
-        assert_eq!(action, lantern(), "{case}");
-        assert!(text(&screen).starts_with(" drydock ─ add \"lantern\" to \"orchard\" ─ plan"), "{case}");
+        assert_eq!((shown[at].as_str(), shown[23].as_str()), (line, format!("  {BACK_BAR}").as_str()), "{case}");
     }
 }
 
@@ -348,7 +345,7 @@ fn a_failed_check_returns_to_the_fields_as_typed_with_its_line_and_nothing_writt
         "",
         NOT_WRITTEN,
     ];
-    assert_eq!(text(&screen), asking_page(DOTS, "example.test_", &below));
+    assert_eq!(text(&screen), asking_page(DOTS, &below));
 }
 
 #[test]
@@ -361,36 +358,26 @@ fn an_item_that_cannot_be_made_returns_to_the_fields_with_why() {
     ))));
 
     let below = ["  The Cloudflare credential was not kept: 1Password is down"];
-    assert_eq!(text(&screen), asking_page(DOTS, "example.test_", &below));
+    assert_eq!(text(&screen), asking_page(DOTS, &below));
 }
 
 #[test]
 fn the_token_is_in_no_page_of_the_flow_and_not_in_what_the_step_says_of_itself() {
     let (mut screen, step) = submitted();
     let mut seen = vec![format!("{step:?}"), text(&screen)];
-    for msg in [ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))] {
+    for msg in [
+        ok_check(),
+        Msg::CloudflareKept(Ok(Outcome::Made(zones(&["example.test"])))),
+    ] {
         screen.on(msg);
         seen.push(text(&screen));
     }
     seen.push(text(&failed()));
-    seen.push(text(&asked("example.test")));
+    seen.push(text(&asked()));
 
     for shown in seen {
         assert!(!shown.contains(TOKEN), "{shown}");
     }
-}
-
-fn made() -> Screen {
-    let mut screen = checking();
-    screen.on(ok_check());
-    screen.on(Msg::CloudflareKept(Ok(Outcome::Made)));
-    screen
-}
-
-fn found() -> Screen {
-    let mut screen = checking();
-    screen.on(Msg::CloudflareKept(Ok(Outcome::AlreadyThere)));
-    screen
 }
 
 #[test]
@@ -403,7 +390,7 @@ fn a_message_that_comes_after_the_end_of_a_submission_changes_nothing() {
     for (case, mut screen) in table {
         let before = text(&screen);
 
-        screen.on(Msg::CloudflareKept(Ok(Outcome::Made)));
+        screen.on(Msg::CloudflareKept(Ok(Outcome::Made(Vec::new()))));
         screen.on(ok_check());
 
         assert_eq!(text(&screen), before, "{case}");
@@ -415,7 +402,8 @@ fn ctrl_c_quits_from_every_state_of_the_page() {
     let mut keeping = checking();
     keeping.on(ok_check());
     let table = [
-        ("asking", refused()),
+        ("listing", listing()),
+        ("asking", asking()),
         ("checking", checking()),
         ("keeping", keeping),
         ("asking again after a failed check", failed()),
@@ -428,19 +416,16 @@ fn ctrl_c_quits_from_every_state_of_the_page() {
 }
 
 #[test]
-fn esc_and_enter_start_no_second_worker_and_leave_no_page_while_it_works_or_after_it_ended() {
+fn esc_and_enter_do_nothing_while_the_worker_works() {
     let mut keeping = checking();
     keeping.on(ok_check());
-    let table = [
-        ("keeping", keeping, vec![KeyCode::Esc, KeyCode::Enter]),
-        ("kept", made(), vec![KeyCode::Esc]),
-        ("found", found(), vec![KeyCode::Esc]),
-    ];
-    for (case, mut screen, codes) in table {
+    for (case, mut screen) in [("checking", checking()), ("keeping", keeping)] {
         let before = text(&screen);
-        for code in codes {
+
+        for code in [KeyCode::Esc, KeyCode::Enter] {
             assert!(is_stay(screen.key(key(code))), "{case}");
         }
+
         assert_eq!(text(&screen), before, "{case}");
     }
 }
@@ -463,17 +448,20 @@ fn a_key_takes_the_last_check_line_and_the_last_error_off_the_page() {
     not_kept.on(Msg::CloudflareKept(Err(Error::failure(
         "1Password is down",
     ))));
-    let mut refused_answer = asked("");
-    refused_answer.key(key(KeyCode::Enter));
+    let mut refused = asking();
+    refused.key(key(KeyCode::Enter));
     let table = [
-        ("a failed check", failed(), "example.test"),
-        ("an item that was not kept", not_kept, "example.test"),
-        ("a refused answer", refused_answer, ""),
+        ("a failed check", failed(), DOTS),
+        ("an item that was not kept", not_kept, DOTS),
+        ("a refused token", refused, ""),
     ];
-    for (case, mut screen, domains) in table {
+    for (case, mut screen, typed) in table {
         type_text(&mut screen, "a");
 
-        let typed = format!("{domains}a_");
-        assert_eq!(text(&screen), asking_page(DOTS, &typed, &[]), "{case}");
+        assert_eq!(
+            text(&screen),
+            asking_page(&format!("{typed}•"), &[]),
+            "{case}"
+        );
     }
 }

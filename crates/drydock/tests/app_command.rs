@@ -248,7 +248,7 @@ fn a_dry_run_of_a_public_add_with_the_cloudflare_item_prints_the_address_row_and
 #[test]
 fn a_public_add_with_no_cloudflare_item_is_refused_in_the_plan_asking_and_writing_nothing() {
     let refused = Error::failure(
-        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
     );
     for flag in ["--yes", "--dry-run"] {
         let apps = Apps::new();

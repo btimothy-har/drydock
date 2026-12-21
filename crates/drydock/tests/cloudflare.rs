@@ -4,25 +4,23 @@
 mod common;
 
 use common::{FakeOp, NO_WAIT, runner_of, stepping, wait};
-use drydock::cloudflare::{Answers, Outcome, keep, read, required};
+use drydock::cloudflare::{Outcome, keep, read, required};
 use drydock::op::OpClient;
 use drydock::vendor::Check;
 use drydock_core::error::Result;
+use drydock_core::process::Secret;
 use serde_json::json;
 
 const TOKEN: &str = "cf_TOKEN-0123.abc";
 const NOT_AN_ITEM: &str = "[ERROR] \"cloudflare\" isn't an item in the \"drydock\" vault.\n";
-const ZONE_123: &str = r#"{"success":true,"result":[{"id":"z1","account":{"id":"acc123"}}]}"#;
-const ZONE_1: &str = r#"{"success":true,"result":[{"id":"z1","account":{"id":"acc1"}}]}"#;
-const ZONE_2: &str = r#"{"success":true,"result":[{"id":"z2","account":{"id":"acc2"}}]}"#;
 const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
 
 fn words(args: &str) -> Vec<String> {
     args.split('|').map(str::to_owned).collect()
 }
 
-fn answers(domains: &str) -> Answers {
-    Answers::new(TOKEN.to_owned(), domains).unwrap()
+fn token() -> Secret {
+    Secret::token(TOKEN.to_owned()).unwrap()
 }
 
 // A client of a vault that is not the default, so that a vault written into the code is seen.
@@ -35,18 +33,31 @@ fn fresh() -> FakeOp {
     FakeOp::new(&[("", NOT_AN_ITEM, 1), ("", "", 0)])
 }
 
+// One page of the list of zones: each (name, account), and how many pages the list has.
+fn zone_list(zones: &[(&str, &str)], total_pages: u32) -> String {
+    let result: Vec<_> = zones
+        .iter()
+        .map(|(name, account)| json!({"id": "z", "name": name, "account": {"id": account}}))
+        .collect();
+    json!({"success": true, "result": result, "result_info": {"total_pages": total_pages}})
+        .to_string()
+}
+
 // What `keep` returned and the check lines it reported; `zones` are the answers of the
-// stand-in `curl` per call (`zone-<domain>`).
+// stand-in `curl` per call (`zones-<page>`).
 fn kept(
     op: &FakeOp,
     client: OpClient,
-    zones: &[(&str, &str, i32)],
-    domains: &str,
+    zones: &[(&str, String, i32)],
 ) -> (Result<Outcome>, Vec<Check>) {
-    let curl = op.curl(zones);
+    let answers: Vec<(&str, &str, i32)> = zones
+        .iter()
+        .map(|(call, body, status)| (*call, body.as_str(), *status))
+        .collect();
+    let curl = op.curl(&answers);
     let runner = runner_of(&[("DRYDOCK_CURL", &curl)]);
     let mut reported = Vec::new();
-    let result = keep(&runner, &client, answers(domains), |check| {
+    let result = keep(&runner, &client, token(), |check| {
         reported.push(check.clone());
     });
     (result, reported)
@@ -76,65 +87,31 @@ fn all_fields() -> Vec<(&'static str, &'static str, &'static str)> {
 }
 
 #[test]
-fn what_was_typed_becomes_sorted_lower_case_domains_or_a_sentence_that_repeats_none_of_it() {
-    let both = answers("Beta.test, alpha.test  alpha.test");
-    let names: Vec<_> = both.domains.iter().map(|zone| zone.as_str()).collect();
-    assert_eq!(names, ["alpha.test", "beta.test"]);
-    assert!(!format!("{both:?}").contains(TOKEN));
-
-    for (case, token, domains, want) in [
-        ("no domain", TOKEN, "   ", "name at least one domain"),
-        (
-            "a word that is not a name",
-            TOKEN,
-            "alpha.test not_a_name",
-            "domain 2 is not a name like example.test",
-        ),
-        (
-            "a token with a space",
-            "bad token",
-            "alpha.test",
-            "a token must be one or more of A-Za-z0-9._=+/-",
-        ),
-        (
-            "an empty token",
-            "",
-            "alpha.test",
-            "a token must be one or more of A-Za-z0-9._=+/-",
-        ),
-    ] {
-        let error = Answers::new(token.to_owned(), domains).unwrap_err();
-        assert_eq!(error.message, want, "{case}");
-    }
-}
-
-#[test]
-fn a_valid_token_is_checked_for_each_domain_then_kept_by_one_write_with_the_template_on_standard_input()
+fn a_valid_token_lists_the_zones_it_sees_then_keeps_them_by_one_write_with_the_template_on_standard_input()
  {
     let op = fresh();
-    let zones = [
-        ("zone-alpha.test", ZONE_123, 0),
-        ("zone-beta.test", ZONE_123, 0),
-    ];
+    let page = zone_list(&[("beta.test", "acc123"), ("alpha.test", "acc123")], 1);
 
-    let (result, reported) = kept(&op, in_harbor(&op), &zones, "beta.test alpha.test");
+    let (result, reported) = kept(&op, in_harbor(&op), &[("zones-1", page, 0)]);
 
-    assert!(matches!(result, Ok(Outcome::Made)), "{result:?}");
+    let Ok(Outcome::Made(domains)) = &result else {
+        panic!("{result:?}")
+    };
+    let names: Vec<_> = domains.iter().map(|zone| zone.as_str()).collect();
+    assert_eq!(names, ["alpha.test", "beta.test"]);
     assert_eq!(
         reported,
         [Check {
             what: "Cloudflare",
-            outcome: Ok("token valid; 2 domains in your account".to_owned())
+            outcome: Ok("token valid; 2 domains found: alpha.test, beta.test".to_owned())
         }]
     );
-    for (n, domain) in [(1, "alpha.test"), (2, "beta.test")] {
-        let (argv, stdin) = op.curl_run(n).unwrap();
-        let url = format!("https://api.cloudflare.com/client/v4/zones?name={domain}");
-        let fixed = "--disable|--silent|--show-error|--fail|--max-time|20|--header|@-";
-        assert_eq!(argv, [words(fixed), vec![url]].concat());
-        assert_eq!(stdin, format!("Authorization: Bearer {TOKEN}\n"));
-    }
-    assert!(op.curl_run(3).is_none());
+    let (argv, stdin) = op.curl_run(1).unwrap();
+    let url = "https://api.cloudflare.com/client/v4/zones?page=1&per_page=50".to_owned();
+    let fixed = "--disable|--silent|--show-error|--fail|--max-time|20|--header|@-";
+    assert_eq!(argv, [words(fixed), vec![url]].concat());
+    assert_eq!(stdin, format!("Authorization: Bearer {TOKEN}\n"));
+    assert!(op.curl_run(2).is_none());
     let read_item = "item|get|cloudflare|--vault|harbor|--format|json";
     assert_eq!(op.argv(1).unwrap(), words(read_item));
     assert_eq!(op.argv(2).unwrap(), words("item|create|--vault|harbor"));
@@ -154,71 +131,118 @@ fn a_valid_token_is_checked_for_each_domain_then_kept_by_one_write_with_the_temp
 }
 
 #[test]
+fn a_list_of_several_pages_is_read_to_its_last_page() {
+    let op = fresh();
+    let zones = [
+        ("zones-1", zone_list(&[("alpha.test", "acc123")], 2), 0),
+        ("zones-2", zone_list(&[("beta.test", "acc123")], 2), 0),
+    ];
+
+    let (result, _) = kept(&op, op.child(), &zones);
+
+    let Ok(Outcome::Made(domains)) = &result else {
+        panic!("{result:?}")
+    };
+    let names: Vec<_> = domains.iter().map(|zone| zone.as_str()).collect();
+    assert_eq!(names, ["alpha.test", "beta.test"]);
+    let urls: Vec<_> = [1, 2]
+        .map(|n| op.curl_run(n).unwrap().0.last().unwrap().clone())
+        .to_vec();
+    assert_eq!(
+        urls,
+        [
+            "https://api.cloudflare.com/client/v4/zones?page=1&per_page=50",
+            "https://api.cloudflare.com/client/v4/zones?page=2&per_page=50"
+        ]
+    );
+    assert!(op.curl_run(3).is_none());
+}
+
+#[test]
 fn one_domain_is_counted_in_the_singular() {
     let op = fresh();
 
     let (_, reported) = kept(
         &op,
         op.child(),
-        &[("zone-alpha.test", ZONE_123, 0)],
-        "alpha.test",
+        &[("zones-1", zone_list(&[("alpha.test", "acc123")], 1), 0)],
     );
 
     assert_eq!(
         reported[0].outcome,
-        Ok("token valid; 1 domain in your account".to_owned())
+        Ok("token valid; 1 domain found: alpha.test".to_owned())
     );
 }
 
 #[test]
 fn a_check_that_fails_is_reported_and_writes_nothing() {
-    let cannot_see = "the token cannot see the domain alpha.test in Cloudflare: check the token's zone and DNS permissions and its domain list";
-    let two_accounts = "these domains are in different Cloudflare accounts: alpha.test and beta.test; add one account's domains only";
-    let no_account = r#"{"success":true,"result":[{"id":"z1"}]}"#;
+    let no_zone = "the token sees no domain in Cloudflare: give it Zone Read permission for the domains to use, and check the zones it covers";
+    let two_accounts = "the token sees domains in more than one Cloudflare account: limit the token to one account, in Cloudflare";
+    let no_account = r#"{"success":true,"result":[{"id":"z1","name":"alpha.test"}]}"#;
+    let one = |name: &str, account: &str, pages: u32| zone_list(&[(name, account)], pages);
     for (case, zones, why, curl_runs) in [
         (
             "curl refused",
-            vec![("zone-alpha.test", "", 22)],
+            vec![("zones-1", String::new(), 22)],
             REFUSED,
             1,
         ),
         (
-            "a domain the token cannot see",
-            vec![("zone-alpha.test", r#"{"success":true,"result":[]}"#, 0)],
-            cannot_see,
+            "no zone",
+            vec![("zones-1", zone_list(&[], 1), 0)],
+            no_zone,
             1,
         ),
         (
-            "two accounts",
+            "two accounts on one page",
+            vec![(
+                "zones-1",
+                zone_list(&[("alpha.test", "acc1"), ("beta.test", "acc2")], 1),
+                0,
+            )],
+            two_accounts,
+            1,
+        ),
+        (
+            "two accounts over two pages",
             vec![
-                ("zone-alpha.test", ZONE_1, 0),
-                ("zone-beta.test", ZONE_2, 0),
+                ("zones-1", one("alpha.test", "acc1", 2), 0),
+                ("zones-2", one("beta.test", "acc2", 2), 0),
             ],
             two_accounts,
             2,
         ),
         (
             "success false",
-            vec![("zone-alpha.test", r#"{"success":false,"result":[]}"#, 0)],
+            vec![("zones-1", r#"{"success":false,"result":[]}"#.to_owned(), 0)],
             REFUSED,
             1,
         ),
         (
             "not json",
-            vec![("zone-alpha.test", "not json", 0)],
+            vec![("zones-1", "not json".to_owned(), 0)],
             REFUSED,
             1,
         ),
         (
             "a zone without an account",
-            vec![("zone-alpha.test", no_account, 0)],
+            vec![("zones-1", no_account.to_owned(), 0)],
             REFUSED,
             1,
+        ),
+        (
+            "a second page that curl refuses",
+            vec![
+                ("zones-1", one("alpha.test", "acc1", 2), 0),
+                ("zones-2", String::new(), 22),
+            ],
+            REFUSED,
+            2,
         ),
     ] {
         let op = fresh();
 
-        let (result, reported) = kept(&op, op.child(), &zones, "alpha.test beta.test");
+        let (result, reported) = kept(&op, op.child(), &zones);
 
         assert!(
             matches!(result, Ok(Outcome::CheckFailed)),
@@ -232,21 +256,34 @@ fn a_check_that_fails_is_reported_and_writes_nothing() {
 }
 
 #[test]
-fn an_item_that_is_already_there_is_an_outcome_before_any_check_or_write() {
-    let complete = item(&all_fields());
-    let only_token = item(&all_fields()[..1]);
-    for (case, existing) in [("a complete item", complete), ("half an item", only_token)] {
-        let op = FakeOp::new(&[(&existing, "", 0)]);
+fn an_item_that_is_already_there_is_an_outcome_with_its_domains_before_any_check_or_write() {
+    let op = FakeOp::new(&[(&item(&all_fields()), "", 0)]);
 
-        let (result, reported) = kept(&op, op.child(), &[], "alpha.test");
+    let (result, reported) = kept(&op, op.child(), &[]);
 
-        assert!(
-            matches!(result, Ok(Outcome::AlreadyThere)),
-            "{case}: {result:?}"
-        );
-        assert!(reported.is_empty(), "{case}");
-        assert!(op.curl_run(1).is_none() && op.argv(2).is_none(), "{case}");
-    }
+    let Ok(Outcome::AlreadyThere(domains)) = &result else {
+        panic!("{result:?}")
+    };
+    let names: Vec<_> = domains.iter().map(|zone| zone.as_str()).collect();
+    assert_eq!(names, ["alpha.test", "beta.test"]);
+    assert!(reported.is_empty());
+    assert!(op.curl_run(1).is_none() && op.argv(2).is_none());
+}
+
+#[test]
+fn an_item_that_is_there_but_not_whole_ends_the_submission_with_what_it_lacks() {
+    let op = FakeOp::new(&[(&item(&all_fields()[..1]), "", 0)]);
+
+    let (result, reported) = kept(&op, op.child(), &[]);
+
+    let error = result.unwrap_err();
+    assert!(
+        error.message.contains(r#"no field "domains""#),
+        "{}",
+        error.message
+    );
+    assert!(reported.is_empty());
+    assert!(op.curl_run(1).is_none() && op.argv(2).is_none());
 }
 
 #[test]
@@ -259,8 +296,7 @@ fn a_write_op_refuses_is_a_fixed_sentence_that_holds_none_of_what_op_said() {
     let (result, _) = kept(
         &op,
         op.child(),
-        &[("zone-alpha.test", ZONE_123, 0)],
-        "alpha.test",
+        &[("zones-1", zone_list(&[("alpha.test", "acc123")], 1), 0)],
     );
 
     assert_eq!(
@@ -277,8 +313,7 @@ fn nobody_approving_1password_ends_the_keep_before_curl_is_run() {
     let (result, _) = kept(
         &op,
         client,
-        &[("zone-alpha.test", ZONE_123, 0)],
-        "alpha.test",
+        &[("zones-1", zone_list(&[("alpha.test", "acc123")], 1), 0)],
     );
 
     assert!(
@@ -319,7 +354,7 @@ fn with_no_item_the_plain_path_says_what_is_missing_and_starts_nothing() {
     assert!(none.is_none());
     assert_eq!(
         missing.message,
-        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"harbor\". Add the public address on the drydock screen, in a terminal; nothing was asked or written."
+        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"harbor\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written."
     );
     assert!(op.curl_run(1).is_none() && op.argv(3).is_none());
     assert_eq!(

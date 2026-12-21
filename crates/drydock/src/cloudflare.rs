@@ -1,7 +1,8 @@
-//! The Cloudflare credential: asked once at the first public address, checked read-only
-//! through `curl`, kept in its own 1Password item and read back from it. The token is a
-//! `Secret` all along: it reaches `curl` and `op` on standard input only. The lookup of a DNS
-//! record by name is the one read an add makes before it creates one.
+//! The Cloudflare credential: asked once at the first public address, its domains read from
+//! Cloudflare with the token (every zone the token can see), kept in its own 1Password item and
+//! read back from it. The token is a `Secret` all along: it reaches `curl` and `op` on standard
+//! input only. The lookup of a DNS record by name is the one read an add makes before it
+//! creates one.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
@@ -12,7 +13,7 @@ use crate::vendor::{Check, Vendors, line};
 
 /// The item's title, in the vault the client reads.
 pub const ITEM: &str = "cloudflare";
-/// What a refusal for want of the item starts with: the screen asks for the credential on it.
+/// How a refusal for want of the item begins, and what the page says when there is none.
 pub const NOT_SET_UP: &str = "Cloudflare is not set up";
 const TOKEN_FIELD: &str = "cloudflare api token";
 const DOMAINS_FIELD: &str = "domains";
@@ -22,14 +23,10 @@ const ZONES: &str = "https://api.cloudflare.com/client/v4/zones";
 const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
 const EDIT: &str = "edit it in the 1Password app, or delete it there and add the address again";
 
-/// What the owner typed, before the check.
-#[derive(Debug)]
-pub struct Answers {
-    pub token: Secret,
-    pub domains: Vec<Zone>,
-}
+const NO_ZONE: &str = "the token sees no domain in Cloudflare: give it Zone Read permission for the domains to use, and check the zones it covers";
+const TWO_ACCOUNTS: &str = "the token sees domains in more than one Cloudflare account: limit the token to one account, in Cloudflare";
 
-/// What the engine takes: the token, the named domains, and the account that owns them.
+/// What the engine takes: the token, the domains the token sees, and the account that owns them.
 #[derive(Debug)]
 pub struct Credential {
     pub token: Secret,
@@ -56,53 +53,46 @@ fn zones(text: &str) -> Option<std::result::Result<Vec<Zone>, usize>> {
     (!zones.is_empty()).then_some(Ok(zones))
 }
 
-impl Answers {
-    pub fn new(token: String, domains: &str) -> Result<Answers> {
-        let token = Secret::token(token)?;
-        match zones(domains) {
-            None => Err(Error::failure("name at least one domain")),
-            Some(Err(place)) => Err(Error::failure(format!(
-                "domain {place} is not a name like example.test"
-            ))),
-            Some(Ok(domains)) => Ok(Answers { token, domains }),
-        }
-    }
-}
-
 impl Vendors<'_> {
-    /// The account that owns the zone of every domain, read with the token: a zone the token
-    /// cannot list is a refusal that names the domain. Stops at the first failure.
-    pub fn cloudflare_account(&self, token: &Secret, domains: &[Zone]) -> Result<NonEmpty> {
-        let mut found: Option<(NonEmpty, &Zone)> = None;
-        for domain in domains {
-            let url = format!("{ZONES}?name={domain}");
+    /// Every zone the token can read, paged, with the one account that owns them all. A token
+    /// that sees no zone, or zones of two accounts, is refused: the item holds one account.
+    pub fn cloudflare_zones(&self, token: &Secret) -> Result<(Vec<Zone>, NonEmpty)> {
+        let mut zones: Vec<Zone> = Vec::new();
+        let mut account: Option<NonEmpty> = None;
+        let mut page = 1;
+        loop {
+            let url = format!("{ZONES}?page={page}&per_page=50");
             let body = self.call(&["--header", "@-"], &url, token.header(), REFUSED)?;
             let answer: serde_json::Value =
                 serde_json::from_slice(&body).map_err(|_| Error::failure(REFUSED))?;
-            let zones = answer["result"]
+            let listed = answer["result"]
                 .as_array()
                 .filter(|_| answer["success"] == true);
-            let zones = zones.ok_or_else(|| Error::failure(REFUSED))?;
-            let Some(zone) = zones.first() else {
-                return Err(unseen(domain));
-            };
-            let account = zone["account"]["id"]
-                .as_str()
-                .and_then(|id| NonEmpty::try_from(id.to_owned()).ok())
-                .ok_or_else(|| Error::failure(REFUSED))?;
-            match &found {
-                Some((first, first_domain)) if *first != account => {
-                    return Err(Error::failure(format!(
-                        "these domains are in different Cloudflare accounts: {first_domain} and {domain}; add one account's domains only"
-                    )));
+            for zone in listed.ok_or_else(|| Error::failure(REFUSED))? {
+                let name = zone["name"]
+                    .as_str()
+                    .and_then(|name| Zone::try_from(name.to_lowercase()).ok())
+                    .ok_or_else(|| Error::failure(REFUSED))?;
+                let owner = zone["account"]["id"]
+                    .as_str()
+                    .and_then(|id| NonEmpty::try_from(id.to_owned()).ok())
+                    .ok_or_else(|| Error::failure(REFUSED))?;
+                if account.as_ref().is_some_and(|first| *first != owner) {
+                    return Err(Error::failure(TWO_ACCOUNTS));
                 }
-                Some(_) => {}
-                None => found = Some((account, domain)),
+                account = Some(owner);
+                zones.push(name);
             }
+            if page >= answer["result_info"]["total_pages"].as_u64().unwrap_or(1) {
+                break;
+            }
+            page += 1;
         }
-        found
-            .map(|(account, _)| account)
-            .ok_or_else(|| Error::failure("name at least one domain"))
+        zones.sort();
+        zones.dedup();
+        account
+            .map(|account| (zones, account))
+            .ok_or_else(|| Error::failure(NO_ZONE))
     }
 
     /// Whether Cloudflare holds a DNS record named `host` in `zone`.
@@ -136,55 +126,59 @@ fn unseen(domain: &Zone) -> Error {
     ))
 }
 
-/// How `keep` ended.
+/// How `keep` ended; the domains are the item's.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The item was made.
-    Made,
+    Made(Vec<Zone>),
     /// The check failed, and `report` was told so; nothing was written.
     CheckFailed,
     /// The item was there before anything was asked: drydock uses it, and what was typed is not
     /// stored (a second item with the same title would make every later read ambiguous).
-    AlreadyThere,
+    AlreadyThere(Vec<Zone>),
 }
 
-/// Checks the token against every domain, read-only; when it passes and no item is kept yet,
+/// Reads every zone the token can see, read-only; when that passes and no item is kept yet,
 /// makes the item with one write.
 pub fn keep(
     runner: &Runner,
     op: &OpClient,
-    answers: Answers,
+    token: Secret,
     report: impl FnOnce(&Check),
 ) -> Result<Outcome> {
-    if op.item(ITEM)?.is_some() {
-        return Ok(Outcome::AlreadyThere);
+    if let Some(kept) = read(op)? {
+        return Ok(Outcome::AlreadyThere(kept.domains));
     }
-    let count = answers.domains.len();
-    let account = match Vendors::new(runner).cloudflare_account(&answers.token, &answers.domains) {
-        Ok(account) => {
+    let (domains, account) = match Vendors::new(runner).cloudflare_zones(&token) {
+        Ok(found) => {
+            let count = found.0.len();
             let noun = if count == 1 { "domain" } else { "domains" };
+            let names: Vec<&str> = found.0.iter().map(Zone::as_str).collect();
             report(&line(
                 "Cloudflare",
-                Ok(format!("token valid; {count} {noun} in your account")),
+                Ok(format!(
+                    "token valid; {count} {noun} found: {}",
+                    names.join(", ")
+                )),
             ));
-            account
+            found
         }
         Err(error) => {
             report(&line("Cloudflare", Err(error)));
             return Ok(Outcome::CheckFailed);
         }
     };
-    let domains: Vec<&str> = answers.domains.iter().map(Zone::as_str).collect();
+    let names: Vec<&str> = domains.iter().map(Zone::as_str).collect();
     let token = Field {
         label: TOKEN_FIELD,
-        value: Some(&answers.token),
+        value: Some(&token),
     };
     op.create_item_with_text(
         op.vault(),
         ITEM,
         &[token],
         &[
-            (DOMAINS_FIELD, &domains.join(" ")),
+            (DOMAINS_FIELD, &names.join(" ")),
             (ACCOUNT_FIELD, account.as_str()),
         ],
     )
@@ -194,7 +188,7 @@ pub fn keep(
             "1Password did not make the item \"{ITEM}\": check 1Password and try again"
         ))
     })?;
-    Ok(Outcome::Made)
+    Ok(Outcome::Made(domains))
 }
 
 /// The kept credential: one `op` call, the second under the unlock's approval. `None` before
@@ -237,11 +231,11 @@ pub fn read(op: &OpClient) -> Result<Option<Credential>> {
     }))
 }
 
-/// The kept credential, or a refusal that begins `NOT_SET_UP`, on which the screen asks for it.
+/// The kept credential, or a refusal that begins `NOT_SET_UP`.
 pub fn required(op: &OpClient) -> Result<Credential> {
     read(op)?.ok_or_else(|| {
         Error::failure(format!(
-            "{NOT_SET_UP}: there is no item \"{ITEM}\" in vault \"{}\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+            "{NOT_SET_UP}: there is no item \"{ITEM}\" in vault \"{}\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
             op.vault()
         ))
     })

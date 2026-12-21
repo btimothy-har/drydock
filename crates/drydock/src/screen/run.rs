@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyEventKind};
 use drydock_core::error::{Error, Result};
-use drydock_core::process::{Cancel, Runner};
+use drydock_core::process::{Cancel, Runner, Secret};
 
-use crate::cloudflare::Answers;
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::op::{Approvals, Item, OpClient};
@@ -160,12 +159,12 @@ fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wa
 
 // The credential is checked and kept off the screen's thread, as the first start is: curl and
 // 1Password take their time. A quit stops it.
-fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, answers: Answers) {
+fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
     let approvals = workers.approvals();
     workers.spawn(move |cancel| {
         let runner = Runner::mac().with_cancel(&cancel);
         let op = client(&approvals, Some(&cancel));
-        keep_action(&runner, &op, answers, &mut |msg| {
+        keep_action(&runner, &op, token, &mut |msg| {
             let _ = tx.send(msg);
         });
     });
@@ -245,9 +244,7 @@ pub fn run() -> Result<()> {
                 }
                 Step::Stop => stop.store(true, Ordering::Relaxed),
                 Step::List(wanted) => start_list(&mut workers, tx.clone(), held.clone(), wanted),
-                Step::KeepCloudflare(answers) => {
-                    start_cloudflare(&mut workers, tx.clone(), answers)
-                }
+                Step::KeepCloudflare(token) => start_cloudflare(&mut workers, tx.clone(), token),
             }
         }
     }

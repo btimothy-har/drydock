@@ -353,6 +353,7 @@ pub(super) fn with_orchard() -> Home {
         }],
         note: None,
         defaults: None,
+        ..Home::default()
     }
 }
 
