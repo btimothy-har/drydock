@@ -215,10 +215,16 @@ impl World {
             ("DRYDOCK_SSH_ADD", &dir.join("ssh-add")),
             ("DRYDOCK_CURL", &dir.join("curl")),
         ]);
-        let op = runner_of(&[("DRYDOCK_OP", &dir.join("op"))]);
+        let new_op = || {
+            OpClient::new(
+                runner_of(&[("DRYDOCK_OP", &dir.join("op"))]),
+                NO_WAIT,
+                |_| None,
+            )
+        };
         let stuck = dir.join(STUCK);
         let store = BeforeForget {
-            inner: Box::new(OnePasswordStore::new(OpClient::new(op, NO_WAIT, |_| None))),
+            inner: Box::new(OnePasswordStore::new(new_op())),
             before: Box::new(move || {
                 fs::write(&stuck, "").unwrap();
                 thread::sleep(Duration::from_secs(600));
@@ -227,7 +233,8 @@ impl World {
         };
         let workdir = Workdir::new(dir.join("work"));
         let item = operator_item("vault-a");
-        let engine = Engine::new(&runner, &store, &workdir, &item);
+        let op = new_op();
+        let engine = Engine::new(&runner, &store, &workdir, &item).with_op(&op);
         let plan = engine.plan(&destroy_orchard()).unwrap();
         engine
             .run(&destroy_orchard(), &plan, &mut |_| (), &|| false)

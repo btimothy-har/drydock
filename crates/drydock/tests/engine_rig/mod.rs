@@ -28,7 +28,7 @@ use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::Plan;
 use drydock::engine::{Action, Engine};
 use drydock::model::ServerFile;
-use drydock::op::Item;
+use drydock::op::{Item, OpClient};
 use drydock::recipe;
 use drydock::store::{MemoryStore, OnePasswordStore, ServerRow, Store, Want};
 use drydock::workdir::Workdir;
@@ -256,6 +256,7 @@ pub struct World {
     // The operator item as an answer that gives the vault no id.
     unnamed: Item,
     runner: Runner,
+    op: OpClient,
 }
 
 /// What one `New orchard` did.
@@ -282,8 +283,9 @@ impl World {
         let unnamed = operator_item("");
         let fake = FakeOp::new(&[]);
         let dir = fake.path().parent().unwrap().to_owned();
+        // A destroy lists the vault for the keys of the server whichever store holds its row.
+        fake.script("op", VAULT_OP);
         let store: Box<dyn Store> = if vault {
-            fake.script("op", VAULT_OP);
             Box::new(OnePasswordStore::new(fake.child()))
         } else {
             Box::new(MemoryStore::new())
@@ -301,6 +303,7 @@ impl World {
         let work = dir.join("work");
         let world = World {
             workdir: Workdir::new(&work),
+            op: fake.child(),
             fake,
             dir,
             work,
@@ -329,8 +332,14 @@ impl World {
         self
     }
 
-    /// An engine whose joins wait no time.
+    /// An engine whose joins wait no time, over the stand-in `op` for what it reads besides the
+    /// store.
     pub fn engine(&self) -> Engine<'_> {
+        self.engine_without_op().with_op(&self.op)
+    }
+
+    /// The same engine given no 1Password client.
+    pub fn engine_without_op(&self) -> Engine<'_> {
         let mut engine = Engine::new(&self.runner, &*self.store, &self.workdir, &self.item);
         engine.join_window = Duration::ZERO;
         engine.join_pause = Duration::ZERO;

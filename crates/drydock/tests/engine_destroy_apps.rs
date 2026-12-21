@@ -1,5 +1,5 @@
 //! `server destroy` through 1Password: the calls it makes to the vault, and what it does about
-//! the login keys of a server's apps, over the stand-in `op` that keeps a vault.
+//! the login keys of a server, over the stand-in `op` that keeps a vault.
 
 mod common;
 mod engine_rig;
@@ -9,11 +9,11 @@ use drydock::engine::plan::{Account, Verb};
 use engine_rig::destroy::{destroy_orchard, step, tailscale_then_the_item};
 use engine_rig::{World, story};
 
-const WITH_APPS_DONE: &str =
-    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
+const WITH_KEY_DONE: &str =
+    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done";
 
-// A server with the apps `lantern` and `tally`, and a vault that holds the login keys drydock made
-// for both apps; the owner's own item titled like the key of `tally`; and the key of `lantern` on
+// A server with the apps `lantern` and `tally`, and a vault that holds the login key drydock made
+// for `lantern`; the owner's own item titled like the key of `tally`; and the key of `lantern` on
 // another server `pear`.
 fn with_apps() -> World {
     let world = World::over_vault().made_for_a_destroy();
@@ -36,26 +36,38 @@ fn in_memory_with_apps() -> World {
 }
 
 #[test]
-fn a_destroy_plan_reads_the_vault_in_three_calls() {
+fn a_destroy_plan_reads_the_vault_in_four_calls() {
     let world = World::over_vault().made_for_a_destroy();
     let before = world.op_calls();
 
     world.engine().plan(&destroy_orchard()).unwrap();
 
-    assert_eq!(world.op_calls() - before, 3);
+    assert_eq!(world.op_calls() - before, 4);
 }
 
 #[test]
-fn a_destroy_plan_of_a_server_with_apps_removes_its_machine_then_each_apps_login_key_then_its_item()
-{
-    let world = with_apps();
-    let op = world.op_client();
+fn a_destroy_run_reads_the_vault_in_four_calls_and_deletes_the_servers_item_in_one() {
+    let world = World::over_vault().made_for_a_destroy();
+    let engine = world.engine();
+    let plan = engine.plan(&destroy_orchard()).unwrap();
+    let before = world.op_calls();
 
-    let plan = world
-        .engine()
-        .with_op(&op)
-        .plan(&destroy_orchard())
+    engine
+        .run(&destroy_orchard(), &plan, &mut |_| (), &|| false)
         .unwrap();
+
+    let calls = world.op_calls();
+    assert_eq!(calls - before, 5);
+    let last = world.recorded(&format!("argv.{calls}"));
+    assert!(last.starts_with("item\ndelete\n"), "{last}");
+    assert_eq!(world.vault_titles(), ["settings"]);
+}
+
+#[test]
+fn a_destroy_plan_of_a_server_with_apps_removes_its_machine_then_each_login_key_then_its_item() {
+    let world = with_apps();
+
+    let plan = world.engine().plan(&destroy_orchard()).unwrap();
 
     let [machine, item] = tailscale_then_the_item();
     let expected = [
@@ -70,24 +82,18 @@ fn a_destroy_plan_of_a_server_with_apps_removes_its_machine_then_each_apps_login
             Verb::Remove,
             "login key pair of lantern",
         ),
-        step(
-            Account::OnePassword,
-            Verb::Remove,
-            "login key pair of tally",
-        ),
         item,
     ];
     assert_eq!(plan.steps, expected);
 }
 
 #[test]
-fn a_destroy_deletes_the_login_keys_drydock_made_for_the_apps_and_no_other_item() {
+fn a_destroy_deletes_the_login_keys_drydock_made_for_the_server_and_no_other_item() {
     let world = with_apps();
-    let op = world.op_client();
 
-    let ran = world.destroy_with(&world.engine().with_op(&op), &|| false);
+    let ran = world.destroy_with(&world.engine(), &|| false);
 
-    assert_eq!(story(&ran.events), WITH_APPS_DONE);
+    assert_eq!(story(&ran.events), WITH_KEY_DONE);
     // The owner's item titled like the key of `tally`, and another server's key, stay.
     let kept = [
         "login key orchard tally",
@@ -101,48 +107,73 @@ fn a_destroy_deletes_the_login_keys_drydock_made_for_the_apps_and_no_other_item(
 fn a_destroy_whose_apply_failed_deletes_no_login_key() {
     let world = with_apps();
     world.set("apply-fails", "the vendor said no");
-    let op = world.op_client();
 
-    let ran = world.destroy_with(&world.engine().with_op(&op), &|| false);
+    let ran = world.destroy_with(&world.engine(), &|| false);
 
     assert_eq!(
         story(&ran.events),
-        "start 0, failed 0, start 4, done 4, Failed"
+        "start 0, failed 0, start 3, done 3, Failed"
     );
     assert_eq!(world.vault_titles().len(), 5, "every item is still there");
 }
 
 #[test]
-fn a_destroy_of_a_server_with_apps_is_refused_when_the_engine_has_no_op_client() {
-    let world = in_memory_with_apps();
-
-    let refused = world.engine().plan(&destroy_orchard()).unwrap_err();
-
-    let said = refused.message;
-    assert!(
-        said.contains("orchard has apps") && said.contains("no op client"),
-        "{said}"
-    );
-}
-
-#[test]
-fn a_destroy_with_nothing_left_in_the_state_is_refused_while_vultr_holds_a_server_of_the_name() {
-    let world = in_memory_with_apps();
-    world.store_state_of("[]");
-    world.set(
-        "curl-out.instances",
-        r#"{"instances":[{"id":"abc-1","label":"orchard"}]}"#,
-    );
-    let op = world.op_client();
+fn a_destroy_is_refused_when_the_engine_has_no_op_client() {
+    let world = World::in_memory().made_for_a_destroy();
 
     let refused = world
-        .engine()
-        .with_op(&op)
+        .engine_without_op()
         .plan(&destroy_orchard())
         .unwrap_err();
 
     assert_eq!(
         refused.message,
-        "Vultr holds a server labelled orchard (id abc-1), and no state, in 1Password or in the folder, holds it: nothing was deleted. If it is another vault's and in use, finish this vault's destroy by hand: delete the items \"server orchard\", \"login key orchard lantern\", \"login key orchard tally\" from vault drydock in 1Password, and remove orchard in Tailscale's console only if no machine in use is named so. If nothing uses it, remove it in Vultr, then run this again"
+        "this action needs 1Password: the engine was given no op client"
     );
+}
+
+// The record has no app, and the vault holds a key of the server.
+fn in_memory_with_a_key_and_no_app() -> World {
+    let world = World::in_memory().made_for_a_destroy();
+    world.put_item("login key orchard tally", "drydock");
+    world
+}
+
+// A case, how to make its world, what the state holds, and the key items the refusal names.
+type Case = (&'static str, fn() -> World, &'static str, &'static str);
+
+#[test]
+fn a_destroy_that_removes_no_machine_is_refused_while_vultr_holds_a_server_of_the_name() {
+    let rows: [Case; 2] = [
+        (
+            "nothing is left, and the record has apps",
+            in_memory_with_apps,
+            "[]",
+            r#""server orchard""#,
+        ),
+        (
+            "nothing is left, and only the vault holds a key of the server",
+            in_memory_with_a_key_and_no_app,
+            "[]",
+            r#""server orchard", "login key orchard tally""#,
+        ),
+    ];
+    for (case, world, state, items) in rows {
+        let world = world();
+        world.store_state_of(state);
+        world.set(
+            "curl-out.instances",
+            r#"{"instances":[{"id":"abc-1","label":"orchard"}]}"#,
+        );
+
+        let refused = world.engine().plan(&destroy_orchard()).unwrap_err();
+
+        assert_eq!(
+            refused.message,
+            format!(
+                "Vultr holds a server labelled orchard (id abc-1), and no state, in 1Password or in the folder, holds it: nothing was deleted. If it is another vault's and in use, finish this vault's destroy by hand: delete the items {items} from vault drydock in 1Password, and remove orchard in Tailscale's console only if no machine in use is named so. If nothing uses it, remove it in Vultr, then run this again"
+            ),
+            "{case}"
+        );
+    }
 }
