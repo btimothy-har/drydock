@@ -224,8 +224,10 @@ impl<'a> Engine<'a> {
             return;
         }
         c.emit(Event::StepStarted { step: range.start });
-        let applied =
-            request_for(&held.record, job, false).and_then(|request| remote.apply(&request));
+        let applied = request_for(&held.record, job, false).and_then(|mut request| {
+            request.tunnel_token.clone_from(&built.token);
+            remote.apply(&request)
+        });
         let outcome = match applied {
             Ok(outcome) => outcome,
             Err(e) => {

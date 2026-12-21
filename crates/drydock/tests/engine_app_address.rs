@@ -10,6 +10,8 @@ use app_rig::{
     Apps, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, lantern, only_reads, tally,
 };
 use drydock::engine::Action;
+use drydock::store::{StateFile, Write};
+use engine_rig::{orchard_name, state_text};
 
 const CLOUDFLARE: [(&str, &str); 3] = [
     (TUNNEL, "create"),
@@ -71,6 +73,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             "Cloudflare create tunnel orchard, the route and DNS record {host} (add {added}, change 0, destroy 0)"
         )
     };
+    let connector = "Server install tunnel connector";
     let loom = loom();
     let loom_found = LOOM.to_vec();
     let cases = [
@@ -118,7 +121,11 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             CLOUDFLARE.to_vec(),
             lantern(),
             "Add app lantern to orchard (port 18090, public lantern.example.test)",
-            rows("lantern", &[&cloudflare("lantern.example.test", 3)], &[]),
+            rows(
+                "lantern",
+                &[&cloudflare("lantern.example.test", 3)],
+                &[connector],
+            ),
         ),
         (
             "both names",
@@ -132,7 +139,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     &cloudflare("loom.example.test", 3),
                     &approve("loom"),
                 ],
-                &[],
+                &[connector],
             ),
         ),
     ];
@@ -180,4 +187,25 @@ fn a_plan_shown_with_a_service_is_refused_once_opentofu_finds_none_to_make() {
     assert_eq!(refused.unwrap_err().message, STALE);
     assert!(only_reads(&apps.calls_after(mark)));
     assert_eq!(apps.world.applies(), 0);
+}
+
+#[test]
+fn a_public_add_is_planned_with_the_run_token_the_state_holds_and_without_the_connector_row() {
+    let apps = Apps::new();
+    apps.finds(&CLOUDFLARE);
+    server_makes(&apps, "lantern");
+    apps.world.set("run-token", "tok-9f2");
+    let state = StateFile::parse(state_text(1, "line", "opaque").into_bytes()).unwrap();
+    let row = Write {
+        server: orchard_name(),
+        record: apps.record(),
+        state: Some(state),
+    };
+    apps.world.store().write(row).unwrap();
+
+    let (plan, _) = apps.plan(&lantern());
+
+    let plan = plan.unwrap();
+    assert!(plan.steps.iter().all(|s| s.target != "tunnel connector"));
+    assert!(apps.sent("plan").contains(r#""tunnel_token":"tok-9f2""#));
 }

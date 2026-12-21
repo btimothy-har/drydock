@@ -12,7 +12,7 @@ use crate::engine::{Engine, Prepared};
 use crate::model::App;
 use crate::tailscale::Client;
 use crate::tofu::address::{created_hosts, created_services, not_an_address, zone_of};
-use crate::tofu::{Mode, Summary};
+use crate::tofu::{Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::Lock;
 
@@ -43,7 +43,7 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
     Ok(())
 }
 
-impl Engine<'_> {
+impl<'a> Engine<'a> {
     // Refuses the add with the words a person can act on, before the entry, the key or the
     // server is touched. OpenTofu only plans.
     pub(super) fn check_addresses(
@@ -53,7 +53,7 @@ impl Engine<'_> {
         job: &Job,
         wanted: &App,
         apps: &BTreeMap<AppName, App>,
-    ) -> Result<Summary> {
+    ) -> Result<(Tofu<'a>, Summary)> {
         refuse_a_name_of_another_server(p, wanted)?;
         let credential = self.credential_of(apps)?;
         let domains: Vec<Zone> = credential.iter().flat_map(|c| c.domains.clone()).collect();
@@ -100,6 +100,6 @@ impl Engine<'_> {
                 }
             }
         }
-        Ok(changes)
+        Ok((tofu, changes))
     }
 }

@@ -7,6 +7,7 @@
 //! - `plan-summary`: what `tofu plan` prints instead of its own count;
 //! - `apply-fails`: the apply writes its state, says this and fails; `apply-writes-nothing`
 //!   leaves the state out;
+//! - `run-token`: the tunnel's run token that `tofu output` holds;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zone-<domain>` and `record-<host>`.
@@ -80,6 +81,10 @@ apply)
         exit 1
     fi
     echo '{"type":"change_summary","changes":{"add":2,"change":0,"remove":0}}' ;;
+output)
+    if [ -e "$d/run-token" ]; then
+        echo "{\"tunnel_run_token\":{\"sensitive\":true,\"value\":\"$(cat "$d/run-token")\"}}"
+    else echo '{}'; fi ;;
 esac
 exit 0
 "#;
