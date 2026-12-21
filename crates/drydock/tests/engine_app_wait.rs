@@ -134,7 +134,9 @@ fn the_wait_looks_with_one_https_request_to_the_name_and_ends_when_it_completes(
         assert_eq!(went.ending(), Ending::Done, "{window:?}");
         assert_eq!(
             apps.curl_looks(),
-            format!("--disable --silent --output /dev/null --max-time {seconds} https://{HOST}/\n"),
+            format!(
+                "--disable --silent --output /dev/null --noproxy * --max-time {seconds} https://{HOST}/\n"
+            ),
             "{window:?}"
         );
     }
@@ -163,10 +165,10 @@ fn a_look_that_curl_cannot_finish_fails_the_wait_with_the_words_of_what_it_found
 }
 
 #[test]
-fn each_look_is_given_the_seconds_left_of_the_window_and_no_more() {
+fn each_look_is_given_the_seconds_left_of_the_window_rounded_up() {
     let apps = Apps::new();
     apps.finds(&[(SERVICE_TALLY, "create")]);
-    apps.service_by_curl(7, Duration::from_secs(2));
+    apps.service_by_curl(7, Duration::from_millis(1200));
 
     let went = apps.add(&tally());
 
@@ -183,4 +185,19 @@ fn each_look_is_given_the_seconds_left_of_the_window_and_no_more() {
         .collect();
     assert!(given.windows(2).all(|pair| pair[0] >= pair[1]), "{given:?}");
     assert_eq!((given.first(), given.last()), (Some(&2), Some(&1)));
+}
+
+#[test]
+fn a_curl_that_cannot_run_fails_the_wait_in_the_words_of_the_runner() {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps.service_by_curl(7, HOUR);
+    apps.world.set("https-vanishes", "");
+
+    let went = apps.add(&tally());
+
+    assert_eq!(went.ending(), Ending::Failed);
+    let failure = what_failed(&went.events);
+    assert!(failure.contains("curl"), "{failure}");
+    assert!(!failure.contains("443"), "{failure}");
 }

@@ -102,6 +102,7 @@ pub struct Engine<'a> {
     /// How long an add waits for its Service to answer, the pause between looks, and the look.
     pub service_window: Duration,
     pub service_pause: Duration,
+    // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
 }
 

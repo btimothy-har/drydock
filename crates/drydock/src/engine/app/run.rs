@@ -235,7 +235,13 @@ impl<'a> Engine<'a> {
             let left = end.saturating_duration_since(Instant::now());
             let look = match self.service_check {
                 Some(check) => check(&host),
-                None => service::answers_over_https(self.runner, &host, left),
+                None => match service::answers_over_https(self.runner, &host, left) {
+                    Ok(look) => look,
+                    Err(e) => {
+                        c.fail(at, e.to_string());
+                        return;
+                    }
+                },
             };
             let (seen_now, failure) = match look {
                 Service::Answers => {
