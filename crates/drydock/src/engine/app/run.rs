@@ -195,7 +195,7 @@ impl<'a> Engine<'a> {
                     .zip(wanted.private.as_ref())
                     .filter(|_| c.asked())
                 {
-                    self.wait_for_service(&held, &job, name, at, &mut c);
+                    self.wait_for_service(&held, &job, &remote, name, at, &mut c);
                 }
                 Ok(())
             }
@@ -231,6 +231,7 @@ impl<'a> Engine<'a> {
         &self,
         held: &Prepared,
         job: &Job,
+        remote: &Remote,
         name: &ServiceName,
         at: usize,
         c: &mut Course,
@@ -277,6 +278,15 @@ impl<'a> Engine<'a> {
                 });
             }
             if Instant::now() >= end {
+                // A name that never resolves is blamed on the policy only when the server is up.
+                let failure = if remote.answers() {
+                    failure
+                } else {
+                    format!(
+                        "no response from {}\nCheck that it is online, then run again",
+                        job.server
+                    )
+                };
                 c.fail(at, failure);
                 return;
             }

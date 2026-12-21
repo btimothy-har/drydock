@@ -578,7 +578,11 @@ fn outcome_rows(run: &Run) -> Vec<String> {
                     .enumerate()
                     .flat_map(|(i, mark)| match mark {
                         Mark::Failed(message) => {
-                            indented(&format!("Step {} failed: {message}", i + 1))
+                            let mut lines = message.lines();
+                            let first = lines.next().unwrap_or_default();
+                            let mut rows = indented(&format!("Step {} failed: {first}", i + 1));
+                            rows.extend(lines.flat_map(indented));
+                            rows
                         }
                         _ => Vec::new(),
                     });

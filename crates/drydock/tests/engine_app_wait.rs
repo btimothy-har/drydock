@@ -118,6 +118,22 @@ fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry()
 }
 
 #[test]
+fn a_wait_that_ends_with_the_server_not_answering_says_so_and_does_not_blame_the_policy() {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps.service_says(&[NameUnresolved], Duration::ZERO);
+    apps.ssh_goes_offline_after_the_apply();
+
+    let went = apps.add(&tally());
+
+    assert_eq!(went.ending(), Ending::Failed);
+    assert_eq!(
+        what_failed(&went.events),
+        "no response from orchard\nCheck that it is online, then run again"
+    );
+}
+
+#[test]
 fn the_wait_looks_with_one_https_request_to_the_name_and_ends_when_it_completes() {
     // The window the wait has, and the seconds curl is given: what is left of it, at most thirty.
     for (window, seconds) in [(HOUR, "30"), (Duration::ZERO, "1")] {

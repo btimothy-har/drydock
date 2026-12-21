@@ -113,6 +113,8 @@ echo "$agent" >>"$d/ssh-agents"
 echo "$*" >>"$d/ssh-args"
 cat >"$d/stdin.$kind"
 if [ -e "$d/fail-$kind" ]; then cat "$d/err-$kind" >&2; exit "$(cat "$d/fail-$kind")"; fi
+[ "$kind" = apply ] && touch "$d/server-applied"
+if [ "$kind" = probe ] && [ -e "$d/offline-after-apply" ] && [ -e "$d/server-applied" ]; then exit 255; fi
 user=$(cat "$d/user" 2>/dev/null || echo none)
 case $kind in
 probe) if [ -e "$d/built" ]; then cat "$d/staged"; else exit 1; fi ;;
@@ -569,6 +571,11 @@ impl Apps {
     pub fn ssh_call_fails(&self, kind: &str, status: u32, said: &str) {
         self.world.set(&format!("fail-{kind}"), &status.to_string());
         self.world.set(&format!("err-{kind}"), said);
+    }
+
+    /// The server stops answering `ssh` once its apply has run.
+    pub fn ssh_goes_offline_after_the_apply(&self) {
+        self.world.set("offline-after-apply", "");
     }
 
     /// The server's program is asked to apply and its answer says it fails at `step`.
