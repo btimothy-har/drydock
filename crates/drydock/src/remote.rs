@@ -91,7 +91,8 @@ impl<'a> Remote<'a> {
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
-    fn install_if_missing(&self) -> Result<()> {
+    /// Stages and builds the server code, unless the server holds this tree's build.
+    pub fn install_if_missing(&self) -> Result<()> {
         let name = server_tree::name();
         if self.built()?.as_deref() == Some(name.as_str()) {
             return Ok(());

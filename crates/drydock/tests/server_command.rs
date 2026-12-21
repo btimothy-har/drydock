@@ -22,7 +22,8 @@ const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server orchard (add 2, change 0, destroy 0) (undo: drydock server destroy orchard)\n\
     2. Tailscale wait orchard joins the tailnet\n\
     3. orchard check admin login\n\
-    4. 1Password record server orchard\n";
+    4. orchard install drydock-server, built on the server; skipped when it already holds this version\n\
+    5. 1Password record server orchard\n";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -113,10 +114,11 @@ fn a_yes_runs_the_plan_and_prints_each_step_and_how_to_log_in() {
 
     assert_eq!(done, Ok(()));
     let steps = "prepare: read 1Password, plan; nothing changes\n\
-        1/4 Vultr create server orchard (add 2, change 0, destroy 0)\n1/4 done\n\
-        2/4 Tailscale wait orchard joins the tailnet\n2/4 done\n\
-        3/4 orchard check admin login\n3/4 done\n\
-        4/4 1Password record server orchard\n4/4 done\n\
+        1/5 Vultr create server orchard (add 2, change 0, destroy 0)\n1/5 done\n\
+        2/5 Tailscale wait orchard joins the tailnet\n2/5 done\n\
+        3/5 orchard check admin login\n3/5 done\n\
+        4/5 orchard install drydock-server, built on the server; skipped when it already holds this version\n4/5 done\n\
+        5/5 1Password record server orchard\n5/5 done\n\
         note: log in with: ssh admin@orchard\nfinished: done\n";
     assert_eq!(out, format!("{PLAN}{steps}"));
 }
@@ -129,11 +131,11 @@ fn a_json_run_prints_the_plan_and_then_each_event_as_a_line() {
     let mut lines = out.lines();
     let plan: Plan = serde_json::from_str(lines.next().unwrap()).unwrap();
     let events: Vec<Event> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(plan.steps.len(), 4);
+    assert_eq!(plan.steps.len(), 5);
     assert_eq!(events[0], Event::Preparing);
     assert_eq!(
         story(&events),
-        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done"
+        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done"
     );
 }
 
@@ -167,12 +169,12 @@ fn a_step_that_fails_is_reported_with_its_control_characters_replaced_and_the_ru
         (
             "a plain reason",
             "the vendor said no",
-            "1/4 failed: tofu apply failed: the vendor said no\n",
+            "1/5 failed: tofu apply failed: the vendor said no\n",
         ),
         (
             "a reason with an escape character",
             r"the vendor said \u001b[31mno",
-            "1/4 failed: tofu apply failed: the vendor said ?[31mno\n",
+            "1/5 failed: tofu apply failed: the vendor said ?[31mno\n",
         ),
     ];
     for (case, said, printed) in rows {
@@ -205,7 +207,7 @@ fn with_no_yes_and_no_question_to_ask_the_plan_is_shown_and_nothing_is_done() {
     // The words, the answer on a terminal (none: no terminal) and the lines the plan has. A
     // `--json` run is never asked, even on a terminal.
     for (line, terminal, lines) in [
-        ("new orchard", None, 5),
+        ("new orchard", None, 6),
         ("new orchard --json", Some("y\n"), 1),
     ] {
         let world = World::in_memory();

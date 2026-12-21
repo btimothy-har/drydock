@@ -9,7 +9,8 @@ use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Verb};
 use engine_rig::{REPLACE_MACHINE, World, story, what_failed};
 
-const DONE: &str = "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done";
+const DONE: &str =
+    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
 const LOGIN_NOTE: &str = "log in with: ssh admin@orchard";
 
 #[test]
@@ -80,7 +81,7 @@ fn a_server_that_shows_another_host_key_than_the_recorded_one_fails_the_login() 
     assert_eq!(ran.ending, Ending::Failed);
     assert_eq!(
         story(&ran.events),
-        "start 0, done 0, start 1, failed 1, start 2, done 2, Failed"
+        "start 0, done 0, start 1, failed 1, start 3, done 3, Failed"
     );
     assert!(
         what_failed(&ran.events).contains("shows another host key than the one on record"),
@@ -112,6 +113,7 @@ fn replacing_the_machine_of_a_held_server_logs_in_afresh_and_records_the_new_hos
             (Account::Vultr, Verb::Replace),
             (Account::Tailscale, Verb::Wait),
             (Account::Server, Verb::Check),
+            (Account::Server, Verb::Install),
             (Account::OnePassword, Verb::Record),
         ]
     );
@@ -320,7 +322,7 @@ fn a_stop_asked_while_the_first_step_runs_ends_the_run_after_it_with_the_server_
 
     assert_eq!(
         story(&ran.events),
-        "start 0, done 0, start 3, done 3, Stopped"
+        "start 0, done 0, start 4, done 4, Stopped"
     );
     assert!(
         !ran.events
@@ -350,7 +352,7 @@ fn a_failed_apply_stores_the_state_it_wrote_and_one_that_wrote_none_stores_nothi
         assert_eq!(ran.ending, Ending::Failed, "{case}");
         assert_eq!(
             story(&ran.events),
-            "start 0, failed 0, start 3, done 3, Failed",
+            "start 0, failed 0, start 4, done 4, Failed",
             "{case}"
         );
         assert!(

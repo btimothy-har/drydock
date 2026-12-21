@@ -6,6 +6,7 @@
 
 mod app;
 mod destroy;
+mod install;
 mod join;
 mod service;
 
@@ -32,7 +33,7 @@ use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
-use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
+use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, SERVER_INSTALL, Step, Verb};
 pub use service::Service;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -543,6 +544,7 @@ impl<'a> Engine<'a> {
                         })
                 }
                 Account::OnePassword => self.remove_login_key(name, s),
+                Account::Server if s.installs_the_server() => self.install_server(&p, name),
                 _ => self.log_in_and_record(&mut p, name),
             };
             if let Err(e) = done {
@@ -784,6 +786,12 @@ impl<'a> Engine<'a> {
                 None,
             ));
             steps.push(step(Account::Server, Verb::Check, log_in, None));
+            steps.push(step(
+                Account::Server,
+                Verb::Install,
+                SERVER_INSTALL.to_owned(),
+                None,
+            ));
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(

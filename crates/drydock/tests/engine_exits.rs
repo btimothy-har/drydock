@@ -20,10 +20,11 @@ use engine_rig::{ONE_CHANGE, World, orchard, orchard_in, story};
 type Way = fn(&World) -> String;
 type Make = fn() -> World;
 
-const DONE: &str = "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done";
-const APPLY_FAILED: &str = "start 0, failed 0, start 3, done 3, Failed";
-const STOPPED: &str = "start 0, done 0, start 3, done 3, Stopped";
-const NEVER_JOINS: &str = "start 0, done 0, start 1, failed 1, start 3, done 3, Failed";
+const DONE: &str =
+    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
+const APPLY_FAILED: &str = "start 0, failed 0, start 4, done 4, Failed";
+const STOPPED: &str = "start 0, done 0, start 4, done 4, Stopped";
+const NEVER_JOINS: &str = "start 0, done 0, start 1, failed 1, start 4, done 4, Failed";
 const NO_DEVICE: &str = r#"{"devices":[]}"#;
 
 // A server the store holds, whose run changes nothing: it only waits, logs in and records.
@@ -251,7 +252,7 @@ fn a_refusal_or_a_failure_that_one_kind_of_server_meets_leaves_no_folder() {
             "a step that fails while the folder holds the state the store holds",
             idle_server,
             |w| run_with(w, &[("curl-out.devices", NO_DEVICE)]),
-            "start 0, failed 0, start 2, done 2, Failed",
+            "start 0, failed 0, start 3, done 3, Failed",
         ),
     ];
 
