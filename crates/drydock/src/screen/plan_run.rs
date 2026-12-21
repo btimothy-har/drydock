@@ -11,6 +11,7 @@ use crate::engine::plan::{Plan, Step};
 
 use super::draw::clipped;
 use super::draw_plan_run::{review_body, run_body};
+use super::new_app::NewApp;
 use super::new_server::NewServer;
 use super::scroll::Scroll;
 use super::{Home, Page};
@@ -23,7 +24,8 @@ const LONGEST_NAME: usize = 31;
 /// to plan again from.
 pub enum Kept {
     New(NewServer),
-    /// Destroy is asked for from Home by a key: there is nothing to keep.
+    App(NewApp),
+    /// Destroy and remove are asked for from Home by a key: there is nothing to keep.
     Home,
 }
 
@@ -36,7 +38,7 @@ impl Default for Kept {
 
 // The widest the words after `drydock ─` may be: the header also holds `─ not started` or, at the
 // right edge, `10 steps`, and the whole must fit 80 columns.
-const HEADING_WIDTH: usize = 55;
+const HEADING_WIDTH: usize = 52;
 
 /// What the header calls the action: `drydock ─ <this> ─ plan`.
 pub fn heading(action: &Action) -> String {
@@ -56,6 +58,10 @@ impl Kept {
             Kept::New(mut form) => {
                 form.error = Some(why);
                 Page::New(form)
+            }
+            Kept::App(mut form) => {
+                form.error = Some(why);
+                Page::NewApp(form)
             }
             Kept::Home => {
                 home.note = Some(why);
@@ -400,7 +406,14 @@ impl Run {
                 if matches!(self.prepare, Some(Mark::Started)) {
                     self.prepare = Some(Mark::Failed(error.message.clone()));
                 }
-                self.over = Some(Over::Refused(error.message));
+                self.over = Some(if self.marks.iter().all(|m| matches!(m, Mark::Waiting)) {
+                    Over::Refused(error.message)
+                } else {
+                    Over::Ended {
+                        ending: Ending::Failed,
+                        read_back: None,
+                    }
+                });
                 None
             }
         }

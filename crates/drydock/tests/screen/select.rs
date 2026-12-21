@@ -167,7 +167,10 @@ fn the_key_bar_names_the_movement_keys_only_where_there_are_rows_to_select() {
     };
     let cases = [
         (screen_of(HARBOR_AND_ORCHARD), BAR_WITH_ROWS),
-        (on_an_app(), "Up/Down select   n new server   q quit"),
+        (
+            on_an_app(),
+            "Up/Down select   n new server   a add app   x remove   q quit",
+        ),
         (screen_of(&[]), BAR),
     ];
 

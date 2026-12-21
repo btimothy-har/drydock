@@ -267,9 +267,14 @@ pub fn run_bar(run: &Run) -> &'static str {
     }
 }
 
-// No step has started yet and drydock is still getting ready, with nothing recorded.
+// No step has started yet and drydock is still getting ready, with nothing recorded. A run with no
+// preparation row (an app's) is getting ready until its first step starts.
 fn preparing(run: &Run) -> bool {
-    matches!(run.prepare, Some(Mark::Started)) && !leads_before_preparing(&run.plan)
+    match run.prepare {
+        Some(Mark::Started) => !leads_before_preparing(&run.plan),
+        None => run.marks.iter().all(|m| matches!(m, Mark::Waiting)),
+        _ => false,
+    }
 }
 
 pub fn run_rows(run: &Run) -> Vec<String> {
