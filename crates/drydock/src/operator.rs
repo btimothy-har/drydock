@@ -9,6 +9,7 @@ use serde_json::json;
 use crate::model::Settings;
 use crate::op::{Field, Item, OPERATOR_FIELDS, OPERATOR_ITEM, OpClient, SSH_KEY_ITEM};
 use crate::store::{Store, Want};
+use crate::tofu;
 use crate::vendor::{Check, VULTR_OS, check_first_start};
 
 /// What the first settings hold until a person changes them.
@@ -40,6 +41,7 @@ pub fn first_start(
     first: &FirstStart,
     report: impl FnOnce(&[Check]),
 ) -> Result<Option<()>> {
+    tofu::require_installed(runner)?;
     let checked = check_first_start(runner, first);
     report(&checked.lines);
     let ok = checked.all_ok();
