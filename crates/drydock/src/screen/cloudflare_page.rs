@@ -17,6 +17,8 @@ use super::draw_plan_run::indented;
 const LABEL: &str = "Cloudflare API token";
 
 enum State {
+    /// The worker is reading the item again, which Home may no longer match.
+    Reading,
     /// The item is kept: its domains, or why it cannot be read.
     Listing(std::result::Result<Vec<Zone>, String>),
     Asking,
@@ -43,7 +45,20 @@ pub struct CloudflarePage {
 }
 
 impl CloudflarePage {
-    /// The page for what Home knows of the item: the list when it is kept, else the field.
+    pub fn reading() -> CloudflarePage {
+        CloudflarePage {
+            state: State::Reading,
+            token: String::new(),
+            line: None,
+            error: None,
+        }
+    }
+
+    pub fn is_reading(&self) -> bool {
+        matches!(self.state, State::Reading)
+    }
+
+    /// The page for what the item says: the list when it is kept, else the field.
     pub fn opened(cloudflare: &Cloudflare) -> CloudflarePage {
         let state = match cloudflare {
             Cloudflare::NotSet => State::Asking,
@@ -69,6 +84,7 @@ impl CloudflarePage {
 
     pub fn key(&mut self, code: KeyCode, letter: Option<char>) -> Heard {
         match self.state {
+            State::Reading if code == KeyCode::Esc => Heard::Home,
             State::Asking => self.asking_key(code, letter),
             State::Listing(_) | State::Kept | State::Existing
                 if matches!(code, KeyCode::Esc | KeyCode::Enter) =>
@@ -151,6 +167,7 @@ impl CloudflarePage {
 
     pub fn bar(&self) -> &'static str {
         match self.state {
+            State::Reading => "Esc back",
             State::Asking => "Enter continue   Esc back",
             State::Checking | State::Keeping => "Ctrl-c quit",
             State::Listing(_) | State::Kept | State::Existing => "Enter or Esc back to Home",
@@ -165,6 +182,7 @@ impl CloudflarePage {
             .map(|line| check_rows(std::slice::from_ref(line)))
             .unwrap_or_default();
         match &self.state {
+            State::Reading => rows.extend(indented("Reading the item from 1Password …")),
             State::Listing(Ok(domains)) => rows.extend(listing_rows(domains, vault)),
             State::Listing(Err(why)) => rows.extend(indented(&format!(
                 "The item \"{ITEM}\" in vault \"{vault}\" cannot be used: {why}"

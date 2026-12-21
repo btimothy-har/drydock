@@ -46,8 +46,8 @@ use plan_run::{Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
 pub use work::{
-    create_action, create_worker, keep_action, list_action, plan_action, plan_server, run_action,
-    run_server, unlock_action,
+    create_action, create_worker, keep_action, list_action, plan_action, plan_server,
+    read_cloudflare_action, run_action, run_server, unlock_action,
 };
 pub use workers::Workers;
 
@@ -61,7 +61,7 @@ pub struct Home {
     pub note: Option<String>,
     /// The region and size a new server gets when the form leaves them empty: the settings'.
     pub defaults: Option<Defaults>,
-    /// The Cloudflare item as the unlock found it, or as the page kept it; the store does not
+    /// The Cloudflare item as the unlock found it, or as the page last read or kept it; the store does not
     /// hold it, so a Home read from the store has `NotSet` until the screen carries it over.
     pub cloudflare: Cloudflare,
 }
@@ -125,6 +125,8 @@ pub enum Msg {
     /// How the keeping ended, heard once per submission and last: the check failed (its line was
     /// sent before), the item was made or was there, or why it could not be made.
     CloudflareKept(Result<Outcome>),
+    /// What the item holds now, read again when the page was opened: once, for each `c`.
+    CloudflareRead(Cloudflare),
     /// How the run ended: the Home read again from the store, or why the run was refused before
     /// any step started (at most the preparing event came before it) or why the store could not
     /// be read back (after `Finished`).
@@ -166,6 +168,9 @@ pub enum Step {
     /// The caller checks and keeps the Cloudflare credential, and answers with at most one
     /// `Msg::CloudflareChecked` and then exactly one `Msg::CloudflareKept`.
     KeepCloudflare(Secret),
+    /// The caller reads the Cloudflare item again and answers with exactly one
+    /// `Msg::CloudflareRead`.
+    ReadCloudflare,
 }
 
 enum Unlock {
@@ -278,6 +283,11 @@ impl Screen {
                     }
                 }
             }
+            (Page::Cloudflare(page), Msg::CloudflareRead(cloudflare)) if page.is_reading() => {
+                **page = CloudflarePage::opened(&cloudflare);
+                self.home.cloudflare = cloudflare;
+            }
+            (_, Msg::CloudflareRead(cloudflare)) => self.home.cloudflare = cloudflare,
             (Page::Cloudflare(page), Msg::CloudflareChecked(check)) => page.checked(check),
             (Page::Cloudflare(page), Msg::CloudflareKept(outcome)) => {
                 if let Some(domains) = page.ended(outcome) {
@@ -377,9 +387,8 @@ impl Screen {
                 Step::Stay
             }
             (Page::Home, Some('c')) => {
-                let page = CloudflarePage::opened(&self.home.cloudflare);
-                self.page = Page::Cloudflare(Box::new(page));
-                Step::Stay
+                self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
+                Step::ReadCloudflare
             }
             (Page::Home, Some('x')) => match self.selected() {
                 Some(Selected::App(server, app)) => {

@@ -21,7 +21,7 @@ use crate::workdir::Workdir;
 
 use super::{
     HeldItem, Home, Msg, Screen, Step, Wanted, Workers, create_worker, keep_action, list_action,
-    plan_action, plan_server, run_action, run_server, unlock_action,
+    plan_action, plan_server, read_cloudflare_action, run_action, run_server, unlock_action,
 };
 
 const TICK: Duration = Duration::from_millis(100);
@@ -170,6 +170,17 @@ fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
     });
 }
 
+// The item is read again off the screen's thread, as 1Password takes its time. A quit stops it.
+fn start_read_cloudflare(workers: &mut Workers, tx: Sender<Msg>) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let op = client(&approvals, Some(&cancel));
+        read_cloudflare_action(&op, &mut |msg| {
+            let _ = tx.send(msg);
+        });
+    });
+}
+
 /// Runs the screen until the owner quits.
 pub fn run() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
@@ -245,6 +256,7 @@ pub fn run() -> Result<()> {
                 Step::Stop => stop.store(true, Ordering::Relaxed),
                 Step::List(wanted) => start_list(&mut workers, tx.clone(), held.clone(), wanted),
                 Step::KeepCloudflare(token) => start_cloudflare(&mut workers, tx.clone(), token),
+                Step::ReadCloudflare => start_read_cloudflare(&mut workers, tx.clone()),
             }
         }
     }
