@@ -1,7 +1,8 @@
-//! The call to a server's program: the server's tree is staged and built on the server when it is
-//! not there yet, then `drydock-server plan` or `apply` runs there with the request on standard
+//! The call to a server's program: the server's tree is staged and its program installed when it is
+//! not there yet (built on the server, or downloaded from the release when this program was built
+//! for one), then `drydock-server plan` or `apply` runs there with the request on standard
 //! input. When `ssh` fails or the program exits non-zero the call is "server unreachable" and
-//! nothing it printed is parsed; a stage or a build that fails on the server has its own message,
+//! nothing it printed is parsed; a stage, a build or a fetch that fails on the server has its own message,
 //! and a call that finds another run holding the server's lock says so.
 //!
 //! The staged tree is the one this program carries (`server_tree`). Its name is what the stage's
@@ -13,11 +14,11 @@ use std::time::Duration;
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
-    Output, RemoteCmd, Secret, apply_cmd, build_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
-    stop_tunnel_cmd,
+    Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, plan_cmd, probe_cmd, purge_cmd,
+    stage_cmd, stop_tunnel_cmd,
 };
 use drydock_core::request::{Outcome, Request};
-use drydock_core::types::{AppName, CommitSha};
+use drydock_core::types::{AppName, CommitSha, ServerRelease};
 
 use crate::server_tree;
 use crate::ssh::Login;
@@ -38,11 +39,18 @@ pub enum Planned {
 
 pub struct Remote<'a> {
     login: &'a Login<'a>,
+    release: Option<ServerRelease>,
 }
 
 impl<'a> Remote<'a> {
     pub fn new(login: &'a Login<'a>) -> Remote<'a> {
-        Remote { login }
+        Remote::with_release(login, server_tree::release())
+    }
+
+    /// A `Remote` that installs the server's program from `release`, or, with none, builds the
+    /// tree on the server.
+    pub fn with_release(login: &'a Login<'a>, release: Option<ServerRelease>) -> Remote<'a> {
+        Remote { login, release }
     }
 
     /// Asks the server's program what it would do. Nothing is sent to the server but the probe
@@ -136,8 +144,14 @@ impl<'a> Remote<'a> {
             .login
             .run_stdin_bytes(&stage_cmd(name), server_tree::tar()?)?;
         step(&staged, "the server code could not be staged")?;
-        let built = self.login.run(&build_cmd())?;
-        step(&built, "the build on the server failed")
+        let (cmd, what) = match &self.release {
+            Some(release) => (
+                fetch_cmd(release),
+                "the server program could not be installed",
+            ),
+            None => (build_cmd(), "the build on the server failed"),
+        };
+        step(&self.login.run(&cmd)?, what)
     }
 }
 

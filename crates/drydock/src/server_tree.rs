@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::sha256::sha256_hex;
-use drydock_core::types::CommitSha;
+use drydock_core::types::{CommitSha, ReleaseVersion, ServerRelease, Sha256};
 
 pub struct File<'a> {
     /// Where the file is in the tree: relative, with `/`, at most 100 bytes.
@@ -27,6 +27,23 @@ pub fn files() -> &'static [File<'static>] {
 /// The name of the tree this program carries.
 pub fn name() -> CommitSha {
     name_of(FILES)
+}
+
+// Written by build.rs: the SHA-256 of the release's server program for x86_64 and for aarch64.
+const RELEASE_HASHES: Option<(&str, &str)> =
+    include!(concat!(env!("OUT_DIR"), "/release_hashes.rs"));
+
+/// The release this program was built for: the version of this crate and the hashes of its
+/// server programs. `None` for a build from a clone, whose server builds the tree itself.
+pub fn release() -> Option<ServerRelease> {
+    RELEASE_HASHES.map(|(x86_64, aarch64)| {
+        let valid = "build.rs checked the hashes and the crate version is a release version";
+        ServerRelease {
+            version: ReleaseVersion::try_from(env!("CARGO_PKG_VERSION").to_owned()).expect(valid),
+            sha256_x86_64: Sha256::try_from(x86_64.to_owned()).expect(valid),
+            sha256_aarch64: Sha256::try_from(aarch64.to_owned()).expect(valid),
+        }
+    })
 }
 
 /// The tar of the tree this program carries.

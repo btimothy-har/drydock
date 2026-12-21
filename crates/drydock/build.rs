@@ -9,6 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "src/release_input.rs"]
+mod release_input;
 #[path = "src/tree_walk.rs"]
 mod tree_walk;
 
@@ -22,6 +24,30 @@ fn is_recipe_file(name: &str) -> bool {
 fn main() {
     embed_recipe();
     embed_server_tree();
+    embed_release();
+}
+
+// The hashes of the release's server programs, given by the build that releases drydock; a build
+// from a clone gives none and installs the server by building its tree there.
+fn embed_release() {
+    let var = |name| {
+        println!("cargo:rerun-if-env-changed={name}");
+        env::var(name).ok()
+    };
+    let (x86_64, aarch64) = (
+        var(release_input::X86_64_VAR),
+        var(release_input::AARCH64_VAR),
+    );
+    let source = match release_input::parse(x86_64.as_deref(), aarch64.as_deref()) {
+        Ok(Some((x86_64, aarch64))) => format!("Some(({x86_64:?}, {aarch64:?}))"),
+        Ok(None) => "None".to_owned(),
+        Err(e) => panic!("{e}"),
+    };
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("release_hashes.rs"),
+        source,
+    )
+    .unwrap();
 }
 
 fn embed_recipe() {

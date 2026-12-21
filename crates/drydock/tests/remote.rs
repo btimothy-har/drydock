@@ -8,16 +8,16 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use drydock::remote::{Planned, Remote};
-use drydock::server_tree::{name, tar};
+use drydock::remote::{Planned, Remote, UNREACHABLE};
+use drydock::server_tree::{self, name, tar};
 use drydock::ssh::Login;
 use drydock_core::error::Result;
 use drydock_core::process::{
-    Runner, Secret, apply_cmd, build_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
+    Runner, Secret, apply_cmd, build_cmd, fetch_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
     stop_tunnel_cmd,
 };
 use drydock_core::request::{Outcome, Request};
-use drydock_core::types::AppName;
+use drydock_core::types::{AppName, ReleaseVersion, ServerRelease, Sha256};
 use support::{Scratch, mac_with};
 
 // A server as far as the program can tell, by the last word of the remote text: the probe
@@ -36,6 +36,7 @@ printf '%s\n' "$last" >>"$d/texts"
 case $last in
   *"cat /var/lib/drydock/stage/COMMIT"*) kind=probe ;;
   *"tar -x"*) kind=stage ;;
+  *"store add --name drydock-server"*) kind=fetch ;;
   *"build --cores"*) kind=build ;;
   *"drydock-server plan"*|*"drydock-server apply"*) kind=program ;;
   *"drydock-server stop-tunnel"*) kind=stop ;;
@@ -53,7 +54,7 @@ fi
 case $kind in
   probe) if [ -e "$d/built" ]; then cat "$d/staged"; else exit 1; fi ;;
   stage) rm -f "$d/built"; echo "${last##* }" >"$d/staged"; cp "$d/stdin.stage" "$d/stage.tar" ;;
-  build) touch "$d/built" ;;
+  build|fetch) touch "$d/built" ;;
   program) printf '%s %s\n' "$(cat "$d/staged")" "$([ -e "$d/built" ] && echo built || echo unbuilt)" >>"$d/ran"; cat "$d/outcome" ;;
   stop) echo "tunnel stopped" ;;
   purge) echo "purged" ;;
@@ -106,10 +107,27 @@ impl World {
 
     // One call over a login of its own, as each action makes; the remote texts it sent.
     fn call<T>(&self, act: impl FnOnce(&Remote) -> Result<T>) -> (Result<T>, Vec<String>) {
+        self.call_with(|login| Remote::new(login), act)
+    }
+
+    // The same call by a `Remote` that carries the given release.
+    fn call_release<T>(
+        &self,
+        release: Option<ServerRelease>,
+        act: impl FnOnce(&Remote) -> Result<T>,
+    ) -> (Result<T>, Vec<String>) {
+        self.call_with(|login| Remote::with_release(login, release), act)
+    }
+
+    fn call_with<T>(
+        &self,
+        make: impl for<'l> FnOnce(&'l Login<'l>) -> Remote<'l>,
+        act: impl FnOnce(&Remote) -> Result<T>,
+    ) -> (Result<T>, Vec<String>) {
         let before = self.texts().len();
         let login =
             Login::start(&self.runner, &self.key, HOST, None, Duration::from_secs(5)).unwrap();
-        let result = act(&Remote::new(&login));
+        let result = act(&make(&login));
         (result, self.texts()[before..].to_vec())
     }
 
@@ -169,6 +187,91 @@ fn the_first_call_stages_the_tree_builds_it_and_then_runs_the_program() {
         request()
     );
     assert_eq!(result.unwrap(), Outcome::parse(OUTCOME).unwrap());
+}
+
+fn release() -> ServerRelease {
+    ServerRelease {
+        version: ReleaseVersion::try_from("1.2.3".to_owned()).unwrap(),
+        sha256_x86_64: Sha256::try_from("a".repeat(64)).unwrap(),
+        sha256_aarch64: Sha256::try_from("b".repeat(64)).unwrap(),
+    }
+}
+
+#[test]
+fn a_release_build_fetches_the_program_instead_of_building_it() {
+    let world = World::new();
+
+    let (result, texts) = world.call_release(Some(release()), |remote| remote.apply(&request()));
+
+    result.unwrap();
+    assert_eq!(
+        texts,
+        [
+            probe_cmd().as_str(),
+            stage_cmd(&name()).as_str(),
+            fetch_cmd(&release()).as_str(),
+            apply_cmd().as_str()
+        ]
+    );
+}
+
+#[test]
+fn a_release_build_whose_server_holds_this_build_sends_neither_stage_nor_fetch() {
+    let world = World::new();
+    world
+        .call_release(Some(release()), |remote| remote.apply(&request()))
+        .0
+        .unwrap();
+
+    let (result, texts) = world.call_release(Some(release()), |remote| remote.apply(&request()));
+
+    result.unwrap();
+    assert_eq!(texts, [probe_cmd().as_str(), apply_cmd().as_str()]);
+}
+
+#[test]
+fn a_build_without_a_release_builds_on_the_server_as_before() {
+    let world = World::new();
+
+    let (result, texts) = world.call_release(None, |remote| remote.apply(&request()));
+
+    result.unwrap();
+    assert_eq!(texts[2], build_cmd().as_str());
+}
+
+#[test]
+fn a_failed_fetch_is_a_failed_install_that_runs_no_program() {
+    let url = "the release has no server program at https://example.test/v1.2.3/drydock-server-x86_64-linux";
+    for (status, message) in [
+        (
+            1,
+            format!("the server program could not be installed (status 1): {url}"),
+        ),
+        (255, format!("{UNREACHABLE} (status 255): {url}")),
+        (99, BUSY.to_owned()),
+    ] {
+        let world = World::new();
+        world.fail("fetch", status, url);
+
+        let (result, texts) =
+            world.call_release(Some(release()), |remote| remote.apply(&request()));
+
+        assert_eq!(result.unwrap_err().message, message, "{status}");
+        assert_eq!(
+            texts,
+            [
+                probe_cmd().as_str(),
+                stage_cmd(&name()).as_str(),
+                fetch_cmd(&release()).as_str()
+            ],
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_build_made_without_the_hash_variables_carries_no_release() {
+    assert_eq!(server_tree::release(), None);
 }
 
 #[test]
