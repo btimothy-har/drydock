@@ -2,4 +2,7 @@
 
 pub mod model;
 pub mod op;
+pub mod private;
+pub mod recipe;
 pub mod store;
+pub mod workdir;

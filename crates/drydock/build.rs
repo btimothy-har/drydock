@@ -1,0 +1,108 @@
+//! Embeds what the binary carries: the OpenTofu recipe (the top-level files of `../../recipe`
+//! that tofu reads: the configuration, its templates, `pins.json` and the provider lock; its
+//! tests, its checks and its notes stay in the repository) and the server's tree (`../../server`
+//! with its links followed, as `tree_walk` selects it).
+
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+#[path = "src/tree_walk.rs"]
+mod tree_walk;
+
+fn is_recipe_file(name: &str) -> bool {
+    name.ends_with(".tf")
+        || name.ends_with(".tftpl")
+        || name == "pins.json"
+        || name == ".terraform.lock.hcl"
+}
+
+fn main() {
+    embed_recipe();
+    embed_server_tree();
+}
+
+fn embed_recipe() {
+    let recipe = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../recipe");
+    println!("cargo:rerun-if-changed={}", recipe.display());
+
+    let mut names: Vec<String> = fs::read_dir(&recipe)
+        .expect("the recipe folder is two folders above the crate")
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| is_recipe_file(name))
+        .collect();
+    names.sort();
+
+    let mut source = String::from("const FILES: &[(&str, &[u8])] = &[\n");
+    for name in &names {
+        let path = recipe.join(name);
+        println!("cargo:rerun-if-changed={}", path.display());
+        source.push_str(&format!(
+            "    ({name:?}, include_bytes!({:?})),\n",
+            path.canonicalize().unwrap()
+        ));
+    }
+    source.push_str("];\n");
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("recipe_files.rs"),
+        source,
+    )
+    .unwrap();
+}
+
+fn embed_server_tree() {
+    let server = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../server");
+    let entries = tree_walk::walk(&server, &tree_walk::LINKS)
+        .unwrap_or_else(|e| panic!("the server's tree, {}: {e}", server.display()));
+
+    // The tree goes to every server, readable by every account on it: a scratch file left in the
+    // working copy, or a link that leaves it, must not ride along unseen. Sources with no git
+    // (a tarball) have nothing to check against.
+    let repository = server.join("..").canonicalize().unwrap();
+    if repository.join(".git").exists() {
+        let listed = Command::new("git")
+            .arg("-C")
+            .arg(&repository)
+            .args(["ls-files", "-z"])
+            .output()
+            .unwrap_or_else(|e| panic!("git ls-files: {e}"));
+        assert!(
+            listed.status.success(),
+            "git ls-files failed in {}",
+            repository.display()
+        );
+        let stray = tree_walk::not_tracked(
+            &entries,
+            &repository,
+            &String::from_utf8_lossy(&listed.stdout),
+        );
+        assert!(
+            stray.is_empty(),
+            "files of the server's tree that git does not track, or that lie outside the repository (git add them): {stray:?}"
+        );
+    }
+
+    // A file added to a folder of the tree moves the folder's time, not a file's. A change of
+    // only a file's mode moves no time Cargo watches: touch the file.
+    let mut watched = BTreeSet::from([server]);
+    let mut source = String::from("&[\n");
+    for entry in &entries {
+        watched.insert(entry.source.parent().unwrap().to_path_buf());
+        watched.insert(entry.source.clone());
+        source.push_str(&format!(
+            "    File {{ path: {:?}, mode: {:#o}, bytes: include_bytes!({:?}) }},\n",
+            entry.path, entry.mode, entry.source
+        ));
+    }
+    source.push_str("]\n");
+    for path in watched {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("server_tree_files.rs"),
+        source,
+    )
+    .unwrap();
+}
