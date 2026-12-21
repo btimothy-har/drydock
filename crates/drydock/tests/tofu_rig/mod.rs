@@ -131,3 +131,10 @@ pub fn drifted(addr: &str, action: &str) -> String {
 
 pub const SUMMARY_LINE: &str =
     r#"{"type":"change_summary","changes":{"add":1,"change":1,"remove":0,"operation":"plan"}}"#;
+
+pub const TUNNEL: &str = "cloudflare_zero_trust_tunnel_cloudflared.public[\"orchard\"]";
+pub const ROUTE: &str = "cloudflare_zero_trust_tunnel_cloudflared_config.public[\"orchard\"]";
+
+pub fn record(host: &str) -> String {
+    format!("cloudflare_dns_record.public[\"{host}\"]")
+}

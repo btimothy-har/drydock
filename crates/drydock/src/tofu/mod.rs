@@ -13,6 +13,9 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Output, Program, Runner, Secret};
 use serde_json::Value;
 
+use crate::engine::plan::Verb;
+use address::{Action, Resource, describe};
+
 // The files a command that changes a state prints to, beside the state.
 const OUT: &str = "tfout";
 const ERR: &str = "tferr";
@@ -51,7 +54,8 @@ pub enum Mode {
     Destroy,
 }
 
-/// What a plan would do, as OpenTofu counts it, and whether it makes the machine itself new.
+/// What a plan would do, as OpenTofu counts it and by object, whether it makes the machine
+/// itself new, and what it found changed outside drydock.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Summary {
     pub add: u32,
@@ -60,12 +64,67 @@ pub struct Summary {
     /// The plan creates or replaces the instance resource: a new key for the machine to join
     /// with alone does not.
     pub machine_made: bool,
+    pub resources: Vec<Resource>,
+    pub drift: Vec<Resource>,
 }
 
 impl Summary {
     /// Nothing to apply; objects found changed outside drydock are no change.
     pub fn is_empty(&self) -> bool {
         self.add == 0 && self.change == 0 && self.remove == 0
+    }
+
+    /// A summary of these objects alone, counted as the plan's rows count them: a replacement
+    /// is both an add and a destroy.
+    pub fn of(resources: Vec<Resource>) -> Summary {
+        let counted = |wanted: &[Action]| {
+            resources
+                .iter()
+                .filter(|r| wanted.contains(&r.action))
+                .count() as u32
+        };
+        Summary {
+            add: counted(&[Action::Create, Action::Replace]),
+            change: counted(&[Action::Update]),
+            remove: counted(&[Action::Delete, Action::Replace]),
+            resources,
+            ..Summary::default()
+        }
+    }
+
+    /// The plan's counts as a plan row words them.
+    pub fn counts(&self) -> String {
+        format!(
+            "add {}, change {}, destroy {}",
+            self.add, self.change, self.remove
+        )
+    }
+
+    /// The verb of a plan row: by the listed objects when the plan lists them (all created, all
+    /// deleted, any replaced, else a change), else by the totals. A replaced object is what a
+    /// person must not miss, so one among others still says replace.
+    pub fn verb(&self) -> Verb {
+        let all = |action| self.resources.iter().all(|r| r.action == action);
+        if self.resources.is_empty() {
+            match self {
+                Summary {
+                    add: 0,
+                    remove: 1..,
+                    ..
+                } => Verb::Remove,
+                Summary { remove: 1.., .. } => Verb::Replace,
+                Summary { change: 0, .. } => Verb::Create,
+                _ => Verb::Change,
+            }
+        } else if all(Action::Create) {
+            Verb::Create
+        } else if all(Action::Delete) {
+            Verb::Remove
+        } else if self.resources.iter().any(|r| r.action == Action::Replace) {
+            Verb::Replace
+        } else {
+            Verb::Change
+        }
     }
 }
 
@@ -95,10 +154,23 @@ fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
                 summary.change = count("change");
                 summary.remove = count("remove");
             }
-            Some("planned_change") => {
+            Some(kind @ ("planned_change" | "resource_drift")) => {
                 let change = &message["change"];
-                summary.machine_made |= change["resource"]["addr"] == MACHINE
-                    && matches!(change["action"].as_str(), Some("create" | "replace"));
+                let addr = change["resource"]["addr"].as_str();
+                let action = change["action"].as_str().and_then(Action::parse);
+                if let (Some(addr), Some(action)) = (addr, action) {
+                    let resource = Resource {
+                        addr: addr.to_owned(),
+                        action,
+                    };
+                    if kind == "resource_drift" {
+                        summary.drift.push(resource);
+                    } else {
+                        summary.machine_made |=
+                            addr == MACHINE && matches!(action, Action::Create | Action::Replace);
+                        summary.resources.push(resource);
+                    }
+                }
             }
             Some("diagnostic") if message["diagnostic"]["severity"] == "error" => {
                 let text = |key: &str| message["diagnostic"][key].as_str().map(str::to_owned);
@@ -179,8 +251,8 @@ fn failure(what: &str, out: &Output, mut errors: Vec<Diagnostic>) -> Error {
         let text = format!("{} {}", d.summary, d.detail).to_lowercase();
         if text.contains("already exists") {
             return Error::failure(format!(
-                "`{}` already exists and is not drydock's: remove it by hand (in the vendor's console or its dashboard), then run again",
-                d.address.as_deref().unwrap_or("an object")
+                "`{}` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again",
+                describe(d.address.as_deref().unwrap_or(""))
             ));
         }
         if text.contains("state lock") {

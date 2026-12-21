@@ -8,6 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{FakeOp, Standins};
+use drydock::tofu::address::{Action, Resource};
 use drydock::tofu::machine::{Machine, inputs};
 use drydock::tofu::{Mode, Summary, Tofu};
 use drydock_core::process::Runner;
@@ -132,6 +133,13 @@ fn planned(addr: &str, action: &str) -> String {
     )
 }
 
+fn resource(addr: &str, action: Action) -> Resource {
+    Resource {
+        addr: addr.to_owned(),
+        action,
+    }
+}
+
 #[test]
 fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_change() {
     let rows = [
@@ -143,6 +151,7 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 1,
                 remove: 0,
                 machine_made: false,
+                ..Summary::default()
             },
         ),
         (
@@ -155,6 +164,7 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 0,
                 remove: 1,
                 machine_made: false,
+                ..Summary::default()
             },
         ),
         (
@@ -168,6 +178,8 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 1,
                 remove: 0,
                 machine_made: true,
+                resources: vec![resource("vultr_instance.server", Action::Replace)],
+                ..Summary::default()
             },
         ),
         (
@@ -182,6 +194,11 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 1,
                 remove: 0,
                 machine_made: false,
+                resources: vec![
+                    resource("vultr_instance.server", Action::Update),
+                    resource("tailscale_tailnet_key.join", Action::Create),
+                ],
+                ..Summary::default()
             },
         ),
         (
@@ -390,13 +407,13 @@ fn a_failed_command_says_what_a_person_can_act_on_and_never_repeats_a_credential
                 "vultr_instance.server",
             ),
             "",
-            "`vultr_instance.server` already exists and is not drydock's: remove it by hand (in the vendor's console or its dashboard), then run again",
+            "`vultr_instance.server` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again",
         ),
         (
             "an object whose address tofu leaves out",
             diagnostic("Error", "A tag with that name already exists.", ""),
             "",
-            "`an object` already exists and is not drydock's: remove it by hand (in the vendor's console or its dashboard), then run again",
+            "`an object` already exists, and this server's state does not hold it: it is another server's, was left by an earlier run of this server that did not finish, or was made by hand. Find which in the vendor's console or its dashboard: for another server's, choose another name; for one left by a run or made by hand that nothing uses, remove it. Then run again",
         ),
         (
             "the state lock held",
