@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Fails, naming each hit, when the repository holds what a public repository must not: an
+# email, a user's home path, a key, an address, a tailnet or an
+# account's name, a ticket number. It reads every tracked and not ignored file, and with a
+# base also the message of every commit in <base>..HEAD and the lines each of them adds. The
+# author and committer of a commit are the account's own settings and are not read. Prints
+# nothing and exits 0 when clean.
+#
+#   dev/scan [<base>]
+#
+# An allowed hit is a line of dev/scan-allow: <rule> <path prefix or *> <text the hit holds>.
+# This file and the allow-list hold the patterns, so they are not read.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+base=${1:-}
+hits=$(mktemp)
+trap 'rm -f "$hits"' EXIT
+
+# rule <name> <grep flags> <pattern>: appends "name, where, line, text" for every match.
+rule() {
+  local name=$1 flags=$2 pattern=$3 found status=0 commit
+  # grep ends 1 when nothing matches; anything above that is a failure, not a clean tree.
+  found=$(git grep --untracked --exclude-standard -noIE ${flags:+"$flags"} -e "$pattern" -- . ':!dev/scan' ':!dev/scan-allow') || status=$?
+  [ "$status" -le 1 ] || exit 2
+  if [ -n "$found" ]; then
+    awk -F: -v rule="$name" '{ text = $0; sub(/^[^:]*:[0-9]+:/, "", text); print rule "\t" $1 "\t" $2 "\t" text }' <<<"$found" >>"$hits"
+  fi
+  for commit in $commits; do
+    git log -1 --format=%B "$commit" | grep -noE ${flags:+"$flags"} -e "$pattern" |
+      awk -F: -v rule="$name" -v commit="commit ${commit:0:10}" '{ text = $0; sub(/^[0-9]+:/, "", text); print rule "\t" commit "\t" $1 "\t" text }' >>"$hits" || true
+  done
+  if [ -s "$added" ]; then
+    status=0
+    found=$(grep -noE ${flags:+"$flags"} -e "$pattern" "$added") || status=$?
+    [ "$status" -le 1 ] || exit 2
+    if [ -n "$found" ]; then
+      awk -v rule="$name" -v added="$added" '
+        BEGIN { while ((getline row < added) > 0) { split(row, f, "\t"); n++; sha[n] = f[1]; path[n] = f[2] } }
+        { i = index($0, ":"); k = substr($0, 1, i - 1); print rule "\t" path[k] "\tcommit " sha[k] "\t" substr($0, i + 1) }
+      ' <<<"$found" >>"$hits"
+    fi
+  fi
+}
+
+commits=
+added=$(mktemp)
+trap 'rm -f "$hits" "$added"' EXIT
+if [ -n "$base" ]; then
+  commits=$(git rev-list "$base..HEAD") || exit 2
+  # Every line a commit adds, as "commit, path, text": a value added and removed again later is
+  # still in the history that would be published.
+  for commit in $commits; do
+    git show --format= --no-ext-diff -U0 "$commit" -- . ':!dev/scan' ':!dev/scan-allow' |
+      awk -v commit="${commit:0:10}" '/^\+\+\+ / { path = substr($0, 7); next } /^\+/ { print commit "\t" path "\t" substr($0, 2) }' >>"$added"
+  done
+fi
+
+rule email '' '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+'
+rule home-path '' '/Users/[A-Za-z0-9._-]+'
+rule key '' '-----BEGIN [A-Z ]*PRIVATE KEY-----|AGE-SECRET-KEY-1|github_pat_|gh[pousr]_[A-Za-z0-9]{20,}|ops_[A-Za-z0-9_=-]{20,}|tskey-[A-Za-z0-9-]{8,}'
+rule address '' '([0-9]{1,3}\.){3}[0-9]{1,3}'
+rule tailnet '' '[A-Za-z0-9-]+\.ts\.net'
+rule ticket -i 'tickets? ?#?[0-9]+'
+
+# What is fine everywhere: the owner's noreply address, the reserved example domain, the
+# addresses of the loopback and the documentation ranges.
+fine='(@|\.)example\.test$|@users\.noreply\.github\.com$|^(127\.0\.0\.1|0\.0\.0\.0|192\.0\.2\.[0-9]+|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+)$'
+
+# The allow-list is the first file, the hits the second. The pattern of the fine hits goes in the
+# environment: `awk -v` would read its backslashes as escapes, and GNU awk warns about `\.`.
+fine="$fine" awk -F'\t' '
+  FILENAME == ARGV[1] {
+    if ($0 ~ /^#/ || $0 ~ /^$/) next
+    n++
+    split($0, w, " ")
+    arule[n] = w[1]; apath[n] = w[2]
+    atext[n] = $0; sub(/^[^ ]+ +[^ ]+ +/, "", atext[n])
+    next
+  }
+  {
+    if (($1 == "email" || $1 == "address") && $4 ~ ENVIRON["fine"]) next
+    for (i = 1; i <= n; i++)
+      if (arule[i] == $1 && (apath[i] == "*" || index($2, apath[i]) == 1) && (atext[i] == "*" || index($4, atext[i]))) next
+    print $2 ":" $3 ": " $1 ": " $4
+    bad = 1
+  }
+  END { exit bad }
+' dev/scan-allow "$hits"
