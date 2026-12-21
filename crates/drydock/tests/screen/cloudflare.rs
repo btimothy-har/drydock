@@ -280,7 +280,6 @@ fn a_good_answer_starts_one_check_and_until_it_ends_only_ctrl_c_is_heard() {
         assert!(is_stay(screen.key(pressed)));
         assert_eq!(text(&screen), want);
     }
-    assert!(is_quit(screen.key(ctrl('c'))));
 }
 
 #[test]
@@ -375,5 +374,52 @@ fn the_token_is_in_no_page_of_the_flow_and_not_in_what_the_step_says_of_itself()
 
     for shown in seen {
         assert!(!shown.contains(TOKEN), "{shown}");
+    }
+}
+
+fn made() -> Screen {
+    let mut screen = checking();
+    screen.on(ok_check());
+    screen.on(Msg::CloudflareKept(Ok(Outcome::Made)));
+    screen
+}
+
+fn found() -> Screen {
+    let mut screen = checking();
+    screen.on(Msg::CloudflareKept(Ok(Outcome::AlreadyThere)));
+    screen
+}
+
+#[test]
+fn a_message_that_comes_after_the_end_of_a_submission_changes_nothing() {
+    let table = [
+        ("a failed check", failed()),
+        ("a kept item", made()),
+        ("an item found", found()),
+    ];
+    for (case, mut screen) in table {
+        let before = text(&screen);
+
+        screen.on(Msg::CloudflareKept(Ok(Outcome::Made)));
+        screen.on(ok_check());
+
+        assert_eq!(text(&screen), before, "{case}");
+    }
+}
+
+#[test]
+fn ctrl_c_quits_from_every_state_of_the_page() {
+    let mut keeping = checking();
+    keeping.on(ok_check());
+    let table = [
+        ("asking", refused()),
+        ("checking", checking()),
+        ("keeping", keeping),
+        ("asking again after a failed check", failed()),
+        ("kept", made()),
+        ("found", found()),
+    ];
+    for (case, mut screen) in table {
+        assert!(is_quit(screen.key(ctrl('c'))), "{case}");
     }
 }
