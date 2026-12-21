@@ -26,6 +26,7 @@ fn step(verb: Verb, target: &str) -> Step {
         verb,
         target: target.to_owned(),
         undo: None,
+        footnote: None,
     }
 }
 

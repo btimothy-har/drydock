@@ -30,7 +30,7 @@ fn the_wait_tells_what_it_sees_as_it_changes_and_ends_when_the_name_answers() {
 
     assert_eq!(went.ending(), Ending::Done);
     assert_eq!(
-        notes(&went.events)[1..3],
+        notes(&went.events)[..2],
         [
             r#"Service "tally": the name does not resolve yet (usually its host is not approved)"#,
             r#"Service "tally": approved, not answering (port 443)"#
@@ -98,7 +98,7 @@ fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry()
         assert_eq!(
             story(&went.events),
             format!(
-                "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, failed 5, start 6, done 6, {ending:?}"
+                "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, failed 4, start 5, done 5, {ending:?}"
             ),
             "{case}"
         );

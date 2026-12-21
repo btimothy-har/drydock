@@ -86,6 +86,7 @@ pub fn plan_step(account: Account, verb: Verb, target: &str, undo: Option<&str>)
         verb,
         target: target.to_owned(),
         undo: undo.map(str::to_owned),
+        footnote: None,
     }
 }
 

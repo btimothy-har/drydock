@@ -739,6 +739,7 @@ impl<'a> Engine<'a> {
             verb,
             target,
             undo,
+            footnote: None,
         };
         let mut steps = Vec::new();
         let known = p.record.host_key.is_some() && !changes.machine_made;

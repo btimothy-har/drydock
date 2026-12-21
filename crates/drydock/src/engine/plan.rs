@@ -38,6 +38,10 @@ pub struct Step {
     /// How to take the step back, in words; `None` when it cannot be undone.
     #[serde(deserialize_with = "required")]
     pub undo: Option<String>,
+    /// What the person may need to do about the step, told under its row; not part of the plan's
+    /// JSON when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footnote: Option<String>,
 }
 
 // What a step that records what a killed run left says after the servers it names.
@@ -63,6 +67,7 @@ impl Step {
             verb: Verb::Record,
             target: format!("{noun}: {} {LEFT_BEHIND}{more})", names.join(", ")),
             undo: None,
+            footnote: None,
         }
     }
 

@@ -31,10 +31,8 @@ pub(super) struct Built {
     // all of the server's own.
     pub(super) server_rows: Range<usize>,
     pub(super) server_step_names: Vec<ServerStep>,
-    // The rows OpenTofu's one apply does, and the rows of what the person approves by hand after
-    // it.
+    // The rows OpenTofu's one apply does.
     pub(super) apply: Range<usize>,
-    pub(super) by_hand: Range<usize>,
     // The row that waits for the Service to answer, for a private name.
     pub(super) wait: Option<usize>,
     // The token the state held when the plan was made, which the server's request carries.
@@ -43,6 +41,13 @@ pub(super) struct Built {
 
 // How the server names a step: the program's step and the app it is about.
 pub(super) type ServerStep = (StepName, Option<AppName>);
+
+// What the person does for an address row that is theirs, in the words of the row: where, and that
+// it is only needed when the tailnet's policy has not approved it.
+fn console_note(row: &str) -> String {
+    let what = row.split_once(", unless ").map_or(row, |(what, _)| what);
+    format!("{what} in Tailscale's console, unless your tailnet's policy does it")
+}
 
 pub(super) fn describe(app: &App) -> String {
     let mut parts = vec![format!("port {}", app.port)];
@@ -69,6 +74,7 @@ pub(super) fn step(account: Account, verb: Verb, target: String) -> Step {
         verb,
         target,
         undo: None,
+        footnote: None,
     }
 }
 
@@ -170,7 +176,7 @@ fn server_rows(planned: &Planned) -> Vec<Step> {
 }
 
 // The plan's rows, in the order the run takes them: the key pair, the tunnel connector's stop, the
-// addresses OpenTofu's apply changes and the ones approved by hand, the server's, the wait for the Service,
+// addresses OpenTofu's apply changes, the server's, the wait for the Service,
 // the purge's, the key item's removal, the record's. A purge writes the record before it deletes
 // the key item and tells the record's row last (see remove.rs).
 pub(super) fn app_plan(
@@ -193,17 +199,20 @@ pub(super) fn app_plan(
         let target = format!("{SSH_KEY}{app}");
         steps.push(step(Account::OnePassword, Verb::Create, target));
     }
-    let (by_hand, made): (Vec<Step>, Vec<Step>) =
+    let (approve, made): (Vec<Step>, Vec<Step>) =
         address.into_iter().partition(|s| s.verb == Verb::ByHand);
     let connector = connector.map(|row| {
         steps.push(row);
         steps.len() - 1
     });
     let first = steps.len();
+    // Where the approval of the Service is told.
+    let service = made
+        .iter()
+        .position(|s| s.account == Account::Tailscale)
+        .map(|at| first + at);
     steps.extend(made);
     let apply = first..steps.len();
-    steps.extend(by_hand);
-    let by_hand = apply.end..steps.len();
     let first = steps.len();
     steps.extend(server_rows(&planned));
     // The server lists its own tunnel steps once its request carries the token, so until the
@@ -227,6 +236,18 @@ pub(super) fn app_plan(
         ));
         steps.len() - 1
     });
+    // The approval is a footnote of the row that makes the Service: no row of the plan is the
+    // person's. An app's plan refuses a rebuilt machine, so an approval is owed only for a
+    // Service made here.
+    if let Some(at) = service
+        && !approve.is_empty()
+    {
+        let notes: Vec<String> = approve
+            .iter()
+            .map(|row| console_note(&row.target))
+            .collect();
+        steps[at].footnote = Some(notes.join("; "));
+    }
     // An app new to the record is undone by removing it; the record's row has no undo.
     if held.is_none() {
         let undo = format!("remove app {app} from {server}, then purge its account and home");
@@ -257,7 +278,6 @@ pub(super) fn app_plan(
         server_rows,
         server_step_names,
         apply,
-        by_hand,
         wait,
         token,
     }

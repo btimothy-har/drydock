@@ -276,42 +276,59 @@ fn a_public_domain_the_cloudflare_item_does_not_name_is_refused_in_the_plan_and_
     assert!(only_reads(&apps.calls_after(set_up)));
 }
 
-// A private add whose Service is new: its host is approved by hand, as step 3 of 7.
+// A private add whose Service is new: its host may need the person's approval.
 fn needing_approval() -> Apps {
     let apps = Apps::new();
     apps.finds(&[(SERVICE_TALLY, "create")]);
     apps
 }
 
+const APPROVE: &str = "approve orchard as host of Service \"tally\" in Tailscale's console, unless your tailnet's policy does it";
+
 #[test]
-fn a_step_to_do_by_hand_is_listed_run_past_and_explained_in_a_note() {
+fn the_approval_of_a_new_service_is_a_footnote_of_its_row_and_no_row_of_the_plan() {
     let (out, done) = run(&needing_approval(), "add orchard tally --private --yes");
 
     assert_eq!(done, Ok(()));
     let lines: Vec<&str> = out.lines().collect();
-    let row = "3. Tailscale by hand approve orchard as host of Service \"tally\", unless the tailnet's policy approves it";
-    assert!(lines.contains(&row), "{out}");
-    let by_hand = lines
+    let service = lines
         .iter()
-        .position(|line| *line == "3/7 by hand")
+        .position(|line| line.starts_with("2. Tailscale create service:"))
         .unwrap();
-    assert_eq!(
-        lines[by_hand + 1],
-        "note: approve orchard as the host of Service \"tally\" in Tailscale's console, unless the tailnet's policy approves it automatically"
-    );
+    assert_eq!(lines[service + 1], format!("note: {APPROVE}"), "{out}");
+    assert!(!out.contains("by hand"), "{out}");
 }
 
 #[test]
-fn the_json_of_an_add_marks_a_step_by_hand_in_the_plan_and_in_the_events() {
+fn the_json_of_an_add_has_the_approval_as_the_footnote_of_its_step_and_no_step_by_hand() {
     let (out, done) = run(
         &needing_approval(),
         "add orchard tally --private --yes --json",
     );
 
     assert_eq!(done, Ok(()));
-    let lines: Vec<&str> = out.lines().collect();
-    assert!(lines[0].contains(r#""verb":"by_hand""#), "{}", lines[0]);
-    assert!(lines.contains(&r#"{"event":"step_by_hand","step":2}"#));
+    let plan = out.lines().next().unwrap();
+    let footnote = format!(r#""footnote":"{}""#, APPROVE.replace('"', "\\\""));
+    assert!(plan.contains(&footnote), "{plan}");
+    assert!(!out.contains("by_hand"), "{out}");
+}
+
+#[test]
+fn a_step_without_a_footnote_has_no_footnote_key_in_the_json_of_a_plan() {
+    let (out, done) = run(
+        &needing_approval(),
+        "add orchard tally --private --dry-run --json",
+    );
+
+    assert_eq!(done, Ok(()));
+    let plan: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    let has_key: Vec<bool> = plan["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step.get("footnote").is_some())
+        .collect();
+    assert_eq!(has_key, [false, true, false, false, false, false]);
 }
 
 #[test]

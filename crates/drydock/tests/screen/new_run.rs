@@ -221,6 +221,21 @@ fn a_note_is_drawn_below_the_steps_wrapped_and_the_next_note_follows_it() {
     );
 }
 
+#[test]
+fn the_footnote_of_a_step_is_drawn_below_the_steps_as_a_note_of_the_run() {
+    let mut plan = orchard_plan();
+    plan.steps[1].footnote = Some("approve it in the console".to_owned());
+    let mut screen = planned(plan);
+
+    screen.key(press('y'));
+
+    let tail = ["", "  approve it in the console"];
+    assert_eq!(
+        text(&screen),
+        run_page("running", ["·", "·", "·", "·"], &tail, PREPARING_BAR)
+    );
+}
+
 pub(super) const ASKING_BAR: &str = "Stop after this step?   y stop   n or Esc go on";
 const STOPPING_BAR: &str = "Stopping after this step …   drydock never cuts a step halfway";
 
@@ -920,6 +935,7 @@ fn whatever_the_text_the_run_pages_keep_to_80_columns_and_the_rule_and_the_key_b
             verb: Verb::Wait,
             target: long.clone(),
             undo: None,
+            footnote: None,
         })
         .collect();
     let run = |many: &Plan| {

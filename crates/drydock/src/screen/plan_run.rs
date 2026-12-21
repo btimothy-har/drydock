@@ -287,6 +287,13 @@ pub fn leads_before_preparing(plan: &Plan) -> bool {
 
 impl Run {
     pub fn new(kept: Kept, action: Action, plan: Plan) -> Run {
+        // Until the pages draw a footnote under its row, what the person may need to do about a
+        // step is told as a note of the run.
+        let notes = plan
+            .steps
+            .iter()
+            .filter_map(|step| step.footnote.clone())
+            .collect();
         let marks = vec![Mark::Waiting; plan.steps.len()];
         let spans = vec![Span::default(); plan.steps.len()];
         let output = vec![Vec::new(); plan.steps.len()];
@@ -303,7 +310,7 @@ impl Run {
             plan,
             marks,
             prepare,
-            notes: Vec::new(),
+            notes,
             ending: None,
             stop: Stop::No,
             over: None,

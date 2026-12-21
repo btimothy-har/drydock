@@ -8,7 +8,7 @@ mod support;
 
 use app_rig::{
     Apps, Entry, Fault, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, User, add, held_app, lantern,
-    notes, only_reads, story, tally,
+    only_reads, story, tally,
 };
 use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
@@ -63,11 +63,6 @@ fn rows(app: &str, before: &[&str], after: &[&str]) -> Vec<String> {
 #[test]
 fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
     let service = |name, verb, counts| format!(r#"Tailscale {verb} service: {name} ({counts})"#);
-    let approve = |name| {
-        format!(
-            r#"Tailscale by hand approve orchard as host of Service "{name}", unless the tailnet's policy approves it"#
-        )
-    };
     let tally_title = "Add app tally to orchard (port 18080, private tally)";
     let cloudflare = |host, added| {
         format!("Cloudflare create address: {host} (add {added}, change 0, destroy 0)")
@@ -84,10 +79,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             tally_title,
             rows(
                 "tally",
-                &[
-                    &service("tally", "create", "add 1, change 0, destroy 0"),
-                    &approve("tally"),
-                ],
+                &[&service("tally", "create", "add 1, change 0, destroy 0")],
                 &[wait],
             ),
         ),
@@ -109,10 +101,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
             tally_title,
             rows(
                 "tally",
-                &[
-                    &service("tally", "replace", "add 1, change 0, destroy 1"),
-                    &approve("tally"),
-                ],
+                &[&service("tally", "replace", "add 1, change 0, destroy 1")],
                 &[wait],
             ),
         ),
@@ -137,7 +126,6 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                 &[
                     &service("loom", "create", "add 1, change 0, destroy 0"),
                     &cloudflare("loom.example.test", 3),
-                    &approve("loom"),
                 ],
                 &[connector, wait],
             ),
@@ -200,19 +188,8 @@ fn an_add_makes_its_address_first_then_the_server_does_its_part() {
     assert_eq!(went.ending(), Ending::Done);
     assert_eq!(
         story(&went.events),
-        "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, start 6, done 6, Done"
+        "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done"
     );
-    assert_eq!(
-        notes(&went.events)[0],
-        r#"approve orchard as the host of Service "tally" in Tailscale's console, unless the tailnet's policy approves it automatically"#
-    );
-    let by_hand = went
-        .events
-        .iter()
-        .position(|e| *e == Event::StepByHand { step: 2 });
-    let after = &went.events[by_hand.unwrap() + 1..];
-    assert!(matches!(&after[0], Event::Note { message } if message.starts_with("approve")));
-    assert_eq!(after[1], Event::StepStarted { step: 3 });
     let told = Event::Output {
         step: 1,
         line: "Service tally: creation complete".to_owned(),
@@ -343,7 +320,7 @@ fn a_public_add_cut_before_its_server_call_is_finished_with_the_token_it_made() 
 #[test]
 fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
     let service = "service: tally (add 1, change 0, destroy 0)";
-    let done = "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 5, done 5, start 6, done 6, Done";
+    let done = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
     // A knob set before the first run and unset before the second; the first row of the rerun's
     // plan; and the applies of both runs.
     let cuts = [
@@ -351,7 +328,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the key",
             None,
             1,
-            "prepare, start 0, done 0, start 6, done 6, Stopped",
+            "prepare, start 0, done 0, start 5, done 5, Stopped",
             service,
             1,
         ),
@@ -359,7 +336,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "the Service is not made",
             Some(("apply-fails", "refused")),
             9,
-            "prepare, start 0, done 0, start 1, failed 1, start 6, done 6, Failed",
+            "prepare, start 0, done 0, start 1, failed 1, start 5, done 5, Failed",
             service,
             2,
         ),
@@ -367,7 +344,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the Service",
             None,
             2,
-            "prepare, start 0, done 0, start 1, done 1, start 6, done 6, Stopped",
+            "prepare, start 0, done 0, start 1, done 1, start 5, done 5, Stopped",
             "user: tally",
             1,
         ),
@@ -375,7 +352,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "the server's call fails",
             Some(("server-fails", "user")),
             9,
-            "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, failed 3, start 6, done 6, Failed",
+            "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 5, done 5, Failed",
             "user: tally",
             1,
         ),
@@ -383,7 +360,7 @@ fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
             "a stop heard after the server's call",
             None,
             3,
-            "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, start 6, done 6, Stopped",
+            "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 5, done 5, Stopped",
             WAIT,
             1,
         ),
