@@ -100,3 +100,51 @@ impl Addresses {
         inputs.rendered.push((APPS, self.apps));
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Create,
+    Update,
+    Delete,
+    Replace,
+}
+
+impl Action {
+    pub(super) fn parse(word: &str) -> Option<Action> {
+        match word {
+            "create" => Some(Action::Create),
+            "update" => Some(Action::Update),
+            "delete" => Some(Action::Delete),
+            "replace" => Some(Action::Replace),
+            _ => None,
+        }
+    }
+}
+
+/// One object a plan changes, or found changed outside drydock, by its address in the
+/// description: `kind.name["key"]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resource {
+    pub addr: String,
+    pub action: Action,
+}
+
+impl Resource {
+    pub fn kind(&self) -> &str {
+        kind(&self.addr)
+    }
+
+    /// What a person knows the object by: a Service's private name, a record's host.
+    pub fn key(&self) -> Option<&str> {
+        key(&self.addr)
+    }
+}
+
+fn kind(addr: &str) -> &str {
+    addr.split('.').next().unwrap_or("")
+}
+
+fn key(addr: &str) -> Option<&str> {
+    let (_, rest) = addr.split_once("[\"")?;
+    rest.strip_suffix("\"]")
+}

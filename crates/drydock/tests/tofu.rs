@@ -8,6 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{FakeOp, Standins};
+use drydock::tofu::address::{Action, Resource};
 use drydock::tofu::machine::{Machine, inputs};
 use drydock::tofu::{Mode, Summary, Tofu};
 use drydock_core::process::Runner;
@@ -132,6 +133,13 @@ fn planned(addr: &str, action: &str) -> String {
     )
 }
 
+fn resource(addr: &str, action: Action) -> Resource {
+    Resource {
+        addr: addr.to_owned(),
+        action,
+    }
+}
+
 #[test]
 fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_change() {
     let rows = [
@@ -143,6 +151,7 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 1,
                 remove: 0,
                 machine_made: false,
+                ..Summary::default()
             },
         ),
         (
@@ -155,6 +164,7 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 0,
                 remove: 1,
                 machine_made: false,
+                ..Summary::default()
             },
         ),
         (
@@ -168,6 +178,8 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 1,
                 remove: 0,
                 machine_made: true,
+                resources: vec![resource("vultr_instance.server", Action::Replace)],
+                ..Summary::default()
             },
         ),
         (
@@ -182,6 +194,11 @@ fn a_plan_is_the_last_change_summary_in_tofus_json_lines_and_none_means_no_chang
                 change: 1,
                 remove: 0,
                 machine_made: false,
+                resources: vec![
+                    resource("vultr_instance.server", Action::Update),
+                    resource("tailscale_tailnet_key.join", Action::Create),
+                ],
+                ..Summary::default()
             },
         ),
         (

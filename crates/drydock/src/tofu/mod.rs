@@ -13,6 +13,8 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Output, Program, Runner, Secret};
 use serde_json::Value;
 
+use address::{Action, Resource};
+
 // The files a command that changes a state prints to, beside the state.
 const OUT: &str = "tfout";
 const ERR: &str = "tferr";
@@ -51,7 +53,8 @@ pub enum Mode {
     Destroy,
 }
 
-/// What a plan would do, as OpenTofu counts it, and whether it makes the machine itself new.
+/// What a plan would do, as OpenTofu counts it and by object, whether it makes the machine
+/// itself new, and what it found changed outside drydock.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Summary {
     pub add: u32,
@@ -60,6 +63,8 @@ pub struct Summary {
     /// The plan creates or replaces the instance resource: a new key for the machine to join
     /// with alone does not.
     pub machine_made: bool,
+    pub resources: Vec<Resource>,
+    pub drift: Vec<Resource>,
 }
 
 impl Summary {
@@ -95,10 +100,23 @@ fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
                 summary.change = count("change");
                 summary.remove = count("remove");
             }
-            Some("planned_change") => {
+            Some(kind @ ("planned_change" | "resource_drift")) => {
                 let change = &message["change"];
-                summary.machine_made |= change["resource"]["addr"] == MACHINE
-                    && matches!(change["action"].as_str(), Some("create" | "replace"));
+                let addr = change["resource"]["addr"].as_str();
+                let action = change["action"].as_str().and_then(Action::parse);
+                if let (Some(addr), Some(action)) = (addr, action) {
+                    let resource = Resource {
+                        addr: addr.to_owned(),
+                        action,
+                    };
+                    if kind == "resource_drift" {
+                        summary.drift.push(resource);
+                    } else {
+                        summary.machine_made |=
+                            addr == MACHINE && matches!(action, Action::Create | Action::Replace);
+                        summary.resources.push(resource);
+                    }
+                }
             }
             Some("diagnostic") if message["diagnostic"]["severity"] == "error" => {
                 let text = |key: &str| message["diagnostic"][key].as_str().map(str::to_owned);
