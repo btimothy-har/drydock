@@ -313,7 +313,10 @@ pub fn run_body(run: &Run) -> Vec<String> {
         &run.plan,
         run.action.name(),
         |i| mark(run, i).to_owned(),
-        |_| Vec::new(),
+        |i| match (&run.marks[i], &run.over) {
+            (Mark::Started, None) => state_rows(run, i),
+            _ => Vec::new(),
+        },
     );
     // A step done before the preparation is drawn above its row.
     groups.insert(usize::from(leads_before_preparing(&run.plan)), prepare);

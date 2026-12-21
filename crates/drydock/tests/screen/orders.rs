@@ -495,9 +495,11 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
     // The marks and the ending a run page shows are what the events said.
     if matches!(now, Where::Running | Where::Ended) {
         let first = 3;
-        let marks: Vec<char> = [first, first + 1, first + 2, first + 3]
+        let marks: Vec<char> = after_rows[first..]
             .iter()
-            .map(|row| after_rows[*row].chars().nth(2).unwrap())
+            .filter(|row| !row.starts_with(&" ".repeat(26)))
+            .take(4)
+            .map(|row| row.chars().nth(2).unwrap())
             .collect();
         assert_eq!(marks, run.marks, "{events:?}");
         let row = after_rows[2]

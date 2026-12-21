@@ -264,13 +264,14 @@ fn a_run_longer_than_the_page_scrolls_with_its_marks() {
 
     rows[0] = prepare("✓");
     rows[25] = "  …   Vultr      create   target 25".to_owned();
+    rows.insert(26, format!("{:26}running, 0 s so far", ""));
     assert_eq!(
         text(&screen),
         long_page(
             run_header,
             &rows,
             7,
-            &format!("7 more above   {SCROLL}"),
+            &format!("7 more above, 1 more below   {SCROLL}"),
             RUNNING_BAR
         )
     );

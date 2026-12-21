@@ -157,6 +157,19 @@ fn d_shows_each_step_with_its_state_and_time_that_the_ticks_move() {
 }
 
 #[test]
+fn a_running_step_says_under_its_row_how_long_it_has_run_until_it_is_done() {
+    let mut screen = running();
+    heard(&mut screen, [started(0), tick(65)]);
+
+    let under = format!("{:26}running, 1 min 5 s so far", "");
+    assert!(text(&screen).contains(&under), "{}", text(&screen));
+
+    heard(&mut screen, [done(0)]);
+
+    assert!(!text(&screen).contains("so far"), "{}", text(&screen));
+}
+
+#[test]
 fn the_details_of_a_run_that_is_over_say_which_step_failed_after_how_long_and_which_were_not_reached()
  {
     let mut screen = running();
