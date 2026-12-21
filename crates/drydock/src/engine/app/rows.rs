@@ -155,14 +155,16 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
     }
 }
 
-// The plan's rows: the key pair, the server's, the purge's, the key item's removal, the record's.
-// A purge writes the record before it deletes the key item and tells the record's row last (see
-// remove.rs). The rows of an app's address belong between the server's and the record's.
+// The plan's rows: the key pair, the rows of the addresses OpenTofu makes and then the ones
+// approved by hand, the server's, the purge's, the key item's removal, the record's. A purge
+// writes the record before it deletes the key item and tells the record's row last (see
+// remove.rs).
 pub(super) fn app_plan(
     job: &Job,
     record: &ServerFile,
     vault: Option<&str>,
     planned: Planned,
+    address: Vec<Step>,
 ) -> Built {
     let (app, server) = (job.app, job.server);
     let held = record.apps.get(app);
@@ -175,6 +177,10 @@ pub(super) fn app_plan(
         let target = format!("{LOGIN_KEY_PAIR_OF}{app} (private half in vault {vault})");
         steps.push(step(Account::OnePassword, Verb::Create, target));
     }
+    let (by_hand, made): (Vec<Step>, Vec<Step>) =
+        address.into_iter().partition(|s| s.verb == Verb::ByHand);
+    steps.extend(made);
+    steps.extend(by_hand);
     let first = steps.len();
     steps.extend(server_rows(job, &planned));
     let server_rows = first..steps.len();

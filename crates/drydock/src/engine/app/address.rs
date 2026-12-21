@@ -11,8 +11,8 @@ use super::Job;
 use crate::engine::{Engine, Prepared};
 use crate::model::App;
 use crate::tailscale::Client;
-use crate::tofu::Mode;
 use crate::tofu::address::{created_hosts, created_services, not_an_address, zone_of};
+use crate::tofu::{Mode, Summary};
 use crate::vendor::Vendors;
 use crate::workdir::Lock;
 
@@ -53,7 +53,7 @@ impl Engine<'_> {
         job: &Job,
         wanted: &App,
         apps: &BTreeMap<AppName, App>,
-    ) -> Result<()> {
+    ) -> Result<Summary> {
         refuse_a_name_of_another_server(p, wanted)?;
         let credential = self.credential_of(apps)?;
         let domains: Vec<Zone> = credential.iter().flat_map(|c| c.domains.clone()).collect();
@@ -100,6 +100,6 @@ impl Engine<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(changes)
     }
 }

@@ -256,6 +256,8 @@ pub fn lantern() -> Action {
 }
 
 pub const SERVICE_TALLY: &str = "tailscale_service.private[\"tally\"]";
+pub const TUNNEL: &str = "cloudflare_zero_trust_tunnel_cloudflared.public[\"orchard\"]";
+pub const ROUTE: &str = "cloudflare_zero_trust_tunnel_cloudflared_config.public[\"orchard\"]";
 pub const RECORD_LANTERN: &str = "cloudflare_dns_record.public[\"lantern.example.test\"]";
 
 /// An app of a record: private at its own name, or else public at `host`.
@@ -451,6 +453,31 @@ impl Apps {
     /// What the server's program prints from now on, for a plan and an apply.
     pub fn server_says(&self, outcome: &str) {
         self.world.set("outcome", outcome);
+    }
+
+    /// OpenTofu finds `objects` (address, action) to change, and no vendor holds them already.
+    pub fn finds(&self, objects: &[(&str, &str)]) {
+        let line = |(addr, action): &(&str, &str)| {
+            let addr = addr.replace('"', "\\\"");
+            format!(
+                r#"{{"type":"planned_change","change":{{"resource":{{"addr":"{addr}"}},"action":"{action}"}}}}"#
+            )
+        };
+        let mut said: Vec<String> = objects.iter().map(line).collect();
+        said.push(format!(
+            r#"{{"type":"change_summary","changes":{{"add":{},"change":0,"remove":0}}}}"#,
+            objects.len()
+        ));
+        self.world.put_cloudflare_item();
+        self.world.set("plan-summary", &said.join("\n"));
+        self.world.set("curl-out.services", r#"{"vipServices":[]}"#);
+        let none = r#"{"success":true,"result":[]}"#;
+        let zone = r#"{"success":true,"result":[{"id":"zone1"}]}"#;
+        self.world.set("curl-out.zone-example.test", zone);
+        for host in ["lantern", "loom"] {
+            self.world
+                .set(&format!("curl-out.record-{host}.example.test"), none);
+        }
     }
 
     /// What the server's program prints from now on for an apply alone.

@@ -1,7 +1,8 @@
-//! What a destroy does with OpenTofu's one apply and what ends it: the stop of the tunnel
-//! connector, the rows of the Services and Cloudflare objects the apply changes, the words for a
-//! tunnel Cloudflare would not delete, then the machine leaves Tailscale, every login key item
-//! drydock made for the server leaves 1Password, and the server's row and folder go.
+//! The parts a destroy and an add of an app share, and a destroy's own: the stop of the tunnel
+//! connector, the rows of the Services and Cloudflare objects the one apply changes, the words
+//! for a tunnel Cloudflare would not delete, and what ends a destroy: the machine leaves
+//! Tailscale, every login key item drydock made for the server leaves 1Password, and the
+//! server's row and folder go.
 
 use std::collections::BTreeMap;
 
