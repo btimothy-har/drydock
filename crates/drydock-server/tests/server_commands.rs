@@ -1,0 +1,166 @@
+//! The commands of `drydock-server` that are not `plan` or `apply`, as the program dispatches
+//! them from its command line.
+
+mod common;
+
+use std::fs;
+use std::io::Cursor;
+use std::os::unix::fs::MetadataExt;
+
+use common::world::World;
+use drydock_core::error::Result;
+use drydock_server::run_with_exe;
+
+const HASH: &str = "sha256:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
+
+fn dispatch(world: &World, args: &[&str], stdin: &str) -> (Result<i32>, String) {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let mut out = Vec::new();
+    let result = run_with_exe(
+        &world.exe,
+        &args,
+        &world.paths,
+        &world.runner(),
+        &mut Cursor::new(stdin.as_bytes()),
+        &mut out,
+    );
+    (result, String::from_utf8(out).unwrap())
+}
+
+// A server that has had `alpha` and `hearth`, of which `hearth` is retired.
+fn retired_hearth() -> World {
+    let world = World::new();
+    world.desired(&["alpha", "hearth"]);
+    world.apply("users").unwrap();
+    world.desired(&["alpha"]);
+    world.apply("users").unwrap();
+    world.clear_calls();
+    world
+}
+
+#[test]
+fn purge_removes_the_account_of_a_retired_app_and_says_so() {
+    let world = retired_hearth();
+
+    let (result, out) = dispatch(&world, &["purge", "hearth"], "");
+
+    assert_eq!(result, Ok(0));
+    assert_eq!(out, "purge hearth\n");
+    assert!(!world.has_account("app-hearth"));
+}
+
+#[test]
+fn set_hash_records_the_hash_in_the_state_and_says_so() {
+    let world = retired_hearth();
+
+    let (result, out) = dispatch(&world, &["set-hash", HASH], "");
+
+    assert_eq!(result, Ok(0));
+    assert_eq!(out, format!("hash {HASH}\n"));
+    assert_eq!(world.state_json()["cloudflare_hash"], HASH);
+}
+
+#[test]
+fn put_private_writes_one_line_of_standard_input_as_a_private_file() {
+    let world = World::new();
+    let path = world.root.join("private/dir/token");
+
+    let (result, out) = dispatch(
+        &world,
+        &["put-private", path.to_str().unwrap()],
+        "the-token\n",
+    );
+
+    assert_eq!(result, Ok(0));
+    assert_eq!(out, "");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "the-token");
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o777,
+        0o700
+    );
+}
+
+#[test]
+fn a_command_with_the_wrong_arguments_is_a_usage_error_and_changes_nothing() {
+    let world = retired_hearth();
+    let before = world.snapshot();
+    let rows: [&[&str]; 9] = [
+        &["purge"],
+        &["purge", "Hearth"],
+        &["purge", "hearth", "alpha"],
+        &["set-hash"],
+        &["set-hash", HASH, HASH],
+        &["set-hash", "sha256:nothex"],
+        &["put-private"],
+        &["stop-tunnel", "now"],
+        &["nonsense"],
+    ];
+
+    for args in rows {
+        let (result, out) = dispatch(&world, args, "x\n");
+
+        assert_eq!(result.unwrap_err().code, 2, "{args:?}");
+        assert_eq!(out, "");
+    }
+
+    assert_eq!(world.snapshot(), before);
+}
+
+#[test]
+fn an_ordinary_user_is_refused_by_every_command_that_changes_the_machine_and_nothing_changes() {
+    let world = retired_hearth();
+    world.desired(&["alpha", "hearth", "new"]);
+    world.run_as(995);
+    // A compaction would rewrite this to its last line.
+    let journal = world.paths.journal();
+    fs::write(&journal, "starting a\ndone a\nstarting b\n").unwrap();
+    let before = world.snapshot();
+    world.clear_calls();
+    let stage = world.stage.to_str().unwrap();
+    let request = world.request_text();
+    let rows: [(&[&str], &str); 3] = [
+        (&["purge", "hearth"], "purge must run as root"),
+        (&["stop-tunnel"], "stop-tunnel must run as root"),
+        (&["set-hash", HASH], "set-hash must run as root"),
+    ];
+
+    for (args, message) in rows {
+        let (result, out) = dispatch(&world, args, "");
+
+        let error = result.unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str(), out.as_str()),
+            (1, message, "")
+        );
+    }
+    let (result, out) = dispatch(&world, &["apply", "--stage", stage], &request);
+    assert_eq!(result, Ok(0));
+    assert_eq!(
+        out,
+        "{\"version\":1,\"steps\":[],\"notes\":[],\"failed\":{\"step\":\"platform\",\"message\":\"apply must run as root\"}}\n"
+    );
+
+    assert_eq!(world.snapshot(), before);
+    assert!(world.calls().iter().all(|c| c.starts_with("id ")));
+}
+
+#[test]
+fn an_unknown_command_is_answered_with_the_commands_there_are() {
+    let world = World::new();
+
+    let (result, _) = dispatch(&world, &["nonsense"], "");
+
+    let message = result.unwrap_err().message;
+    for command in [
+        "plan",
+        "apply",
+        "purge",
+        "set-hash",
+        "put-private",
+        "stop-tunnel",
+        "secrets",
+    ] {
+        assert!(message.contains(command), "{command}: {message}");
+    }
+}
