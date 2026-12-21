@@ -1,6 +1,7 @@
 //! Which plain command a command line asks for, and what a command that changes something needs
 //! from this machine.
 
+pub mod app;
 pub mod ask;
 pub mod interrupt;
 pub mod server;
@@ -36,6 +37,10 @@ pub const COMMANDS: &[Command] = &[
         run: server_command,
     },
     Command {
+        name: "app",
+        run: app_command,
+    },
+    Command {
         name: "--version",
         run: version,
     },
@@ -47,7 +52,14 @@ fn version(_: &[String]) -> Result<()> {
 }
 
 fn server_command(args: &[String]) -> Result<()> {
-    let request = server::parse(args)?;
+    run_plain(server::parse(args)?)
+}
+
+fn app_command(args: &[String]) -> Result<()> {
+    run_plain(app::parse(args)?)
+}
+
+fn run_plain(request: server::Request) -> Result<()> {
     let workdir = Workdir::from_environment()?;
     let cancel = Cancel::new();
     let runner = Runner::mac().with_cancel(&cancel);
