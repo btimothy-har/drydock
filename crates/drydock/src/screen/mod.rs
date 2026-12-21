@@ -456,6 +456,18 @@ impl Screen {
                 self.page = Page::home();
                 Step::Stay
             }
+            (Page::Review(review), Some('P')) if review.offers_full_removal() => {
+                let Action::RemoveApp { server, app, .. } = review.action.clone() else {
+                    return Step::Stay;
+                };
+                let action = Action::RemoveApp {
+                    server,
+                    app,
+                    purge: true,
+                };
+                self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                Step::PlanServer(action)
+            }
             (Page::Review(review), Some('?')) if review.shown.is_some() => {
                 self.help = true;
                 Step::Stay

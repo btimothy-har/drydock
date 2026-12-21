@@ -107,6 +107,11 @@ impl Review {
         self.scroll.key(code, letter, total)
     }
 
+    /// Whether the shown plan is a remove that keeps the app's data, which `P` makes a full one.
+    pub fn offers_full_removal(&self) -> bool {
+        self.shown.is_some() && matches!(self.action, Action::RemoveApp { purge: false, .. })
+    }
+
     /// Whether the keys of the shown plan go to a name being typed.
     pub fn asks_name(&self) -> bool {
         self.shown.is_some() && self.typed.is_some()

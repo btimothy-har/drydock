@@ -17,6 +17,8 @@ use super::new_server::plan_step;
 use super::*;
 
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
+const KEEP_BAR: &str = "y remove   P delete its data too   n cancel   ? help";
+const PURGE_BAR: &str = "y delete its data and key   n cancel   ? help";
 const DONE_BAR: &str = "Enter or q back to home   d details   l output   ? help";
 const BEFORE_BAR: &str = "Ctrl-c stop before the first step   d details   l output   ? help";
 const NOT_MADE: &str =
@@ -127,6 +129,14 @@ fn remove_tally() -> Action {
     }
 }
 
+fn purge_tally() -> Action {
+    Action::RemoveApp {
+        server: server("orchard"),
+        app: "tally".to_owned().try_into().unwrap(),
+        purge: true,
+    }
+}
+
 fn add_plan() -> Plan {
     Plan {
         title: format!("Add app loom to orchard (port 18080, private loom)\n{NOT_MADE}"),
@@ -143,6 +153,20 @@ fn remove_plan() -> Plan {
         title: "Remove app tally from orchard".to_owned(),
         steps: vec![
             plan_step(Server, Remove, "app tally", None),
+            plan_step(OnePassword, Record, "app tally on orchard", None),
+        ],
+    }
+}
+
+// What the engine plans for the full removal: the same title, the purge after the server's
+// removal, and the key item's removal before the record.
+fn purge_plan() -> Plan {
+    Plan {
+        title: "Remove app tally from orchard".to_owned(),
+        steps: vec![
+            plan_step(Server, Remove, "app tally", None),
+            plan_step(Server, Remove, "purge tally: its home and its id", None),
+            plan_step(OnePassword, Remove, "login key pair of tally", None),
             plan_step(OnePassword, Record, "app tally on orchard", None),
         ],
     }
@@ -243,7 +267,7 @@ fn a_and_x_do_nothing_where_no_row_is_under_the_mark() {
 }
 
 #[test]
-fn x_on_an_app_asks_for_its_removal_plan_which_is_shown_with_its_foot_and_asks_for_no_name() {
+fn x_on_an_app_asks_for_its_removal_plan_which_says_what_stays_and_asks_for_no_name() {
     let mut screen = on_tally();
 
     let step = screen.key(press('x'));
@@ -263,10 +287,104 @@ fn x_on_an_app_asks_for_its_removal_plan_which_is_shown_with_its_foot_and_asks_f
         "  1.  orchard    remove   app tally",
         "  2.  1Password  record   app tally on orchard",
         "",
+        "  Kept: the app's data on orchard and its login key in 1Password, so adding",
+        "  the app again brings it back.",
+        "",
         "  Hand steps: 0",
         "  Writes to 1Password: 1",
     ];
-    assert_eq!(text(&screen), page(&top, PLAN_BAR));
+    assert_eq!(text(&screen), page(&top, KEEP_BAR));
+}
+
+#[test]
+fn p_on_the_plan_of_a_remove_asks_for_the_plan_of_the_full_removal_and_shows_it_with_what_it_deletes()
+ {
+    let mut screen = remove_planned(Ok(remove_plan()));
+
+    let step = screen.key(press('P'));
+
+    let Step::PlanServer(action) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(action, purge_tally());
+    assert!(text(&screen).contains("Reading 1Password and the accounts"));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    let left = " drydock ─ remove \"tally\" from \"orchard\" ─ plan";
+    let header = plan_header(left, "4 steps");
+    let top = [
+        &header,
+        &rule(),
+        "  Remove app tally from orchard",
+        "",
+        "  1.  orchard    remove   app tally",
+        "  2.  orchard    remove   purge tally: its home and its id",
+        "  3.  1Password  remove   login key pair of tally",
+        "  4.  1Password  record   app tally on orchard",
+        "",
+        "  Deleted: the app's data on orchard and its login key in 1Password. This",
+        "  cannot be undone.",
+        "",
+        "  Hand steps: 0",
+        "  Writes to 1Password: 1",
+        "  Deletes from 1Password: 1",
+    ];
+    assert_eq!(text(&screen), page(&top, PURGE_BAR));
+}
+
+#[test]
+fn the_plan_of_the_full_removal_must_be_looked_through_again_after_the_plan_before_it_was() {
+    let long = |step: &str| Plan {
+        title: "Remove app tally from orchard".to_owned(),
+        steps: (0..25)
+            .map(|_| plan_step(Server, Remove, step, None))
+            .collect(),
+    };
+    let mut screen = remove_planned(Ok(long("app tally")));
+    screen.key(key(KeyCode::PageDown));
+    screen.key(press('P'));
+    screen.on(Msg::ServerPlanned(Ok(long("purge tally"))));
+
+    let step = screen.key(press('y'));
+
+    assert!(is_stay(step));
+    assert!(text(&screen).contains("look through to the last row first"));
+}
+
+#[test]
+fn y_on_the_plan_of_the_full_removal_runs_the_purge() {
+    let mut screen = remove_planned(Ok(remove_plan()));
+    screen.key(press('P'));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+
+    let step = screen.key(press('y'));
+
+    let Step::Run(action, plan) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!((action, plan), (purge_tally(), purge_plan()));
+}
+
+#[test]
+fn p_asks_for_no_plan_where_the_plan_is_not_a_removal_that_keeps_or_is_not_shown_yet() {
+    let mut reading = on_tally();
+    reading.key(press('x'));
+    let mut destroy = on_home();
+    destroy.key(press('D'));
+    destroy.on(Msg::ServerPlanned(Ok(remove_plan())));
+    let mut full = remove_planned(Ok(remove_plan()));
+    full.key(press('P'));
+    full.on(Msg::ServerPlanned(Ok(purge_plan())));
+    let cases = [
+        ("a plan not shown yet", reading),
+        ("the plan of an add", add_planned(Ok(add_plan()))),
+        ("the plan of a destroy", destroy),
+        ("the plan of the full removal", full),
+    ];
+    for (case, mut screen) in cases {
+        let step = screen.key(press('P'));
+
+        assert!(is_stay(step), "{case}");
+    }
 }
 
 #[test]
@@ -536,6 +654,64 @@ fn y_runs_the_removal_and_the_home_after_it_holds_no_app() {
     assert!(is_stay(screen.key(key(KeyCode::Enter))));
     // The mark keeps its position, which is harbor now.
     assert_eq!(table(&screen), "  orchard|> harbor");
+}
+
+#[test]
+fn a_removal_that_is_done_says_what_it_kept_or_deleted_and_one_that_stopped_says_neither() {
+    let mut kept = remove_planned(Ok(remove_plan()));
+    kept.key(press('y'));
+    ran(&mut kept, 2, Ending::Done, home_of(&[]));
+    let mut deleted = remove_planned(Ok(remove_plan()));
+    deleted.key(press('P'));
+    deleted.on(Msg::ServerPlanned(Ok(purge_plan())));
+    deleted.key(press('y'));
+    ran(&mut deleted, 4, Ending::Done, home_of(&[]));
+    let mut stopped = remove_planned(Ok(remove_plan()));
+    stopped.key(press('y'));
+    ran(&mut stopped, 1, Ending::Stopped, home_of(&[tally()]));
+    let cases = [
+        (
+            "a removal that keeps",
+            kept,
+            vec!["  Kept: the app's data on orchard and its login key in 1Password."],
+        ),
+        (
+            "the full removal",
+            deleted,
+            vec!["  Deleted: the app's data on orchard and its login key in 1Password."],
+        ),
+        ("a removal that stopped", stopped, vec![]),
+    ];
+    for (case, screen, expected) in cases {
+        let said: Vec<String> = rows(&screen, 80, 24)
+            .into_iter()
+            .filter(|row| row.starts_with("  Kept:") || row.starts_with("  Deleted:"))
+            .collect();
+
+        assert_eq!(said, expected, "{case}");
+    }
+}
+
+#[test]
+fn the_help_of_a_removal_plan_lists_p_only_where_the_removal_keeps_the_apps_data() {
+    let mut full = remove_planned(Ok(remove_plan()));
+    full.key(press('P'));
+    full.on(Msg::ServerPlanned(Ok(purge_plan())));
+    let cases = [
+        (
+            "a removal that keeps",
+            remove_planned(Ok(remove_plan())),
+            true,
+        ),
+        ("the full removal", full, false),
+    ];
+    for (case, mut screen, listed) in cases {
+        screen.key(press('?'));
+
+        let row = "  P            plan the full removal, which deletes its data and login key too";
+        let found = text(&screen).lines().any(|shown| shown == row);
+        assert_eq!(found, listed, "{case}");
+    }
 }
 
 #[test]
