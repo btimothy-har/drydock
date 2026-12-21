@@ -10,8 +10,8 @@ mod support;
 use app_rig::{Apps, Entry, Leaves, User, only_reads, remove_tally, stop_from, story};
 use drydock::engine::event::Ending;
 
-// The server's plan and apply list both of the app's steps as removed, so a purge has the rows
-// user, login, purge, key item and record.
+// The server's plan and apply list both of the app's steps as removed: the server is one row,
+// so a purge has the rows server, purge, key item and record.
 const BOTH_REMOVED: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"removed"},{"step":"login","app":"tally","did":"removed"}],"notes":[],"failed":null}"#;
 
 type Unstarted = (&'static str, fn() -> Apps, bool);
@@ -65,7 +65,7 @@ fn a_stop_is_asked_between_the_steps_of_a_purge_and_never_after_the_last_step() 
             purge: false,
             from: 1,
             ending: Ending::Done,
-            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, Done",
+            story: "prepare, start 0, done 0, start 1, done 1, Done",
             left: Leaves {
                 entry: Entry::None,
                 items: 1,
@@ -78,7 +78,7 @@ fn a_stop_is_asked_between_the_steps_of_a_purge_and_never_after_the_last_step() 
             purge: true,
             from: 1,
             ending: Ending::Stopped,
-            story: "prepare, start 0, done 0, start 1, done 1, start 4, done 4, Stopped",
+            story: "prepare, start 0, done 0, start 3, done 3, Stopped",
             left: Leaves {
                 entry: Entry::Key,
                 items: 1,
@@ -91,7 +91,7 @@ fn a_stop_is_asked_between_the_steps_of_a_purge_and_never_after_the_last_step() 
             purge: true,
             from: 2,
             ending: Ending::Stopped,
-            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 4, done 4, Stopped",
+            story: "prepare, start 0, done 0, start 1, done 1, start 3, done 3, Stopped",
             left: Leaves {
                 entry: Entry::None,
                 items: 1,
@@ -104,7 +104,7 @@ fn a_stop_is_asked_between_the_steps_of_a_purge_and_never_after_the_last_step() 
             purge: true,
             from: 3,
             ending: Ending::Done,
-            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done",
+            story: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done",
             left: Leaves {
                 entry: Entry::None,
                 items: 0,

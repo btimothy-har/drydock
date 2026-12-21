@@ -119,22 +119,20 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
 
 const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
     1. 1Password create ssh key: tally\n\
-    2. orchard create user: tally\n\
-    3. orchard create login: tally\n\
-    4. Tailscale wait response from service\n\
-    5. 1Password record app: tally\n\
+    2. orchard create app: tally\n\
+    3. Tailscale wait response from service\n\
+    4. 1Password record app: tally\n\
     Undo: remove app tally from orchard, then purge its account and home\n\
     prepare: read 1Password, plan; nothing changes\n\
-    1/5 1Password create ssh key: tally\n\
-    1/5 done\n\
-    2/5 orchard create user: tally\n\
-    2/5 done\n\
-    3/5 orchard create login: tally\n\
-    3/5 done\n\
-    4/5 Tailscale wait response from service\n\
-    4/5 done\n\
-    5/5 1Password record app: tally\n\
-    5/5 done\n\
+    1/4 1Password create ssh key: tally\n\
+    1/4 done\n\
+    2/4 orchard create app: tally\n\
+    note: orchard ran 2 steps\n\
+    2/4 done\n\
+    3/4 Tailscale wait response from service\n\
+    3/4 done\n\
+    4/4 1Password record app: tally\n\
+    4/4 done\n\
     note: To deploy: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"\n\
     finished: done\n";
 
@@ -164,14 +162,15 @@ fn a_purge_takes_out_the_app_an_add_made_and_a_remove_of_an_app_that_is_not_ther
 const LAST_PUBLIC_REMOVED: &str = "Remove app lantern from orchard\n\
     1. orchard remove tunnel: connector\n\
     2. Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
-    3. orchard remove user: lantern\n\
+    3. orchard remove app: lantern\n\
     4. 1Password record app: lantern\n\
     prepare: read 1Password, plan; nothing changes\n\
     1/4 orchard remove tunnel: connector\n\
     1/4 done\n\
     2/4 Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
     2/4 done\n\
-    3/4 orchard remove user: lantern\n\
+    3/4 orchard remove app: lantern\n\
+    note: orchard ran 1 step\n\
     3/4 done\n\
     4/4 1Password record app: lantern\n\
     4/4 done\n\
@@ -200,7 +199,7 @@ fn a_plan_with_nothing_to_undo_prints_no_undo_line() {
 
     assert_eq!(
         out,
-        "Remove app tally from orchard\n1. orchard remove user: tally\n2. 1Password record app: tally\n"
+        "Remove app tally from orchard\n1. orchard remove app: tally\n2. 1Password record app: tally\n"
     );
     assert_eq!(done, Ok(()));
 }
@@ -231,7 +230,7 @@ fn a_dry_run_of_a_public_add_with_the_cloudflare_item_prints_the_address_row_and
     let plan = "Add app lantern to orchard (port 10620, public lantern.example.test)\n\
         1. 1Password create ssh key: lantern\n\
         2. Cloudflare create address: lantern.example.test (add 3, change 0, destroy 0)\n\
-        3. orchard install tunnel: connector\n\
+        3. orchard create app: lantern\n\
         4. 1Password record app: lantern\n\
         Undo: remove app lantern from orchard, then purge its account and home\n";
     assert_eq!(out, plan);
@@ -318,7 +317,7 @@ fn the_json_of_an_add_has_the_approval_as_the_footnote_of_its_step_and_no_footno
     let approval = serde_json::json!(APPROVE);
     assert_eq!(
         footnotes,
-        [None, Some(&approval), None, None, None, None],
+        [None, Some(&approval), None, None, None],
         "{plan}"
     );
     assert!(!out.contains("by_hand"), "{out}");

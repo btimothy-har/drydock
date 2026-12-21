@@ -556,6 +556,29 @@ fn a_footnote_is_marked_on_its_row_on_the_plan_page_and_told_under_the_rows() {
 }
 
 #[test]
+fn a_fourth_footnote_is_marked_by_its_number_and_not_lost() {
+    let mut plan = orchard_plan();
+    plan.steps.truncate(4);
+    for (i, step) in plan.steps.iter_mut().enumerate() {
+        step.footnote = Some(format!("note {}", i + 1));
+    }
+    let screen = planned(plan);
+
+    let shown = rows(&screen, 80, 24);
+
+    assert_eq!(
+        shown[9..13],
+        [
+            "  * step 1: note 1",
+            "  † step 2: note 2",
+            "  ‡ step 3: note 3",
+            "  (4) step 4: note 4"
+        ]
+    );
+    assert!(shown[7].ends_with("  (4)"), "{shown:?}");
+}
+
+#[test]
 fn the_foot_counts_the_hand_steps_and_the_1password_writes_and_deletes() {
     let step = |account, verb| plan_step(account, verb, "t", None);
     let table = [

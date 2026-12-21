@@ -14,7 +14,8 @@ use drydock::engine::event::{Ending, Event};
 use drydock::model::App;
 use engine_rig::what_failed;
 
-const DONE: &str = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
+const DONE: &str =
+    "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done";
 
 const NEXT: &str =
     "To deploy: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"";
@@ -204,7 +205,7 @@ fn only_an_add_that_is_done_says_what_to_do_next_and_as_the_last_thing_before_it
 
         let told = notes(&went.events);
         if went.ending() == Ending::Done {
-            assert_eq!(told, [NEXT], "{given}");
+            assert_eq!(told, ["orchard ran 2 steps", NEXT], "{given}");
             let last_but_one = &went.events[went.events.len() - 2];
             assert_eq!(
                 *last_but_one,
@@ -220,7 +221,7 @@ fn only_an_add_that_is_done_says_what_to_do_next_and_as_the_last_thing_before_it
 }
 
 #[test]
-fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
+fn a_server_without_the_build_tells_its_steps_and_notes_before_its_row_is_done() {
     let apps = Apps::new();
     apps.server_never_ran();
     apps.apply_says(r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created"},{"step":"login","app":"tally","did":"created"}],"notes":["baseline made"],"failed":null}"#);
@@ -238,7 +239,6 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
             Event::StepStarted { step: 0 },
             Event::StepDone { step: 0 },
             Event::StepStarted { step: 1 },
-            Event::StepDone { step: 1 },
             Event::Output {
                 step: 1,
                 line: "user: tally created".to_owned()
@@ -249,6 +249,7 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
             },
             note("orchard ran 2 steps"),
             note("baseline made"),
+            Event::StepDone { step: 1 },
         ]
     );
     assert_eq!(
@@ -276,82 +277,37 @@ fn a_server_without_the_build_has_its_steps_told_as_notes_once_it_is_done() {
 }
 
 #[test]
-fn a_server_step_that_fails_ends_the_add_after_its_record_with_the_key_kept() {
+fn a_server_that_fails_fails_its_one_row_and_ends_the_add_after_its_record_with_the_key_kept() {
     struct Case {
         given: &'static str,
         setup: Box<dyn Fn(&Apps)>,
-        story: &'static str,
         message: &'static str,
     }
-    fn case(
-        given: &'static str,
-        setup: Box<dyn Fn(&Apps)>,
-        story: &'static str,
-        message: &'static str,
-    ) -> Case {
+    fn case(given: &'static str, setup: Box<dyn Fn(&Apps)>, message: &'static str) -> Case {
         Case {
             given,
             setup,
-            story,
             message,
         }
     }
-    const FIRST: &str = "prepare, start 0, done 0, start 1, failed 1, start 4, done 4, Failed";
-    const LATER: &str =
-        "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 4, done 4, Failed";
-    const INSTALL: &str = "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed";
+    const FAILED: &str = "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed";
     let says = |doc: &'static str| move |apps: &Apps| apps.apply_says(doc);
     let cases = vec![
         case(
             "apply fails at user, step and app named",
             Box::new(|a| a.apply_fails_at("user")),
-            FIRST,
             "useradd failed",
         ),
         case(
-            "the failure names the step baseline and nothing is listed",
-            Box::new(says(
-                r#"{"version":1,"steps":[],"notes":[],"failed":{"step":"baseline","message":"useradd failed"}}"#,
-            )),
-            FIRST,
-            "useradd failed",
-        ),
-        case(
-            "user is listed and baseline fails",
-            Box::new(says(
-                r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created"}],"notes":[],"failed":{"step":"baseline","message":"baseline failed"}}"#,
-            )),
-            LATER,
-            "baseline failed",
-        ),
-        case(
-            "both steps are listed and baseline fails",
+            "both steps are listed and baseline fails with no app named",
             Box::new(says(
                 r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created"},{"step":"login","app":"tally","did":"created"}],"notes":[],"failed":{"step":"baseline","message":"baseline failed"}}"#,
             )),
-            LATER,
             "baseline failed",
-        ),
-        case(
-            "login fails with its app named and nothing is listed",
-            Box::new(says(
-                r#"{"version":1,"steps":[],"notes":[],"failed":{"step":"login","app":"tally","message":"login failed"}}"#,
-            )),
-            LATER,
-            "login failed",
-        ),
-        case(
-            "login fails with no app named and nothing is listed",
-            Box::new(says(
-                r#"{"version":1,"steps":[],"notes":[],"failed":{"step":"login","message":"login failed"}}"#,
-            )),
-            FIRST,
-            "login failed",
         ),
         case(
             "the call fails",
             Box::new(|a| a.ssh_call_fails("apply", 1, "boom")),
-            FIRST,
             "server unreachable (status 1): boom",
         ),
         case(
@@ -360,7 +316,6 @@ fn a_server_step_that_fails_ends_the_add_after_its_record_with_the_key_kept() {
                 a.server_never_ran();
                 a.ssh_call_fails("build", 2, "no space");
             }),
-            INSTALL,
             "the build on the server failed (status 2): no space",
         ),
         case(
@@ -369,7 +324,6 @@ fn a_server_step_that_fails_ends_the_add_after_its_record_with_the_key_kept() {
                 a.server_never_ran();
                 a.apply_says(r#"{"version":1,"steps":[],"notes":["baseline made"],"failed":{"step":"user","app":"tally","message":"useradd failed"}}"#);
             }),
-            INSTALL,
             "useradd failed",
         ),
         case(
@@ -378,14 +332,12 @@ fn a_server_step_that_fails_ends_the_add_after_its_record_with_the_key_kept() {
                 a.server_never_ran();
                 a.ssh_call_fails("apply", 1, "boom");
             }),
-            INSTALL,
             "server unreachable (status 1): boom",
         ),
     ];
     for Case {
         given,
         setup,
-        story: expected_story,
         message,
     } in cases
     {
@@ -395,7 +347,7 @@ fn a_server_step_that_fails_ends_the_add_after_its_record_with_the_key_kept() {
         let went = apps.add(&tally());
 
         assert_eq!(went.ending(), Ending::Failed, "{given}");
-        assert_eq!(story(&went.events), expected_story, "{given}");
+        assert_eq!(story(&went.events), FAILED, "{given}");
         assert!(
             what_failed(&went.events).contains(message),
             "{given}: {}",
@@ -417,17 +369,54 @@ fn what_the_server_says_of_a_failed_apply_without_the_build_is_told_as_notes() {
 }
 
 #[test]
-fn a_step_the_server_neither_lists_nor_fails_is_done() {
+fn a_server_that_lists_only_some_of_its_steps_has_them_told_and_its_row_done() {
     let apps = Apps::new();
     apps.apply_says(SAYS_USER_ONLY);
 
     let went = apps.add(&tally());
 
     assert_eq!(story(&went.events), DONE);
+    assert_eq!(
+        went.events[3..7],
+        [
+            Event::StepStarted { step: 1 },
+            Event::Output {
+                step: 1,
+                line: "user: tally created".to_owned()
+            },
+            Event::Note {
+                message: "orchard ran 1 step".to_owned()
+            },
+            Event::StepDone { step: 1 },
+        ]
+    );
 }
 
 #[test]
-fn the_first_server_step_starts_before_the_server_is_asked_and_the_rest_after() {
+fn a_server_that_fails_names_the_step_it_failed_at_in_the_rows_output() {
+    let apps = Apps::new();
+    apps.apply_fails_at("user");
+
+    let went = apps.add(&tally());
+
+    assert_eq!(
+        went.events[3..6],
+        [
+            Event::StepStarted { step: 1 },
+            Event::Output {
+                step: 1,
+                line: "user: tally failed".to_owned()
+            },
+            Event::StepFailed {
+                step: 1,
+                message: "useradd failed".to_owned()
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_server_row_starts_before_the_server_is_asked_and_the_next_rows_after() {
     let apps = Apps::new();
     let plan = apps.engine().plan(&tally()).unwrap();
     let applied = RefCell::new(Vec::new());
@@ -444,6 +433,6 @@ fn the_first_server_step_starts_before_the_server_is_asked_and_the_rest_after() 
 
     assert_eq!(
         applied.into_inner(),
-        [(0, false), (1, false), (2, true), (3, true), (4, true)]
+        [(0, false), (1, false), (2, true), (3, true)]
     );
 }

@@ -7,7 +7,7 @@ use std::time::Instant;
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::APP_USER_PREFIX;
 use drydock_core::request::{Did, Outcome, WireToken};
-use drydock_core::types::{AppName, ServerName, ServiceName, StepName};
+use drydock_core::types::{ServerName, ServiceName};
 
 use super::rows::{Built, request_for, target_of};
 use super::{Change, Job};
@@ -16,7 +16,7 @@ use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine, Prepared, Service, service};
 use crate::model::App;
 use crate::op::server::login_key_title;
-use crate::remote::{Planned, Remote};
+use crate::remote::Remote;
 use crate::store::Write;
 use crate::tofu::Tofu;
 
@@ -79,9 +79,9 @@ impl<'r> Course<'r> {
         self.go_on()
     }
 
-    // What the server did on an install, which the plan could not list: its steps are the output
-    // of the install row, and one note counts them.
-    fn note_the_server(&mut self, outcome: Outcome, server: &ServerName, step: usize) {
+    // What the server did: its steps are the output of the server's row, and one note counts
+    // them.
+    fn tell_the_server(&mut self, outcome: &Outcome, server: &ServerName, step: usize) {
         for done in &outcome.steps {
             let did = match done.did {
                 Did::Created => "created",
@@ -97,11 +97,16 @@ impl<'r> Course<'r> {
         }
         if !outcome.steps.is_empty() {
             self.emit(Event::Note {
-                message: format!("{server} ran {} steps", outcome.steps.len()),
+                message: match outcome.steps.len() {
+                    1 => format!("{server} ran 1 step"),
+                    n => format!("{server} ran {n} steps"),
+                },
             });
         }
-        for message in outcome.notes {
-            self.emit(Event::Note { message });
+        for message in &outcome.notes {
+            self.emit(Event::Note {
+                message: message.clone(),
+            });
         }
     }
 
@@ -342,9 +347,8 @@ impl<'a> Engine<'a> {
         c.go_on()
     }
 
-    // The first server step is started, the call is made, and then its answer is told in plan
-    // order: each step is started and ended in turn up to the one the failure is on, which
-    // fails; the steps after it are never reached and have no event.
+    // The server's row is started and the call made; the row is done, or fails with what the
+    // server's program says, and the server's own steps are told as its output.
     pub(super) fn call_server(
         &self,
         held: &mut Prepared,
@@ -353,11 +357,10 @@ impl<'a> Engine<'a> {
         built: &Built,
         c: &mut Course,
     ) {
-        let range = built.server_rows.clone();
-        if range.is_empty() {
+        let Some(at) = built.server_rows.clone().next() else {
             return;
-        }
-        c.emit(Event::StepStarted { step: range.start });
+        };
+        c.emit(Event::StepStarted { step: at });
         let applied = request_for(&held.record, job, false).and_then(|mut request| {
             request.tunnel_token = match held.run_token.take() {
                 Some(token) => Some(WireToken::from_secret(&token)?),
@@ -374,45 +377,21 @@ impl<'a> Engine<'a> {
         let outcome = match applied {
             Ok(outcome) => outcome,
             Err(e) => {
-                c.fail(range.start, e.message);
+                c.fail(at, e.message);
                 return;
             }
         };
-        // The plan step the server's step and app name, if there is one.
-        let plan_step = |step: &StepName, app: Option<&AppName>| {
-            built
-                .server_step_names
-                .iter()
-                .position(|(name, of)| name == step && of.as_ref() == app)
-                .map(|i| range.start + i)
-        };
-        let listed: Vec<usize> = outcome
-            .steps
-            .iter()
-            .filter_map(|done| plan_step(&done.step, done.app.as_ref()))
-            .collect();
-        // The server names a step by its program's phase, which the plan's rows may not match, so
-        // a failure that names no plan step goes on a position derived from the plan's order, not
-        // on the server's word: the first step the answer does not list, or the last when it
-        // lists all. It assumes the server goes in plan order.
-        let failure = outcome.failed.as_ref().map(|f| {
-            let at = plan_step(&f.step, f.app.as_ref())
-                .or_else(|| range.clone().find(|step| !listed.contains(step)))
-                .unwrap_or(range.end - 1);
-            (at, f.message.clone())
-        });
-        for step in range.clone() {
-            if step != range.start {
-                c.emit(Event::StepStarted { step });
+        c.tell_the_server(&outcome, job.server, at);
+        match outcome.failed {
+            Some(failure) => {
+                // The step that broke is not among the steps the server lists as done.
+                c.emit(Event::Output {
+                    step: at,
+                    line: format!("{} failed", target_of(&failure.step, failure.app.as_ref())),
+                });
+                c.fail(at, failure.message);
             }
-            if let Some((_, message)) = failure.as_ref().filter(|(at, _)| *at == step) {
-                c.fail(step, message.clone());
-                break;
-            }
-            c.emit(Event::StepDone { step });
-        }
-        if matches!(built.planned, Planned::NotInstalled) {
-            c.note_the_server(outcome, job.server, range.start);
+            None => c.emit(Event::StepDone { step: at }),
         }
     }
 }

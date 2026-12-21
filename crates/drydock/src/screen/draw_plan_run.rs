@@ -213,12 +213,20 @@ fn step_rows(
 
 const FOOTNOTE_MARKS: [&str; 3] = ["*", "†", "‡"];
 
-// The marks of the steps that carry a footnote, in the order of the rows.
-fn footnote_marks(plan: &Plan) -> Vec<Option<&'static str>> {
-    let mut marks = FOOTNOTE_MARKS.iter();
+// The marks of the steps that carry a footnote, in the order of the rows: a symbol for each of the
+// first three, then the number of the footnote in brackets, so that none is without one.
+fn footnote_marks(plan: &Plan) -> Vec<Option<String>> {
+    let mut count = 0;
     plan.steps
         .iter()
-        .map(|step| step.footnote.as_ref().and_then(|_| marks.next().copied()))
+        .map(|step| {
+            step.footnote.as_ref().map(|_| {
+                count += 1;
+                FOOTNOTE_MARKS
+                    .get(count - 1)
+                    .map_or_else(|| format!("({count})"), |mark| (*mark).to_owned())
+            })
+        })
         .collect()
 }
 
@@ -230,7 +238,7 @@ fn footnote_space(plan: &Plan) -> Vec<String> {
         .steps
         .iter()
         .enumerate()
-        .filter_map(|(i, step)| Some((marks[i]?, i, step.footnote.as_ref()?)))
+        .filter_map(|(i, step)| Some((marks[i].as_ref()?, i, step.footnote.as_ref()?)))
         .flat_map(|(mark, i, note)| indented(&format!("{mark} step {}: {note}", i + 1)))
         .collect();
     if notes.is_empty() {
@@ -262,7 +270,7 @@ fn step_row_groups(
             let mut target = target.into_iter();
             let mut rows = vec![format!("{words}{}", target.next().unwrap_or_default())];
             rows.extend(target.map(|row| format!("{}{row}", " ".repeat(lead))));
-            if let (Some(mark), Some(last)) = (marks[i], rows.last_mut()) {
+            if let (Some(mark), Some(last)) = (&marks[i], rows.last_mut()) {
                 last.push_str(&format!("  {mark}"));
             }
             rows.extend(
@@ -396,7 +404,8 @@ pub fn run_body(run: &Run) -> Vec<String> {
         let counts = format!("{} ran ", run.action.name());
         for note in &run.notes {
             // The server's count is the one note whose lines the output page lists.
-            if note.starts_with(&counts) && note.ends_with(" steps") {
+            if note.starts_with(&counts) && (note.ends_with(" steps") || note.ends_with(" 1 step"))
+            {
                 rows.push(format!("  {note}   l lists them"));
             } else {
                 rows.extend(indented(note));

@@ -7,8 +7,8 @@ mod engine_rig;
 mod support;
 
 use app_rig::{
-    Apps, INSTALL, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, app, only_reads,
-    remove_app, remove_tally, story,
+    Apps, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, app, only_reads, remove_app,
+    remove_tally, story,
 };
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
@@ -36,7 +36,7 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
         &format!("change address: {LANTERN}"),
         "add 0, change 1, destroy 1",
     );
-    let user = |app: &str| format!("Server remove user: {app}");
+    let server = |app: &str| format!("Server remove app: {app}");
     let record = |app: &str| format!("OnePassword record app: {app}");
     let all_three = [
         (TUNNEL, "delete"),
@@ -49,7 +49,7 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             || Apps::added(),
             vec![(SERVICE_TALLY, "delete")],
             remove_tally(false),
-            vec![service.to_owned(), user("tally"), record("tally")],
+            vec![service.to_owned(), server("tally"), record("tally")],
         ),
         (
             "the last public app: its connector is stopped first",
@@ -59,7 +59,7 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             vec![
                 "Server remove tunnel: connector".to_owned(),
                 last_out,
-                user("lantern"),
+                server("lantern"),
                 record("lantern"),
             ],
         ),
@@ -68,17 +68,17 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             || Apps::holding_public(&[("lantern", LANTERN), ("loom", "loom.example.test")]),
             vec![(ROUTE, "update"), (RECORD_LANTERN, "delete")],
             remove_app("lantern", false),
-            vec![one_of_two, user("lantern"), record("lantern")],
+            vec![one_of_two, server("lantern"), record("lantern")],
         ),
         (
             "an app whose addresses are already gone",
             || Apps::holding_public(&[("lantern", LANTERN)]),
             vec![],
             remove_app("lantern", false),
-            vec![user("lantern"), record("lantern")],
+            vec![server("lantern"), record("lantern")],
         ),
         (
-            "a server without the build: its install follows the addresses",
+            "a server without the build: its one row follows the addresses",
             || {
                 let apps = Apps::added();
                 apps.server_never_ran();
@@ -86,11 +86,7 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             },
             vec![(SERVICE_TALLY, "delete")],
             remove_tally(false),
-            vec![
-                service.to_owned(),
-                format!("Server install {INSTALL}"),
-                record("tally"),
-            ],
+            vec![service.to_owned(), server("tally"), record("tally")],
         ),
     ];
     for (case, world, found, action, want) in cases {

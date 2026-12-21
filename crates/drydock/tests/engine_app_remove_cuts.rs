@@ -19,9 +19,9 @@ use drydock::engine::plan::Plan;
 const CONNECTOR: &str = "Server remove tunnel: connector";
 const CLOUDFLARE: &str =
     "Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)";
-const USER_LANTERN: &str = "Server remove user: lantern";
+const SERVER_LANTERN: &str = "Server remove app: lantern";
 const RECORD_OF_LANTERN: &str = "OnePassword record app: lantern";
-const USER_TALLY: &str = "Server remove user: tally";
+const SERVER_TALLY: &str = "Server remove app: tally";
 const RECORD_OF_TALLY: &str = "OnePassword record app: tally";
 const LEFT: &str = "OnePassword record server: orchard (left by an earlier run)";
 
@@ -72,8 +72,8 @@ fn all_three() -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
-    let whole = vec![CONNECTOR, CLOUDFLARE, USER_LANTERN, RECORD_OF_LANTERN];
-    let server_and_record = vec![USER_LANTERN, RECORD_OF_LANTERN];
+    let whole = vec![CONNECTOR, CLOUDFLARE, SERVER_LANTERN, RECORD_OF_LANTERN];
+    let server_and_record = vec![SERVER_LANTERN, RECORD_OF_LANTERN];
     let purge = remove_tally(true);
     let cuts = [
         Cut {
@@ -150,7 +150,7 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
             fault: Some(Fault::EntryWrite),
             stop_from: 9,
             first: "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed",
-            rerun: vec![LEFT, USER_LANTERN, RECORD_OF_LANTERN],
+            rerun: vec![LEFT, SERVER_LANTERN, RECORD_OF_LANTERN],
             stops: 1,
             applies: 1,
         },
@@ -176,7 +176,7 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
             fault: None,
             stop_from: 1,
             first: "prepare, start 0, done 0, start 2, done 2, Stopped",
-            rerun: vec![USER_TALLY, RECORD_OF_TALLY],
+            rerun: vec![SERVER_TALLY, RECORD_OF_TALLY],
             stops: 0,
             applies: 1,
         },
@@ -188,10 +188,9 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
             knob: None,
             fault: None,
             stop_from: 1,
-            first: "prepare, start 0, done 0, start 5, done 5, Stopped",
+            first: "prepare, start 0, done 0, start 4, done 4, Stopped",
             rerun: vec![
-                USER_TALLY,
-                "Server remove login: tally",
+                SERVER_TALLY,
                 "Server remove user and home: tally",
                 "OnePassword remove ssh key: tally",
                 RECORD_OF_TALLY,
@@ -265,7 +264,7 @@ fn an_add_of_an_app_after_its_remove_plans_its_service_again() {
     let (planned, _) = apps.plan(&tally());
 
     let shown = rows(&planned.unwrap());
-    assert_eq!(shown.len(), 6, "{shown:?}");
+    assert_eq!(shown.len(), 5, "{shown:?}");
     assert_eq!(
         shown[1],
         r#"Tailscale create service: tally (add 1, change 0, destroy 0)"#
