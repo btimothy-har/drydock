@@ -154,9 +154,13 @@ const SSH_AGENT: &str = "#!/bin/sh\nexec ssh-agent \"$@\"\n";
 
 const SSH_ADD: &str = "#!/bin/sh\ncat >/dev/null\nexit 0\n";
 
-// Answers the call its URL names with the body of `curl-out.<call>`, and as `curl --fail` does
-// (status 22) when there is none; Vultr's server list is empty when it has none. Before the first
-// `tofu apply` (`applied`) Tailscale lists what `devices-before-apply` holds, when it is there.
+// A request to a name over https (the wait of an add) is written to `https-looks`, one line of
+// its arguments each, and answers with the exit status of `https-exit` (0 when it is not there);
+// when `https-vanishes` is there it is gone after that request.
+// Otherwise it answers the call its URL names with the body of `curl-out.<call>`, and as
+// `curl --fail` does (status 22) when there is none; Vultr's server list is empty when it has
+// none. Before the first `tofu apply` (`applied`) Tailscale lists what `devices-before-apply`
+// holds, when it is there.
 const CURL: &str = r#"#!/bin/sh
 d=${0%/*}
 for a in "$@"; do url=$a; done
@@ -168,6 +172,7 @@ case $url in
 */v2/plans*) k=plans ;;
 */v2/instances*) k=instances; [ -e "$d/curl-out.instances" ] || { echo '{"instances":[]}'; exit 0; } ;;
 */services) k=services ;;
+https://*/) echo "$*" >>"$d/https-looks"; [ -e "$d/https-vanishes" ] && rm "$0"; exit "$(cat "$d/https-exit" 2>/dev/null || echo 0)" ;;
 */zones?name=*) k=zone-${url#*name=} ;;
 */dns_records?name=*) k=record-${url#*name=} ;;
 esac

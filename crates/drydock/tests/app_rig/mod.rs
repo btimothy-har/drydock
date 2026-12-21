@@ -222,6 +222,8 @@ pub struct Apps {
     hosts: Rc<RefCell<Vec<String>>>,
     window: Cell<Duration>,
     check: Box<dyn Fn(&str) -> Service>,
+    // The wait looks with curl, the stand-in `curl` answering, and not with `check`.
+    by_curl: Cell<bool>,
 }
 
 pub fn app(name: &str) -> AppName {
@@ -441,6 +443,7 @@ impl Apps {
             hosts,
             window: Cell::new(Duration::ZERO),
             check,
+            by_curl: Cell::new(false),
         }
     }
 
@@ -492,10 +495,12 @@ impl Apps {
     }
 
     pub fn engine(&self) -> Engine<'_> {
-        let engine = self
-            .world
-            .engine_without_op()
-            .with_service_check(&*self.check);
+        let engine = self.world.engine_without_op();
+        let engine = if self.by_curl.get() {
+            engine
+        } else {
+            engine.with_service_check(&*self.check)
+        };
         let mut engine = match &self.op {
             Some(op) => engine.with_op(op),
             None => engine,
@@ -509,6 +514,18 @@ impl Apps {
     pub fn service_says(&self, says: &[Service], window: Duration) {
         self.says.borrow_mut().extend(says);
         self.window.set(window);
+    }
+
+    /// The wait looks over the stand-in `curl`, which exits with `exit`, for as long as `window`.
+    pub fn service_by_curl(&self, exit: i32, window: Duration) {
+        self.by_curl.set(true);
+        self.world.set("https-exit", &exit.to_string());
+        self.window.set(window);
+    }
+
+    /// The arguments of each look the stand-in `curl` was given, a line each.
+    pub fn curl_looks(&self) -> String {
+        self.world.recorded("https-looks")
     }
 
     /// The hosts the wait looked at.

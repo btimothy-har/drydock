@@ -102,7 +102,8 @@ pub struct Engine<'a> {
     /// How long an add waits for its Service to answer, the pause between looks, and the look.
     pub service_window: Duration,
     pub service_pause: Duration,
-    service_check: &'a dyn Fn(&str) -> Service,
+    // A test's look at the name; none: the request to it with curl.
+    service_check: Option<&'a dyn Fn(&str) -> Service>,
 }
 
 // What a killed run left in the server's folder: a state newer than the one the store holds.
@@ -317,7 +318,7 @@ impl<'a> Engine<'a> {
             connector_window: Duration::from_secs(45),
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
-            service_check: &service::answers_on_443,
+            service_check: None,
         }
     }
 
@@ -328,9 +329,9 @@ impl<'a> Engine<'a> {
         self
     }
 
-    /// The look an add's wait takes at a Service's name, in place of a connection to it.
+    /// The look an add's wait takes at a Service's name, in place of a request to it.
     pub fn with_service_check(mut self, check: &'a dyn Fn(&str) -> Service) -> Engine<'a> {
-        self.service_check = check;
+        self.service_check = Some(check);
         self
     }
 
