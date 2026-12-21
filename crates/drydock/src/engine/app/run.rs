@@ -13,7 +13,7 @@ use super::rows::{Built, request_for, target_of};
 use super::{Change, Job};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Engine, Prepared, Service};
+use crate::engine::{Action, Engine, Prepared, Service, service};
 use crate::model::App;
 use crate::op::server::login_key_title;
 use crate::remote::{Planned, Remote};
@@ -232,7 +232,12 @@ impl<'a> Engine<'a> {
         let end = Instant::now() + self.service_window;
         let mut seen = None;
         loop {
-            let (seen_now, failure) = match (self.service_check)(&host) {
+            let left = end.saturating_duration_since(Instant::now());
+            let look = match self.service_check {
+                Some(check) => check(&host),
+                None => service::answers_over_https(self.runner, &host, left),
+            };
+            let (seen_now, failure) = match look {
                 Service::Answers => {
                     c.emit(Event::StepDone { step: at });
                     return;

@@ -120,3 +120,44 @@ fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry()
         assert_eq!(apps.world.applies(), 1, "{case}");
     }
 }
+
+#[test]
+fn the_wait_looks_with_one_https_request_to_the_name_and_ends_when_it_completes() {
+    // The window the wait has, and the seconds curl is given: what is left of it, at most thirty.
+    for (window, seconds) in [(HOUR, "30"), (Duration::ZERO, "1")] {
+        let apps = Apps::new();
+        apps.finds(&[(SERVICE_TALLY, "create")]);
+        apps.service_by_curl(0, window);
+
+        let went = apps.add(&tally());
+
+        assert_eq!(went.ending(), Ending::Done, "{window:?}");
+        assert_eq!(
+            apps.curl_looks(),
+            format!("--disable --silent --output /dev/null --max-time {seconds} https://{HOST}/\n"),
+            "{window:?}"
+        );
+    }
+}
+
+#[test]
+fn a_look_that_curl_cannot_finish_fails_the_wait_with_the_words_of_what_it_found() {
+    let unresolved = format!(
+        r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of Service "tally" in Tailscale's console, then run the same command again"#
+    );
+    let silent = format!(
+        "{HOST} resolves but port 443 does not answer: usually the policy has no grant from this Mac to the apps' tag: check the grant line of your policy, then run the same command again"
+    );
+    // (curl's exit status, the words): 6 could not resolve the host; 7 could not connect, 28 ran
+    // out of time and 35 had no handshake.
+    for (exit, failure) in [(6, &unresolved), (7, &silent), (28, &silent), (35, &silent)] {
+        let apps = Apps::new();
+        apps.finds(&[(SERVICE_TALLY, "create")]);
+        apps.service_by_curl(exit, Duration::ZERO);
+
+        let went = apps.add(&tally());
+
+        assert_eq!(went.ending(), Ending::Failed, "exit {exit}");
+        assert_eq!(what_failed(&went.events), *failure, "exit {exit}");
+    }
+}
