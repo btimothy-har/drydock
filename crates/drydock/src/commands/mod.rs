@@ -29,10 +29,21 @@ pub fn say(line: impl Display) {
 }
 
 /// The plain commands, by the word that names them.
-pub const COMMANDS: &[Command] = &[Command {
-    name: "server",
-    run: server_command,
-}];
+pub const COMMANDS: &[Command] = &[
+    Command {
+        name: "server",
+        run: server_command,
+    },
+    Command {
+        name: "--version",
+        run: version,
+    },
+];
+
+fn version(_: &[String]) -> Result<()> {
+    println!("drydock {}", env!("CARGO_PKG_VERSION"));
+    Ok(())
+}
 
 fn server_command(args: &[String]) -> Result<()> {
     let request = server::parse(args)?;

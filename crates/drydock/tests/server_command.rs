@@ -16,7 +16,7 @@ use engine_rig::destroy::destroy_orchard;
 use engine_rig::outputs::CREATING;
 use engine_rig::{World, orchard, orchard_in, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server orchard (add 2, change 0, destroy 0) (undo: drydock server destroy orchard)\n\

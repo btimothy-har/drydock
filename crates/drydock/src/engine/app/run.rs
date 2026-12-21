@@ -1,0 +1,230 @@
+//! The run of `AddApp`: the plan's steps in order, each its events, and the record row at the
+//! end, also after a step failed or the run was stopped.
+
+use drydock_core::error::{Error, Result};
+use drydock_core::paths::APP_USER_PREFIX;
+use drydock_core::request::{Did, Outcome};
+use drydock_core::types::{AppName, StepName};
+
+use super::rows::{Built, request_for, target_of};
+use super::{Held, Job};
+use crate::engine::event::{Ending, Event};
+use crate::engine::plan::Plan;
+use crate::engine::{Action, Engine};
+use crate::model::App;
+use crate::op::server::login_key_title;
+use crate::remote::{Planned, Remote};
+use crate::store::Write;
+
+// The run's events, and how it ends.
+struct Course<'r> {
+    out: &'r mut dyn FnMut(Event),
+    stop: &'r dyn Fn() -> bool,
+    ending: Ending,
+    // The step whose start was sent last.
+    started: Option<usize>,
+}
+
+impl Course<'_> {
+    fn emit(&mut self, event: Event) {
+        (self.out)(event);
+    }
+
+    fn fail(&mut self, step: usize, message: String) {
+        self.emit(Event::StepFailed { step, message });
+        self.ending = Ending::Failed;
+    }
+
+    // Asks `stop` at the top of a step; true while the run goes on, false once it failed or was
+    // stopped. A stop heard while the last step ran is never asked, so it ends done.
+    fn asked(&mut self) -> bool {
+        if self.ending == Ending::Done && (self.stop)() {
+            self.ending = Ending::Stopped;
+        }
+        self.ending == Ending::Done
+    }
+
+    fn go_on(&self) -> bool {
+        self.ending == Ending::Done
+    }
+
+    // Sends the start of `step`, unless the entry write already sent it.
+    fn start(&mut self, step: usize) {
+        if self.started != Some(step) {
+            self.started = Some(step);
+            self.emit(Event::StepStarted { step });
+        }
+    }
+
+    // One plan step of one piece of work; whether the run goes on.
+    fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
+        self.start(at);
+        match work() {
+            Ok(()) => self.emit(Event::StepDone { step: at }),
+            Err(e) => self.fail(at, e.message),
+        }
+        self.go_on()
+    }
+
+    // What the server did on an install, which the plan could not list.
+    fn note_the_server(&mut self, outcome: Outcome) {
+        for done in &outcome.steps {
+            let did = match done.did {
+                Did::Created => "created",
+                Did::Changed => "changed",
+                Did::Removed => "removed",
+                Did::Unchanged => "unchanged",
+            };
+            let target = target_of(&done.step, done.app.as_ref());
+            self.emit(Event::Note {
+                message: format!("server: {target} {did}"),
+            });
+        }
+        for message in outcome.notes {
+            self.emit(Event::Note { message });
+        }
+    }
+}
+
+impl<'a> Engine<'a> {
+    pub(in crate::engine) fn run_app(
+        &self,
+        action: &Action,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        emit(Event::Preparing);
+        let mut held = self.hold(action)?;
+        let job = Job::of(action, &held.record)?;
+        // Planned here, under the lock this run holds, and refused when it differs from the plan shown.
+        let (login, built) = self.build_app(&held, &job)?;
+        if &built.plan != shown {
+            return Err(Error::failure(
+                "the plan changed since it was shown; nothing was done: open it again",
+            ));
+        }
+        let remote = Remote::new(&login);
+        let mut c = Course {
+            out: emit,
+            stop,
+            ending: Ending::Done,
+            started: None,
+        };
+        // A stop heard before the first step leaves nothing written.
+        if !c.asked() {
+            c.emit(Event::Finished {
+                ending: Ending::Stopped,
+            });
+            return Ok(Ending::Stopped);
+        }
+        // The first thing an add writes is the app's entry, so a half-added app is in the record
+        // and a rerun finishes it. The first step starts before it, so a stop heard while the
+        // entry is written is told that the run stops after this step.
+        if !held.record.apps.contains_key(job.app) {
+            c.start(0);
+            if let Err(e) = self.write_entry(&mut held, &job, job.wanted.clone()) {
+                c.fail(0, e.message.clone());
+                return Err(e);
+            }
+        }
+        if !built.makes_key || (c.step(0, || self.key_pair(&mut held, &job)) && c.asked()) {
+            self.call_server(&held, &job, &remote, &built, &mut c);
+        }
+        // An add writes nothing here: the entry and its key were written by the steps before. The
+        // row still closes the run, so what was done is told.
+        let record = built.plan.steps.len() - 1;
+        c.step(record, || Ok(()));
+        if c.ending == Ending::Done {
+            c.emit(Event::Note {
+                message: format!(
+                    "Next: you deploy as user {APP_USER_PREFIX}{app}; its login key is the 1Password item {title}",
+                    app = job.app,
+                    title = login_key_title(job.server, job.app),
+                ),
+            });
+        }
+        c.emit(Event::Finished { ending: c.ending });
+        Ok(c.ending)
+    }
+
+    // Puts the app's entry in the record the store holds, and in `held`.
+    fn write_entry(&self, held: &mut Held, job: &Job, entry: App) -> Result<()> {
+        let mut record = held.record.clone();
+        record.apps.insert(job.app.clone(), entry);
+        self.store.write(Write {
+            server: job.server.clone(),
+            record: record.clone(),
+            state: None,
+        })?;
+        held.record = record;
+        Ok(())
+    }
+
+    // The public half is the entry's key; the entry is written with it, which makes the key
+    // item and the record agree before the server is asked for anything.
+    fn key_pair(&self, held: &mut Held, job: &Job) -> Result<()> {
+        let public = self.login_key(job)?;
+        let keyed = App {
+            login_key: Some(public),
+            ..job.wanted.clone()
+        };
+        self.write_entry(held, job, keyed)
+    }
+
+    // The first server step is started, the call is made, and then its answer is told in plan
+    // order: each step is started and ended in turn up to the one the failure is on, which
+    // fails; the steps after it are never reached and have no event.
+    fn call_server(&self, held: &Held, job: &Job, remote: &Remote, built: &Built, c: &mut Course) {
+        let range = built.server_rows.clone();
+        if range.is_empty() {
+            return;
+        }
+        c.emit(Event::StepStarted { step: range.start });
+        let applied =
+            request_for(&held.record, job, false).and_then(|request| remote.apply(&request));
+        let outcome = match applied {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                c.fail(range.start, e.message);
+                return;
+            }
+        };
+        // The plan step the server's step and app name, if there is one.
+        let plan_step = |step: &StepName, app: Option<&AppName>| {
+            built
+                .server_step_names
+                .iter()
+                .position(|(name, of)| name == step && of.as_ref() == app)
+                .map(|i| range.start + i)
+        };
+        let listed: Vec<usize> = outcome
+            .steps
+            .iter()
+            .filter_map(|done| plan_step(&done.step, done.app.as_ref()))
+            .collect();
+        // The server names a step by its program's phase, which the plan's rows may not match, so
+        // a failure that names no plan step goes on a position derived from the plan's order, not
+        // on the server's word: the first step the answer does not list, or the last when it
+        // lists all. It assumes the server goes in plan order.
+        let failure = outcome.failed.as_ref().map(|f| {
+            let at = plan_step(&f.step, f.app.as_ref())
+                .or_else(|| range.clone().find(|step| !listed.contains(step)))
+                .unwrap_or(range.end - 1);
+            (at, f.message.clone())
+        });
+        for step in range.clone() {
+            if step != range.start {
+                c.emit(Event::StepStarted { step });
+            }
+            if let Some((_, message)) = failure.as_ref().filter(|(at, _)| *at == step) {
+                c.fail(step, message.clone());
+                break;
+            }
+            c.emit(Event::StepDone { step });
+        }
+        if matches!(built.planned, Planned::NotInstalled { .. }) {
+            c.note_the_server(outcome);
+        }
+    }
+}

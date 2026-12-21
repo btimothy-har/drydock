@@ -15,7 +15,7 @@ use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json"],
@@ -149,7 +149,9 @@ pub fn drive(
     // A script reads a `--json` run: nothing is asked of it.
     let asked = terminal && !request.json;
     let confirmed = match &request.action {
-        Action::New { .. } => confirm("Do this?", request.yes, asked, input, out)?,
+        Action::New { .. } | Action::AddApp { .. } => {
+            confirm("Do this?", request.yes, asked, input, out)?
+        }
         Action::Destroy { name } => confirm_name(name.as_str(), request.yes, asked, input, out)?,
     };
     if !confirmed {

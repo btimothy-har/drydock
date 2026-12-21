@@ -172,6 +172,18 @@ fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
 }
 
 #[test]
+fn the_version_flag_prints_the_crate_version_and_asks_1password_nothing() {
+    let rig = Rig::new();
+    let before = rig.world.op_calls();
+
+    let (out, err, code) = rig.drydock("--version");
+
+    let said = format!("drydock {}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!((out, err.as_str(), code), (said, "", Some(0)));
+    assert_eq!(rig.world.op_calls(), before);
+}
+
+#[test]
 fn a_dry_run_prints_the_plan_and_reads_the_vault_in_two_calls_and_the_operator_item_in_two() {
     let rig = Rig::new();
     let before = rig.world.op_calls();
