@@ -54,8 +54,8 @@ impl Engine<'_> {
 
     // The connector's stop (a row only when the last public app goes), then OpenTofu's one apply
     // that takes the addresses down with its state stored, each only when it has rows and the
-    // step before it was done. The connector never runs without its tunnel, and no Service or
-    // tunnel is left that no entry names. Whether the run goes on.
+    // step before it was done, and each followed by the ask. The connector never runs without its
+    // tunnel, and no Service or tunnel is left that no entry names. Whether the run goes on.
     pub(super) fn take_down_addresses(
         &self,
         held: &mut Prepared,
@@ -69,11 +69,11 @@ impl Engine<'_> {
             c.step(at, || {
                 remote.stop_tunnel_held(self.connector_window).map(drop)
             });
-            if !c.go_on() {
+            if !c.asked() {
                 return false;
             }
         }
-        built.apply.is_empty() || self.apply_address(held, tofu, action, built, c)
+        built.apply.is_empty() || (self.apply_address(held, tofu, action, built, c) && c.asked())
     }
 
     // The server, then (purging) the purge, the entry out of the record, and (purging) the key
