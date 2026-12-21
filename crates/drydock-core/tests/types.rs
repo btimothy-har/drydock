@@ -230,3 +230,35 @@ fn a_host_ssh_would_misread_and_an_admin_in_capitals_are_refused() {
     );
     assert!(admin("Admin").to_string().contains(r#"admin user "Admin""#));
 }
+
+#[test]
+fn a_sha256_and_a_release_version_accept_only_their_own_characters() {
+    let a64 = "a".repeat(64);
+    let ones = "1".repeat(64);
+    assert!(Sha256::try_from(a64.clone()).is_ok());
+    for bad in [
+        &a64[..63],
+        &"a".repeat(65),
+        &"A".repeat(64),
+        "",
+        &"g".repeat(64),
+    ] {
+        let error = Sha256::try_from(bad.to_owned()).unwrap_err();
+        assert_eq!(
+            error,
+            format!("sha-256 {bad:?} must be 64 lowercase hex digits"),
+            "{bad}"
+        );
+    }
+    for ok in ["1.2.3", "0.1.0-rc.1+b5", ones.as_str()] {
+        assert!(ReleaseVersion::try_from(ok.to_owned()).is_ok(), "{ok}");
+    }
+    for bad in ["", &"1".repeat(65), "1 2", "1'2", "1/2"] {
+        let error = ReleaseVersion::try_from(bad.to_owned()).unwrap_err();
+        assert_eq!(
+            error,
+            format!("release version {bad:?} must match [0-9A-Za-z.+-]{{1,64}}"),
+            "{bad}"
+        );
+    }
+}
