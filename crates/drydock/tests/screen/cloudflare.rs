@@ -230,12 +230,10 @@ fn tab_down_up_and_enter_on_the_token_move_to_the_domains() {
         let step = screen.key(key(code));
         type_text(&mut screen, "z");
 
+        let shown = rows(&screen, 80, 24);
         assert!(is_stay(step), "{case}");
-        assert_eq!(
-            rows(&screen, 80, 24)[8],
-            "  Domains                   z_",
-            "{case}"
-        );
+        assert_eq!(shown[8], "  Domains                   z_", "{case}");
+        assert_eq!(shown[7], "  Cloudflare API token", "{case}");
     }
 }
 
@@ -283,16 +281,21 @@ fn a_good_answer_starts_one_check_and_until_it_ends_only_ctrl_c_is_heard() {
 }
 
 #[test]
-fn a_quit_during_the_check_is_told_what_it_waits_for_and_not_after_it() {
-    let mut screen = checking();
-    let during = screen.working();
-    screen.on(failed_check());
-    screen.on(Msg::CloudflareKept(Ok(Outcome::CheckFailed)));
-
-    assert_eq!(
-        (during, screen.working()),
-        (Some("the Cloudflare check"), None)
-    );
+fn a_quit_is_told_what_it_waits_for_and_not_after_it() {
+    let mut keeping = checking();
+    keeping.on(ok_check());
+    let table = [
+        ("checking", checking(), Some("the Cloudflare check")),
+        (
+            "keeping",
+            keeping,
+            Some("the writing of the Cloudflare item to 1Password"),
+        ),
+        ("asking again after a failed check", failed(), None),
+    ];
+    for (case, screen, waits_for) in table {
+        assert_eq!(screen.working(), waits_for, "{case}");
+    }
 }
 
 #[test]
@@ -429,7 +432,6 @@ fn esc_and_enter_start_no_second_worker_and_leave_no_page_while_it_works_or_afte
     let mut keeping = checking();
     keeping.on(ok_check());
     let table = [
-        ("checking", checking(), vec![KeyCode::Esc, KeyCode::Enter]),
         ("keeping", keeping, vec![KeyCode::Esc, KeyCode::Enter]),
         ("kept", made(), vec![KeyCode::Esc]),
         ("found", found(), vec![KeyCode::Esc]),
@@ -440,5 +442,38 @@ fn esc_and_enter_start_no_second_worker_and_leave_no_page_while_it_works_or_afte
             assert!(is_stay(screen.key(key(code))), "{case}");
         }
         assert_eq!(text(&screen), before, "{case}");
+    }
+}
+
+#[test]
+fn a_failed_check_line_does_not_end_the_check_before_the_worker_says_it_ended() {
+    let mut screen = checking();
+
+    screen.on(failed_check());
+
+    assert_eq!(text(&screen), checking_page());
+    assert!(is_stay(screen.key(key(KeyCode::Enter))));
+    assert_eq!(screen.working(), Some("the Cloudflare check"));
+}
+
+#[test]
+fn a_key_takes_the_last_check_line_and_the_last_error_off_the_page() {
+    let mut not_kept = checking();
+    not_kept.on(ok_check());
+    not_kept.on(Msg::CloudflareKept(Err(Error::failure(
+        "1Password is down",
+    ))));
+    let mut refused_answer = asked("");
+    refused_answer.key(key(KeyCode::Enter));
+    let table = [
+        ("a failed check", failed(), "example.test"),
+        ("an item that was not kept", not_kept, "example.test"),
+        ("a refused answer", refused_answer, ""),
+    ];
+    for (case, mut screen, domains) in table {
+        type_text(&mut screen, "a");
+
+        let typed = format!("{domains}a_");
+        assert_eq!(text(&screen), asking_page(DOTS, &typed, &[]), "{case}");
     }
 }
