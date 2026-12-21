@@ -24,7 +24,8 @@ printf '%s' "$line" >"$d/stdin"
 "#;
 
 // A script is never written while another test is starting a child: a child forked in that
-// window holds the script open for writing and the kernel refuses to run it (ETXTBSY).
+// window holds the script open for writing and the kernel refuses to run it (ETXTBSY). So every
+// test that starts a child holds a `Standins`, a program that cannot be started included.
 pub static SERIAL: Mutex<()> = Mutex::new(());
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 

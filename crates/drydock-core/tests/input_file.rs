@@ -48,6 +48,7 @@ fn the_server_runner_refuses_a_command_with_an_input_file() {
 
 #[test]
 fn a_program_that_cannot_be_started_with_an_input_file_is_a_failure_naming_it() {
+    let _standins = Standins::new();
     let runner = mac_running("DRYDOCK_OP", PathBuf::from("/nonexistent/drydock-test/op"));
 
     let refused = runner

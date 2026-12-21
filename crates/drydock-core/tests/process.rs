@@ -238,6 +238,7 @@ fn a_mac_child_inherits_the_environment() {
 
 #[test]
 fn a_program_that_cannot_be_started_is_a_failure_naming_it() {
+    let _standins = Standins::new();
     let missing = PathBuf::from("/nonexistent/drydock-test/op");
 
     let error = mac_running("DRYDOCK_OP", missing)
@@ -278,6 +279,7 @@ fn a_child_started_with_private_files_runs_under_umask_077_and_gets_all_else_as_
 
 #[test]
 fn a_program_that_cannot_be_started_under_private_files_is_still_a_failure_naming_it() {
+    let _standins = Standins::new();
     let missing = PathBuf::from("/nonexistent/drydock-test/op");
 
     let error = mac_running("DRYDOCK_OP", missing)

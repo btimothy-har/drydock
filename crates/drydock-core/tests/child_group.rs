@@ -26,11 +26,11 @@ fn once_shielded_every_child_but_op_runs_in_a_group_of_its_own_and_before_that_n
         ("DRYDOCK_TOFU", Program::Tofu, true, false),
         ("DRYDOCK_SSH", Program::Ssh, true, false),
     ];
-    let drydocks = group_of(&std::process::id().to_string());
-    assert!(!drydocks.is_empty());
 
     for (var, program, shielded, in_drydocks_group) in rows {
         let standins = Standins::new();
+        let drydocks = group_of(&std::process::id().to_string());
+        assert!(!drydocks.is_empty());
         let script = standins.script("child", SHOW_GROUP);
         let runner = mac_running(var, script);
         if shielded {
