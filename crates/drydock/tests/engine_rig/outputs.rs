@@ -3,6 +3,7 @@
 //! first four patch the rig's script of the program in place, so its own knobs stay as they are.
 
 use drydock::model::ServerFile;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -82,6 +83,7 @@ impl World {
         });
         let unlearned = ServerFile {
             host_key: None,
+            apps: BTreeMap::new(),
             ..server()
         };
         let record = row.map_or(unlearned, |row| row.record);

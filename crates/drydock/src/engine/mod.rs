@@ -18,16 +18,18 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
 
-use crate::model::{ServerFile, Settings};
+use crate::cloudflare::{self, Credential};
+use crate::model::{App, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::store::{ServerRow, StateFile, Store, Want, Write};
+use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
-use crate::tofu::{self, Mode, Summary, Tofu};
+use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
-use destroy::Removal;
+use destroy::{Removal, address_rows, any_public, machine_of};
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, LOGIN_KEY_PAIR_OF, MACHINE, Plan, Step, Verb};
 
@@ -198,10 +200,7 @@ fn record_of(
 
 // What the plan counts for the server, as its step words it.
 fn server_counts(name: &ServerName, own: &Summary) -> String {
-    format!(
-        "server {name} (add {}, change {}, destroy {})",
-        own.add, own.change, own.remove
-    )
+    format!("server {name} ({})", own.counts())
 }
 
 const NO_SETTINGS: &str = "1Password holds no settings yet: set drydock up first";
@@ -419,9 +418,22 @@ impl<'a> Engine<'a> {
 
         let record = shown.steps.len() - 1;
         let mut ending = Ending::Done;
+        // OpenTofu's one apply does what every row it shows says; the rows after the first
+        // have nothing left to do.
+        let mut applied = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
+            let by_the_apply = match s.account {
+                Account::Vultr | Account::Cloudflare => true,
+                Account::Tailscale => s.verb == Verb::Remove && !s.removes_the_machine(),
+                _ => false,
+            };
+            if by_the_apply && applied {
+                emit(Event::StepStarted { step });
+                emit(Event::StepDone { step });
+                continue;
+            }
             // Asked at the top, so a stop that came while the last step ran leaves nothing to stop.
             if stop() {
                 if step == 0 {
@@ -436,7 +448,8 @@ impl<'a> Engine<'a> {
             }
             emit(Event::StepStarted { step });
             let done = match s.account {
-                Account::Vultr => {
+                _ if by_the_apply => {
+                    applied = true;
                     let ready = if replaces {
                         self.remove_old_device(&p, name, &mut notes)
                     } else {
@@ -555,17 +568,44 @@ impl<'a> Engine<'a> {
     // OpenTofu over the server's folder and the unpacked recipe. The machine's inputs are read
     // first, so a missing admin key is told before a missing credential.
     fn tofu(&self, lock: &Lock, p: &Prepared, action: &Action) -> Result<Tofu<'a>> {
+        let inputs = self.machine_inputs(p, action.name())?;
+        // The apps' addresses are in every plan, for OpenTofu would plan to destroy what an
+        // earlier run made if a run left them out.
+        let credential = self.credential_of(&p.record.apps)?;
+        self.tofu_over(lock, p, inputs, &p.record.apps, credential)
+    }
+
+    fn machine_inputs(&self, p: &Prepared, name: &ServerName) -> Result<Inputs<'a>> {
         let machine = Machine {
-            name: action.name(),
+            name,
             region: p.record.region.as_str(),
             size: p.record.size.as_str(),
             image: p.record.image.as_str(),
             network: p.settings.vultr.network.as_str(),
             tag: p.settings.tags.server.as_str(),
         };
-        let inputs = inputs(&machine, self.item)?;
+        inputs(&machine, self.item)
+    }
+
+    // OpenTofu over `apps` as its addresses.
+    fn tofu_over(
+        &self,
+        lock: &Lock,
+        p: &Prepared,
+        mut inputs: Inputs<'a>,
+        apps: &BTreeMap<AppName, App>,
+        credential: Option<Credential>,
+    ) -> Result<Tofu<'a>> {
+        Addresses::new(&p.settings, apps, credential)?.add_to(&mut inputs);
         let recipe = self.workdir.unpack_recipe(lock)?;
         Ok(Tofu::new(self.runner, recipe, p.dir().state_path(), inputs))
+    }
+
+    // The Cloudflare item, read when one of the apps is public.
+    fn credential_of(&self, apps: &BTreeMap<AppName, App>) -> Result<Option<Credential>> {
+        any_public(apps)
+            .then(|| cloudflare::required(self.need_op()?))
+            .transpose()
     }
 
     // Reads the plan again, keeping OpenTofu's plan for the apply. It must be the one shown, and
@@ -632,18 +672,16 @@ impl<'a> Engine<'a> {
         };
         let mut steps = Vec::new();
         let known = p.record.host_key.is_some() && !changes.machine_made;
-        if !changes.is_empty() {
-            let verb = match changes {
-                _ if destroy => Verb::Remove,
-                Summary {
-                    add: 0,
-                    remove: 1..,
-                    ..
-                } => Verb::Remove,
-                Summary { remove: 1.., .. } => Verb::Replace,
-                Summary { change: 0, .. } => Verb::Create,
-                _ => Verb::Change,
-            };
+        let machine;
+        let own: &Summary = if destroy {
+            steps.extend(address_rows(name, &changes, &p.record.apps));
+            machine = machine_of(&changes);
+            &machine
+        } else {
+            &changes
+        };
+        if !own.is_empty() {
+            let verb = if destroy { Verb::Remove } else { own.verb() };
             // A server the store holds before this step is not undone by destroying it; a
             // leftover is stored first, so the plan after it words this step as the one before.
             let undo = (!destroy && p.row.is_none() && p.left.is_none())
@@ -651,7 +689,7 @@ impl<'a> Engine<'a> {
             // A replace takes the old machine's device off the tailnet in this step, right before
             // the apply: the new machine then joins under the name, and the wait finds it and not
             // the old device.
-            let counts = server_counts(name, &changes);
+            let counts = server_counts(name, own);
             let target = if held && changes.machine_made {
                 format!("{counts}; the machine being replaced leaves the tailnet first")
             } else {

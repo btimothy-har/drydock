@@ -18,6 +18,7 @@ const WITH_KEY_DONE: &str =
 fn with_apps() -> World {
     let world = World::over_vault().made_for_a_destroy();
     world.give_apps();
+    world.put_cloudflare_item();
     for (title, tag) in [
         ("login key orchard lantern", "drydock"),
         ("login key orchard tally", "owner"),
@@ -32,6 +33,7 @@ fn with_apps() -> World {
 fn in_memory_with_apps() -> World {
     let world = World::in_memory().made_for_a_destroy();
     world.give_apps();
+    world.put_cloudflare_item();
     world
 }
 
@@ -96,6 +98,7 @@ fn a_destroy_deletes_the_login_keys_drydock_made_for_the_server_and_no_other_ite
     assert_eq!(story(&ran.events), WITH_KEY_DONE);
     // The owner's item titled like the key of `tally`, and another server's key, stay.
     let kept = [
+        "cloudflare",
         "login key orchard tally",
         "login key pear lantern",
         "settings",
@@ -114,7 +117,7 @@ fn a_destroy_whose_apply_failed_deletes_no_login_key() {
         story(&ran.events),
         "start 0, failed 0, start 3, done 3, Failed"
     );
-    assert_eq!(world.vault_titles().len(), 5, "every item is still there");
+    assert_eq!(world.vault_titles().len(), 6, "every item is still there");
 }
 
 #[test]
@@ -132,6 +135,9 @@ fn a_destroy_is_refused_when_the_engine_has_no_op_client() {
     );
 }
 
+// What the state holds when only the Service of `tally` is left of what OpenTofu made.
+const ONLY_A_SERVICE: &str = r#"[{"type":"tailscale_service","name":"private"}]"#;
+
 // The record has no app, and the vault holds a key of the server.
 fn in_memory_with_a_key_and_no_app() -> World {
     let world = World::in_memory().made_for_a_destroy();
@@ -144,7 +150,7 @@ type Case = (&'static str, fn() -> World, &'static str, &'static str);
 
 #[test]
 fn a_destroy_that_removes_no_machine_is_refused_while_vultr_holds_a_server_of_the_name() {
-    let rows: [Case; 2] = [
+    let rows: [Case; 3] = [
         (
             "nothing is left, and the record has apps",
             in_memory_with_apps,
@@ -156,6 +162,12 @@ fn a_destroy_that_removes_no_machine_is_refused_while_vultr_holds_a_server_of_th
             in_memory_with_a_key_and_no_app,
             "[]",
             r#""server orchard", "login key orchard tally""#,
+        ),
+        (
+            "only an address is left, and the record has apps",
+            in_memory_with_apps,
+            ONLY_A_SERVICE,
+            r#""server orchard""#,
         ),
     ];
     for (case, world, state, items) in rows {
