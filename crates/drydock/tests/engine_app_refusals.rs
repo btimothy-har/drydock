@@ -110,6 +110,17 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "badexample.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
         ),
         (
+            "a public host that is not the app under a domain of the item",
+            |apps| apps.world.put_cloudflare_item(),
+            add(
+                "lantern",
+                Some(18090),
+                None,
+                Some("lantern.sub.example.test"),
+            ),
+            "lantern.sub.example.test is not lantern under a domain of the Cloudflare item: its domains are example.test: add the app under one of them",
+        ),
+        (
             "a plan that also changes the machine",
             |apps| apps.world.set("plan-summary", REPLACE_MACHINE),
             tally(),

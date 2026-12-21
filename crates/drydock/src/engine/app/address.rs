@@ -68,6 +68,19 @@ impl<'a> Engine<'a> {
         let domains: Vec<Zone> = credential.iter().flat_map(|c| c.domains.clone()).collect();
         let inputs = self.machine_inputs(p, job.server)?;
         let tofu = self.tofu_over(lock, p, inputs, apps, credential)?;
+        if let Some(wanted) = job.wanted()
+            && let Some(host) = &wanted.public
+            && !domains
+                .iter()
+                .any(|domain| host.as_str() == format!("{}.{domain}", job.app))
+        {
+            let names: Vec<&str> = domains.iter().map(Zone::as_str).collect();
+            return Err(Error::failure(format!(
+                "{host} is not {} under a domain of the Cloudflare item: its domains are {}: add the app under one of them",
+                job.app,
+                names.join(", ")
+            )));
+        }
         tofu.init()?;
         let changes = if save {
             tofu.plan_to_apply(Mode::Apply)?
