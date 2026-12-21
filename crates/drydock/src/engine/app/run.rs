@@ -124,17 +124,6 @@ pub(super) fn refuse_unless_shown(held: &Prepared, planned: &Plan, shown: &Plan)
     ))
 }
 
-// What the person does for a row they approve by hand, in the words of the row: where, and that
-// the tailnet's policy may have done it already.
-fn console_note(row: &str) -> String {
-    let (what, unless) = row.split_once(", unless ").unwrap_or((row, ""));
-    let what = what.replace(" as host ", " as the host ");
-    match unless {
-        "" => format!("{what} in Tailscale's console"),
-        policy => format!("{what} in Tailscale's console, unless {policy} automatically"),
-    }
-}
-
 impl<'a> Engine<'a> {
     pub(in crate::engine) fn run_app(
         &self,
@@ -180,12 +169,6 @@ impl<'a> Engine<'a> {
                         || (self.apply_address(&mut held, &tofu, action, &built, &mut c)
                             && c.asked()))
                 {
-                    for step in built.by_hand.clone() {
-                        c.emit(Event::StepByHand { step });
-                        c.emit(Event::Note {
-                            message: console_note(&built.plan.steps[step].target),
-                        });
-                    }
                     self.call_server(&mut held, &job, &remote, &built, &mut c);
                 }
                 // The one before the last row waits for a private name's Service to answer,

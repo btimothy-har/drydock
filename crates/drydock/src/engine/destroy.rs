@@ -57,6 +57,7 @@ pub(super) fn connector_row(changes: &Summary) -> Option<Step> {
         verb: Verb::Remove,
         target: TUNNEL_CONNECTOR.into(),
         undo: None,
+        footnote: None,
     })
 }
 

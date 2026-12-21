@@ -113,6 +113,9 @@ pub fn plan_lines(plan: &Plan, name: &ServerName) -> String {
             step.verb,
             step.target
         ));
+        if let Some(footnote) = &step.footnote {
+            lines.push(format!("note: {footnote}"));
+        }
         if let Some(word) = step.undo.as_deref()
             && !undo.contains(&word)
         {

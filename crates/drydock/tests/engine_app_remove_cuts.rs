@@ -256,7 +256,7 @@ fn a_stop_heard_after_the_last_ask_of_a_remove_never_stops_it() {
 }
 
 #[test]
-fn an_add_of_an_app_after_its_remove_asks_for_the_approval_of_its_service_again() {
+fn an_add_of_an_app_after_its_remove_plans_its_service_again() {
     let apps = Apps::added();
     apps.finds(&[(SERVICE_TALLY, "delete")]);
     assert_eq!(apps.add(&remove_tally(false)).ending(), Ending::Done);
@@ -265,14 +265,10 @@ fn an_add_of_an_app_after_its_remove_asks_for_the_approval_of_its_service_again(
     let (planned, _) = apps.plan(&tally());
 
     let shown = rows(&planned.unwrap());
-    assert_eq!(shown.len(), 7, "{shown:?}");
+    assert_eq!(shown.len(), 6, "{shown:?}");
     assert_eq!(
         shown[1],
         r#"Tailscale create service: tally (add 1, change 0, destroy 0)"#
-    );
-    assert_eq!(
-        shown[2],
-        r#"Tailscale by hand approve orchard as host of Service "tally", unless the tailnet's policy approves it"#
     );
 }
 

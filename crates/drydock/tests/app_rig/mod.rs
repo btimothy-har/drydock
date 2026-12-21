@@ -339,6 +339,7 @@ pub fn row(account: Account, verb: Verb, target: &str, undo: Option<&str>) -> St
         verb,
         target: target.to_owned(),
         undo: undo.map(str::to_owned),
+        footnote: None,
     }
 }
 
