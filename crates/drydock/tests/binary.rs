@@ -258,7 +258,7 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
 
     let (out, err, code) = rig.drydock("server new orchard --yes");
 
-    let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (the screen does it, and this build has no screen yet)\n";
+    let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (run drydock with no arguments to do it)\n";
     assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
     assert_eq!(rig.world.vault_titles(), ["settings"]);
 }

@@ -13,6 +13,8 @@ mod pick;
 mod plan_run;
 mod scroll;
 mod select;
+mod work;
+mod workers;
 
 use std::time::Duration;
 
@@ -35,6 +37,11 @@ use new_server::NewServer;
 use pick::Pick;
 use plan_run::{Kept, Review, Run, Said, Shown};
 pub use select::Selected;
+pub use work::{
+    create_action, create_worker, list_action, plan_action, plan_server, run_action, run_server,
+    unlock_action,
+};
+pub use workers::Workers;
 
 /// What Home shows: the servers the store holds.
 #[derive(Debug, Default)]

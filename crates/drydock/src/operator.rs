@@ -7,7 +7,7 @@ use drydock_core::types::Hostname;
 use serde_json::json;
 
 use crate::model::Settings;
-use crate::op::{Field, OPERATOR_FIELDS, OPERATOR_ITEM, OpClient, SSH_KEY_ITEM};
+use crate::op::{Field, Item, OPERATOR_FIELDS, OPERATOR_ITEM, OpClient, SSH_KEY_ITEM};
 use crate::store::{Store, Want};
 use crate::vendor::{Check, VULTR_OS, check_first_start};
 
@@ -70,6 +70,16 @@ pub fn first_start(
         .collect();
     op.create_item(op.vault(), OPERATOR_ITEM, &fields)?;
     Ok(Some(()))
+}
+
+/// The operator item, or why drydock is not set up in this vault yet.
+pub fn read_item(op: &OpClient) -> Result<Item> {
+    op.operator_item(|_| {})?.ok_or_else(|| {
+        Error::failure(format!(
+            "there is no operator item in vault {}: the first start has not been done (run drydock with no arguments to do it)",
+            op.vault()
+        ))
+    })
 }
 
 fn first_settings(tailnet: &Hostname, network: &str) -> Result<Settings> {

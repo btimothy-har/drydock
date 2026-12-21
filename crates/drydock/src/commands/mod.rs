@@ -13,6 +13,7 @@ use drydock_core::process::{Cancel, Runner};
 
 use crate::engine::Engine;
 use crate::op::OpClient;
+use crate::operator;
 use crate::remote::plain;
 use crate::store::OnePasswordStore;
 use crate::workdir::Workdir;
@@ -70,12 +71,7 @@ fn plan_and_run(
     runner: &Runner,
     cancel: &Cancel,
 ) -> Result<()> {
-    let item = op.operator_item(|_| {})?.ok_or_else(|| {
-        Error::failure(format!(
-            "there is no operator item in vault {}: the first start has not been done (the screen does it, and this build has no screen yet)",
-            op.vault()
-        ))
-    })?;
+    let item = operator::read_item(op)?;
     let store = OnePasswordStore::new(
         OpClient::from_environment()
             .with_cancel(cancel)
