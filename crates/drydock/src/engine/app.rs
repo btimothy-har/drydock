@@ -5,8 +5,10 @@
 //! then the key item (made once, read on every rerun), then the entry with the key, then asks the
 //! server; a remove asks the server, purges, takes the entry out, then deletes the key item. An
 //! app changes the record's `apps` and the server, never the machine: it reads the server's
-//! folder only for what a killed run left in it, and runs no OpenTofu.
+//! folder for what a killed run left in it; an add also reads OpenTofu's plan over the apps'
+//! addresses and refuses it when it reaches the machine, and a remove runs no OpenTofu.
 
+mod address;
 mod key;
 mod remove;
 mod rows;
@@ -25,6 +27,7 @@ use crate::model::{App, ServerFile};
 use crate::op::OpClient;
 use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
+use crate::workdir::Lock;
 use rows::{Built, app_plan, describe, request_for};
 
 // What a person asked of one app.
@@ -112,12 +115,12 @@ pub fn free_port(server: &ServerName, taken: impl IntoIterator<Item = Port>) -> 
 }
 
 impl<'a> Engine<'a> {
-    pub(super) fn plan_app(&self, p: &Prepared, action: &Action) -> Result<Plan> {
+    pub(super) fn plan_app(&self, lock: &Lock, p: &Prepared, action: &Action) -> Result<Plan> {
         let job = Job::of(action, &p.record)?;
         if let Some(left) = self.leftovers(p, &job)? {
             return Ok(left);
         }
-        self.build_app(p, &job).map(|(_, built)| built.plan)
+        self.build_app(lock, p, &job).map(|(_, built)| built.plan)
     }
 
     // The client the login key items are made, read and deleted through.
@@ -129,7 +132,7 @@ impl<'a> Engine<'a> {
 
     // The plan and what it was made from, with the login every call to the server of the action
     // goes over: its key is in the agent for `app_window`.
-    fn build_app(&self, p: &Prepared, job: &Job) -> Result<(Login<'a>, Built)> {
+    fn build_app(&self, lock: &Lock, p: &Prepared, job: &Job) -> Result<(Login<'a>, Built)> {
         let record = &p.record;
         match &job.change {
             Change::Add(wanted) => {
@@ -166,6 +169,7 @@ impl<'a> Engine<'a> {
             let mut after = record.clone();
             after.apps.insert(job.app.clone(), wanted.clone());
             after.check()?;
+            self.check_addresses(lock, p, job, wanted, &after.apps)?;
         }
         let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(

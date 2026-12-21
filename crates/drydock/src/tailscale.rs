@@ -1,5 +1,6 @@
 //! Tailscale's device API through `curl`, with a token made from the operator's OAuth client:
-//! the machines of a name that carry the servers' tag, and the removal of one.
+//! the machines of a name that carry the servers' tag, the removal of one, and the read of the
+//! tailnet's Services.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
@@ -8,6 +9,8 @@ use serde_json::Value;
 use crate::vendor::Vendors;
 
 const DEVICE: &str = "https://api.tailscale.com/api/v2/device";
+const SERVICES: &str = "https://api.tailscale.com/api/v2/tailnet/-/services";
+const SERVICES_REFUSED: &str = "Tailscale would not list this tailnet's Services: a private name needs Services and an OAuth client that may read them; a public name alone needs neither";
 const DELETE_REFUSED: &str = "Tailscale refused to remove the machine or did not answer: the client needs the scope \"devices:core\" with write access, and this Mac must be online";
 
 /// A machine as Tailscale lists it: its id (what a removal is asked with) and its full name.
@@ -74,6 +77,27 @@ impl<'a> Client<'a> {
                 DELETE_REFUSED,
             )
             .map(|_| ())
+    }
+
+    /// Whether the tailnet holds a Service named `name`.
+    pub fn has_service(&self, name: &str) -> Result<bool> {
+        let token = self.vendors.token(self.client_id, self.client_secret)?;
+        let body = self.vendors.call(
+            &["--header", "@-"],
+            SERVICES,
+            token.header(),
+            SERVICES_REFUSED,
+        )?;
+        let answer: Value =
+            serde_json::from_slice(&body).map_err(|_| Error::failure(SERVICES_REFUSED))?;
+        let listed = ["vipServices", "services"]
+            .iter()
+            .find_map(|key| answer[key].as_array())
+            .ok_or_else(|| Error::failure(SERVICES_REFUSED))?;
+        Ok(listed.iter().any(|service| {
+            let listed = service["name"].as_str().unwrap_or_default();
+            listed.strip_prefix("svc:").unwrap_or(listed) == name
+        }))
     }
 }
 

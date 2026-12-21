@@ -109,6 +109,8 @@ struct Prepared<'l> {
     dir: Option<ServerDir<'l>>,
     record: ServerFile,
     left: Option<Left>,
+    // The other servers' records, which an app's names are checked against.
+    others: BTreeMap<ServerName, ServerFile>,
 }
 
 impl Prepared<'_> {
@@ -315,7 +317,7 @@ impl<'a> Engine<'a> {
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
         let mut plan = if action.is_app() {
-            self.plan_app(&p, action)?
+            self.plan_app(&lock, &p, action)?
         } else {
             let tofu = self.tofu(&lock, &p, action)?;
             self.build(&p, &tofu, action, false)?.0
@@ -566,6 +568,11 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
+        let others = snapshot
+            .servers
+            .into_iter()
+            .map(|(server, row)| (server, row.record))
+            .collect();
         let vault_id = self.item.vault_id()?;
         let mut dir = self.workdir.server(lock, name, row.as_ref())?;
         dir.claim(vault_id)?;
@@ -597,6 +604,7 @@ impl<'a> Engine<'a> {
             dir: Some(dir),
             record,
             left,
+            others,
         })
     }
 
