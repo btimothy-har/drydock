@@ -13,6 +13,10 @@
 //! - `apply-settles`: a successful apply leaves nothing more for the plan to find;
 //! - `logs-tofu`: `tofu apply` and `tofu output` are also lines of `calls`, among the `op` and `ssh` ones;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
+//! - `staged` and `built`: the tree name the server holds and, once `built` exists, its build,
+//!   which the install's probe answers; `build-fails`: the install's build fails with the
+//!   standard error it holds; `setup-says`: what the first setup's status says (`status: done`
+//!   when none);
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zone-<domain>` and `record-<host>`.
 #![allow(dead_code)]
@@ -112,6 +116,28 @@ if [ -s "$known" ]; then
 else
     echo "$host ssh-ed25519 $shows" >"$known"
 fi
+# The install: it asks the first setup's status, then the probe answers the staged name once a
+# build followed the stage, and the build fails with what `build-fails` holds. Each call is a
+# line of `install-calls`.
+last=; for a in "$@"; do last=$a; done
+case $last in
+*"cloud-init status"*)
+    echo setup >>"$d/install-calls"
+    cat "$d/setup-says" 2>/dev/null || echo "status: done"
+    exit 0 ;;
+*"cat /var/lib/drydock/stage/COMMIT"*)
+    echo probe >>"$d/install-calls"
+    [ -e "$d/built" ] && exec cat "$d/staged"
+    exit 1 ;;
+*"tar -x"*)
+    echo stage >>"$d/install-calls"
+    cat >/dev/null
+    rm -f "$d/built"; echo "${last##* }" >"$d/staged"; exit 0 ;;
+*"build --cores"*)
+    echo build >>"$d/install-calls"
+    [ -e "$d/build-fails" ] && { cat "$d/build-fails" >&2; exit 1; }
+    : >"$d/built"; exit 0 ;;
+esac
 # The server's stop of the tunnel connector: how many applies had run when it was called, and,
 # when asked, a stop that fails or that does not answer.
 case "$*" in *stop-tunnel*)

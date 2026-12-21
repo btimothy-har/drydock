@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 /// What the login step of a new server says when it learns the host key.
 pub const ADMIN_LOGIN: &str = "admin login";
 
+/// What the target of the step that installs the server program on a new server is.
+pub const SERVER_INSTALL: &str =
+    "drydock-server, built on the server; skipped when it already holds this version";
+
 /// What the target of the step that removes the server's machine from Tailscale starts with.
 pub const MACHINE: &str = "machine ";
 
@@ -71,6 +75,13 @@ impl Step {
     /// The login that learns the server's host key, not the one that checks it against the record.
     pub fn learns_the_host_key(&self) -> bool {
         self.account == Account::Server && self.verb == Verb::Check && self.target == ADMIN_LOGIN
+    }
+
+    /// The step that installs the server program on a new server.
+    pub fn installs_the_server(&self) -> bool {
+        self.account == Account::Server
+            && self.verb == Verb::Install
+            && self.target == SERVER_INSTALL
     }
 
     /// The step that takes the server's machine out of Tailscale.

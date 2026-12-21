@@ -18,7 +18,7 @@ fn step(account: Account, verb: Verb, target: &str, undo: Option<&str>) -> Step 
 }
 
 #[test]
-fn a_plan_of_a_new_server_creates_it_waits_for_it_logs_in_and_records_it() {
+fn a_plan_of_a_new_server_creates_it_waits_for_it_logs_in_installs_the_program_and_records_it() {
     let world = World::in_memory();
     let engine = world.engine();
 
@@ -41,6 +41,12 @@ fn a_plan_of_a_new_server_creates_it_waits_for_it_logs_in_and_records_it() {
                 None,
             ),
             step(Account::Server, Verb::Check, "admin login", None),
+            step(
+                Account::Server,
+                Verb::Install,
+                "drydock-server, built on the server; skipped when it already holds this version",
+                None,
+            ),
             step(Account::OnePassword, Verb::Record, "server orchard", None),
         ],
     };
