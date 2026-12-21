@@ -8,7 +8,7 @@ mod support;
 
 use std::io::Cursor;
 
-use app_rig::{Apps, add, remove_tally};
+use app_rig::{Apps, LANTERN, RECORD_LANTERN, ROUTE, TUNNEL, add, remove_tally};
 use common::runner_of;
 use drydock::commands::app;
 use drydock::commands::server::{self, Request};
@@ -157,6 +157,37 @@ fn a_purge_takes_out_the_app_an_add_made_and_a_remove_of_an_app_that_is_not_ther
     assert_eq!(apps.entry(), None);
     assert_eq!(out, "");
     assert_eq!(absent, Err(Error::failure("tally is not on orchard")));
+}
+
+const LAST_PUBLIC_REMOVED: &str = "Remove app lantern from orchard\n\
+    1. orchard remove tunnel connector\n\
+    2. Cloudflare remove tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)\n\
+    3. orchard remove user lantern\n\
+    4. 1Password record app lantern on orchard\n\
+    prepare: read 1Password, plan; nothing changes\n\
+    1/4 orchard remove tunnel connector\n\
+    1/4 done\n\
+    2/4 Cloudflare remove tunnel orchard, the route and DNS record lantern.example.test (add 0, change 0, destroy 3)\n\
+    2/4 done\n\
+    3/4 orchard remove user lantern\n\
+    3/4 done\n\
+    4/4 1Password record app lantern on orchard\n\
+    4/4 done\n\
+    finished: done\n";
+
+#[test]
+fn a_remove_of_the_last_public_app_prints_the_connectors_stop_first_and_runs_it_first() {
+    let apps = Apps::holding_public(&[("lantern", LANTERN)]);
+    apps.finds(&[
+        (TUNNEL, "delete"),
+        (ROUTE, "delete"),
+        (RECORD_LANTERN, "delete"),
+    ]);
+
+    let (out, done) = run(&apps, "remove orchard lantern --yes");
+
+    assert_eq!(out, LAST_PUBLIC_REMOVED);
+    assert_eq!(done, Ok(()));
 }
 
 #[test]
