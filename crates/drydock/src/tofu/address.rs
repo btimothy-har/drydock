@@ -1,15 +1,18 @@
-//! What an app's addresses ask of OpenTofu: the apps a server wants, rendered for the
-//! description's `apps` variable with the zone of each public host.
+//! What an app's addresses ask of OpenTofu and what its plan says back: the apps a server wants,
+//! rendered for the description's `apps` variable with the zone of each public host; the plan's
+//! objects told from the machine, the drift lines and the names in an "already exists" failure;
+//! and the steps that define a Service or the tunnel (`define_service`, `define_public`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
-use drydock_core::types::{AppName, Hostname, Port, ServiceName, Zone};
+use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, Zone};
 use serde::Serialize;
 
 use super::{Inputs, Summary};
 use crate::cloudflare::{Credential, ITEM};
+use crate::engine::plan::{Account, Step, Verb};
 use crate::model::{App, Settings};
 
 // Environment variables reach `tofu` as variables of the description or as the provider's
@@ -219,4 +222,66 @@ pub fn drift(plan: &Summary) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// The steps that define, change or remove the Services a plan names. A Service's host is
+/// approved by the tailnet's policy when it has an auto-approval for the apps' tag, which drydock
+/// does not read, and else by the owner in Tailscale's console: a new Service is followed by that
+/// step, and so is every private app's Service when the plan makes the machine, because a new
+/// device is a new host to approve. The steps carry no undo: the action owns it.
+pub fn define_service(
+    server: &ServerName,
+    plan: &Summary,
+    apps: &BTreeMap<AppName, App>,
+) -> Vec<Step> {
+    let mut services: Vec<(&str, &Resource)> = plan
+        .resources
+        .iter()
+        .filter(|r| r.kind() == SERVICE)
+        .filter_map(|r| Some((r.key()?, r)))
+        .collect();
+    services.sort_by_key(|(name, _)| *name);
+    let mut approve: BTreeSet<&str> = services
+        .iter()
+        .filter(|(_, r)| matches!(r.action, Action::Create | Action::Replace))
+        .map(|(name, _)| *name)
+        .collect();
+    // An app the record still holds has no Service the plan deletes, so every private name
+    // here is one to approve.
+    if plan.machine_made {
+        approve.extend(
+            apps.values()
+                .filter_map(|app| app.private.as_ref())
+                .map(ServiceName::as_str),
+        );
+    }
+    let mut steps = Vec::new();
+    if !services.is_empty() {
+        let own = Summary::of(services.iter().map(|(_, r)| (*r).clone()).collect());
+        let names: Vec<String> = services.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+        steps.push(step(
+            Account::Tailscale,
+            own.verb(),
+            format!("Service {} ({})", names.join(", "), own.counts()),
+        ));
+    }
+    steps.extend(approve.into_iter().map(|name| {
+        step(
+            Account::Tailscale,
+            Verb::ByHand,
+            format!(
+                "approve {server} as host of Service \"{name}\", unless the tailnet's policy approves it"
+            ),
+        )
+    }));
+    steps
+}
+
+fn step(account: Account, verb: Verb, target: String) -> Step {
+    Step {
+        account,
+        verb,
+        target,
+        undo: None,
+    }
 }
