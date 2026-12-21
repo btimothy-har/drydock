@@ -48,7 +48,7 @@ fn rig((vpcs, os, token): (&str, &str, &str)) -> Rig {
         ("token", token, 0),
         ("devices", DEVICES, 0),
     ]);
-    let runner = runner_of(&[("DRYDOCK_CURL", &curl)]);
+    let runner = runner_of(&[("DRYDOCK_CURL", &curl), ("DRYDOCK_TOFU", &op.tofu())]);
     Rig { op, runner }
 }
 

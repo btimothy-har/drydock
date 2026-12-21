@@ -33,6 +33,19 @@ pub fn still_running(state: &Path) -> bool {
         .is_ok_and(|out| matches!(out.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
+/// Refuses, in words a person can act on, when `tofu` cannot be started: the first start and
+/// every plan check it before they do anything else.
+pub fn require_installed(runner: &Runner) -> Result<()> {
+    if runner.can_start(Program::Tofu) {
+        return Ok(());
+    }
+    Err(Error::failure(format!(
+        "OpenTofu is not installed: drydock needs the program \"{}\" on its PATH (https://opentofu.org/docs/intro/install/); or set {} to where it is",
+        Program::Tofu.name(),
+        Program::Tofu.env_var()
+    )))
+}
+
 /// What a command gives `tofu`: non-secret variables as arguments, secrets in the environment.
 /// `rendered` are secrets the caller made, which nothing else owns.
 pub struct Inputs<'a> {

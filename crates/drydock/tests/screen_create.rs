@@ -8,7 +8,7 @@ mod support;
 mod vault;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::{FakeOp, NO_WAIT, first, runner_of};
 use drydock::operator::{DEFAULT_REGION, DEFAULT_SIZE};
@@ -32,6 +32,7 @@ const REFUSE_OPERATOR: &str = "v=$d/vault\n[ -f \"$d/refuse-operator\" ] && grep
 struct Rig {
     op: FakeOp,
     curl: PathBuf,
+    tofu: PathBuf,
 }
 
 fn rig(vpcs: &str) -> Rig {
@@ -43,12 +44,13 @@ fn rig(vpcs: &str) -> Rig {
         ("token", TOKEN, 0),
         ("devices", DEVICES, 0),
     ]);
-    Rig { op, curl }
+    let tofu = op.tofu();
+    Rig { op, curl, tofu }
 }
 
 impl Rig {
     fn runner(&self) -> Runner {
-        runner_of(&[("DRYDOCK_CURL", &self.curl)])
+        runner_of(&[("DRYDOCK_CURL", &self.curl), ("DRYDOCK_TOFU", &self.tofu)])
     }
 
     fn store(&self) -> OnePasswordStore {
@@ -108,6 +110,30 @@ fn a_failed_check_is_the_only_message_and_nothing_is_written() {
             ("Tailscale", true)
         ]
     );
+    assert!(store.calls().is_empty(), "{:?}", store.calls());
+    assert_eq!(rig.op.recorded("count"), None);
+}
+
+#[test]
+fn a_first_start_without_opentofu_says_how_to_get_it_and_calls_no_vendor_and_writes_nothing() {
+    let rig = rig(NETWORKS);
+    let inner = rig.store();
+    let store = CountingStore::over(&inner);
+    let runner = runner_of(&[
+        ("DRYDOCK_CURL", &rig.curl),
+        ("DRYDOCK_TOFU", Path::new("/nowhere/tofu")),
+    ]);
+
+    let sent = rig.start_on(&runner, &rig.op.child(), &store);
+
+    let [Msg::Created(Err(refused))] = &sent[..] else {
+        panic!("expected the refusal alone, got {} messages", sent.len());
+    };
+    assert_eq!(
+        refused.message,
+        "OpenTofu is not installed: drydock needs the program \"tofu\" on its PATH (https://opentofu.org/docs/intro/install/); or set DRYDOCK_TOFU to where it is"
+    );
+    assert_eq!(rig.op.curl_run(1), None);
     assert!(store.calls().is_empty(), "{:?}", store.calls());
     assert_eq!(rig.op.recorded("count"), None);
 }

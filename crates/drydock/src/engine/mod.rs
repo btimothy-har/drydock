@@ -335,6 +335,7 @@ impl<'a> Engine<'a> {
     /// What the action would do, read from the store, the accounts and the recipe; nothing is
     /// held when it returns.
     pub fn plan(&self, action: &Action) -> Result<Plan> {
+        tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
         let mut plan = if action.is_app() {

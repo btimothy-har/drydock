@@ -273,6 +273,19 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
 }
 
 #[test]
+fn a_plan_without_opentofu_says_how_to_get_it_and_changes_nothing() {
+    let rig = Rig::new();
+    fs::remove_file(rig.dir.join("tofu")).unwrap();
+
+    let (out, err, code) = rig.drydock("server new orchard --yes");
+
+    let said = "drydock: OpenTofu is not installed: drydock needs the program \"tofu\" on its PATH (https://opentofu.org/docs/intro/install/); or set DRYDOCK_TOFU to where it is\n";
+    assert_eq!((out.as_str(), code), ("", Some(1)));
+    assert!(err.ends_with(said), "{err}");
+    assert_eq!(rig.world.vault_titles(), ["settings"]);
+}
+
+#[test]
 fn ctrl_c_during_a_step_ends_the_run_stopped_after_the_record_and_cuts_nothing() {
     // How many Ctrl-Cs, and what was said of them.
     let rows = [

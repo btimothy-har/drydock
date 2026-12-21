@@ -161,6 +161,11 @@ impl FakeOp {
         self.script("curl", CURL)
     }
 
+    /// A stand-in `tofu` that only has to be there to start, for a run that never uses it.
+    pub fn tofu(&self) -> std::path::PathBuf {
+        self.script("tofu", "#!/bin/sh\nexit 0\n")
+    }
+
     /// The arguments and the standard input of curl run `n` (from 1); `None` when there was no such run.
     pub fn curl_run(&self, n: u32) -> Option<(Vec<String>, String)> {
         let argv = self.standins.recorded(&format!("curl-argv.{n}"))?;
