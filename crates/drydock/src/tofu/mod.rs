@@ -13,6 +13,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Output, Program, Runner, Secret};
 use serde_json::Value;
 
+use crate::engine::plan::Verb;
 use address::{Action, Resource};
 
 // The files a command that changes a state prints to, beside the state.
@@ -71,6 +72,59 @@ impl Summary {
     /// Nothing to apply; objects found changed outside drydock are no change.
     pub fn is_empty(&self) -> bool {
         self.add == 0 && self.change == 0 && self.remove == 0
+    }
+
+    /// A summary of these objects alone, counted as the plan's rows count them: a replacement
+    /// is both an add and a destroy.
+    pub fn of(resources: Vec<Resource>) -> Summary {
+        let counted = |wanted: &[Action]| {
+            resources
+                .iter()
+                .filter(|r| wanted.contains(&r.action))
+                .count() as u32
+        };
+        Summary {
+            add: counted(&[Action::Create, Action::Replace]),
+            change: counted(&[Action::Update]),
+            remove: counted(&[Action::Delete, Action::Replace]),
+            resources,
+            ..Summary::default()
+        }
+    }
+
+    /// The plan's counts as a plan row words them.
+    pub fn counts(&self) -> String {
+        format!(
+            "add {}, change {}, destroy {}",
+            self.add, self.change, self.remove
+        )
+    }
+
+    /// The verb of a plan row: by the listed objects when the plan lists them (all created, all
+    /// deleted, any replaced, else a change), else by the totals. A replaced object is what a
+    /// person must not miss, so one among others still says replace.
+    pub fn verb(&self) -> Verb {
+        let all = |action| self.resources.iter().all(|r| r.action == action);
+        if self.resources.is_empty() {
+            match self {
+                Summary {
+                    add: 0,
+                    remove: 1..,
+                    ..
+                } => Verb::Remove,
+                Summary { remove: 1.., .. } => Verb::Replace,
+                Summary { change: 0, .. } => Verb::Create,
+                _ => Verb::Change,
+            }
+        } else if all(Action::Create) {
+            Verb::Create
+        } else if all(Action::Delete) {
+            Verb::Remove
+        } else if self.resources.iter().any(|r| r.action == Action::Replace) {
+            Verb::Replace
+        } else {
+            Verb::Change
+        }
     }
 }
 

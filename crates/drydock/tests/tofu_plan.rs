@@ -5,8 +5,17 @@
 mod common;
 mod tofu_rig;
 
-use drydock::tofu::Mode;
+use drydock::engine::plan::Verb;
+use drydock::tofu::address::{Action, Resource};
+use drydock::tofu::{Mode, Summary};
 use tofu_rig::{SUMMARY_LINE, change, drifted, planned, world};
+
+fn resource(addr: &str, action: Action) -> Resource {
+    Resource {
+        addr: addr.to_owned(),
+        action,
+    }
+}
 
 #[test]
 fn a_plan_lists_each_object_it_creates_changes_or_deletes_and_each_one_found_changed_outside() {
@@ -48,4 +57,104 @@ fn a_plan_lists_each_object_it_creates_changes_or_deletes_and_each_one_found_cha
         ]
     );
     assert_eq!((summary.add, summary.change), (1, 1));
+}
+
+#[test]
+fn a_plans_counts_and_verb_follow_its_listed_objects_and_fall_back_to_its_totals() {
+    let svc =
+        |name: &str, action| resource(&format!("tailscale_service.private[\"{name}\"]"), action);
+    let totals = |add, change, remove, resources| Summary {
+        add,
+        change,
+        remove,
+        resources,
+        ..Summary::default()
+    };
+    let rows = [
+        (
+            "one created and one deleted is a change",
+            totals(
+                1,
+                0,
+                1,
+                vec![svc("a", Action::Create), svc("b", Action::Delete)],
+            ),
+            "add 1, change 0, destroy 1",
+            Verb::Change,
+        ),
+        (
+            "all created",
+            totals(
+                2,
+                0,
+                0,
+                vec![svc("a", Action::Create), svc("b", Action::Create)],
+            ),
+            "add 2, change 0, destroy 0",
+            Verb::Create,
+        ),
+        (
+            "all deleted",
+            totals(
+                0,
+                0,
+                2,
+                vec![svc("a", Action::Delete), svc("b", Action::Delete)],
+            ),
+            "add 0, change 0, destroy 2",
+            Verb::Remove,
+        ),
+        (
+            "a replacement is an add and a destroy, and a replace",
+            totals(1, 0, 1, vec![svc("a", Action::Replace)]),
+            "add 1, change 0, destroy 1",
+            Verb::Replace,
+        ),
+        (
+            "a replaced object among others makes the row a replace",
+            totals(
+                2,
+                0,
+                1,
+                vec![
+                    resource("tailscale_tailnet_key.join", Action::Create),
+                    resource("vultr_instance.server", Action::Replace),
+                ],
+            ),
+            "add 2, change 0, destroy 1",
+            Verb::Replace,
+        ),
+        (
+            "no objects listed, only removals in the totals",
+            totals(0, 0, 2, vec![]),
+            "add 0, change 0, destroy 2",
+            Verb::Remove,
+        ),
+        (
+            "no objects listed, additions and removals in the totals",
+            totals(1, 0, 1, vec![]),
+            "add 1, change 0, destroy 1",
+            Verb::Replace,
+        ),
+        (
+            "no objects listed, only additions in the totals",
+            totals(3, 0, 0, vec![]),
+            "add 3, change 0, destroy 0",
+            Verb::Create,
+        ),
+        (
+            "no objects listed, a change in the totals",
+            totals(2, 1, 0, vec![]),
+            "add 2, change 1, destroy 0",
+            Verb::Change,
+        ),
+    ];
+
+    for (case, plan, counts, verb) in rows {
+        assert_eq!(
+            (plan.counts().as_str(), plan.verb()),
+            (counts, verb),
+            "{case}"
+        );
+    }
 }
