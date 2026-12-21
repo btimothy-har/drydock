@@ -73,3 +73,19 @@ if ! grep -q 'apt-mark hold tailscale' <<<"$code"; then
   echo "the pinned Tailscale package must be held against upgrades" >&2
   exit 1
 fi
+# The tailnet connection must be opened after the firewall is up: a connection opened before its
+# rules is dropped by them, and tailscaled does not redial it. The check itself is shown to refuse
+# the code without the restart and with the restart before the firewall.
+restart_follows_firewall() {
+  awk '/systemctl enable --now nftables$/ { up = 1 } /systemctl restart tailscaled$/ && up { found = 1 } END { exit !found }' <<<"$1"
+}
+if ! restart_follows_firewall "$code"; then
+  echo "tailscaled must be restarted after the firewall is up" >&2
+  exit 1
+fi
+without=$(grep -v 'systemctl restart tailscaled' <<<"$code")
+first=$({ grep 'systemctl restart tailscaled' <<<"$code"; echo "$without"; })
+if restart_follows_firewall "$without" || restart_follows_firewall "$first"; then
+  echo "the restart check accepted code with no restart, or a restart before the firewall" >&2
+  exit 1
+fi
