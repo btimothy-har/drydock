@@ -225,7 +225,7 @@ fn a_confirmed_new_records_the_server_and_leaves_no_state_in_the_state_folder() 
     let (out, err, code) = rig.drydock("server new orchard --yes");
 
     assert_eq!(code, Some(0), "{err}");
-    let ends = "note: log in with: ssh admin@orchard\nfinished: done\n";
+    let ends = "note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert!(out.ends_with(ends), "{out}");
     // The operator item in two calls, the plan in two, the run in five.
     assert_eq!(err, "1Password approvals expected: 1 (9 op calls)\n");
