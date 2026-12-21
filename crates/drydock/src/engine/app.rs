@@ -183,7 +183,8 @@ impl<'a> Engine<'a> {
                 after.check()?;
                 let (tofu, changes) =
                     self.check_addresses(lock, p, job, wanted, &after.apps, save)?;
-                // The token the state holds already, which the server is asked with.
+                // The token the state holds already, which the server is asked with; the apply of
+                // this run makes it when there is none.
                 let token = match any_public(&after.apps) {
                     true => tofu.run_token()?.as_ref().map(WireToken::from_secret),
                     false => None,

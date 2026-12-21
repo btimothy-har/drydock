@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::process::Runner;
+use drydock_core::process::{Runner, Secret};
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
 
 use crate::cloudflare::{self, Credential};
@@ -111,6 +111,9 @@ struct Prepared<'l> {
     left: Option<Left>,
     // The other servers' records, which an app's names are checked against.
     others: BTreeMap<ServerName, ServerFile>,
+    // The token that runs the tunnel an add's apply made, read from OpenTofu's state before the
+    // state is stored and the folder with it goes.
+    run_token: Option<Secret>,
 }
 
 impl Prepared<'_> {
@@ -605,6 +608,7 @@ impl<'a> Engine<'a> {
             record,
             left,
             others,
+            run_token: None,
         })
     }
 
@@ -869,6 +873,11 @@ impl<'a> Engine<'a> {
         // `tofu` has ended, so its lines come now, together, not while it ran.
         for event in Event::output(step, said) {
             emit(event);
+        }
+        // A failed read is no token: the run then says there is none.
+        if applied.is_ok() && matches!(action, Action::AddApp { .. }) && any_public(&p.record.apps)
+        {
+            p.run_token = tofu.run_token().ok().flatten();
         }
         // The state OpenTofu wrote is stored, whether or not it succeeded; but a destroy that
         // succeeded has nothing worth storing, for its end forgets the server.

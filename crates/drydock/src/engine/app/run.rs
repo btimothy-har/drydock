@@ -3,7 +3,7 @@
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::APP_USER_PREFIX;
-use drydock_core::request::{Did, Outcome};
+use drydock_core::request::{Did, Outcome, WireToken};
 use drydock_core::types::{AppName, StepName};
 
 use super::rows::{Built, request_for, target_of};
@@ -177,7 +177,7 @@ impl<'a> Engine<'a> {
                             message: console_note(&built.plan.steps[step].target),
                         });
                     }
-                    self.call_server(&held, &job, &remote, &built, &mut c);
+                    self.call_server(&mut held, &job, &remote, &built, &mut c);
                 }
                 Ok(())
             }
@@ -260,7 +260,7 @@ impl<'a> Engine<'a> {
     // fails; the steps after it are never reached and have no event.
     pub(super) fn call_server(
         &self,
-        held: &Prepared,
+        held: &mut Prepared,
         job: &Job,
         remote: &Remote,
         built: &Built,
@@ -272,7 +272,16 @@ impl<'a> Engine<'a> {
         }
         c.emit(Event::StepStarted { step: range.start });
         let applied = request_for(&held.record, job, false).and_then(|mut request| {
-            request.tunnel_token.clone_from(&built.token);
+            request.tunnel_token = match held.run_token.take() {
+                Some(token) => Some(WireToken::from_secret(&token)?),
+                None => built.token.clone(),
+            };
+            if job.wanted().is_some_and(|w| w.public.is_some()) && request.tunnel_token.is_none() {
+                return Err(Error::failure(format!(
+                    "OpenTofu's output has no run token for the tunnel of {}: nothing was started on the server; run the same command again",
+                    job.server
+                )));
+            }
             remote.apply(&request)
         });
         let outcome = match applied {

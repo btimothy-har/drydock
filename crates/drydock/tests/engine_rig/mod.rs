@@ -9,6 +9,7 @@
 //!   leaves the state out;
 //! - `run-token`: the tunnel's run token that `tofu output` holds;
 //! - `tofu-says`: what the apply prints before its summary;
+//! - `apply-makes-token`: the run token the state holds once an apply has run;
 //! - `apply-settles`: a successful apply leaves nothing more for the plan to find;
 //! - `logs-tofu`: `tofu apply` and `tofu output` are also lines of `calls`, among the `op` and `ssh` ones;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
@@ -84,6 +85,7 @@ apply)
         echo "{\"type\":\"diagnostic\",\"diagnostic\":{\"severity\":\"error\",\"summary\":\"$(cat "$d/apply-fails")\"}}"
         exit 1
     fi
+    [ -e "$d/apply-makes-token" ] && cp "$d/apply-makes-token" "$d/run-token"
     [ -e "$d/apply-settles" ] && rm -f "$d/plan-summary"
     [ -e "$d/tofu-says" ] && cat "$d/tofu-says"
     echo '{"type":"change_summary","changes":{"add":2,"change":0,"remove":0}}' ;;
