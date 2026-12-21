@@ -2,7 +2,9 @@
 
 use drydock_core::paths::Paths;
 use drydock_core::state::State;
-use drydock_core::types::{AdminUser, HostAddress, StageDir, WorkspaceLabel};
+use drydock_core::types::{
+    AdminUser, HostAddress, ReleaseVersion, Sha256, StageDir, WorkspaceLabel,
+};
 use serde_json::{Value, json};
 
 const STATE: &str = include_str!("fixtures/state.json");
