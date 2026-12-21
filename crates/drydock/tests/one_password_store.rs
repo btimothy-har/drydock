@@ -558,12 +558,23 @@ fn a_write_whose_state_reads_back_other_than_written_fails_naming_the_server() {
 }
 
 #[test]
-fn a_state_that_holds_the_separator_of_the_read_is_refused_not_cut_short() {
+fn a_state_that_ends_with_a_newline_is_read_back_byte_for_byte() {
+    let rig = rig();
+    let text = format!("{STATE}\n");
+    write(&rig, server(), Some(state(&text)));
+
+    let held = rig.store.load(&wanting_orchard()).unwrap();
+
+    let read = held.servers[&orchard()].state.as_ref().unwrap();
+    assert_eq!(read.bytes(), text.as_bytes());
+}
+
+#[test]
+fn a_read_whose_files_do_not_all_come_back_is_refused_not_cut_short() {
     let rig = rig();
     write(&rig, server(), Some(state(STATE)));
-    let vault = rig.fake.path().parent().unwrap().join("vault");
-    // What the item now holds is not JSON text, which the separator byte can never be part of.
-    fs::write(vault.join("i3/state"), "{}\n\u{1e}1\n").unwrap();
+    // A program that succeeds and prints nothing of what was asked.
+    fs::write(rig.fake.path().parent().unwrap().join("inject-nothing"), "").unwrap();
 
     let refused = rig.store.load(&wanting_orchard()).unwrap_err();
 
