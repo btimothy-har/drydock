@@ -101,10 +101,10 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         ),
         Page::Home => {
             let marked = screen.selected();
-            let bar = if marked.is_some() {
-                "Up/Down select   n new server   q quit"
-            } else {
-                "n new server   q quit"
+            let bar = match &marked {
+                Some(Selected::Server(_)) => "Up/Down select   n new server   D destroy   q quit",
+                Some(_) => "Up/Down select   n new server   q quit",
+                None => "n new server   q quit",
             };
             (
                 vault_header(&screen.home),

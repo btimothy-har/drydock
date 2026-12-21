@@ -1,5 +1,6 @@
-//! The screen an owner works in: unlock, first start, Home, and a new server with its plan and run.
-//! `Screen` is the state of the pages and what a key or a message from a worker does to it.
+//! The screen an owner works in: unlock, first start, Home, and a new server or a destroy with its
+//! plan and run. `Screen` is the state of the pages and what a key or a message from a worker does
+//! to it.
 
 mod agent;
 mod draw;
@@ -220,8 +221,10 @@ impl Screen {
                     Ok(plan) => review.shown = Some(Shown { plan }),
                     Err(error) => {
                         let kept = std::mem::take(&mut review.kept);
-                        self.page =
-                            kept.back(format!("The plan could not be made: {}", error.message));
+                        self.page = kept.back(
+                            format!("The plan could not be made: {}", error.message),
+                            &mut self.home,
+                        );
                     }
                 }
             }
@@ -294,6 +297,14 @@ impl Screen {
                 self.page = Page::New(NewServer::new(self.home.defaults.clone()));
                 Step::Stay
             }
+            (Page::Home, Some('D')) => match self.selected() {
+                Some(Selected::Server(name)) => {
+                    let action = Action::Destroy { name };
+                    self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                    Step::PlanServer(action)
+                }
+                _ => Step::Stay,
+            },
             (Page::Home, _)
                 if (plain && matches!(key.code, KeyCode::Up | KeyCode::Down))
                     || matches!(letter, Some('j' | 'k')) =>
@@ -339,7 +350,9 @@ impl Screen {
                 Step::Stay
             }
             (Page::Review(review), _)
-                if review.shown.is_some() && (key.code == KeyCode::Esc || letter == Some('n')) =>
+                if review.shown.is_some()
+                    && (key.code == KeyCode::Esc
+                        || (letter == Some('n') && !review.asks_name())) =>
             {
                 self.page = Page::home();
                 Step::Stay
