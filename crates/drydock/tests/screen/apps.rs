@@ -610,14 +610,12 @@ fn enter_derives_the_private_and_public_names_from_the_switch_and_the_choice() {
 
 #[test]
 fn one_character_or_one_backspace_in_the_port_makes_it_the_persons_and_is_checked() {
-    let offer = offered().to_string();
     // The offer is five digits, so one more or one less is out of the range.
-    let (more, fewer) = (format!("{offer}1"), offer[..4].to_owned());
     let table = [
-        ("a character", press('1'), more),
-        ("a backspace", key(KeyCode::Backspace), fewer),
+        ("a character", press('1')),
+        ("a backspace", key(KeyCode::Backspace)),
     ];
-    for (case, edit, port) in table {
+    for (case, edit) in table {
         let mut screen = form();
         type_text(&mut screen, "loom");
         tab(&mut screen);
@@ -625,8 +623,11 @@ fn one_character_or_one_backspace_in_the_port_makes_it_the_persons_and_is_checke
 
         screen.key(key(KeyCode::Enter));
 
-        let reason = format!("  port {port} must be 10000-19999");
-        assert_eq!(rows(&screen, 80, 24)[7], reason, "{case}");
+        assert_eq!(
+            rows(&screen, 80, 24)[7],
+            "  Port: a number from 10000 to 19999",
+            "{case}"
+        );
     }
 }
 
@@ -634,11 +635,11 @@ fn one_character_or_one_backspace_in_the_port_makes_it_the_persons_and_is_checke
 #[rustfmt::skip]
 fn a_refused_field_keeps_the_form_names_the_reason_and_takes_the_focus() {
     let table = [
-        ("a bad name before a bad port", filled("Loom", Some("x")), 0, "app name \"Loom\" must match"),
+        ("a bad name before a bad port", filled("Loom", Some("x")), 0, "App name: lowercase letters, digits, dashes; a letter first, 21 at most"),
         ("a port emptied", filled("loom", Some("")), 1, "Give the port the app listens on"),
-        ("a port that is no number", filled("loom", Some("x")), 1, "port \"x\" must be a number"),
-        ("a port out of the range", filled("loom", Some("70000")), 1, "port 70000 must be 10000-19999"),
-        ("a port past any number", filled("loom", Some("99999999999")), 1, "port 99999999999 must be 10000-19999"),
+        ("a port that is no number", filled("loom", Some("x")), 1, "Port: a number from 10000 to 19999"),
+        ("a port out of the range", filled("loom", Some("70000")), 1, "Port: a number from 10000 to 19999"),
+        ("a port past any number", filled("loom", Some("99999999999")), 1, "Port: a number from 10000 to 19999"),
     ];
     for (case, mut screen, focus, reason) in table {
         let step = screen.key(key(KeyCode::Enter));
@@ -655,11 +656,11 @@ fn a_refused_field_keeps_the_form_names_the_reason_and_takes_the_focus() {
 fn the_next_key_clears_the_reason_a_refused_field_was_given() {
     let mut screen = filled("Loom", None);
     screen.key(key(KeyCode::Enter));
-    assert!(text(&screen).contains("must match"));
+    assert!(text(&screen).contains("App name: lowercase"));
 
     screen.key(press('x'));
 
-    assert!(!text(&screen).contains("must match"));
+    assert!(!text(&screen).contains("App name: lowercase"));
 }
 
 #[test]

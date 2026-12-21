@@ -52,8 +52,7 @@ fn form_page(row8: &str, failure: &[&str]) -> String {
     let mut top = vec![
         HEADER,
         &rule,
-        "  No operator item in vault \"ops\". drydock will make it from what you",
-        "  paste here, and the settings item with the defaults.",
+        "  Not set up in vault \"ops\". Paste the values below.",
         "",
         "  Vultr API key             •••",
         "  Vultr private network     orchard-net",
@@ -93,10 +92,10 @@ fn a_failure_longer_than_a_row_is_wrapped_at_76_characters() {
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(
-        shown[11],
+        shown[10],
         "  The first start stopped: word word word word word word word word word word"
     );
-    assert_eq!(shown[12], format!("  {}", ["word"; 10].join(" ")));
+    assert_eq!(shown[11], format!("  {}", ["word"; 10].join(" ")));
 }
 
 #[test]

@@ -109,7 +109,13 @@ impl NewServer {
         };
         let [_, edited_region, edited_size] = self.edited;
         let made = ServerName::try_from(name.clone())
-            .map_err(|why| (0, why))
+            .map_err(|_| {
+                (
+                    0,
+                    "Server name: lowercase letters, digits, dashes; a letter first, 31 at most"
+                        .to_owned(),
+                )
+            })
             .and_then(|name| {
                 let region = word(region, edited_region).map_err(|why| (1, why))?;
                 let size = word(size, edited_size).map_err(|why| (2, why))?;

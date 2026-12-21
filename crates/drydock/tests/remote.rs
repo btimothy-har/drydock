@@ -20,6 +20,8 @@ use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{AppName, ReleaseVersion, ServerRelease, Sha256};
 use support::{Scratch, mac_with};
 
+const NO_RESPONSE: &str = "No response from orchard. Check it is online, then run again";
+
 // A server as far as the program can tell, by the last word of the remote text: the probe
 // answers the staged name once a build succeeded after the stage; the stage keeps its name and
 // its tar; the build and the program answer unless a file `fail-<kind>` holds an exit status
@@ -371,10 +373,7 @@ fn a_plan_whose_probe_cannot_reach_the_server_is_unreachable_and_sends_nothing_m
 
     let (result, texts) = world.call(|remote| remote.plan(&request()));
 
-    assert_eq!(
-        result.unwrap_err().message,
-        "server unreachable (status 255): ssh: connect to host failed"
-    );
+    assert_eq!(result.unwrap_err().message, NO_RESPONSE);
     assert_eq!(texts, [probe_cmd().as_str()]);
 }
 
@@ -394,7 +393,15 @@ fn a_call_that_gives_no_document_is_a_failure_that_says_where_and_what_the_serve
             255,
             "ssh: connect to host failed\n",
             false,
-            "server unreachable (status 255): ssh: connect to host failed",
+            NO_RESPONSE,
+            1,
+        ),
+        (
+            "probe",
+            255,
+            "admin@orchard: Permission denied (publickey).\n",
+            false,
+            "server unreachable (status 255): admin@orchard: Permission denied (publickey).",
             1,
         ),
         (
