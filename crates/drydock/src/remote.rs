@@ -1,7 +1,8 @@
 //! The call to a server's program: the server's tree is staged and built on the server when it is
 //! not there yet, then `drydock-server plan` or `apply` runs there with the request on standard
 //! input. When `ssh` fails or the program exits non-zero the call is "server unreachable" and
-//! nothing it printed is parsed; a stage or a build that fails on the server has its own message.
+//! nothing it printed is parsed; a stage or a build that fails on the server has its own message,
+//! and a call that finds another run holding the server's lock says so.
 //!
 //! The staged tree is the one this program carries (`server_tree`). Its name is what the stage's
 //! `COMMIT` file holds, so a server that holds that name holds that tree's build, and a change
@@ -10,6 +11,7 @@
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
+use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
     stop_tunnel_cmd,
@@ -143,7 +145,7 @@ impl<'a> Remote<'a> {
 }
 
 // A stage or a build that ended: `ssh`'s own failure is an unreachable server, any other
-// status is the step's.
+// status is the step's, or the lock's.
 fn step(out: &Output, what: &str) -> Result<()> {
     match out.status {
         0 => Ok(()),
@@ -153,10 +155,16 @@ fn step(out: &Output, what: &str) -> Result<()> {
 }
 
 // What a call failed at and the last lines it said: the sudo or the build message a person acts
-// on. Only standard error is shown, never standard output (the program's document may be
+// on. A call that found the server's lock taken says so, in words of its own. Only
+// standard error is shown, never standard output (the program's document may be
 // partial). That no token is in it holds because `drydock-server` takes tokens on standard input
 // and prints none; a change that makes it echo the request must change this.
 fn failed(what: &str, status: i32, out: &Output) -> Error {
+    if status == EXIT_LOCK_BUSY {
+        return Error::failure(
+            "another run on the server is still working: run the same command again when it ends",
+        );
+    }
     let said = String::from_utf8_lossy(&out.stderr);
     let lines: Vec<&str> = said.lines().collect();
     let tail = plain(
