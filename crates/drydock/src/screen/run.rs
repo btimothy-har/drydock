@@ -1,0 +1,237 @@
+//! The terminal around `Screen`: raw mode, the event loop and the unlock, creation and engine
+//! (plan and run) workers. It carries no rule of its own; what a key does is `Screen`'s.
+
+use std::io::{self, IsTerminal};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{self, Event, KeyEventKind};
+use drydock_core::error::{Error, Result};
+use drydock_core::process::{Cancel, Runner};
+
+use crate::engine::plan::Plan;
+use crate::engine::{Action, Engine};
+use crate::op::{Approvals, Item, OpClient};
+use crate::operator::{FirstStart, read_item};
+use crate::store::{OnePasswordStore, Store};
+use crate::workdir::Workdir;
+
+use super::{
+    HeldItem, Home, Msg, Screen, Step, Wanted, Workers, create_worker, list_action, plan_action,
+    plan_server, run_action, run_server, unlock_action,
+};
+
+const TICK: Duration = Duration::from_millis(100);
+
+// Puts the terminal back however `run` ends.
+struct Restore;
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
+fn terminal_failed(error: io::Error) -> Error {
+    Error::failure(format!("the terminal failed: {error}"))
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+// `OpClient` is not `Send`, so every worker makes its own, as many as it needs; they all count
+// their calls into the screen's one tally, and a quit stops those that carry `cancel`.
+fn client(approvals: &Approvals, cancel: Option<&Cancel>) -> OpClient {
+    let op = OpClient::from_environment().with_approvals(approvals);
+    match cancel {
+        Some(cancel) => op.with_cancel(cancel),
+        None => op,
+    }
+}
+
+// The item it reads is kept for the engine: the screen reads the operator item once.
+fn start_unlock(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let op = client(&approvals, Some(&cancel));
+        let store = OnePasswordStore::new(client(&approvals, Some(&cancel)));
+        let home = home_dir();
+        unlock_action(&op, &store, &held, home.as_deref(), &mut |msg| {
+            let _ = tx.send(msg);
+        });
+    });
+}
+
+// What a plan and a run need: the engine, and the store and the vault Home is read from again. A
+// plan runs on a runner that a quit cancels; a run is never cut halfway, and the screen does not
+// quit until it is over. The engine's own 1Password clients share the approvals the screen counts.
+fn with_engine(
+    cancel: &Cancel,
+    approvals: &Approvals,
+    cut_by_quit: bool,
+    item: &Item,
+    work: impl FnOnce(&Engine, &dyn Store, &str),
+) -> Result<()> {
+    let cancelled = cut_by_quit.then_some(cancel);
+    let op = client(approvals, cancelled);
+    let store = OnePasswordStore::new(client(approvals, cancelled));
+    let runner = match cancelled {
+        Some(cancel) => Runner::mac().with_cancel(cancel),
+        None => Runner::mac(),
+    };
+    let workdir = Workdir::from_environment()?;
+    let engine = Engine::new(&runner, &store, &workdir, item).with_op(&op);
+    work(&engine, &store, op.vault());
+    Ok(())
+}
+
+// After a first start the item was just made and is not in memory: the first plan reads it.
+fn start_plan(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, action: Action) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let op = client(&approvals, Some(&cancel));
+        let mut send = |msg| {
+            let _ = tx.send(msg);
+        };
+        plan_server(&held, &op, &mut send, |item, send| {
+            with_engine(&cancel, &approvals, true, item, |engine, _, _| {
+                plan_action(engine, &action, send);
+            })
+        });
+    });
+}
+
+// The run reads `stop` between its steps; a quit does not cut it.
+fn start_run(
+    workers: &mut Workers,
+    tx: Sender<Msg>,
+    held: HeldItem,
+    (action, plan): (Action, Plan),
+    stop: Arc<AtomicBool>,
+) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let op = client(&approvals, Some(&cancel));
+        let mut send = |msg| {
+            let _ = tx.send(msg);
+        };
+        run_server(&held, &op, &mut send, |item, send| {
+            with_engine(&cancel, &approvals, false, item, |engine, store, vault| {
+                let stopped = || stop.load(Ordering::Relaxed);
+                run_action(engine, store, vault, &action, &plan, &stopped, send);
+            })
+        });
+    });
+}
+
+// The checks, the settings and the operator item are made off the screen's thread: curl and
+// 1Password take their time, and 1Password may ask for approval. A quit stops it, and a stop at
+// any point leaves a vault the first start can repeat. A failed check is only reported: the
+// screen returns to the form on hearing it.
+fn start_create(workers: &mut Workers, tx: Sender<Msg>, first: FirstStart) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let runner = Runner::mac().with_cancel(&cancel);
+        let op = client(&approvals, Some(&cancel));
+        let store = OnePasswordStore::new(client(&approvals, Some(&cancel)));
+        let home = home_dir();
+        create_worker(&runner, &op, &store, &first, home.as_deref(), &mut |msg| {
+            let _ = tx.send(msg);
+        });
+    });
+}
+
+// The read of a pick list is made off the screen's thread, as the checks are: curl takes its time.
+// A quit stops it.
+fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wanted) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let listed = held
+            .get(|| read_item(&client(&approvals, Some(&cancel))))
+            .and_then(|item| list_action(&Runner::mac().with_cancel(&cancel), &item, &wanted));
+        let _ = tx.send(Msg::Listed(wanted, listed));
+    });
+}
+
+/// Runs the screen until the owner quits.
+pub fn run() -> Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(Error::failure("the screen needs a terminal"));
+    }
+    // Made first: `try_init` may fail after it has turned raw mode on.
+    let _restore = Restore;
+    let mut terminal = ratatui::try_init().map_err(terminal_failed)?;
+    // Dropped before the terminal is restored: leaving the screen kills what the workers run and
+    // waits for them.
+    let mut workers = Workers::new();
+    let (tx, rx) = mpsc::channel();
+    let held = HeldItem::default();
+    // Set by a stop at the person's word; the run in progress reads it between its steps.
+    let mut stop = Arc::new(AtomicBool::new(false));
+    start_unlock(&mut workers, tx.clone(), held.clone());
+    let home = Home {
+        vault: OpClient::from_environment().vault().to_owned(),
+        ..Home::default()
+    };
+    let mut screen = Screen::new(home);
+    let mut last = Instant::now();
+    loop {
+        // The run page counts the seconds of the step it is on.
+        screen.on(Msg::Tick(last.elapsed()));
+        last = Instant::now();
+        while let Ok(msg) = rx.try_recv() {
+            screen.on(msg);
+        }
+        terminal
+            .draw(|frame| screen.draw(frame))
+            .map_err(terminal_failed)?;
+        if !event::poll(TICK).map_err(terminal_failed)? {
+            continue;
+        }
+        if let Event::Key(key) = event::read().map_err(terminal_failed)?
+            && key.kind == KeyEventKind::Press
+        {
+            match screen.key(key) {
+                Step::Stay => {}
+                Step::Retry => start_unlock(&mut workers, tx.clone(), held.clone()),
+                Step::Quit => {
+                    // What a quit leaves running is waited for after this: say so on the plain
+                    // terminal, not on the screen's.
+                    if screen.creating() {
+                        ratatui::restore();
+                        eprintln!("drydock is stopping the first start …");
+                    }
+                    // The screen is one terminal session, so its count is one line at the end,
+                    // once the workers are waited for.
+                    let approvals = workers.approvals();
+                    drop(workers);
+                    if let Some(line) = approvals.line() {
+                        ratatui::restore();
+                        eprintln!("{line}");
+                    }
+                    return Ok(());
+                }
+                Step::Create(first) => start_create(&mut workers, tx.clone(), first),
+                Step::PlanServer(action) => {
+                    start_plan(&mut workers, tx.clone(), held.clone(), action)
+                }
+                Step::Run(action, plan) => {
+                    stop = Arc::new(AtomicBool::new(false));
+                    start_run(
+                        &mut workers,
+                        tx.clone(),
+                        held.clone(),
+                        (action, plan),
+                        stop.clone(),
+                    );
+                }
+                Step::Stop => stop.store(true, Ordering::Relaxed),
+                Step::List(wanted) => start_list(&mut workers, tx.clone(), held.clone(), wanted),
+            }
+        }
+    }
+}

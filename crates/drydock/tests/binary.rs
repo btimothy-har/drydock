@@ -150,10 +150,6 @@ impl Rig {
 fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
     // What standard error starts with: an approvals line would come before the message.
     let rows = [
-        (
-            "",
-            "drydock: drydock needs a command: server new <name> or server destroy <name>\n",
-        ),
         ("frobnicate", "drydock: unknown command \"frobnicate\"\n"),
         ("server new", "drydock: usage: drydock server new <name>"),
         (
@@ -180,6 +176,18 @@ fn the_version_flag_prints_the_crate_version_and_asks_1password_nothing() {
 
     let said = format!("drydock {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!((out, err.as_str(), code), (said, "", Some(0)));
+    assert_eq!(rig.world.op_calls(), before);
+}
+
+#[test]
+fn the_screen_without_a_terminal_says_so_and_asks_1password_nothing() {
+    let rig = Rig::new();
+    let before = rig.world.op_calls();
+
+    let (out, err, code) = rig.drydock("");
+
+    let said = "drydock: the screen needs a terminal\n";
+    assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
     assert_eq!(rig.world.op_calls(), before);
 }
 
@@ -258,7 +266,7 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
 
     let (out, err, code) = rig.drydock("server new orchard --yes");
 
-    let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (the screen does it, and this build has no screen yet)\n";
+    let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (run drydock with no arguments to do it)\n";
     assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
     assert_eq!(rig.world.vault_titles(), ["settings"]);
 }

@@ -1,0 +1,155 @@
+//! The bodies of the workers that drive the engine, apart from the threads and the terminal
+//! that run them, so a test calls them as the terminal does.
+
+use std::path::Path;
+
+use drydock_core::error::{Error, Result};
+use drydock_core::process::Runner;
+
+use crate::agent_file;
+use crate::engine::plan::Plan;
+use crate::engine::{Action, Engine};
+use crate::op::{Item, OpClient};
+use crate::operator::{FirstStart, first_start, read_item};
+use crate::store::Store;
+use crate::vendor::{Listed, Vendors};
+
+use super::{HeldItem, Home, Msg, Wanted, read_home};
+
+/// The rows of `wanted`, read from Vultr with the operator item's key.
+pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<Listed>> {
+    let key = item.field("vultr api key")?;
+    let vendors = Vendors::new(runner);
+    match wanted {
+        Wanted::Regions => vendors.vultr_regions(key),
+        Wanted::Sizes { region } => vendors.vultr_sizes(key, region),
+    }
+}
+
+/// Asks the engine for its plan and sends the answer: exactly one message.
+pub fn plan_action(engine: &Engine, action: &Action, send: &mut dyn FnMut(Msg)) {
+    send(Msg::ServerPlanned(engine.plan(action)));
+}
+
+/// Runs `plan`, sending each event as it happens, then the Home read again from `store`, or the
+/// error that ended the run: `Msg::Ran` is sent once, last.
+pub fn run_action(
+    engine: &Engine,
+    store: &dyn Store,
+    vault: &str,
+    action: &Action,
+    plan: &Plan,
+    stop: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(Msg),
+) {
+    let ran = engine
+        .run(action, plan, &mut |event| send(Msg::Progress(event)), stop)
+        .and_then(|_| Home::read(store, vault));
+    send(Msg::Ran(ran));
+}
+
+/// The first start's checks, then the settings and the operator item: every `Checked` is sent
+/// before at most one `Created`, and a failed check sends only `Checked`.
+pub fn create_action(
+    runner: &Runner,
+    op: &OpClient,
+    store: &dyn Store,
+    first: &FirstStart,
+    send: &mut dyn FnMut(Msg),
+) {
+    let started = first_start(runner, op, store, first, |lines| {
+        send(Msg::Checked(lines.to_vec()));
+    });
+    match started {
+        Ok(None) => {}
+        Ok(Some(())) => send(Msg::Created(Home::read(store, op.vault()))),
+        Err(error) => send(Msg::Created(Err(error))),
+    }
+}
+
+/// What a first start adds to `create_action`: once the Home is made, the offer of the agent file
+/// for the vault in use.
+pub fn create_worker(
+    runner: &Runner,
+    op: &OpClient,
+    store: &dyn Store,
+    first: &FirstStart,
+    home: Option<&Path>,
+    send: &mut dyn FnMut(Msg),
+) {
+    let mut made = false;
+    create_action(runner, op, store, first, &mut |msg| {
+        made |= matches!(msg, Msg::Created(Ok(_)));
+        send(msg);
+    });
+    if made {
+        offer_agent_file(home, op.vault(), send);
+    }
+}
+
+/// Reads Home, telling `send` what it waits for, and keeps the operator item it read in `held`
+/// for the plans after it. `Msg::Unlocked` is sent once; the agent file is offered after a Home.
+pub fn unlock_action(
+    op: &OpClient,
+    store: &dyn Store,
+    held: &HeldItem,
+    home: Option<&Path>,
+    send: &mut dyn FnMut(Msg),
+) {
+    let result = read_home(op, store, |left| send(Msg::Waiting(left))).map(|read| {
+        read.map(|(found, item)| {
+            held.keep(item);
+            found
+        })
+    });
+    let unlocked = matches!(result, Ok(Some(_)));
+    send(Msg::Unlocked(result));
+    if unlocked {
+        offer_agent_file(home, op.vault(), send);
+    }
+}
+
+// What the agent file needs is read after the Home is sent: the page that offers the change comes
+// after the unlock, once. Where there is no home folder there is nothing to offer.
+fn offer_agent_file(home: Option<&Path>, vault: &str, send: &mut dyn FnMut(Msg)) {
+    if let Some(home) = home {
+        send(Msg::AgentFile(agent_file::pending(home, vault)));
+    }
+}
+
+// The operator item is the one `held` keeps, or read once with `op`. `then` makes the engine from
+// it and does the work; when either fails, `refused` is the one message that answers.
+fn server_worker(
+    held: &HeldItem,
+    op: &OpClient,
+    refused: fn(Error) -> Msg,
+    send: &mut dyn FnMut(Msg),
+    then: impl FnOnce(&Item, &mut dyn FnMut(Msg)) -> Result<()>,
+) {
+    let driven = held
+        .get(|| read_item(op))
+        .and_then(|item| then(&item, send));
+    if let Err(error) = driven {
+        send(refused(error));
+    }
+}
+
+/// The worker of a plan: `then` plans with the item, or the plan page hears of the refusal.
+pub fn plan_server(
+    held: &HeldItem,
+    op: &OpClient,
+    send: &mut dyn FnMut(Msg),
+    then: impl FnOnce(&Item, &mut dyn FnMut(Msg)) -> Result<()>,
+) {
+    server_worker(held, op, |error| Msg::ServerPlanned(Err(error)), send, then);
+}
+
+/// The worker of a run: `then` runs with the item, or the run page hears of the refusal.
+pub fn run_server(
+    held: &HeldItem,
+    op: &OpClient,
+    send: &mut dyn FnMut(Msg),
+    then: impl FnOnce(&Item, &mut dyn FnMut(Msg)) -> Result<()>,
+) {
+    server_worker(held, op, |error| Msg::Ran(Err(error)), send, then);
+}
