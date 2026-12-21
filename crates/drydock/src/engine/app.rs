@@ -1,5 +1,6 @@
 //! `AddApp` and `RemoveApp`. An add plans the app's entry in the server's record, its login key
-//! pair and what the server's program says it would change; a remove plans the server's part and,
+//! pair, the addresses OpenTofu would make for it and the ones approved by hand, and what the
+//! server's program says it would change; a remove plans the server's part and,
 //! with `purge`, the app's home and its key item. The run (`run.rs`, `remove.rs`) keeps an order
 //! in which a crash leaves nothing pointing at nothing: an add writes the entry without its key,
 //! then the key item (made once, read on every rerun), then the entry with the key, then asks the
@@ -18,9 +19,10 @@ use std::collections::BTreeSet;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
-use drydock_core::request::Outcome;
+use drydock_core::request::{Outcome, WireToken};
 use drydock_core::types::{AppName, Port, ServerName};
 
+use super::destroy::{address_rows, any_public};
 use super::plan::Plan;
 use super::{Action, Engine, Prepared};
 use crate::model::{App, ServerFile};
@@ -163,14 +165,25 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        let request = request_for(record, job, true)?;
-        if let Some(wanted) = job.wanted() {
-            // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
-            let mut after = record.clone();
-            after.apps.insert(job.app.clone(), wanted.clone());
-            after.check()?;
-            self.check_addresses(lock, p, job, wanted, &after.apps)?;
-        }
+        let mut request = request_for(record, job, true)?;
+        let (address, token) = match job.wanted() {
+            Some(wanted) => {
+                // The record refuses an entry it cannot hold when the add writes it; the plan says so first.
+                let mut after = record.clone();
+                after.apps.insert(job.app.clone(), wanted.clone());
+                after.check()?;
+                let (tofu, changes) = self.check_addresses(lock, p, job, wanted, &after.apps)?;
+                // The token the state holds already, which the server is asked with.
+                let token = match any_public(&after.apps) {
+                    true => tofu.run_token()?.as_ref().map(WireToken::from_secret),
+                    false => None,
+                }
+                .transpose()?;
+                request.tunnel_token.clone_from(&token);
+                (address_rows(job.server, &changes, &after.apps), token)
+            }
+            None => (Vec::new(), None),
+        };
         let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(
             self.runner,
@@ -192,6 +205,6 @@ impl<'a> Engine<'a> {
             )));
         }
         let vault = self.op.map(OpClient::vault);
-        Ok((login, app_plan(job, record, vault, planned)))
+        Ok((login, app_plan(job, record, vault, planned, address, token)))
     }
 }

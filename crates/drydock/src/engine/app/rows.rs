@@ -4,11 +4,11 @@
 use std::ops::Range;
 
 use drydock_core::error::Result;
-use drydock_core::request::{Did, Outcome, Request};
+use drydock_core::request::{Did, Outcome, Request, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
-use crate::engine::plan::{Account, LOGIN_KEY_PAIR_OF, Plan, Step, Verb};
+use crate::engine::plan::{Account, LOGIN_KEY_PAIR_OF, Plan, Step, TUNNEL_CONNECTOR, Verb};
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
@@ -33,6 +33,8 @@ pub(super) struct Built {
     // all of the server's own.
     pub(super) server_rows: Range<usize>,
     pub(super) server_step_names: Vec<ServerStep>,
+    // The token the state held when the plan was made, which the server's request carries.
+    pub(super) token: Option<WireToken>,
 }
 
 // How the server names a step: the program's step and the app it is about.
@@ -155,16 +157,19 @@ fn server_rows(job: &Job, planned: &Planned) -> Vec<Step> {
     }
 }
 
-// The plan's rows: the key pair, the server's, the purge's, the key item's removal, the record's.
-// A purge writes the record before it deletes the key item and tells the record's row last (see
-// remove.rs). The rows of an app's address belong between the server's and the record's.
+// The plan's rows: the key pair, the rows of the addresses OpenTofu makes and then the ones
+// approved by hand, the server's, the purge's, the key item's removal, the record's. A purge
+// writes the record before it deletes the key item and tells the record's row last (see
+// remove.rs).
 pub(super) fn app_plan(
     job: &Job,
     record: &ServerFile,
     vault: Option<&str>,
     planned: Planned,
+    address: Vec<Step>,
+    token: Option<WireToken>,
 ) -> Built {
-    let (app, server) = (job.app, job.server);
+    let (app, server, wanted) = (job.app, job.server, job.wanted());
     let held = record.apps.get(app);
     // Only an add makes the pair, and an add has its client, so it has the vault.
     let key_vault = vault
@@ -175,8 +180,24 @@ pub(super) fn app_plan(
         let target = format!("{LOGIN_KEY_PAIR_OF}{app} (private half in vault {vault})");
         steps.push(step(Account::OnePassword, Verb::Create, target));
     }
+    let (by_hand, made): (Vec<Step>, Vec<Step>) =
+        address.into_iter().partition(|s| s.verb == Verb::ByHand);
+    steps.extend(made);
+    steps.extend(by_hand);
     let first = steps.len();
     steps.extend(server_rows(job, &planned));
+    // The server lists its own tunnel steps once its request carries the token, so until the
+    // state holds one the plan lists the connector itself.
+    if token.is_none()
+        && wanted.is_some_and(|w| w.public.is_some())
+        && matches!(planned, Planned::Steps(_))
+    {
+        steps.push(step(
+            Account::Server,
+            Verb::Install,
+            TUNNEL_CONNECTOR.into(),
+        ));
+    }
     let server_rows = first..steps.len();
     // An app new to the record is undone by removing it; the record's row has no undo.
     if held.is_none() {
@@ -206,5 +227,6 @@ pub(super) fn app_plan(
         makes_key,
         server_rows,
         server_step_names,
+        token,
     }
 }
