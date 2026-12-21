@@ -7,11 +7,15 @@ mod engine_rig;
 mod support;
 
 use std::io::Cursor;
+use std::time::Duration;
 
-use app_rig::{Apps, LANTERN, RECORD_LANTERN, ROUTE, TUNNEL, add, only_reads, remove_tally};
+use app_rig::{
+    Apps, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, only_reads, remove_tally,
+};
 use common::runner_of;
 use drydock::commands::app;
 use drydock::commands::server::{self, Request};
+use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
 use drydock_core::error::Error;
 
 const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private <name>] [--public <host>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
@@ -213,6 +217,89 @@ fn a_dry_run_of_an_add_prints_its_plan_and_changes_nothing() {
     assert_eq!(out, ADDED.split("prepare:").next().unwrap());
     assert_eq!(done, Ok(()));
     assert!(only_reads(&apps.calls()));
+}
+
+#[test]
+fn a_public_add_with_no_cloudflare_item_is_refused_in_the_plan_asking_and_writing_nothing() {
+    let refused = Error::failure(
+        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Add the public address on the drydock screen, in a terminal; nothing was asked or written.",
+    );
+    for flag in ["--yes", "--dry-run"] {
+        let apps = Apps::new();
+
+        let (out, done) = run(
+            &apps,
+            &format!("add orchard lantern --public lantern.example.test {flag}"),
+        );
+
+        assert_eq!((out.as_str(), done), ("", Err(refused.clone())), "{flag}");
+        assert!(only_reads(&apps.calls()), "{flag}");
+    }
+}
+
+// A private add whose Service is new: its host is approved by hand, as step 3 of 7.
+fn needing_approval() -> Apps {
+    let apps = Apps::new();
+    apps.finds(&[(SERVICE_TALLY, "create")]);
+    apps
+}
+
+#[test]
+fn a_step_to_do_by_hand_is_listed_run_past_and_explained_in_a_note() {
+    let (out, done) = run(
+        &needing_approval(),
+        "add orchard tally --private tally --yes",
+    );
+
+    assert_eq!(done, Ok(()));
+    let lines: Vec<&str> = out.lines().collect();
+    let row = "3. Tailscale by hand approve orchard as host of Service \"tally\", unless the tailnet's policy approves it";
+    assert!(lines.contains(&row), "{out}");
+    let by_hand = lines
+        .iter()
+        .position(|line| *line == "3/7 by hand")
+        .unwrap();
+    assert_eq!(
+        lines[by_hand + 1],
+        "note: approve orchard as the host of Service \"tally\" in Tailscale's console, unless the tailnet's policy approves it automatically"
+    );
+}
+
+#[test]
+fn the_json_of_an_add_marks_a_step_by_hand_in_the_plan_and_in_the_events() {
+    let (out, done) = run(
+        &needing_approval(),
+        "add orchard tally --private tally --yes --json",
+    );
+
+    assert_eq!(done, Ok(()));
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].contains(r#""verb":"by_hand""#), "{}", lines[0]);
+    assert!(lines.contains(&r#"{"event":"step_by_hand","step":2}"#));
+}
+
+#[test]
+fn the_wait_for_the_service_prints_a_note_for_each_change_of_what_it_sees_and_not_for_each_look() {
+    let apps = needing_approval();
+    apps.service_says(
+        &[NameUnresolved, NameUnresolved, NotAnswering, Answers],
+        Duration::from_secs(3600),
+    );
+
+    let (out, done) = run(&apps, "add orchard tally --private tally --yes");
+
+    assert_eq!(done, Ok(()));
+    let waits: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("note: Service \"tally\": "))
+        .collect();
+    assert_eq!(
+        waits,
+        [
+            "note: Service \"tally\": the name does not resolve yet (usually its host is not approved)",
+            "note: Service \"tally\": approved, not answering (port 443)"
+        ]
+    );
 }
 
 #[test]
