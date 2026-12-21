@@ -4,10 +4,12 @@
 //! row, and print it as one `Outcome` document.
 
 mod accounts;
+pub mod admin;
 pub mod bundle;
 pub mod journal;
 pub mod platform;
 mod report;
+pub mod secrets;
 pub mod services;
 mod tools;
 pub mod tunnel;
