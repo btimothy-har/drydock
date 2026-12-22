@@ -1,6 +1,7 @@
 //! What each page looks like: rows of text at fixed places in an 80 by 24 area. Row 0 is the
 //! header, row 22 a rule, row 23 the key bar; a page fills what lies between.
 
+use drydock_core::types::VolumeKind;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -366,6 +367,14 @@ const TABLE_ROWS: usize = 19;
 // The volumes shown before a row says how many more there are.
 const VOLUMES_SHOWN: usize = 4;
 
+// A volume's kind in the only words it is shown in.
+pub(super) fn kind_word(kind: VolumeKind) -> &'static str {
+    match kind {
+        VolumeKind::Performance => "performance",
+        VolumeKind::Standard => "standard",
+    }
+}
+
 fn volume_row(name: &str, size: &str, kind: &str, server: &str) -> String {
     format!(
         "  {}{}{}{}",
@@ -389,7 +398,12 @@ fn volume_rows(volumes: &[VolumeRow]) -> Vec<String> {
     for volume in volumes.iter().take(VOLUMES_SHOWN) {
         let server = volume.server.as_deref().unwrap_or("free");
         let size = format!("{} GB", volume.size_gb);
-        rows.push(volume_row(&volume.name, &size, &volume.kind, server));
+        rows.push(volume_row(
+            &volume.name,
+            &size,
+            kind_word(volume.kind),
+            server,
+        ));
     }
     if volumes.len() > VOLUMES_SHOWN {
         rows.push(format!(

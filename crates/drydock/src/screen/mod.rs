@@ -24,7 +24,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{Hostname, Port, Zone};
+use drydock_core::types::{Hostname, Port, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
@@ -93,8 +93,7 @@ pub struct ServerRow {
 pub struct VolumeRow {
     pub name: String,
     pub size_gb: u32,
-    /// `performance` or `standard`.
-    pub kind: String,
+    pub kind: VolumeKind,
     /// The server it is on, none when it is free.
     pub server: Option<String>,
 }

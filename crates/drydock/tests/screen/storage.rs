@@ -1,15 +1,16 @@
 //! Block-storage volumes on the screens: Home's VOLUME table.
 
 use drydock::screen::{Home, Screen, ServerRow, VolumeRow};
+use drydock_core::types::VolumeKind::{self, Performance, Standard};
 
 use super::home::{self, BAR_WITH_ROWS, HEAD, HEADER};
 use super::*;
 
-fn volume(name: &str, size_gb: u32, kind: &str, server: Option<&str>) -> VolumeRow {
+fn volume(name: &str, size_gb: u32, kind: VolumeKind, server: Option<&str>) -> VolumeRow {
     VolumeRow {
         name: name.to_owned(),
         size_gb,
-        kind: kind.to_owned(),
+        kind,
         server: server.map(str::to_owned),
     }
 }
@@ -31,8 +32,8 @@ fn home_lists_a_held_and_a_free_volume_under_the_servers_with_size_kind_and_serv
     let screen = home_with(
         vec![home::server("orchard", "machine ok", vec![tally])],
         vec![
-            volume("pgdata", 40, "performance", Some("orchard")),
-            volume("scratch", 100, "standard", None),
+            volume("pgdata", 40, Performance, Some("orchard")),
+            volume("scratch", 100, Standard, None),
         ],
     );
 
@@ -60,8 +61,8 @@ fn a_volume_name_or_a_server_name_wider_than_its_column_is_cut_with_an_ellipsis(
     let screen = home_with(
         vec![],
         vec![
-            volume("a-very-long-volume-name-here", 40, "performance", None),
-            volume("pgdata", 40, "performance", Some(&long_server)),
+            volume("a-very-long-volume-name-here", 40, Performance, None),
+            volume("pgdata", 40, Performance, Some(&long_server)),
         ],
     );
 
@@ -79,7 +80,7 @@ fn a_volume_name_or_a_server_name_wider_than_its_column_is_cut_with_an_ellipsis(
 
 fn vols(count: u32) -> Vec<VolumeRow> {
     (0..count)
-        .map(|i| volume(&format!("vol{i}"), 10, "standard", None))
+        .map(|i| volume(&format!("vol{i}"), 10, Standard, None))
         .collect()
 }
 
@@ -116,7 +117,7 @@ fn servers_past_the_room_the_volumes_leave_and_volumes_past_the_fourth_are_count
         .map(|i| home::server(&format!("srv{i:02}"), "ok", vec![]))
         .collect();
     let volumes = (0..6)
-        .map(|i| volume(&format!("vol{i}"), 10 + i, "standard", None))
+        .map(|i| volume(&format!("vol{i}"), 10 + i, Standard, None))
         .collect();
     let screen = home_with(servers, volumes);
 
