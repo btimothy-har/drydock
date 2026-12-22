@@ -92,6 +92,7 @@ pub struct ServerRow {
 #[derive(Debug)]
 pub struct VolumeRow {
     pub name: String,
+    pub region: String,
     pub size_gb: u32,
     pub kind: VolumeKind,
     /// The server it is on, none when it is free.

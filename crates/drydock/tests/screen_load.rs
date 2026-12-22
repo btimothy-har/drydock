@@ -14,7 +14,8 @@ use drydock::model::ServerFile;
 use drydock::op::Approvals;
 use drydock::operator::read_item;
 use drydock::screen::{Home, read_home};
-use drydock::store::{ServerRow, Snapshot, Want};
+use drydock::store::{ServerRow, Snapshot, VolumeRow, Want};
+use drydock_core::types::VolumeName;
 use serde_json::json;
 
 use screen_rig::{
@@ -93,6 +94,57 @@ fn home_lists_each_server_with_the_region_and_size_it_was_made_with_in_name_orde
 
         assert_eq!(rows(&home), expected, "{case}");
     }
+}
+
+#[test]
+fn home_lists_each_volume_of_the_store_with_its_server_or_free_in_name_order() {
+    let volume = |name: &str, record: serde_json::Value| {
+        let row = VolumeRow {
+            record: serde_json::from_value(record).unwrap(),
+            state_serial: 1,
+            state_lineage: "l".to_owned(),
+            version: 1,
+            state: None,
+            attached_serial: None,
+        };
+        (VolumeName::try_from(name.to_owned()).unwrap(), row)
+    };
+    let snapshot = Snapshot {
+        volumes: [
+            volume(
+                "scratch",
+                json!({"region": "ewr", "size_gb": 100, "kind": "standard", "mount_id": "scratch"}),
+            ),
+            volume(
+                "pgdata",
+                json!({"region": "sgp", "size_gb": 40, "kind": "performance", "mount_id": "pgdata",
+                       "instance": "6f1c", "server": "orchard"}),
+            ),
+        ]
+        .into(),
+        ..snapshot(true, &[])
+    };
+
+    let home = Home::from_snapshot(&snapshot, "drydock");
+
+    let listed: Vec<String> = home
+        .volumes
+        .iter()
+        .map(|v| {
+            let server = v.server.as_deref().unwrap_or("free");
+            format!(
+                "{}|{}|{}|{:?}|{server}",
+                v.name, v.region, v.size_gb, v.kind
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "pgdata|sgp|40|Performance|orchard",
+            "scratch|ewr|100|Standard|free"
+        ]
+    );
 }
 
 #[test]

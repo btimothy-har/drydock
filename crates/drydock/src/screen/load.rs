@@ -14,7 +14,7 @@ use crate::op::{Item, OpClient};
 use crate::store::{Snapshot, Store, Want};
 use crate::vendor::Vendors;
 
-use super::{AppRow, Cloudflare, Home, ServerRow};
+use super::{AppRow, Cloudflare, Home, ServerRow, VolumeRow};
 
 impl Cloudflare {
     /// What Cloudflare says of the token the item holds: one `op` call, then the domains from
@@ -43,7 +43,7 @@ impl Cloudflare {
 const NOT_CHECKED: &str = "not checked";
 
 impl Home {
-    /// The servers of `snapshot`, with `vault` saying where they were read from.
+    /// The servers and volumes of `snapshot`, with `vault` saying where they were read from.
     pub fn from_snapshot(snapshot: &Snapshot, vault: &str) -> Home {
         let tailnet = snapshot.settings.as_ref().map(|settings| &settings.tailnet);
         let servers = snapshot
@@ -63,10 +63,21 @@ impl Home {
                 }
             })
             .collect();
+        let volumes = snapshot
+            .volumes
+            .iter()
+            .map(|(name, row)| VolumeRow {
+                name: name.to_string(),
+                region: row.record.region.to_string(),
+                size_gb: row.record.size_gb,
+                kind: row.record.kind,
+                server: row.record.server.as_ref().map(ToString::to_string),
+            })
+            .collect();
         Home {
             vault: vault.to_owned(),
             servers,
-            volumes: Vec::new(),
+            volumes,
             note: None,
             defaults: snapshot
                 .settings
