@@ -57,6 +57,8 @@ pub(super) fn record_of(
             host_key: None,
             device_id: None,
             volume: None,
+            profiles: Vec::new(),
+            packages: Vec::new(),
             apps: BTreeMap::new(),
         });
     };
