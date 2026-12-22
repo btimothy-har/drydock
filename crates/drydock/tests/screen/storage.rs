@@ -1,11 +1,13 @@
-//! Block-storage volumes on the screens: Home's VOLUME table and `P` on a destroy review.
+//! Block-storage volumes on the screens: Home's VOLUME table, the New server form's Storage row
+//! and `P` on a destroy review.
 
 use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
-use drydock::engine::plan::{Account, Plan, Verb};
+use drydock::engine::plan::{Account, Plan, StorageChoice, Verb};
+use drydock::model::Defaults;
 use drydock::screen::{Home, Screen, ServerRow, Step, VolumeRow};
-use drydock_core::types::ServerName;
 use drydock_core::types::VolumeKind::{self, Performance, Standard};
+use drydock_core::types::{ServerName, VendorWord, VolumeName};
 
 use super::home::{self, BAR_WITH_ROWS, HEAD, HEADER};
 use super::new_server::plan_step;
@@ -638,4 +640,321 @@ fn a_purge_whose_plan_deletes_no_volume_asks_only_the_servers_name() {
         matches!(step, Step::Run(Action::Destroy { purge: true, .. }, _)),
         "{step:?}"
     );
+}
+
+fn volumes() -> Vec<VolumeRow> {
+    vec![
+        volume("scratch", 100, Standard, None),
+        volume("pgdata", 40, Performance, Some("web")),
+        VolumeRow {
+            region: "ewr".to_owned(),
+            ..volume("spare", 20, Performance, None)
+        },
+        volume("data2", 25, Performance, None),
+    ]
+}
+
+// The New server form of a Home whose settings default to sgp, with the name orchard typed and
+// the Storage row in focus.
+fn form_over(volumes: Vec<VolumeRow>) -> Screen {
+    let word = |w: &str| VendorWord::try_from(w.to_owned()).unwrap();
+    let mut screen = unlock();
+    screen.on(Msg::Unlocked(Ok(Some(Home {
+        vault: VAULT.to_owned(),
+        volumes,
+        defaults: Some(Defaults {
+            region: word("sgp"),
+            size: word("vc2-1c-2gb"),
+        }),
+        ..Home::default()
+    }))));
+    assert!(is_stay(screen.key(press('n'))));
+    type_text(&mut screen, "orchard");
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Tab));
+    }
+    screen
+}
+
+fn storage_row(screen: &Screen) -> String {
+    rows(screen, 80, 24)[5].clone()
+}
+
+fn pressed(screen: &mut Screen, code: KeyCode, times: usize) {
+    for _ in 0..times {
+        screen.key(key(code));
+    }
+}
+
+#[test]
+fn the_form_has_a_storage_row_after_size_that_starts_off() {
+    let screen = form_over(volumes());
+
+    let rule = rule();
+    assert_eq!(
+        text(&screen),
+        page(
+            &[
+                " drydock ─ new server",
+                &rule,
+                "  Name      orchard",
+                "  Region    sgp",
+                "  Size      vc2-1c-2gb",
+                "  Storage   off",
+            ],
+            "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
+        )
+    );
+}
+
+#[test]
+fn space_cycles_off_new_performance_new_standard_and_each_free_volume_of_the_region() {
+    let mut screen = form_over(volumes());
+
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        screen.key(press(' '));
+        seen.push(storage_row(&screen));
+    }
+
+    assert_eq!(
+        seen,
+        [
+            "  Storage   new: 40 GB performance",
+            "  Storage   new: 40 GB standard",
+            "  Storage   use: scratch (100 GB standard)",
+            "  Storage   use: data2 (25 GB performance)",
+            "  Storage   off",
+        ]
+    );
+}
+
+#[test]
+fn the_arrows_pick_forward_and_back_round_the_choices() {
+    let mut screen = form_over(volumes());
+
+    screen.key(key(KeyCode::Left));
+    let back = storage_row(&screen);
+    screen.key(key(KeyCode::Right));
+
+    assert_eq!(back, "  Storage   use: data2 (25 GB performance)");
+    assert_eq!(storage_row(&screen), "  Storage   off");
+}
+
+#[test]
+fn only_the_free_volumes_of_the_region_typed_are_offered() {
+    let mut screen = form_over(volumes());
+    pressed(&mut screen, KeyCode::BackTab, 2);
+    pressed(&mut screen, KeyCode::Backspace, 3);
+    type_text(&mut screen, "ewr");
+    pressed(&mut screen, KeyCode::Tab, 2);
+
+    pressed(&mut screen, KeyCode::Right, 3);
+
+    assert_eq!(
+        storage_row(&screen),
+        "  Storage   use: spare (20 GB performance)"
+    );
+}
+
+#[test]
+fn a_volume_chosen_is_off_again_when_the_region_changes_to_one_it_is_not_in() {
+    let mut screen = form_over(volumes());
+    pressed(&mut screen, KeyCode::Right, 3);
+    assert_eq!(
+        storage_row(&screen),
+        "  Storage   use: scratch (100 GB standard)"
+    );
+
+    pressed(&mut screen, KeyCode::BackTab, 2);
+    type_text(&mut screen, "x");
+
+    assert_eq!(storage_row(&screen), "  Storage   off");
+}
+
+#[test]
+fn digits_typed_on_a_new_choice_set_its_size_and_backspace_takes_one_away() {
+    let mut screen = form_over(volumes());
+    screen.key(press(' '));
+
+    pressed(&mut screen, KeyCode::Backspace, 2);
+    let emptied = storage_row(&screen);
+    type_text(&mut screen, "25");
+    screen.key(press(' '));
+
+    assert_eq!(emptied, "  Storage   new: _ GB performance");
+    assert_eq!(storage_row(&screen), "  Storage   new: 25 GB standard");
+}
+
+#[test]
+fn a_new_choice_names_its_digits_in_the_bar() {
+    let mut screen = form_over(volumes());
+
+    screen.key(press(' '));
+
+    let bar = rows(&screen, 80, 24).pop().unwrap();
+    assert_eq!(
+        bar.trim(),
+        "Tab next field   Space/←/→ pick   0-9 size in GB   Enter review   Esc cancel"
+    );
+}
+
+#[test]
+fn a_size_is_typed_with_at_most_nine_digits() {
+    let mut screen = form_over(volumes());
+    screen.key(press(' '));
+    pressed(&mut screen, KeyCode::Backspace, 2);
+
+    type_text(&mut screen, "9999999999");
+
+    assert_eq!(
+        storage_row(&screen),
+        "  Storage   new: 999999999 GB performance"
+    );
+}
+
+#[test]
+fn a_free_volume_is_offered_when_the_region_is_left_empty_for_the_settings_default() {
+    let mut screen = form_over(volumes());
+    pressed(&mut screen, KeyCode::BackTab, 2);
+    pressed(&mut screen, KeyCode::Backspace, 3);
+    pressed(&mut screen, KeyCode::Tab, 2);
+
+    pressed(&mut screen, KeyCode::Right, 3);
+
+    assert_eq!(
+        storage_row(&screen),
+        "  Storage   use: scratch (100 GB standard)"
+    );
+}
+
+#[test]
+fn enter_after_the_region_changed_away_from_a_chosen_volume_submits_no_storage() {
+    let mut screen = form_over(volumes());
+    pressed(&mut screen, KeyCode::Right, 3);
+    pressed(&mut screen, KeyCode::BackTab, 2);
+    type_text(&mut screen, "x");
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    let Step::PlanServer(Action::New {
+        region, storage, ..
+    }) = step
+    else {
+        panic!("{step:?}")
+    };
+    assert_eq!(region.map(|r| r.to_string()), Some("sgpx".to_owned()));
+    assert_eq!(storage, None);
+}
+
+#[test]
+fn space_and_the_arrows_with_control_or_alt_held_pick_nothing() {
+    let mut screen = form_over(volumes());
+
+    screen.key(ctrl(' '));
+    screen.key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
+    screen.key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+
+    assert_eq!(storage_row(&screen), "  Storage   off");
+}
+
+#[test]
+fn digits_and_letters_typed_with_no_new_volume_chosen_change_nothing() {
+    let mut screen = form_over(volumes());
+
+    type_text(&mut screen, "7x");
+    let off = storage_row(&screen);
+    pressed(&mut screen, KeyCode::Right, 3);
+    type_text(&mut screen, "7x");
+
+    assert_eq!(off, "  Storage   off");
+    assert_eq!(
+        storage_row(&screen),
+        "  Storage   use: scratch (100 GB standard)"
+    );
+}
+
+fn new_server(storage: Option<StorageChoice>) -> Action {
+    Action::New {
+        name: ServerName::try_from("orchard".to_owned()).unwrap(),
+        region: None,
+        size: None,
+        storage,
+    }
+}
+
+#[test]
+fn enter_submits_the_choice_with_the_servers_name_region_and_size() {
+    let existing = |name: &str| {
+        Some(StorageChoice::Existing(
+            VolumeName::try_from(name.to_owned()).unwrap(),
+        ))
+    };
+    let new = |size_gb, kind| Some(StorageChoice::New { size_gb, kind });
+    // The keys pressed on the Storage row, and what Enter then asks for.
+    let cases: [(&[KeyCode], Option<StorageChoice>); 6] = [
+        (&[], None),
+        (
+            &[
+                KeyCode::Right,
+                KeyCode::Backspace,
+                KeyCode::Backspace,
+                KeyCode::Char('1'),
+                KeyCode::Char('0'),
+            ],
+            new(10, Performance),
+        ),
+        (&[KeyCode::Right], new(40, Performance)),
+        (&[KeyCode::Right, KeyCode::Right], new(40, Standard)),
+        (
+            &[
+                KeyCode::Right,
+                KeyCode::Backspace,
+                KeyCode::Char('5'),
+                KeyCode::Char('0'),
+            ],
+            new(450, Performance),
+        ),
+        (
+            &[
+                KeyCode::Right,
+                KeyCode::Right,
+                KeyCode::Right,
+                KeyCode::Right,
+            ],
+            existing("data2"),
+        ),
+    ];
+    for (keys, asked) in cases {
+        let mut screen = form_over(volumes());
+        for code in keys {
+            screen.key(key(*code));
+        }
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanServer(action) = step else {
+            panic!("{step:?} after {keys:?}")
+        };
+        assert_eq!(action, new_server(asked), "after {keys:?}");
+    }
+}
+
+#[test]
+fn a_new_volume_of_less_than_ten_gb_is_refused_on_the_storage_row() {
+    for typed in ["", "9"] {
+        let mut screen = form_over(volumes());
+        screen.key(press(' '));
+        pressed(&mut screen, KeyCode::Backspace, 2);
+        type_text(&mut screen, typed);
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        assert!(is_stay(step));
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(
+            shown[7], "  Storage: a new volume is 10 GB or more",
+            "typed {typed:?}"
+        );
+    }
 }

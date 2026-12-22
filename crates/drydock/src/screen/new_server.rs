@@ -1,14 +1,35 @@
 //! The new-server form.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock_core::types::{ServerName, VendorWord};
+use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 
 use crate::engine::Action;
+use crate::engine::plan::StorageChoice;
 use crate::model::Defaults;
 
-use super::{Step, Wanted};
+use super::draw::kind_word;
+use super::{Step, VolumeRow, Wanted};
 
-pub const LABELS: [&str; 3] = ["Name", "Region", "Size"];
+pub const LABELS: [&str; 4] = ["Name", "Region", "Size", "Storage"];
+
+// The Storage row is a choice, not text: its keys pick, and digits set a new volume's size.
+pub const STORAGE: usize = 3;
+
+// What the first `new:` choice offers, and the least a volume is, in GB (Vultr says the limits
+// of a kind, and the most); and the most digits a size is typed with, so that it is always a number.
+const FIRST_GB: &str = "40";
+const LEAST_GB: u32 = 10;
+const MOST_DIGITS: usize = 9;
+
+/// What the Storage row holds: no volume, a new one of a kind, or one of the free volumes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Storage {
+    #[default]
+    Off,
+    New(VolumeKind),
+    /// An index into the free volumes the form was opened with.
+    Existing(usize),
+}
 
 #[derive(Default)]
 pub struct NewServer {
@@ -20,11 +41,17 @@ pub struct NewServer {
     pub edited: [bool; 3],
     // What Region and Size were filled with.
     defaults: Option<Defaults>,
+    // The volumes no server holds, as Home listed them when the form opened.
+    free: Vec<VolumeRow>,
+    storage: Storage,
+    // The size, in GB, of a new volume: what is typed, kept when its kind changes.
+    gb: String,
 }
 
 impl NewServer {
-    /// Region and Size start as the settings' defaults, when they are known.
-    pub fn new(defaults: Option<Defaults>) -> NewServer {
+    /// Region and Size start as the settings' defaults, when they are known; `free` are the
+    /// volumes no server holds, of which the Storage row offers those of the chosen region.
+    pub fn new(defaults: Option<Defaults>, free: Vec<VolumeRow>) -> NewServer {
         let values = match &defaults {
             Some(set) => [String::new(), set.region.to_string(), set.size.to_string()],
             None => Default::default(),
@@ -32,8 +59,83 @@ impl NewServer {
         NewServer {
             values,
             defaults,
+            free,
+            gb: FIRST_GB.to_owned(),
             ..NewServer::default()
         }
+    }
+
+    // The region the server will be made in: the one typed, else the settings' default.
+    fn region(&self) -> Option<String> {
+        Some(self.values[1].clone())
+            .filter(|typed| !typed.is_empty())
+            .or_else(|| self.default_of(1))
+    }
+
+    // The choice as it stands: a free volume of another region than the one now typed is not
+    // offered, so the row is off again.
+    fn storage(&self) -> Storage {
+        match self.storage {
+            Storage::Existing(i) if self.region().as_deref() != Some(&self.free[i].region) => {
+                Storage::Off
+            }
+            chosen => chosen,
+        }
+    }
+
+    // Off, a new volume of each kind, then each free volume of the region.
+    fn offered(&self) -> Vec<Storage> {
+        let region = self.region();
+        let here =
+            (0..self.free.len()).filter(|i| region.as_deref() == Some(&self.free[*i].region));
+        [
+            Storage::Off,
+            Storage::New(VolumeKind::Performance),
+            Storage::New(VolumeKind::Standard),
+        ]
+        .into_iter()
+        .chain(here.map(Storage::Existing))
+        .collect()
+    }
+
+    // The next choice, or the one before it, round the offered ones.
+    fn pick(&mut self, forward: bool) {
+        let offered = self.offered();
+        let at = offered
+            .iter()
+            .position(|c| *c == self.storage())
+            .unwrap_or(0);
+        let next = if forward {
+            at + 1
+        } else {
+            at + offered.len() - 1
+        };
+        self.storage = offered[next % offered.len()];
+    }
+
+    /// The words of the Storage row.
+    pub fn storage_shown(&self) -> String {
+        match self.storage() {
+            Storage::Off => "off".to_owned(),
+            Storage::New(kind) => {
+                let gb = if self.gb.is_empty() { "_" } else { &self.gb };
+                format!("new: {gb} GB {}", kind_word(kind))
+            }
+            Storage::Existing(i) => {
+                let volume = &self.free[i];
+                format!(
+                    "use: {} ({} GB {})",
+                    volume.name,
+                    volume.size_gb,
+                    kind_word(volume.kind)
+                )
+            }
+        }
+    }
+
+    /// Whether the Storage row is in focus with a new volume chosen, where digits are its size.
+    pub fn sizing(&self) -> bool {
+        self.focus == STORAGE && matches!(self.storage(), Storage::New(_))
     }
 
     pub fn key(&mut self, key: &KeyEvent) -> Step {
@@ -45,6 +147,20 @@ impl NewServer {
             KeyCode::Tab | KeyCode::Down => self.focus = (self.focus + 1) % LABELS.len(),
             KeyCode::BackTab | KeyCode::Up => {
                 self.focus = (self.focus + LABELS.len() - 1) % LABELS.len();
+            }
+            KeyCode::Right | KeyCode::Char(' ') if self.focus == STORAGE && !held => {
+                self.pick(true);
+            }
+            KeyCode::Left if self.focus == STORAGE && !held => self.pick(false),
+            KeyCode::Backspace if self.focus == STORAGE => {
+                if self.sizing() {
+                    self.gb.pop();
+                }
+            }
+            KeyCode::Char(c) if self.focus == STORAGE => {
+                if self.sizing() && c.is_ascii_digit() && !held && self.gb.len() < MOST_DIGITS {
+                    self.gb.push(c);
+                }
             }
             KeyCode::Backspace => {
                 self.values[self.focus].pop();
@@ -69,10 +185,7 @@ impl NewServer {
         match self.focus {
             1 => Step::List(Wanted::Regions),
             2 => {
-                let region = Some(&self.values[1])
-                    .filter(|typed| !typed.is_empty())
-                    .cloned()
-                    .or_else(|| self.default_of(1));
+                let region = self.region();
                 match region {
                     Some(region) => Step::List(Wanted::Sizes { region }),
                     None => {
@@ -119,11 +232,12 @@ impl NewServer {
             .and_then(|name| {
                 let region = word(region, edited_region).map_err(|why| (1, why))?;
                 let size = word(size, edited_size).map_err(|why| (2, why))?;
+                let storage = self.chosen().map_err(|why| (STORAGE, why))?;
                 Ok(Action::New {
                     name,
                     region,
                     size,
-                    storage: None,
+                    storage,
                 })
             });
         match made {
@@ -133,6 +247,23 @@ impl NewServer {
                 self.error = Some(why);
                 Step::Stay
             }
+        }
+    }
+
+    // What the Storage row asks the engine for. A size under the least Vultr takes is refused
+    // here; its other limits (the most, for one) are said by Vultr when the plan is made.
+    fn chosen(&self) -> Result<Option<StorageChoice>, String> {
+        match self.storage() {
+            Storage::Off => Ok(None),
+            Storage::New(kind) => match self.gb.parse::<u32>() {
+                Ok(size_gb) if size_gb >= LEAST_GB => {
+                    Ok(Some(StorageChoice::New { size_gb, kind }))
+                }
+                _ => Err(format!("Storage: a new volume is {LEAST_GB} GB or more")),
+            },
+            Storage::Existing(i) => VolumeName::try_from(self.free[i].name.clone())
+                .map(|name| Some(StorageChoice::Existing(name)))
+                .map_err(|why| format!("Storage: {why}")),
         }
     }
 }

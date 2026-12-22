@@ -59,6 +59,7 @@ pub fn form_page(name: &str, region: &str, size: &str, tail: &[&str]) -> String 
         format!("  Name      {name}"),
         format!("  Region    {region}"),
         format!("  Size      {size}"),
+        "  Storage   off".to_owned(),
     ];
     top.extend(tail.iter().map(|row| (*row).to_owned()));
     let top: Vec<&str> = top.iter().map(String::as_str).collect();
@@ -292,12 +293,15 @@ fn typing_goes_to_the_focused_field_and_the_arrow_and_tab_keys_move_the_focus_ro
     type_in(&mut screen, ["orchard", "sgp", ""]);
     assert_eq!(text(&screen), form_page("orchard", "sgp", "_", &[]));
     screen.key(key(KeyCode::Tab));
+    screen.key(key(KeyCode::Tab));
     assert_eq!(text(&screen), form_page("orchard_", "sgp", HINT, &[]));
+    screen.key(key(KeyCode::BackTab));
     screen.key(key(KeyCode::BackTab));
     assert_eq!(text(&screen), form_page("orchard", "sgp", "_", &[]));
     screen.key(key(KeyCode::Up));
     screen.key(key(KeyCode::Backspace));
     assert_eq!(text(&screen), form_page("orchard", "sg_", HINT, &[]));
+    screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(ctrl('x'));
@@ -363,11 +367,11 @@ fn a_value_the_types_refuse_shows_their_message_on_the_field_and_the_next_key_cl
 
         assert!(is_stay(step), "{case}");
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[5], "", "{case}");
-        assert_eq!(shown[6], format!("  {message}"), "{case}");
+        assert_eq!(shown[6], "", "{case}");
+        assert_eq!(shown[7], format!("  {message}"), "{case}");
         screen.key(press('x'));
         let after = rows(&screen, 80, 24);
-        assert_eq!(after[6], "", "{case}");
+        assert_eq!(after[7], "", "{case}");
         assert!(after[2 + focus].ends_with("x_"), "{case}: {after:?}");
     }
 }

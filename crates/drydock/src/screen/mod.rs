@@ -381,7 +381,11 @@ impl Screen {
                 Step::Retry
             }
             (Page::Home, Some('n')) => {
-                self.page = Page::New(NewServer::new(self.home.defaults.clone()));
+                let free = (self.home.volumes.iter())
+                    .filter(|volume| volume.server.is_none())
+                    .cloned()
+                    .collect();
+                self.page = Page::New(NewServer::new(self.home.defaults.clone(), free));
                 Step::Stay
             }
             (Page::Home, Some('D')) => match self.selected() {
