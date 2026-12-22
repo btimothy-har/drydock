@@ -66,7 +66,7 @@ fn first_line(bytes: &[u8]) -> String {
 }
 
 /// Runs `cmd`, failing with `storage: <what> failed: <its first line of error>` unless it exits 0.
-fn run_ok(runner: &Runner, cmd: Cmd, what: &str) -> Result<Output> {
+pub(crate) fn run_ok(runner: &Runner, cmd: Cmd, what: &str) -> Result<Output> {
     let out = runner.run(cmd)?;
     if out.status != 0 {
         return Err(Error::failure(format!(
@@ -78,7 +78,7 @@ fn run_ok(runner: &Runner, cmd: Cmd, what: &str) -> Result<Output> {
 }
 
 /// The source mounted on `/data`, or `None` when nothing is.
-fn mounted_source(paths: &Paths, runner: &Runner) -> Result<Option<String>> {
+pub(crate) fn mounted_source(paths: &Paths, runner: &Runner) -> Result<Option<String>> {
     let cmd = Cmd::new(Program::Findmnt)
         .args(["-n", "-o", "SOURCE", "--mountpoint"])
         .arg(paths.data_dir());
