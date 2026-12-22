@@ -1,0 +1,95 @@
+# AGENTS.md
+
+drydock deploys virtual machines and the apps on them as a personal cloud: private by default, each app under its own account, public only when asked, and every secret and all server configuration in 1Password, never in git. Every change must keep that, and keep every command safe to run again after it stops halfway.
+
+## Layout
+
+- `crates/drydock/`: the program you run on your Mac
+- `crates/drydock-core/`: code shared with the server program
+- `crates/drydock-server/`: the program that runs on a server
+- `recipe/`: OpenTofu for a server (`recipe/server/`, with its cloud-init template) and for a volume (`recipe/volume/`), each with its own tests
+- `server/`: what a server is built from: a Nix flake (`flake.nix`), `home/`, `units/` and `setup.sh`. `server/drydock-core/` and `server/drydock-server/` link to the crates
+- `dev/`: the repository's own checks and their tests, and `dev/build-server.sh`
+- `install.sh`: installs the released Mac program, with its test in `dev/tests/install/run.sh`
+- `.github/workflows/`: CI, and the release build (`release.yml`)
+
+Each crate is its own Cargo project with its own `Cargo.lock`. There is no workspace, so run cargo from inside the crate's folder, or pass `--manifest-path`.
+
+`crates/drydock/build.rs` builds the recipes and the `server/` tree into the Mac program. drydock sends that tree to a new server, which builds `drydock-server` from it, or downloads a release (see below).
+
+## Build
+
+```sh
+cargo build --release --manifest-path crates/drydock/Cargo.toml
+cargo build --release --manifest-path crates/drydock-server/Cargo.toml
+```
+
+`drydock-core` is a library; it builds as part of the other two.
+
+## Checks
+
+CI runs the first three for each of `crates/drydock`, `crates/drydock-core` and `crates/drydock-server`. Run them from the crate's folder:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+The tests of `crates/drydock` are many files and take minutes one after another, so CI runs them in groups side by side: `dev/test-groups crates/drydock 4` prints the groups. To run one file, use `cargo test --locked --test <name>`. Doctests run separately with `cargo test --locked --doc`.
+
+CI also runs these scripts from the repository root:
+
+```sh
+dev/tests/scan/run.sh                          # tests for the scan below
+dev/scan <base>                                # what a public repository must not hold
+dev/tests/crate-age/run.sh
+dev/tests/test-groups/run.sh
+dev/tests/install/run.sh                      # install.sh against a fake release, no network
+dev/check-crate-age.sh crates/<crate>/Cargo.lock
+shellcheck -x -P SCRIPTDIR <each script: install.sh, and those under dev/, recipe/, server/ and crates/drydock-server/tests/container/>
+```
+
+`dev/check-crate-age.sh` needs jq and network access to crates.io.
+
+Two checks run on changes to what they cover:
+
+- `recipe/check.sh` validates and tests the OpenTofu recipes with mocked providers, and checks the cloud-init template. It needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry. CI only runs shellcheck on it, so run it yourself when you change `recipe/`.
+- `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). It runs when `crates/`, `server/` or `recipe/server/pins.json` change.
+
+## Conventions
+
+- **No real accounts in tests.** Tests run stand-in programs instead. On the Mac, every program drydock starts can be replaced through a `DRYDOCK_<PROGRAM>` variable (`DRYDOCK_OP`, `DRYDOCK_TOFU`, `DRYDOCK_SSH`, `DRYDOCK_CURL` and so on; the list is `Program::env_var` in `crates/drydock-core/src/process/program.rs`), and the tests point them at stand-ins (`crates/drydock/tests/common/`). On the server, `DRYDOCK_ROOT` moves the root every path sits under, so tests run in a temporary folder. `DRYDOCK_SERVICES_DRAIN_WAIT` sets, in whole seconds, how long the server waits for services to drain (30 if unset).
+- **One place starts programs.** `crates/drydock-core/src/process.rs` is the only code that uses `std::process::Command`. A secret is a `Secret`, which can't be printed or put in an argument.
+- **Exact versions, and nothing brand new.** Dependencies in `Cargo.toml` are exact (`=1.0.228`) and CI builds with `--locked`. A crate released less than 5 days ago, or yanked, fails `dev/check-crate-age.sh`. The OpenTofu providers and the Nix installer are listed with their release date in `recipe/*/pins.json`, and `recipe/check-pins.sh` fails a version under 5 days old.
+- **Lints.** Each crate sets `clippy::all = "deny"`. CI uses the runner's stable Rust; `crates/drydock` needs 1.89 or newer.
+- **Nothing personal or machine-specific.** The repository is public. `dev/scan` fails on an email, a path into a user's home folder, a key, an IP address, a tailnet name or a ticket reference, in files and in the messages and added lines of a pull request's commits. Use example names (`test1`, `web.example.com`) and reserved addresses. An allowed exception is a line in `dev/scan-allow`.
+- **Commits and pull requests.** Sign your commits. Pull requests are squash merged, so the title becomes the commit subject on `main`: a short sentence that starts with a verb, such as "Grow the filesystem on the server after storage grow of an attached volume". GitHub adds the pull request's number.
+
+## Release builds
+
+A build from a clone has the server build its own program. A release build has the server download one, checked against a hash built into the Mac program. Releases are made by a tag, not by hand.
+
+**What a tag does.** Pushing a tag `v<version>` starts `.github/workflows/release.yml`. The jobs, in order:
+
+1. `check`: the tag must be a commit of `main` and equal the version in `crates/drydock/Cargo.toml`, or the run fails.
+2. `server`: builds `drydock-server` as a static musl program, natively on an x86_64 and an aarch64 Linux runner, with `dev/build-server.sh`.
+3. `mac`: takes the SHA-256 of the two server programs, builds `crates/drydock` for Apple silicon with them in `DRYDOCK_SERVER_SHA256_X86_64` and `DRYDOCK_SERVER_SHA256_AARCH64`, and runs the test that the program asks the server for those assets by those hashes.
+4. `files`: the three programs and `SHA256SUMS`.
+5. `attest`: signs build provenance for them.
+6. `release`: makes a draft release holding those files. Nothing is public until the owner reads the draft and publishes it.
+
+**Without a tag.** Starting the workflow by hand runs the same builds (`check` has nothing to test without a tag) and keeps the files as a downloadable artifact for a week. It publishes nothing.
+
+**Build by hand.** The two variables must both be set or both unset: one alone fails the build (`crates/drydock/src/release_input.rs`), and an empty value counts as unset.
+
+```sh
+DRYDOCK_SERVER_SHA256_X86_64=<sha256> DRYDOCK_SERVER_SHA256_AARCH64=<sha256> \
+  cargo build --release --manifest-path crates/drydock/Cargo.toml
+```
+
+The server downloads `https://github.com/btimothy-har/drydock/releases/download/v<version>/drydock-server-<cpu>-linux` and checks it against its hash.
+
+`dev/build-server.sh <x86_64|aarch64> <folder>` builds the server program for one CPU; `dev/build-server.sh --asset <cpu>` prints its file name. It is the one place the server assets are named: `release.yml`, `container.yml` and the release test all call it.
+
+**install.sh.** `install.sh` downloads the newest release's `drydock-aarch64-macos` and `SHA256SUMS`, checks the program against the sums, and installs it to `~/.local/bin/drydock`. On anything but a Mac with Apple silicon it stops and says to build from a clone. `dev/tests/install/run.sh` runs it against a fake release folder, with stand-ins for `curl` and `uname`.
