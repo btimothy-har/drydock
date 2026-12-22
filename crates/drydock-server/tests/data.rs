@@ -358,7 +358,7 @@ fn without_a_volume_or_a_mount_the_phase_does_nothing() {
 }
 
 /// alpha and hearth with their folders on the mounted volume, each holding a file, and hearth
-/// retired; a link in hearth's folder points at `victim`, outside the volume.
+/// retired; a link in hearth's folder points at `victim`, a folder with a file outside the volume.
 fn hearth_retired() -> World {
     let world = host(&["alpha", "hearth"]);
     world.apply("users").unwrap();
@@ -366,7 +366,8 @@ fn hearth_retired() -> World {
     for app in ["alpha", "hearth"] {
         fs::write(data(&world, app).join("db"), app).unwrap();
     }
-    fs::write(world.root.join("victim"), "victim").unwrap();
+    fs::create_dir(world.root.join("victim")).unwrap();
+    fs::write(world.root.join("victim/f"), "victim").unwrap();
     symlink(
         world.root.join("victim"),
         data(&world, "hearth").join("leak"),
@@ -377,23 +378,70 @@ fn hearth_retired() -> World {
     world
 }
 
-fn run_purge(world: &World) -> String {
+fn run_purge(world: &World, name: &str) -> drydock_core::error::Result<String> {
     let mut out = Vec::new();
-    let hearth = AppName::try_from("hearth".to_owned()).unwrap();
-    purge(&world.paths, &world.runner(), &hearth, &mut out).unwrap();
-    String::from_utf8(out).unwrap()
+    let app = AppName::try_from(name.to_owned()).unwrap();
+    purge(&world.paths, &world.runner(), &app, &mut out)?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_refused_purge_leaves_every_folder_on_the_volume() {
+    let foreign_uid: SetUp = |w| {
+        let text = fs::read_to_string(w.paths.passwd()).unwrap();
+        let text = text.replace("app-hearth:x:51391:51391", "app-hearth:x:1234:1234");
+        fs::write(w.paths.passwd(), text).unwrap();
+    };
+    // (row, set-up, the app purged, its error; none: it has nothing to purge)
+    let rows: [(&str, SetUp, &str, Option<&str>); 4] = [
+        (
+            "not retired",
+            |_| {},
+            "alpha",
+            Some("purge: alpha is not a retired app"),
+        ),
+        (
+            "another uid",
+            foreign_uid,
+            "hearth",
+            Some("purge: app-hearth has uid 1234, the state recorded 51391: it is not deleted"),
+        ),
+        (
+            "userdel fails",
+            |w| w.fail("userdel"),
+            "hearth",
+            Some("userdel app-hearth failed"),
+        ),
+        ("never recorded", |_| {}, "ghost", None),
+    ];
+    for (row, set_up, name, error) in rows {
+        let world = hearth_retired();
+        fs::create_dir(data(&world, "ghost")).unwrap();
+        fs::write(data(&world, "ghost").join("db"), "ghost").unwrap();
+        set_up(&world);
+
+        let result = run_purge(&world, name);
+
+        match error {
+            Some(message) => assert_eq!(result.unwrap_err().message, message, "{row}"),
+            None => assert_eq!(result.unwrap(), "", "{row}"),
+        }
+        for app in ["alpha", "hearth", "ghost"] {
+            let db = fs::read_to_string(data(&world, app).join("db")).unwrap();
+            assert_eq!(db, app, "{row}");
+        }
+    }
 }
 
 #[test]
 fn a_purge_deletes_the_apps_folder_on_the_mounted_volume_and_nothing_else() {
     let link_in_its_place: SetUp = |w| {
         fs::remove_dir_all(data(w, "hearth")).unwrap();
-        fs::create_dir(w.root.join("elsewhere")).unwrap();
-        symlink(w.root.join("elsewhere"), data(w, "hearth")).unwrap();
+        symlink(w.root.join("victim"), data(w, "hearth")).unwrap();
     };
     let account_gone_first: SetUp = |w| {
         w.standin("findmnt", NOT_MOUNTED);
-        run_purge(w);
+        run_purge(w, "hearth").unwrap();
         w.standin("findmnt", MOUNTED);
     };
     // (row, set-up, what the purge prints, @ for the folder's path; the folder kept)
@@ -428,7 +476,7 @@ fn a_purge_deletes_the_apps_folder_on_the_mounted_volume_and_nothing_else() {
         set_up(&world);
         let hearth = data(&world, "hearth");
 
-        let printed = run_purge(&world);
+        let printed = run_purge(&world, "hearth").unwrap();
 
         let said = said.replace('@', &hearth.display().to_string());
         assert_eq!(printed, said, "{row}");
@@ -439,7 +487,7 @@ fn a_purge_deletes_the_apps_folder_on_the_mounted_volume_and_nothing_else() {
             "{row}"
         );
         assert_eq!(
-            fs::read_to_string(world.root.join("victim")).unwrap(),
+            fs::read_to_string(world.root.join("victim/f")).unwrap(),
             "victim",
             "{row}"
         );
