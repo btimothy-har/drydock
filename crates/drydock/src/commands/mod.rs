@@ -5,6 +5,7 @@ pub mod app;
 pub mod ask;
 pub mod interrupt;
 pub mod server;
+pub mod volume;
 
 use std::fmt::Display;
 use std::io::{IsTerminal, Write};
@@ -41,6 +42,10 @@ pub const COMMANDS: &[Command] = &[
         run: app_command,
     },
     Command {
+        name: "storage",
+        run: storage_command,
+    },
+    Command {
         name: "--version",
         run: version,
     },
@@ -59,7 +64,27 @@ fn app_command(args: &[String]) -> Result<()> {
     run_plain(app::parse(args)?)
 }
 
-fn run_plain(request: server::Request) -> Result<()> {
+fn storage_command(args: &[String]) -> Result<()> {
+    match volume::parse(args)? {
+        volume::Storage::Change(request) => run_plain(request),
+        volume::Storage::List => {
+            let runner = Runner::mac();
+            let op = OpClient::from_environment().shielded_with(&runner);
+            let store = OnePasswordStore::new(
+                OpClient::from_environment()
+                    .with_approvals(op.approvals())
+                    .shielded_with(&runner),
+            );
+            let listed = volume::list(&store, &mut std::io::stdout().lock());
+            if let Some(line) = op.approvals().line() {
+                say(line);
+            }
+            listed
+        }
+    }
+}
+
+fn run_plain<A: server::Order>(request: server::Request<A>) -> Result<()> {
     let workdir = Workdir::from_environment()?;
     let cancel = Cancel::new();
     let runner = Runner::mac().with_cancel(&cancel);
@@ -76,8 +101,8 @@ fn run_plain(request: server::Request) -> Result<()> {
 }
 
 // The plan, the one question and the run of an engine action.
-fn plan_and_run(
-    request: &server::Request,
+fn plan_and_run<A: server::Order>(
+    request: &server::Request<A>,
     workdir: &Workdir,
     op: &OpClient,
     runner: &Runner,
