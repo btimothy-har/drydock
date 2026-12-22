@@ -452,18 +452,23 @@ impl World {
 
     /// `New orchard` from its plan to its end; a person asks to stop when `stop` says so.
     pub fn go(&self, stop: &dyn Fn() -> bool) -> Ran {
-        self.ran(None, stop)
+        self.ran(&orchard(), None, stop)
+    }
+
+    /// `action` from its plan to its end; a person asks to stop when `stop` says so.
+    pub fn go_with(&self, action: &Action, stop: &dyn Fn() -> bool) -> Ran {
+        self.ran(action, None, stop)
     }
 
     /// `New orchard` whose person asks to stop from the start of step `step` on.
     pub fn go_asking_during(&self, step: usize) -> Ran {
-        self.ran(Some(step), &|| false)
+        self.ran(&orchard(), Some(step), &|| false)
     }
 
-    fn ran(&self, asking: Option<usize>, stop: &dyn Fn() -> bool) -> Ran {
+    fn ran(&self, action: &Action, asking: Option<usize>, stop: &dyn Fn() -> bool) -> Ran {
         let asked = Cell::new(false);
         let engine = self.engine();
-        let plan = engine.plan(&orchard()).unwrap();
+        let plan = engine.plan(action).unwrap();
         let mut events = Vec::new();
         let mut emit = |event: Event| {
             asked.set(
@@ -472,7 +477,7 @@ impl World {
             events.push(event);
         };
         let ending = engine
-            .run(&orchard(), &plan, &mut emit, &|| asked.get() || stop())
+            .run(action, &plan, &mut emit, &|| asked.get() || stop())
             .unwrap();
         Ran {
             plan,

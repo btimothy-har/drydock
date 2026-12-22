@@ -7,20 +7,20 @@ use std::io::{BufRead, Write};
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
-use drydock_core::types::{ServerName, VendorWord};
+use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 
 use super::ask::{confirm, confirm_name, type_name};
 use super::interrupt;
 use crate::engine::event::{Ending, Event};
-use crate::engine::plan::Plan;
+use crate::engine::plan::{Plan, StorageChoice};
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json", "purge"],
-    valued: &["region", "size"],
+    flags: &["dry-run", "yes", "json", "purge", "standard"],
+    valued: &["region", "size", "storage"],
     positionals: 0..=usize::MAX,
 };
 
@@ -112,15 +112,22 @@ pub fn parse(args: &[String]) -> Result<Request> {
     };
     let name = ServerName::try_from(name.clone()).map_err(Error::usage)?;
     let purge = parsed.flags.contains("purge");
+    let standard = parsed.flags.contains("standard");
+    let storage = parsed.values.get("storage");
     let action = match command.as_str() {
-        "new" if !purge => Action::New {
+        "new" if !purge && (storage.is_some() || !standard) => Action::New {
             name,
             region: vendor_word("region")?,
             size: vendor_word("size")?,
-            storage: None,
+            storage: storage
+                .map(|word| storage_choice(word, standard))
+                .transpose()?,
         },
         "destroy"
-            if !parsed.values.contains_key("region") && !parsed.values.contains_key("size") =>
+            if !standard
+                && ["region", "size", "storage"]
+                    .iter()
+                    .all(|option| !parsed.values.contains_key(*option)) =>
         {
             Action::Destroy { name, purge }
         }
@@ -132,6 +139,27 @@ pub fn parse(args: &[String]) -> Result<Request> {
         yes: parsed.flags.contains("yes"),
         json: parsed.flags.contains("json"),
     })
+}
+
+// A number is the size in GB of a new volume, named after the server; a name is a free volume
+// drydock holds. `--standard` is the kind of a new one only.
+fn storage_choice(word: &str, standard: bool) -> Result<StorageChoice> {
+    if let Ok(size_gb) = word.parse::<u32>() {
+        let kind = if standard {
+            VolumeKind::Standard
+        } else {
+            VolumeKind::Performance
+        };
+        return Ok(StorageChoice::New { size_gb, kind });
+    }
+    if standard {
+        return Err(Error::usage(
+            "--standard is the kind of a new volume: give --storage its size in GB",
+        ));
+    }
+    VolumeName::try_from(word.to_owned())
+        .map(StorageChoice::Existing)
+        .map_err(Error::usage)
 }
 
 fn emit(out: &mut impl Write, text: &str) -> Result<()> {

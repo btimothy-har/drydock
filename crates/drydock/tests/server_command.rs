@@ -9,16 +9,17 @@ use std::io::Cursor;
 
 use common::runner_of;
 use drydock::commands::server::{self, Request};
+use drydock::engine::Action;
 use drydock::engine::event::Event;
-use drydock::engine::plan::{Account, Plan, Step, Verb};
+use drydock::engine::plan::{Account, Plan, Step, StorageChoice, Verb};
 use drydock_core::error::Error;
-use drydock_core::types::ServerName;
+use drydock_core::types::{ServerName, VolumeKind, VolumeName};
 use engine_rig::destroy::destroy_orchard;
 use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
-use engine_rig::{World, orchard, orchard_in, story};
+use engine_rig::{World, orchard, orchard_in, orchard_name, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
@@ -88,6 +89,17 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("new", USAGE),
         ("new orchard extra", USAGE),
         ("new orchard --purge", USAGE),
+        ("new orchard --standard", USAGE),
+        ("destroy orchard --storage 40", USAGE),
+        ("destroy orchard --standard", USAGE),
+        (
+            "new orchard --storage pgdata --standard",
+            "--standard is the kind of a new volume: give --storage its size in GB",
+        ),
+        (
+            "new orchard --storage PG",
+            "volume name \"PG\" must match [a-z][a-z0-9-]{0,31}",
+        ),
         (
             "new Orchard",
             "server name \"Orchard\" must match [a-z][a-z0-9-]{0,30}",
@@ -109,35 +121,60 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
 
 #[test]
 fn the_words_of_a_new_or_a_destroy_make_the_request() {
-    let all = Request {
-        action: orchard_in(Some("ewr"), Some("vc2-2c-4gb")),
-        dry_run: true,
-        yes: true,
-        json: true,
+    let new_with = |storage| Action::New {
+        name: orchard_name(),
+        region: None,
+        size: None,
+        storage: Some(storage),
     };
-    let destroy = Request {
-        action: destroy_orchard(),
-        dry_run: false,
-        yes: false,
-        json: false,
-    };
-
-    let line = "new orchard --region ewr --size vc2-2c-4gb --dry-run --yes --json";
-    assert_eq!(server::parse(&words(line)), Ok(all));
-    assert_eq!(server::parse(&words("destroy orchard")), Ok(destroy));
-    let purge = Request {
-        action: drydock::engine::Action::Destroy {
-            name: engine_rig::orchard_name(),
-            purge: true,
-        },
-        dry_run: false,
-        yes: true,
-        json: false,
-    };
-    assert_eq!(
-        server::parse(&words("destroy orchard --purge --yes")),
-        Ok(purge)
-    );
+    let rows = [
+        (
+            "new orchard --region ewr --size vc2-2c-4gb --dry-run --yes --json",
+            orchard_in(Some("ewr"), Some("vc2-2c-4gb")),
+            (true, true, true),
+        ),
+        (
+            "new orchard --storage 40",
+            new_with(StorageChoice::New {
+                size_gb: 40,
+                kind: VolumeKind::Performance,
+            }),
+            (false, false, false),
+        ),
+        (
+            "new orchard --storage 40 --standard",
+            new_with(StorageChoice::New {
+                size_gb: 40,
+                kind: VolumeKind::Standard,
+            }),
+            (false, false, false),
+        ),
+        (
+            "new orchard --storage pgdata",
+            new_with(StorageChoice::Existing(
+                VolumeName::try_from("pgdata".to_owned()).unwrap(),
+            )),
+            (false, false, false),
+        ),
+        ("destroy orchard", destroy_orchard(), (false, false, false)),
+        (
+            "destroy orchard --purge --yes",
+            Action::Destroy {
+                name: orchard_name(),
+                purge: true,
+            },
+            (false, true, false),
+        ),
+    ];
+    for (line, action, (dry_run, yes, json)) in rows {
+        let wanted = Request {
+            action,
+            dry_run,
+            yes,
+            json,
+        };
+        assert_eq!(server::parse(&words(line)), Ok(wanted), "{line}");
+    }
 }
 
 #[test]

@@ -22,7 +22,7 @@ use crate::workdir::Lock;
 
 /// The volume bound to the server's machine.
 pub(super) struct ServerVolume {
-    name: VolumeName,
+    pub(super) name: VolumeName,
     server: ServerName,
     record: VolumeFile,
     // The machine's instance it was seen on; none once the machine is gone.
@@ -31,7 +31,7 @@ pub(super) struct ServerVolume {
     also: Option<VolumeName>,
     // The item still names the server, but the volume is not on its machine: the machine went
     // in an earlier run of a destroy, or an earlier replace did not attach it to the new one.
-    gone: bool,
+    pub(super) gone: bool,
     // The release on the server stopped the apps and unmounted the volume.
     released: Cell<bool>,
 }
