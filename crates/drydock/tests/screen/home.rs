@@ -6,7 +6,7 @@ use super::*;
 
 pub const BAR: &str = "n new server   c Cloudflare   q quit";
 pub const BAR_WITH_ROWS: &str =
-    "Up/Down select   n new server   a add app   D destroy   c Cloudflare   q quit";
+    "Up/Down select   a add app   t toolchain   D destroy   c Cloudflare   q quit";
 pub const HEADER: &str =
     " drydock                                                              vault ops";
 pub const HEAD: &str = "  SERVER / APP      ADDRESS                               PORT       STATE";
@@ -24,6 +24,7 @@ pub(super) fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
+        profiles: "base, private".to_owned(),
         state: state.to_owned(),
         apps,
     }
@@ -40,7 +41,7 @@ pub(super) fn home(servers: Vec<ServerRow>) -> Screen {
 }
 
 #[test]
-fn home_lists_each_server_with_its_apps_in_a_tree_and_says_when_there_are_none() {
+fn home_lists_each_server_with_its_profiles_and_its_apps_in_a_tree_and_says_when_there_are_none() {
     let orchard = server(
         "orchard",
         "machine ok",
@@ -56,21 +57,19 @@ fn home_lists_each_server_with_its_apps_in_a_tree_and_says_when_there_are_none()
             &rule,
             HEAD,
             "> orchard           sgp 2 GB                                         machine ok",
+            "                    profiles: base, private",
             "   ├ tally          private  tally.example-tailnet.ts.net 18080      ok",
             "   └ lantern        public   lantern.example.test         18081      ok",
             "  harbor            sgp 2 GB                                         not checked",
+            "                    profiles: base, private, development, desk",
         ],
         BAR_WITH_ROWS,
     );
     let none = page(&[HEADER, &rule, HEAD, "  No servers yet."], BAR);
+    let mut harbor = server("harbor", "not checked", vec![]);
+    harbor.profiles = "base, private, development, desk".to_owned();
 
-    assert_eq!(
-        text(&home(vec![
-            orchard,
-            server("harbor", "not checked", vec![])
-        ])),
-        with_servers
-    );
+    assert_eq!(text(&home(vec![orchard, harbor])), with_servers);
     assert_eq!(text(&home(vec![])), none);
 }
 
@@ -182,8 +181,9 @@ fn ctrl_c_quits_from_every_page_and_esc_only_from_the_first_start_form() {
 
 #[test]
 fn a_home_with_more_rows_than_fit_ends_with_a_line_that_counts_the_rest() {
-    // One server row and `apps` app rows: 19 rows fit between the head and the rule.
-    let table = [(18, None), (19, Some(2)), (30, Some(13))];
+    // A server row, its profiles line and `apps` app rows: 19 rows fit between the head and the
+    // rule.
+    let table = [(17, None), (18, Some(2)), (30, Some(14))];
     for (apps, hidden) in table {
         let apps = (1..=apps)
             .map(|n| app(&format!("a{n:02}"), "public   x.example.test", 18080))
@@ -193,9 +193,9 @@ fn a_home_with_more_rows_than_fit_ends_with_a_line_that_counts_the_rest() {
         let shown = rows(&screen, 80, 24);
 
         match hidden {
-            None => assert!(shown[21].contains("a18"), "{shown:?}"),
+            None => assert!(shown[21].contains("a17"), "{shown:?}"),
             Some(count) => {
-                assert!(shown[20].contains("a17"), "{shown:?}");
+                assert!(shown[20].contains("a16"), "{shown:?}");
                 assert_eq!(shown[21], format!("  … {count} more rows"));
             }
         }

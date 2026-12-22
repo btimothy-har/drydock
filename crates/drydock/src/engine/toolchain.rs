@@ -50,7 +50,7 @@ pub(super) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
 }
 
 /// The profiles the server's toolchain is switched to: `base` and `private`, then the record's.
-pub(super) fn applied(record: &ServerFile) -> Vec<Profile> {
+pub(crate) fn applied(record: &ServerFile) -> Vec<Profile> {
     unique(&[&[Profile::Base, Profile::Private][..], &record.profiles].concat())
 }
 
@@ -83,7 +83,7 @@ fn listed(record: &ServerFile, action: &Action) -> ServerFile {
 }
 
 /// A list as a row says it.
-pub(super) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
+pub(crate) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
     list.into_iter().collect::<Vec<_>>().join(", ")
 }
 

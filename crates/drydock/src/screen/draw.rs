@@ -106,7 +106,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             let marked = screen.selected();
             let bar = match &marked {
                 Some(Selected::Server(_)) => {
-                    "Up/Down select   n new server   a add app   D destroy   c Cloudflare   q quit"
+                    "Up/Down select   a add app   t toolchain   D destroy   c Cloudflare   q quit"
                 }
                 Some(_) => {
                     "Up/Down select   n new server   a add app   x remove   c Cloudflare   q quit"
@@ -427,6 +427,11 @@ fn server_rows(home: &Home, marked: Option<&Selected>, limit: usize) -> Vec<Stri
         let on_server =
             matches!(marked, Some(Selected::Server(name)) if name.as_str() == server.name);
         table.push(if on_server { arrowed(row) } else { row });
+        table.push(format!(
+            "  {}{}",
+            " ".repeat(18),
+            clipped(&format!("profiles: {}", server.profiles), 58)
+        ));
         for (i, app) in server.apps.iter().enumerate() {
             let branch = if i + 1 == server.apps.len() {
                 '└'

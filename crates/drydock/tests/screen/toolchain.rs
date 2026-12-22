@@ -1,0 +1,98 @@
+//! `t` on Home: the toolchain plan of the marked server, with no lists given, and its run.
+
+use crossterm::event::KeyCode;
+use drydock::engine::Action;
+use drydock::engine::event::Ending;
+use drydock::engine::plan::{Account, Plan, Verb};
+use drydock::screen::{Msg, Step};
+use drydock_core::types::ServerName;
+
+use super::home::{app, home, server};
+use super::new_run::{done, failed, finished, heard, started, with_orchard};
+use super::new_server::plan_step;
+use super::*;
+
+#[test]
+fn t_asks_for_the_toolchain_plan_of_a_marked_server_and_does_nothing_elsewhere() {
+    let orchard = || {
+        home(vec![server(
+            "orchard",
+            "ok",
+            vec![app("tally", "private", 18080)],
+        )])
+    };
+    let on_app = || {
+        let mut screen = orchard();
+        screen.key(key(KeyCode::Down));
+        screen
+    };
+    let plan = Some(Action::Toolchain {
+        server: ServerName::try_from("orchard".to_owned()).unwrap(),
+        profiles: None,
+        packages: None,
+    });
+    let cases: [(&str, Screen, Option<Action>); 3] = [
+        ("a marked server", orchard(), plan),
+        ("a marked app", on_app(), None),
+        ("no rows", home(Vec::new()), None),
+    ];
+
+    for (case, mut screen, wanted) in cases {
+        let before = text(&screen);
+
+        let step = screen.key(press('t'));
+
+        match (step, wanted) {
+            (Step::PlanServer(asked), Some(wanted)) => {
+                assert_eq!(asked, wanted, "{case}");
+                assert_eq!(
+                    rows(&screen, 80, 24)[0],
+                    " drydock ─ toolchain \"orchard\" ─ plan",
+                    "{case}"
+                );
+            }
+            (step, None) => {
+                assert!(is_stay(step), "{case}");
+                assert_eq!(text(&screen), before, "{case}");
+            }
+            (step, wanted) => panic!("{case}: {step:?}, wanted {wanted:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_toolchain_run_whose_switch_failed_after_its_record_says_it_saved_so_far() {
+    let mut screen = home(vec![server("orchard", "ok", Vec::new())]);
+    screen.key(press('t'));
+    screen.on(Msg::ServerPlanned(Ok(Plan {
+        title: "Toolchain of server orchard".to_owned(),
+        steps: vec![
+            plan_step(Account::OnePassword, Verb::Record, "server: orchard", None),
+            plan_step(
+                Account::Server,
+                Verb::Change,
+                "toolchain: base, private, desk",
+                None,
+            ),
+        ],
+    })));
+    screen.key(press('y'));
+
+    heard(
+        &mut screen,
+        [
+            started(0),
+            done(0),
+            started(1),
+            failed(1, "the toolchain switch on the server failed"),
+            finished(Ending::Failed),
+        ],
+    );
+    screen.on(Msg::Ran(Ok(with_orchard())));
+
+    assert!(
+        text(&screen).contains("  Saved so far. Run again for the rest."),
+        "{}",
+        text(&screen)
+    );
+}

@@ -25,6 +25,7 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
+        profiles: "base, private".to_owned(),
         state: "ok".to_owned(),
         apps: apps
             .iter()

@@ -774,12 +774,17 @@ fn left_as_it_is(marks: &[Mark]) -> String {
     groups.join(", ")
 }
 
-// A run that stopped, failed or ended without saying how: why, what is left as it is, whether the
-// record was made, and what a run again does.
+// A run that stopped, failed or ended without saying how: why, what is left as it is, whether a
+// record was made (a record row done, such as a toolchain's first), and what a run again does.
 fn unfinished(run: &Run, mut rows: Vec<String>) -> Vec<String> {
     rows.extend(indented(&left_as_it_is(&run.marks)));
     let recorded = matches!(run.marks.last(), Some(Mark::Done))
-        || (run.records_what_was_left() && matches!(run.marks.first(), Some(Mark::Done)));
+        || (run.records_what_was_left() && matches!(run.marks.first(), Some(Mark::Done)))
+        || run.plan.steps.iter().zip(&run.marks).any(|(step, mark)| {
+            step.account == Account::OnePassword
+                && step.verb == Verb::Record
+                && matches!(mark, Mark::Done)
+        });
     rows.push(
         if recorded {
             "  Saved so far. Run again for the rest."
