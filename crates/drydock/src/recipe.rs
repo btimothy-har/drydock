@@ -1,10 +1,12 @@
-//! The OpenTofu recipe the binary carries: the recipe files of `recipe/`, embedded when it
-//! is built, and the name that tells one version of them from another.
+//! The OpenTofu recipes the binary carries: the files of `recipe/` (a server's) and of
+//! `recipe-volume/` (a volume's), embedded when it is built, and the name that tells one version
+//! of them from another.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::sha256::sha256_hex;
 
 include!(concat!(env!("OUT_DIR"), "/recipe_files.rs"));
+include!(concat!(env!("OUT_DIR"), "/volume_files.rs"));
 
 /// The recipe files by name, in name order.
 pub fn files() -> &'static [(&'static str, &'static [u8])] {
@@ -13,6 +15,12 @@ pub fn files() -> &'static [(&'static str, &'static [u8])] {
 
 pub fn hash() -> RecipeHash {
     RecipeHash::of(FILES)
+}
+
+/// The files of the volume's recipe by name, in name order: a recipe of its own, so that the
+/// servers' recipe folder, named by its hash, does not change with it.
+pub fn volume_files() -> &'static [(&'static str, &'static [u8])] {
+    VOLUME_FILES
 }
 
 /// The name of a recipe's folder: a SHA-256 as 64 lower-case hex digits, so it cannot name a

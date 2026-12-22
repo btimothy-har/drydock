@@ -392,6 +392,49 @@ fn import_runs_tofus_import_with_the_address_and_the_id() {
 }
 
 #[test]
+fn a_refresh_writes_what_it_found_to_a_copy_beside_the_state_and_gives_what_tofu_said() {
+    let world = world();
+    let said = r#"{"type":"change_summary","@message":"Apply complete! Resources: 0 added, 0 changed, 0 destroyed.","changes":{"add":0,"change":0,"remove":0,"operation":"apply"}}"#;
+    world.reply("last", said, "", 0);
+    let mut lines = Vec::new();
+
+    let copy = world.tofu().refresh(&mut lines).unwrap();
+
+    let argv = world.argv(1);
+    assert_eq!(argv[..3], ["apply", "-refresh-only", "-auto-approve"]);
+    assert!(argv.contains(&format!("-state={}", world.state.display())));
+    assert!(argv.contains(&format!("-state-out={}", copy.display())));
+    assert_ne!(copy, world.state);
+    assert_eq!(copy.parent(), world.state.parent());
+    assert!(argv.iter().any(|a| a.starts_with("-var=")));
+    assert_eq!(
+        lines,
+        ["Apply complete! Resources: 0 added, 0 changed, 0 destroyed."]
+    );
+}
+
+#[test]
+fn a_refresh_that_fails_says_what_tofu_said_and_leaves_no_copy_to_move_over_the_state() {
+    let world = world();
+    let error = r#"{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Invalid API key","detail":"The key was refused."}}"#;
+    world.reply("last", error, "", 1);
+
+    fs::write(
+        world.state.with_extension("refreshed"),
+        "an earlier finding",
+    )
+    .unwrap();
+
+    let failed = world.tofu().refresh(&mut Vec::new()).unwrap_err();
+
+    assert_eq!(
+        failed.message,
+        "tofu refresh failed: Invalid API key: The key was refused."
+    );
+    assert!(!world.state.with_extension("refreshed").exists());
+}
+
+#[test]
 fn a_failed_command_says_what_a_person_can_act_on_and_never_repeats_a_credential() {
     let diagnostic = |summary: &str, detail: &str, address: &str| {
         format!(
@@ -511,8 +554,9 @@ fn every_tofu_command_runs_under_a_umask_that_keeps_the_files_it_makes_private()
     tofu.plan_to_apply(Mode::Apply).unwrap();
     tofu.apply(&mut Vec::new()).unwrap();
     tofu.import("vultr_instance.server", "id-1").unwrap();
+    tofu.refresh(&mut Vec::new()).unwrap();
 
-    for call in 1..=5 {
+    for call in 1..=6 {
         assert_eq!(
             world.recorded(&format!("umask.{call}")).trim(),
             "0077",

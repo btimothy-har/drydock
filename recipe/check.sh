@@ -32,6 +32,20 @@ if "$scratch/check-pins.sh" 2>/dev/null; then
   exit 1
 fi
 
+# The volume's description is held to the same pins: its own, refused when young or missing.
+volume=../recipe-volume
+./check-pins.sh "$volume/pins.json" "$volume/versions.tf"
+jq --arg today "$(date -u +%F)" '.[0].released = $today' "$volume/pins.json" >"$young"
+if ./check-pins.sh "$young" "$volume/versions.tf" 2>/dev/null; then
+  echo "check-pins.sh accepted a volume pin released today" >&2
+  exit 1
+fi
+jq '.[0].name = "other"' "$volume/pins.json" >"$young"
+if ./check-pins.sh "$young" "$volume/versions.tf" 2>/dev/null; then
+  echo "check-pins.sh accepted a volume provider with no pin" >&2
+  exit 1
+fi
+
 tofu init -backend=false -input=false
 tofu validate
 tofu test
@@ -44,6 +58,18 @@ if [ "$managed" != "$expected" ]; then
   echo "$managed" >&2
   exit 1
 fi
+
+# The volume's description: valid, tested with the provider mocked, and one managed resource.
+(
+  cd "$volume"
+  tofu init -backend=false -input=false
+  tofu validate
+  tofu test
+  if [ "$(tofu graph | grep -o '"\[root\] [a-z_0-9]*\.[a-z_0-9]*' | sed 's/^"\[root\] //' | grep -Ev '^(local|output|var|data|provider)\.' | LC_ALL=C sort -u)" != "vultr_block_storage.volume" ]; then
+    echo "the volume's managed resources differ from the one expected" >&2
+    exit 1
+  fi
+)
 
 # cloud-init: render with a fixture, check it against the schema, and look at what it holds.
 echo 'jsonencode(templatefile("cloud-init.yaml.tftpl", jsondecode(file("tests/cloud-init-args.json"))))' |

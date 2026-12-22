@@ -1,0 +1,50 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.12",
+  "serial": 4,
+  "lineage": "0d9c53a8-3b6b-4a67-a1d2-5f3a6a8e9c11",
+  "outputs": {
+    "attached_to": {
+      "value": "",
+      "type": "string"
+    },
+    "id": {
+      "value": "00000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    "mount_id": {
+      "value": "example-region-0123456789abcd",
+      "type": "string"
+    },
+    "size_gb": {
+      "value": 40,
+      "type": "number"
+    }
+  },
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "vultr_block_storage",
+      "name": "volume",
+      "provider": "provider[\"registry.opentofu.org/vultr/vultr\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "attached_to_instance": "",
+            "block_type": "high_perf",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "label": "example-data",
+            "live": true,
+            "mount_id": "example-region-0123456789abcd",
+            "region": "example-region",
+            "size_gb": 40,
+            "status": "active"
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}

@@ -19,6 +19,8 @@ use address::{Action, Resource, describe};
 // The files a command that changes a state prints to, beside the state.
 const OUT: &str = "tfout";
 const ERR: &str = "tferr";
+// The copy of a state that a refresh writes, beside the state.
+const REFRESHED: &str = "refreshed";
 
 // The file OpenTofu writes beside a state while it holds the state's lock.
 fn lock_info(state: &Path) -> PathBuf {
@@ -409,6 +411,32 @@ impl<'a> Tofu<'a> {
         });
         let _ = std::fs::remove_file(&plan);
         applied
+    }
+
+    /// Reads every object of the description from its vendor, changing nothing at the vendor:
+    /// OpenTofu's `apply -refresh-only`. What it found is written to a copy of the state, beside
+    /// it, and the state is left as it was: the caller looks at the copy and moves it over the
+    /// state, or discards it, whichever the finding calls for. The copy is returned. It is
+    /// written like an apply's state, so the run is detached like one, and what `tofu` said is
+    /// added to `lines`.
+    pub fn refresh(&self, lines: &mut Vec<String>) -> Result<PathBuf> {
+        let copy = self.state.with_extension(REFRESHED);
+        // One an earlier run left is not this run's finding.
+        let _ = std::fs::remove_file(&copy);
+        let args = [
+            "apply",
+            "-refresh-only",
+            "-auto-approve",
+            "-json",
+            "-input=false",
+            "-no-color",
+        ];
+        let state_out = format!("-state-out={}", copy.display());
+        let cmd = self.stated(&args, true, &[&state_out])?;
+        let out = self.runner.run(self.detached(cmd))?;
+        lines.extend(said(&out.stdout));
+        judge("refresh", &out)?;
+        Ok(copy)
     }
 
     /// Takes over an object that exists, as OpenTofu's own `import`: `address` is its place in

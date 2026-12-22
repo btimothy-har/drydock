@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Fails when a pin in the pins file (default pins.json) is younger than 5 days, has no valid
 # release date, when a provider version in versions.tf differs from its pin, or when versions.tf and
-# the pins file list different providers. Needs jq; no network.
+# the pins file list different providers. Takes the pins file and the versions file (default
+# versions.tf), so that another root is checked with its own. Needs jq; no network.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 pins=${1:-pins.json}
+versions=${2:-versions.tf}
 MIN_AGE_DAYS=5
 status=0
 
@@ -26,18 +28,18 @@ done <<<"$ages"
 
 providers=$(jq -r '.[] | select(.kind == "provider") | [.name, .version] | @tsv' "$pins")
 while IFS=$'\t' read -r name version; do
-  declared=$(grep -A1 -E "source *= *\"[^\"]*/$name\"" versions.tf || true)
+  declared=$(grep -A1 -E "source *= *\"[^\"]*/$name\"" "$versions" || true)
   if ! grep -Eq "version += \"$version\"" <<<"$declared"; then
-    echo "versions.tf does not pin provider $name to $version" >&2
+    echo "$versions does not pin provider $name to $version" >&2
     status=1
   fi
 done <<<"$providers"
 
 # Every provider versions.tf uses must have a pin, and the reverse.
-declared=$(grep -oE 'source *= *"[^"]+"' versions.tf | sed -E 's|.*/||; s|"||' | sort)
+declared=$(grep -oE 'source *= *"[^"]+"' "$versions" | sed -E 's|.*/||; s|"||' | sort)
 pinned=$(jq -r '.[] | select(.kind == "provider") | .name' "$pins" | sort)
 if [ "$declared" != "$pinned" ]; then
-  echo "the providers in versions.tf and in $pins differ" >&2
+  echo "the providers in $versions and in $pins differ" >&2
   status=1
 fi
 
