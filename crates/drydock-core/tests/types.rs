@@ -3,7 +3,8 @@
 use drydock_core::paths::Paths;
 use drydock_core::state::State;
 use drydock_core::types::{
-    AdminUser, HostAddress, ReleaseVersion, Sha256, StageDir, WorkspaceLabel,
+    AdminUser, DiskSerial, HostAddress, ReleaseVersion, Sha256, StageDir, VolumeKind, VolumeName,
+    WorkspaceLabel,
 };
 use serde_json::{Value, json};
 
@@ -177,6 +178,42 @@ fn a_stage_folder_must_be_an_absolute_path_without_parent_parts() {
             "{dir:?}"
         );
     }
+}
+
+#[test]
+fn a_volume_has_a_server_style_name_a_virtio_serial_and_one_of_two_kinds() {
+    let names = [
+        ("pgdata", true),
+        ("a", true),
+        ("Pgdata", false),
+        ("", false),
+    ];
+    let serials = [
+        ("sgp-5a603325fbc646", true),
+        ("A_b-1", true),
+        ("a b", false),
+    ];
+
+    for (name, accepted) in names {
+        assert_eq!(
+            VolumeName::try_from(name.to_owned()).is_ok(),
+            accepted,
+            "{name:?}"
+        );
+    }
+    for (serial, accepted) in serials {
+        assert_eq!(
+            DiskSerial::try_from(serial.to_owned()).is_ok(),
+            accepted,
+            "{serial:?}"
+        );
+    }
+    assert!(VolumeName::try_from("a".repeat(32)).is_ok());
+    assert!(VolumeName::try_from("a".repeat(33)).is_err());
+    assert!(DiskSerial::try_from("a".repeat(20)).is_ok());
+    let kinds: Vec<VolumeKind> = serde_json::from_str(r#"["performance","standard"]"#).unwrap();
+    assert_eq!(kinds, [VolumeKind::Performance, VolumeKind::Standard]);
+    assert!(serde_json::from_str::<VolumeKind>(r#""fast""#).is_err());
 }
 
 #[test]

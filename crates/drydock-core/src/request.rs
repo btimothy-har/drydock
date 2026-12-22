@@ -82,6 +82,17 @@ pub struct Request {
     pub tunnel_token: Option<WireToken>,
     #[serde(deserialize_with = "required")]
     pub vault_token: Option<WireToken>,
+    /// The volume attached to this server, when it has one.
+    #[serde(deserialize_with = "required")]
+    pub storage: Option<RequestStorage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestStorage {
+    pub volume: VolumeName,
+    /// The serial of the volume's disk: the provider's `mount_id`.
+    pub serial: DiskSerial,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

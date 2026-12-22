@@ -160,6 +160,7 @@ impl Server {
             }},
             "tunnel_token": null,
             "vault_token": null,
+            "storage": null,
         });
         self.world
             .command_with(phases, command, &request.to_string())

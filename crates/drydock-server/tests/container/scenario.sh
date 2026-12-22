@@ -86,7 +86,7 @@ request() {
 	local vault_token=null tunnel_token_json=null
 	[ -z "${1:-}" ] || vault_token="\"$1\""
 	[ -z "${2:-}" ] || tunnel_token_json="\"$2\""
-	printf '{"version":1,"vault":"%s","apps":{%s},"tunnel_token":%s,"vault_token":%s}' \
+	printf '{"version":1,"vault":"%s","apps":{%s},"tunnel_token":%s,"vault_token":%s,"storage":null}' \
 		"$vault" "$apps_json" "$tunnel_token_json" "$vault_token"
 }
 apps_json=''

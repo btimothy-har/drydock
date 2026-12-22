@@ -21,15 +21,14 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
 use crate::files;
-use crate::paths::{NIX_BIN, build_script, fetch_script, locked, stage_script};
-use crate::types::{
-    AdminUser, AppName, CloudflareHash, CommitSha, DeployKey, HostAddress, ReleaseVersion,
-    ServerRelease, Sha256, WorkspaceLabel,
-};
+use crate::paths::NIX_BIN;
+use crate::types::{AdminUser, DeployKey, HostAddress, WorkspaceLabel};
 
 mod detached;
 mod program;
+mod remote;
 pub use program::Program;
+pub use remote::*;
 
 const OP_TOKEN_ENV: &str = "OP_SERVICE_ACCOUNT_TOKEN";
 const TF_WORKSPACE_ENV: &str = "TF_WORKSPACE";
@@ -838,144 +837,6 @@ impl Runner {
         Secret::token(value.to_owned())
             .map_err(|_| Error::failure(format!("{name}'s field {field} is not a token")))
     }
-}
-
-mod sealed {
-    pub trait Sealed {}
-}
-
-/// A value that may be put in a remote command. Sealed: only the types that cannot hold a
-/// quote, a space or a newline implement it.
-pub trait RemoteArg: sealed::Sealed {
-    fn as_arg(&self) -> &str;
-}
-
-// Each type cannot hold a quote, a space or a newline, whatever it was built from.
-macro_rules! remote_args {
-    ($($t:ty),*) => {$(
-        impl sealed::Sealed for $t {}
-
-        impl RemoteArg for $t {
-            fn as_arg(&self) -> &str {
-                self.as_str()
-            }
-        }
-    )*};
-}
-
-remote_args!(CommitSha, AppName, CloudflareHash, ReleaseVersion, Sha256);
-
-/// The text `ssh` runs on the server: fixed text and `RemoteArg`s only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteCmd(String);
-
-impl RemoteCmd {
-    pub fn literal(text: &'static str) -> RemoteCmd {
-        RemoteCmd(text.to_owned())
-    }
-
-    /// Appends a space and the argument. A `&str` or `String` is refused at compile time:
-    ///
-    /// ```compile_fail,E0277
-    /// use drydock_core::process::RemoteCmd;
-    /// let _ = RemoteCmd::literal("echo").arg(&"text");
-    /// ```
-    pub fn arg(mut self, a: &impl RemoteArg) -> RemoteCmd {
-        self.0.push(' ');
-        self.0.push_str(a.as_arg());
-        self
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// The remote text that, under the server's lock, replaces the stage with the tree of the commit
-/// unless the stage already holds a build of it; `STAGE_SCRIPT` has no single quote, so it
-/// survives the remote shell's quoting unchanged. Exits `EXIT_LOCK_BUSY` at once when another run
-/// holds the lock.
-pub fn stage_cmd(commit: &CommitSha) -> RemoteCmd {
-    RemoteCmd::literal(locked!("sh -c '", stage_script!(), "' sh")).arg(commit)
-}
-
-/// The remote text that, under the server's lock, builds the staged tree unless a build is there;
-/// exits `EXIT_LOCK_BUSY` at once when another run holds the lock.
-pub fn build_cmd() -> RemoteCmd {
-    RemoteCmd::literal(locked!("sh -c '", build_script!(), "'"))
-}
-
-/// The remote text that, under the server's lock, downloads the release's server program for the
-/// server's CPU, checks it against the hash this program was released with and puts it in the
-/// Nix store, unless the stage holds a build; exits `EXIT_LOCK_BUSY` at once when another run
-/// holds the lock.
-pub fn fetch_cmd(release: &ServerRelease) -> RemoteCmd {
-    RemoteCmd::literal(locked!("sh -c '", fetch_script!(), "' sh"))
-        .arg(&release.version)
-        .arg(&release.sha256_x86_64)
-        .arg(&release.sha256_aarch64)
-}
-
-pub fn plan_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo /var/lib/drydock/stage/result/bin/drydock-server plan --stage /var/lib/drydock/stage",
-    )
-}
-
-/// The remote text that, under the server's lock, applies the staged program's plan; exits
-/// `EXIT_LOCK_BUSY` at once when another run holds the lock.
-pub fn apply_cmd() -> RemoteCmd {
-    RemoteCmd::literal(locked!(
-        "/var/lib/drydock/stage/result/bin/drydock-server apply --stage /var/lib/drydock/stage"
-    ))
-}
-
-/// The remote text that prints the name the stage was made with, when the stage's build is
-/// there: what tells the Mac the server already holds the code it would stage.
-pub fn probe_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo sh -c 'test -x /var/lib/drydock/stage/result/bin/drydock-server && cat /var/lib/drydock/stage/COMMIT'",
-    )
-}
-
-/// The remote text that prints the server's state file, or nothing before the first apply.
-pub fn state_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo sh -c 'if test -e /var/lib/drydock/state.json; then cat /var/lib/drydock/state.json; fi'",
-    )
-}
-
-/// The remote text that records the hash of the configuration last pushed to Cloudflare.
-pub fn set_hash_cmd(hash: &CloudflareHash) -> RemoteCmd {
-    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server set-hash").arg(hash)
-}
-
-/// The remote text that fetches an app's secrets again. It runs the kept tool as the platform
-/// user, with the home and the programs the secrets unit has (`op` is in its profile).
-pub fn refresh_cmd(app: &AppName) -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo runuser -u drydock -- env HOME=/home/drydock USER=drydock LOGNAME=drydock PATH=/home/drydock/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin /var/lib/drydock/server/bin/drydock-server secrets refresh",
-    )
-    .arg(app)
-}
-
-/// The remote text that prints the names of an app's fetched secrets, one per line, and never
-/// a value: the server cuts each line of its secrets file at the `=`.
-pub fn secret_names_cmd(app: &AppName) -> RemoteCmd {
-    RemoteCmd::literal(
-        r#"sudo sh -c 'f=/run/drydock/secrets/app-$1/secrets.env; if test -e "$f"; then sed -n "s/=.*//p" "$f"; fi' sh"#,
-    )
-    .arg(app)
-}
-
-/// The remote text that stops the tunnel connector and removes its run token.
-pub fn stop_tunnel_cmd() -> RemoteCmd {
-    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server stop-tunnel")
-}
-
-/// The remote text that deletes a retired app's account and home.
-pub fn purge_cmd(app: &AppName) -> RemoteCmd {
-    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server purge").arg(app)
 }
 
 #[derive(Debug, Clone)]

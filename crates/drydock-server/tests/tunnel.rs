@@ -863,6 +863,7 @@ fn services_users_and_tunnel_are_planned_and_applied_as_one_run_in_the_order_of_
         "apps": {"hearth": {"login_key": KEY_H, "port": 18002, "private": "hearth", "secrets_item": null}},
         "tunnel_token": null,
         "vault_token": null,
+        "storage": null,
     }));
     let rows: Vec<&str> = PHASES.iter().map(|phase| phase.name).collect();
 
