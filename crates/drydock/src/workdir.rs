@@ -1,21 +1,25 @@
 //! Where drydock keeps what it needs on this machine while it works: one folder per user, the
-//! lock that keeps two drydocks apart, the unpacked recipe and, for the length of one action, a
-//! server's plain OpenTofu state. Both the recipe and a server's folder are handed out only
-//! against the lock, so nothing is unpacked or touched while another drydock works.
+//! lock that keeps two drydocks apart, the unpacked recipes (a server's and a volume's) and, for
+//! the length of one action, the plain OpenTofu state of a server or of a volume. Both the recipes
+//! and the folders are handed out only against the lock, so nothing is unpacked or touched while
+//! another drydock works.
 
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, Permissions, TryLockError};
 use std::io::ErrorKind;
+use std::marker::PhantomData;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::types::ServerName;
+use drydock_core::types::{ServerName, VolumeName};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use crate::model::ServerFile;
+use crate::model::{ServerFile, VolumeFile, pretty};
 use crate::recipe::{self, RecipeHash};
-use crate::store::{ServerRow, StateFile, Store, Write};
+use crate::store::{ServerRow, StateFile, Store, VolumeRow, VolumeWrite, Write};
 use crate::tofu;
 
 /// The system lock; the operating system lets it go when the process dies. It knows the folder
@@ -123,13 +127,33 @@ impl Workdir {
         let path = servers.join(server.as_str());
         private_folder(&servers)?;
         private_folder(&path)?;
-        Ok(ServerDir {
-            server: server.clone(),
+        Ok(Dir::new(
+            server.clone(),
             path,
-            stored: held.and_then(|row| row.state.clone()),
-            refused: false,
-            _lock: lock,
-        })
+            held.and_then(|row| row.state.clone()),
+            lock,
+        ))
+    }
+
+    /// The same for a volume, in `volumes/<name>`: the one place its state, its backup, the copy a
+    /// refresh makes and its record may exist.
+    pub fn volume<'l>(
+        &self,
+        lock: &'l Lock,
+        volume: &VolumeName,
+        held: Option<&VolumeRow>,
+    ) -> Result<VolumeDir<'l>> {
+        lock.covers(self)?;
+        let volumes = self.root.join("volumes");
+        let path = volumes.join(volume.as_str());
+        private_folder(&volumes)?;
+        private_folder(&path)?;
+        Ok(Dir::new(
+            volume.clone(),
+            path,
+            held.and_then(|row| row.state.clone()),
+            lock,
+        ))
     }
 
     /// Where the recipe whose files hash to `hash` is unpacked.
@@ -185,22 +209,39 @@ const VAULT_FILE: &str = "vault";
 /// What a refusal over a folder says to do: the folder is the person's to look at.
 pub const ASIDE: &str = "move the folder aside, then run this again";
 
-/// A server's folder in the state folder. What is in it is the recovery material of a run
-/// that was killed: the folder goes when it holds no state, or exactly the state the store
+/// A server's folder in the state folder, or a volume's. What is in it is the recovery material of
+/// a run that was killed: the folder goes when it holds no state, or exactly the state the store
 /// holds, on whatever way it ends, and stays when it holds any other, one that cannot be read,
 /// or while an OpenTofu run still holds it.
 #[derive(Debug)]
-pub struct ServerDir<'l> {
-    server: ServerName,
+pub struct Dir<'l, N, R> {
+    name: N,
     path: PathBuf,
-    /// The state the store holds for the server, when the load gave it.
+    /// The state the store holds for the server or volume, when the load gave it.
     stored: Option<StateFile>,
     /// Set by a refusal over what is in the folder: it is left exactly as it was.
     refused: bool,
     _lock: &'l Lock,
+    record: PhantomData<R>,
 }
 
-impl ServerDir<'_> {
+pub type ServerDir<'l> = Dir<'l, ServerName, ServerFile>;
+pub type VolumeDir<'l> = Dir<'l, VolumeName, VolumeFile>;
+
+impl<'l, N, R> Dir<'l, N, R> {
+    fn new(name: N, path: PathBuf, stored: Option<StateFile>, lock: &'l Lock) -> Self {
+        Dir {
+            name,
+            path,
+            stored,
+            refused: false,
+            _lock: lock,
+            record: PhantomData,
+        }
+    }
+}
+
+impl<N, R> Dir<'_, N, R> {
     /// The folder itself, for what names it to a person.
     pub fn folder(&self) -> &Path {
         &self.path
@@ -246,27 +287,36 @@ impl ServerDir<'_> {
             .transpose()
     }
 
-    /// The record the state does not hold (region, size, image), kept beside it so a rerun can
-    /// write the store after a run that was killed between the apply and the write.
-    pub fn put_record(&self, record: &ServerFile) -> Result<()> {
-        let json = record.to_json();
+    /// The record the state does not hold (a server's region, size and image; a volume's kind and
+    /// server), kept beside it so a rerun can write the store after a run that was killed between
+    /// the apply and the write.
+    pub fn put_record(&self, record: &R) -> Result<()>
+    where
+        R: Serialize,
+    {
+        let json = pretty(record);
         files::write_atomic(&self.path.join(RECORD_FILE), json.as_bytes(), 0o600, 0o700)
     }
 
-    pub fn record(&self) -> Result<Option<ServerFile>> {
+    pub fn record(&self) -> Result<Option<R>>
+    where
+        R: DeserializeOwned,
+    {
         files::read_optional(&self.path.join(RECORD_FILE))?
-            .map(|json| ServerFile::parse(&json))
+            .map(|json| Ok(serde_json::from_str(&json)?))
             .transpose()
     }
+}
 
+impl ServerDir<'_> {
     /// Writes to the store and then ends the folder by the same rule as a drop, so it goes only
     /// when the store holds the state in it. A write for another server is refused: it would
     /// clear the recovery material of this one.
     pub fn write_through(mut self, store: &dyn Store, write: Write) -> Result<()> {
-        if write.server != self.server {
+        if write.server != self.name {
             return Err(Error::failure(format!(
                 "the write is for {}, not for {}: its folder is left as it is",
-                write.server, self.server
+                write.server, self.name
             )));
         }
         let written = write.state.clone();
@@ -276,7 +326,52 @@ impl ServerDir<'_> {
         }
         self.end()
     }
+}
 
+impl VolumeDir<'_> {
+    /// `write_through` for a volume.
+    pub fn write_through(mut self, store: &dyn Store, write: VolumeWrite) -> Result<()> {
+        if write.volume != self.name {
+            return Err(Error::failure(format!(
+                "the write is for {}, not for {}: its folder is left as it is",
+                write.volume, self.name
+            )));
+        }
+        let written = write.state.clone();
+        store.write_volume(write)?;
+        if written.is_some() {
+            self.stored = written;
+        }
+        self.end()
+    }
+
+    /// Takes the state a refresh wrote to `copy` as the folder's state, when it still holds the
+    /// volume. A copy that does not (Vultr no longer lists the volume) is deleted, and the folder's
+    /// state is left as it is: moving it over the state would leave a state without the volume,
+    /// from which a later apply would make a new, empty one.
+    pub fn take_refreshed(&self, copy: &Path) -> Result<StateFile> {
+        let read = fs::read(copy)
+            .map_err(|e| Error::failure(format!("cannot read {}: {e}", copy.display())))?;
+        let refreshed = StateFile::parse(read)?;
+        if refreshed.holds_the_volume() {
+            self.put_state(&refreshed)?;
+            self.gone(fs::remove_file(copy))?;
+            return Ok(refreshed);
+        }
+        let id = match self.state() {
+            Ok(Some(held)) => held.output("id").map(|id| format!(" ({id})")),
+            _ => None,
+        };
+        self.gone(fs::remove_file(copy))?;
+        Err(Error::failure(format!(
+            "Vultr no longer lists the volume {}{}",
+            self.name,
+            id.unwrap_or_default()
+        )))
+    }
+}
+
+impl<N, R> Dir<'_, N, R> {
     /// Ends the folder as it is ended when the value is dropped, and says when that fails.
     pub fn release(self) -> Result<()> {
         self.end()
@@ -297,21 +392,22 @@ impl ServerDir<'_> {
         }
     }
 
-    /// Removes the state and its backup, and nothing else: the folder keeps its vault's mark.
+    /// Removes the state, its backup and the copy a refresh wrote, and nothing else: the folder
+    /// keeps its vault's mark.
     pub fn remove_state(&self) -> Result<()> {
         for file in [STATE_FILE, STATE_BACKUP_FILE] {
             self.gone(fs::remove_file(self.path.join(file)))?;
         }
-        Ok(())
+        self.gone(fs::remove_file(tofu::refreshed_copy(&self.state_path())))
     }
 
     /// Removes the folder with everything in it whatever it holds: after the store forgot the
-    /// server, whose last state is rightly newer than the row that is gone.
+    /// server or volume, whose last state is rightly newer than the row that is gone.
     pub fn clear(self) -> Result<()> {
         self.remove()
     }
 
-    // The state and its backup go before the rest, so a removal that is cut short never leaves
+    // The state, its backup and the refresh copy go before the rest, so a removal that is cut short never leaves
     // a state whose record is already gone.
     fn remove(&self) -> Result<()> {
         self.remove_state()?;
@@ -329,7 +425,7 @@ impl ServerDir<'_> {
     }
 }
 
-impl Drop for ServerDir<'_> {
+impl<N, R> Drop for Dir<'_, N, R> {
     // A `?` or a panic anywhere after the state was put in the folder ends here.
     fn drop(&mut self) {
         let _ = self.end();

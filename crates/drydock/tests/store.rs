@@ -9,13 +9,33 @@ mod vault;
 use std::collections::BTreeSet;
 
 use common::FakeOp;
-use drydock::store::{MemoryStore, OnePasswordStore, StateFile, Store, Want, Write};
-use drydock_core::types::ServerName;
-use support::{server, settings};
+use drydock::model::VolumeFile;
+use drydock::store::{MemoryStore, OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
+use drydock_core::types::{ServerName, VolumeName};
+use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
 fn name(name: &str) -> ServerName {
     ServerName::try_from(name.to_owned()).unwrap()
+}
+
+fn volume_name(name: &str) -> VolumeName {
+    VolumeName::try_from(name.to_owned()).unwrap()
+}
+
+fn volume_write(record: VolumeFile, state: Option<StateFile>) -> VolumeWrite {
+    VolumeWrite {
+        volume: volume_name("pgdata"),
+        record,
+        state,
+    }
+}
+
+fn wanting_volumes(names: &[&str]) -> Want {
+    Want {
+        volume_states: names.iter().map(|n| volume_name(n)).collect(),
+        ..Want::default()
+    }
 }
 
 // Spread over lines, with blank lines at the end: the bytes must come back exactly as given.
@@ -29,6 +49,7 @@ fn state(serial: u64, lineage: &str) -> StateFile {
 fn wanting(names: &[&str]) -> Want {
     Want {
         states: names.iter().map(|n| name(n)).collect::<BTreeSet<_>>(),
+        ..Want::default()
     }
 }
 
@@ -333,10 +354,164 @@ fn nothing_is_written_before_the_store_is_loaded() {
             store.save_settings(&settings()).unwrap_err(),
             store.write(record).unwrap_err(),
             store.forget(&name("orchard")).unwrap_err(),
+            store
+                .write_volume(volume_write(volume(), Some(volume_state(1, "abc"))))
+                .unwrap_err(),
+            store.forget_volume(&volume_name("pgdata")).unwrap_err(),
         ];
 
         for refusal in refused {
             assert_eq!(refusal.to_string(), "load the store before writing to it");
         }
+    });
+}
+
+#[test]
+fn a_volume_written_with_its_state_loads_with_its_record_marks_and_version_and_the_state_when_wanted()
+ {
+    each_store(|store| {
+        for held in ["pgdata", "scratch"] {
+            store
+                .write_volume(VolumeWrite {
+                    volume: volume_name(held),
+                    record: volume(),
+                    state: Some(volume_state(7, held)),
+                })
+                .unwrap();
+        }
+
+        let held = store.load(&wanting_volumes(&["pgdata"])).unwrap();
+
+        let row = &held.volumes[&volume_name("pgdata")];
+        assert_eq!(row.record, volume());
+        assert_eq!(
+            (row.state_serial, row.state_lineage.as_str()),
+            (7, "pgdata")
+        );
+        assert_eq!(row.version, 1);
+        assert_eq!(
+            row.state.as_ref().unwrap().bytes(),
+            volume_state(7, "pgdata").bytes()
+        );
+        assert!(held.volumes[&volume_name("scratch")].state.is_none());
+        assert!(held.servers.is_empty());
+    });
+}
+
+#[test]
+fn a_volume_write_without_a_state_changes_the_record_and_keeps_the_state() {
+    each_store(|store| {
+        store
+            .write_volume(volume_write(volume(), Some(volume_state(4, "kept"))))
+            .unwrap();
+        store
+            .write_volume(volume_write(free_volume(), None))
+            .unwrap();
+
+        let held = store.load(&wanting_volumes(&["pgdata"])).unwrap();
+
+        let row = &held.volumes[&volume_name("pgdata")];
+        assert_eq!(row.record, free_volume());
+        assert_eq!(
+            row.state.as_ref().unwrap().bytes(),
+            volume_state(4, "kept").bytes()
+        );
+        assert_eq!(row.version, 2);
+    });
+}
+
+#[test]
+fn a_volume_state_older_than_the_row_holds_or_of_another_lineage_is_refused_and_the_row_stays() {
+    let rows: [(&str, Marks, bool, Marks); 4] = [
+        ("a lower serial", (1, "abc"), false, (2, "abc")),
+        ("the same serial, a retry", (2, "abc"), true, (2, "abc")),
+        ("a higher serial", (3, "abc"), true, (3, "abc")),
+        ("another lineage", (9, "def"), false, (2, "abc")),
+    ];
+    for (case, (serial, lineage), accepted, expected) in rows {
+        each_store(|store| {
+            store
+                .write_volume(volume_write(volume(), Some(volume_state(2, "abc"))))
+                .unwrap();
+
+            let result =
+                store.write_volume(volume_write(volume(), Some(volume_state(serial, lineage))));
+
+            assert_eq!(result.is_ok(), accepted, "{case}");
+            let held = store.load(&wanting_volumes(&["pgdata"])).unwrap();
+            let row = &held.volumes[&volume_name("pgdata")];
+            assert_eq!(
+                (row.state_serial, row.state_lineage.as_str()),
+                expected,
+                "{case}"
+            );
+            assert_eq!(
+                row.state.as_ref().unwrap().bytes(),
+                volume_state(expected.0, expected.1).bytes(),
+                "{case}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_volume_write_without_the_volume_in_its_state_or_a_first_write_without_a_state_is_refused() {
+    let without = || {
+        StateFile::parse(b"{\"serial\": 3, \"lineage\": \"abc\", \"resources\": []}".to_vec())
+            .unwrap()
+    };
+    let lost = "the state to write for volume pgdata does not hold the volume: it is not stored";
+    let first = "the first write of a volume carries its state";
+    // (case, whether the row exists, whether the write carries a state without the volume, what is said)
+    for (case, exists, carries, said) in [
+        ("a row's state that lost the volume", true, true, lost),
+        ("a first write that lost it", false, true, lost),
+        ("a first write with no state", false, false, first),
+    ] {
+        each_store(|store| {
+            if exists {
+                store
+                    .write_volume(volume_write(volume(), Some(volume_state(2, "abc"))))
+                    .unwrap();
+            }
+            let state = carries.then(without);
+
+            let refused = store
+                .write_volume(volume_write(volume(), state))
+                .unwrap_err();
+
+            assert_eq!(refused.to_string(), said, "{case}");
+            let held = store.load(&wanting_volumes(&["pgdata"])).unwrap();
+            assert_eq!(
+                held.volumes
+                    .get(&volume_name("pgdata"))
+                    .map(|row| row.state_serial),
+                exists.then_some(2),
+                "{case}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_volume_and_a_server_of_one_name_are_two_rows_and_forgetting_one_keeps_the_other() {
+    each_store(|store| {
+        store.save_settings(&settings()).unwrap();
+        store
+            .write(Write {
+                server: name("pgdata"),
+                record: server(),
+                state: Some(state(1, "abc")),
+            })
+            .unwrap();
+        store
+            .write_volume(volume_write(volume(), Some(volume_state(1, "abc"))))
+            .unwrap();
+
+        store.forget_volume(&volume_name("pgdata")).unwrap();
+
+        let held = store.load(&wanting_volumes(&[])).unwrap();
+        assert!(held.volumes.is_empty());
+        assert!(held.servers.contains_key(&name("pgdata")));
     });
 }

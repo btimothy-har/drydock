@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Fails when a pin in the pins file (default pins.json) is younger than 5 days, has no valid
+# Fails when a pin in the pins file (default server/pins.json) is younger than 5 days, has no valid
 # release date, when a provider version in versions.tf differs from its pin, or when versions.tf and
 # the pins file list different providers. Takes the pins file and the versions file (default
-# versions.tf), so that another root is checked with its own. Needs jq; no network.
+# server/versions.tf), so that another root is checked with its own; both are relative to this
+# folder, which the script runs from. Needs jq; no network.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-pins=${1:-pins.json}
-versions=${2:-versions.tf}
+pins=${1:-server/pins.json}
+versions=${2:-server/versions.tf}
 MIN_AGE_DAYS=5
 status=0
 

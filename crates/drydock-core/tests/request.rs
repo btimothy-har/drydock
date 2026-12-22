@@ -147,17 +147,17 @@ fn a_request_with_tokens_writes_them_back_but_never_prints_them() {
 fn a_request_with_a_volume_reads_and_writes_back_and_a_null_storage_is_none() {
     let none = Request::parse(REQUEST).unwrap();
     let text = edited(REQUEST, |v| {
-        v["storage"] = json!({"volume": "pgdata", "serial": "sgp-5a603325fbc646"});
+        v["storage"] = json!({"volume": "pgdata", "serial": "sgp-0123456789abcd"});
     });
 
     let request = Request::parse(&text).unwrap();
 
     let storage = request.storage.as_ref().unwrap();
     assert_eq!(storage.volume.as_str(), "pgdata");
-    assert_eq!(storage.serial.as_str(), "sgp-5a603325fbc646");
+    assert_eq!(storage.serial.as_str(), "sgp-0123456789abcd");
     assert_eq!(
         serde_json::to_value(&request).unwrap()["storage"],
-        json!({"volume": "pgdata", "serial": "sgp-5a603325fbc646"})
+        json!({"volume": "pgdata", "serial": "sgp-0123456789abcd"})
     );
     assert_eq!(none.storage, None);
 }

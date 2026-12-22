@@ -24,7 +24,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{Hostname, Port, Zone};
+use drydock_core::types::{Hostname, Port, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
@@ -57,6 +57,8 @@ pub struct Home {
     /// The vault the servers are read from, which the headers name.
     pub vault: String,
     pub servers: Vec<ServerRow>,
+    /// The block-storage volumes, listed under the servers.
+    pub volumes: Vec<VolumeRow>,
     /// A line shown under the table.
     pub note: Option<String>,
     /// The region and size a new server gets when the form leaves them empty: the settings'.
@@ -84,6 +86,17 @@ pub struct ServerRow {
     pub address: String,
     pub state: String,
     pub apps: Vec<AppRow>,
+}
+
+/// A block-storage volume as Home lists it: what the store holds of it, with no call.
+#[derive(Debug)]
+pub struct VolumeRow {
+    pub name: String,
+    pub region: String,
+    pub size_gb: u32,
+    pub kind: VolumeKind,
+    /// The server it is on, none when it is free.
+    pub server: Option<String>,
 }
 
 #[derive(Debug)]
@@ -373,7 +386,7 @@ impl Screen {
             }
             (Page::Home, Some('D')) => match self.selected() {
                 Some(Selected::Server(name)) => {
-                    let action = Action::Destroy { name };
+                    let action = Action::Destroy { name, purge: false };
                     self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
                     Step::PlanServer(action)
                 }

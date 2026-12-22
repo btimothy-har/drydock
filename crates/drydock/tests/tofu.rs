@@ -401,7 +401,17 @@ fn a_refresh_writes_what_it_found_to_a_copy_beside_the_state_and_gives_what_tofu
     let copy = world.tofu().refresh(&mut lines).unwrap();
 
     let argv = world.argv(1);
-    assert_eq!(argv[..3], ["apply", "-refresh-only", "-auto-approve"]);
+    assert_eq!(
+        argv[..6],
+        [
+            "apply",
+            "-refresh-only",
+            "-auto-approve",
+            "-json",
+            "-input=false",
+            "-no-color"
+        ]
+    );
     assert!(argv.contains(&format!("-state={}", world.state.display())));
     assert!(argv.contains(&format!("-state-out={}", copy.display())));
     assert_ne!(copy, world.state);
@@ -416,21 +426,24 @@ fn a_refresh_writes_what_it_found_to_a_copy_beside_the_state_and_gives_what_tofu
 #[test]
 fn a_refresh_that_fails_says_what_tofu_said_and_leaves_no_copy_to_move_over_the_state() {
     let world = world();
+    let progress =
+        r#"{"type":"apply_errored","@message":"vultr_block_storage.volume: Refresh failed"}"#;
     let error = r#"{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Invalid API key","detail":"The key was refused."}}"#;
-    world.reply("last", error, "", 1);
-
+    world.reply("last", &format!("{progress}\n{error}"), "", 1);
     fs::write(
         world.state.with_extension("refreshed"),
         "an earlier finding",
     )
     .unwrap();
+    let mut lines = Vec::new();
 
-    let failed = world.tofu().refresh(&mut Vec::new()).unwrap_err();
+    let failed = world.tofu().refresh(&mut lines).unwrap_err();
 
     assert_eq!(
         failed.message,
         "tofu refresh failed: Invalid API key: The key was refused."
     );
+    assert_eq!(lines, ["vultr_block_storage.volume: Refresh failed"]);
     assert!(!world.state.with_extension("refreshed").exists());
 }
 

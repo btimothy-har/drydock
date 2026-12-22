@@ -32,6 +32,9 @@ pub const HOST_ENV: &str = "/etc/drydock/host.env";
 pub const OP_ENV: &str = "/home/drydock/.config/drydock/op.env";
 pub const TUNNEL_TOKEN: &str = "/home/drydock/.config/drydock/tunnel-token";
 pub const PASSWD: &str = "/etc/passwd";
+pub const GROUP: &str = "/etc/group";
+pub const SUBUID: &str = "/etc/subuid";
+pub const SUBGID: &str = "/etc/subgid";
 pub const TUNNEL_UNIT: &str = "/etc/systemd/user/drydock-tunnel.service";
 /// Where the volume is mounted, by the unit of that name.
 pub const DATA_DIR: &str = "/data";
@@ -282,6 +285,18 @@ impl Paths {
 
     pub fn passwd(&self) -> PathBuf {
         self.under(PASSWD)
+    }
+
+    pub fn group(&self) -> PathBuf {
+        self.under(GROUP)
+    }
+
+    pub fn subuid(&self) -> PathBuf {
+        self.under(SUBUID)
+    }
+
+    pub fn subgid(&self) -> PathBuf {
+        self.under(SUBGID)
     }
 
     pub fn tunnel_unit(&self) -> PathBuf {

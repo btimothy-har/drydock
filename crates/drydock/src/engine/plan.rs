@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use drydock_core::types::{AppName, ServerName, required};
+use drydock_core::types::{AppName, ServerName, VolumeKind, VolumeName, required};
 use serde::{Deserialize, Serialize};
 
 /// What the login step of a new server says when it learns the host key.
@@ -21,6 +21,14 @@ pub const SSH_KEY: &str = "ssh key: ";
 
 /// What the target of the step that stops the tunnel connector of a server is.
 pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
+
+/// The volume a person asked a new server to have: a new one of this size and kind, named
+/// `<server>-data`, or a free one drydock already holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageChoice {
+    New { size_gb: u32, kind: VolumeKind },
+    Existing(VolumeName),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +116,39 @@ impl Step {
             .then(|| AppName::try_from(app.to_owned()).ok())
             .flatten()
     }
+
+    /// The server's apply after a volume was attached to it: it mounts the disk, formatting it
+    /// first when it shows no data at all.
+    pub fn mount(volume: &VolumeName) -> Step {
+        Step {
+            account: Account::Server,
+            verb: Verb::Mount,
+            target: format!("volume: {volume}"),
+            undo: None,
+            footnote: Some("formats it first when it shows no data at all".to_owned()),
+        }
+    }
+
+    pub fn mounts_a_volume(&self) -> bool {
+        self.account == Account::Server && self.verb == Verb::Mount
+    }
+
+    /// The server's apply after the volume it holds was made larger: it grows the filesystem.
+    pub fn grow(volume: &VolumeName) -> Step {
+        Step {
+            account: Account::Server,
+            verb: Verb::Change,
+            target: format!("volume: {volume}"),
+            undo: None,
+            footnote: None,
+        }
+    }
+
+    pub fn grows_a_volume(&self) -> bool {
+        self.account == Account::Server
+            && self.verb == Verb::Change
+            && self.target.starts_with("volume: ")
+    }
 }
 
 /// Where a step acts: the left column of a plan screen. `Server` is the server the action is
@@ -150,6 +191,7 @@ pub enum Verb {
     Record,
     Install,
     Wait,
+    Mount,
     Check,
     /// A step only a person can take, such as one in a vendor's console: the run never
     /// takes it and ends on its words as a note.

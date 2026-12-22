@@ -138,6 +138,7 @@ pub fn action(name: &str, region: Option<&str>, size: Option<&str>) -> Action {
         name: ServerName::try_from(name.to_owned()).unwrap(),
         region: region.map(word),
         size: size.map(word),
+        storage: None,
     }
 }
 

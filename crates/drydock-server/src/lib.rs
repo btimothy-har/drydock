@@ -30,6 +30,7 @@ use drydock_core::state::{PrivateRoute, State};
 use drydock_core::types::{AppName, ServiceName, StageDir};
 use journal::Journal;
 
+pub use accounts::app_uid;
 pub use report::Report;
 
 /// What every phase is given. Reading and writing the state file is the business of the

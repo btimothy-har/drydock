@@ -38,13 +38,35 @@ uid=
 while [ $# -gt 1 ]; do case "$1" in -u) uid=$2; shift 2;; -K|-s) shift 2;; *) shift;; esac; done
 name=$1
 echo "$name:x:$uid:$uid::/home/$name:/bin/bash" >>"$root/etc/passwd"
+echo "$name:x:$uid:" >>"$root/etc/group"
 mkdir -p "$root/home/$name"
 "#;
 
 const USERDEL: &str = r#"
 name=$2
 grep -v "^$name:" "$root/etc/passwd" >"$d/passwd.new"; mv "$d/passwd.new" "$root/etc/passwd"
+grep -v "^$name:" "$root/etc/group" >"$d/group.new"; mv "$d/group.new" "$root/etc/group"
 rm -rf "$root/home/$name"
+"#;
+
+// Writes a sub-id range into, or deletes one exactly from, `/etc/subuid` or `/etc/subgid`, as
+// `--add-subuids first-last` and the like do.
+const USERMOD: &str = r#"
+for name; do :; done
+while [ $# -gt 1 ]; do
+  case "$1" in
+  --add-sub*|--del-sub*)
+    kind=${1##*-sub}; file="$root/etc/sub${kind%s}"
+    first=${2%-*}; last=${2#*-}; line="$name:$first:$((last - first + 1))"
+    touch "$file"
+    case "$1" in
+    --add-*) echo "$line" >>"$file" ;;
+    *) grep -vxF "$line" "$file" >"$d/sub.new"; mv "$d/sub.new" "$file" ;;
+    esac
+    shift 2 ;;
+  *) shift ;;
+  esac
+done
 "#;
 
 // Like a host without systemd as init: asking for sessions to end fails, after writing down
@@ -119,8 +141,15 @@ pub fn folder(app: &str) -> String {
     app_step("secrets-folder", app, "changed")
 }
 
-/// The JSON of a `user` step; `did` is `created`, `changed` or `removed`.
-pub fn user_step(app: &str, did: &str, uid: u32) -> String {
+/// The uid the app's name gives it; the golden test of the users phase pins the numbers.
+pub fn uid(app: &str) -> u32 {
+    let name = drydock_core::types::AppName::try_from(app.to_owned()).unwrap();
+    u32::from(drydock_server::app_uid(&name))
+}
+
+/// The JSON of a `user` step with the app's uid; `did` is `created`, `changed` or `removed`.
+pub fn user_step(app: &str, did: &str) -> String {
+    let uid = uid(app);
     format!(r#"{{"step":"user","app":"{app}","did":"{did}","uid":{uid}}}"#)
 }
 
@@ -200,6 +229,7 @@ impl World {
             "root:x:0:0::/root:/bin/sh\ndrydock:x:995:995::/home/drydock:/usr/sbin/nologin\n",
         )
         .unwrap();
+        fs::write(root.join("etc/group"), "root:x:0:\ndrydock:x:995:\n").unwrap();
         fs::write(root.join("nix/var/nix/profiles/default/bin/nix"), "").unwrap();
         fs::create_dir_all(standins.dir.join("store/app")).unwrap();
         fs::create_dir_all(standins.dir.join("store/containers")).unwrap();
@@ -219,7 +249,7 @@ impl World {
     fn install_standins(&self) {
         for (name, body) in [
             ("useradd", USERADD),
-            ("usermod", ""),
+            ("usermod", USERMOD),
             ("userdel", USERDEL),
             ("loginctl", LOGINCTL),
             ("systemd-tmpfiles", ""),

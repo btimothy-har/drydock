@@ -19,8 +19,12 @@ use address::{Action, Resource, describe};
 // The files a command that changes a state prints to, beside the state.
 const OUT: &str = "tfout";
 const ERR: &str = "tferr";
-// The copy of a state that a refresh writes, beside the state.
 const REFRESHED: &str = "refreshed";
+
+/// The copy of `state` that a refresh writes, beside it.
+pub fn refreshed_copy(state: &Path) -> PathBuf {
+    state.with_extension(REFRESHED)
+}
 
 // The file OpenTofu writes beside a state while it holds the state's lock.
 fn lock_info(state: &Path) -> PathBuf {
@@ -416,11 +420,13 @@ impl<'a> Tofu<'a> {
     /// Reads every object of the description from its vendor, changing nothing at the vendor:
     /// OpenTofu's `apply -refresh-only`. What it found is written to a copy of the state, beside
     /// it, and the state is left as it was: the caller looks at the copy and moves it over the
-    /// state, or discards it, whichever the finding calls for. The copy is returned. It is
-    /// written like an apply's state, so the run is detached like one, and what `tofu` said is
-    /// added to `lines`.
+    /// state, or discards it, whichever the finding calls for. A copy that has lost an object the
+    /// state holds (the vendor no longer lists it) must be discarded, never moved over the state:
+    /// `VolumeDir::take_refreshed` is that rule for a volume. The copy is returned. It is written
+    /// like an apply's state, so the run is detached like one, and what `tofu` said is added to
+    /// `lines`.
     pub fn refresh(&self, lines: &mut Vec<String>) -> Result<PathBuf> {
-        let copy = self.state.with_extension(REFRESHED);
+        let copy = refreshed_copy(&self.state);
         // One an earlier run left is not this run's finding.
         let _ = std::fs::remove_file(&copy);
         let args = [

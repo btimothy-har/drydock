@@ -274,6 +274,7 @@ fn row() -> drydock::store::ServerRow {
     held.write(a_write()).unwrap();
     held.load(&Want {
         states: [orchard()].into(),
+        ..Want::default()
     })
     .unwrap()
     .servers
