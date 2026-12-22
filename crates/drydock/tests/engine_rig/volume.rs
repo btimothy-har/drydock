@@ -17,7 +17,8 @@
 //! - `plan-changes-size`: the plan also changes the volume's size;
 //! - `size-since-refresh`: the size the plan finds the volume at, when the console grew it after
 //!   the refresh;
-//! - `plan-renames-label`: the plan also sets back a label the console renamed;
+//! - `plan-changes`: the plan also changes this attribute (`label`, `region`, `block_type`), as
+//!   when the console changed it after the refresh;
 //! - `vultr-makes-size`: the size Vultr gives the volume at an apply that makes or changes it,
 //!   whatever was asked;
 //! - `volume-apply-fails`: an apply fails and leaves the state as it was;
@@ -71,7 +72,7 @@ show)
     [ "$act" = delete ] || [ -n "$to" ] || to=$on
     [ -e "$d/plan-attaches-to" ] && to=$(cat "$d/plan-attaches-to")
     [ -e "$d/plan-changes-size" ] && ask=$((${size:-0}+40))
-    label= relabel=; [ -e "$d/plan-renames-label" ] && label='"label":"renamed",' relabel='"label":"data",'
+    label= relabel=; [ -e "$d/plan-changes" ] && a=$(cat "$d/plan-changes") && label="\"$a\":\"console\"," relabel="\"$a\":\"drydock\","
     actions="\"$act\""; [ "$act" = replace ] && actions='"delete","create"'
     echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{$label\"attached_to_instance\":\"$on\",\"size_gb\":${size:-0}},\"after\":{$relabel\"attached_to_instance\":\"$to\",\"size_gb\":$ask}}}]}" ;;
 apply)
