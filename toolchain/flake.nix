@@ -1,0 +1,74 @@
+{
+  description = "The toolchain drydock puts on a machine";
+
+  # The same inputs as server/flake.nix, locked at the same revisions.
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    home-manager = {
+      url = "github:nix-community/home-manager/master";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  # Pure: every value comes from machine/values.json, which drydock writes over the default
+  # before it runs toolchain.sh.
+  outputs =
+    { nixpkgs, home-manager, ... }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+      values = builtins.fromJSON (builtins.readFile ./machine/values.json);
+      known = [
+        "base"
+        "identity"
+        "development"
+        "private"
+      ];
+      profile =
+        name:
+        if builtins.elem name known then ./profiles/${name}.nix else throw ''unknown profile "${name}"'';
+      profiles =
+        if values.version != 1 then
+          throw "values.json version ${toString values.version}: only 1 is known"
+        else
+          nixpkgs.lib.unique ([ "base" ] ++ values.profiles);
+    in
+    {
+      packages = nixpkgs.lib.genAttrs systems (s: {
+        home-manager = home-manager.packages.${s}.default;
+      });
+
+      homeConfigurations = builtins.listToAttrs (
+        map (s: {
+          name = "toolchain@${s}";
+          value = home-manager.lib.homeManagerConfiguration {
+            pkgs = import nixpkgs {
+              system = s;
+              config.allowUnfreePredicate =
+                pkg:
+                builtins.elem (nixpkgs.lib.getName pkg) [
+                  "1password-cli"
+                  "ookla-speedtest"
+                ];
+            };
+            # Special arguments rather than pkgs, so a profile may choose its shape by them.
+            extraSpecialArgs = {
+              inherit values;
+              isDarwin = s == "aarch64-darwin";
+            };
+            modules = [
+              {
+                home.username = values.user;
+                home.homeDirectory = values.home;
+                home.stateVersion = "24.05";
+              }
+            ]
+            ++ map profile profiles;
+          };
+        }) systems
+      );
+    };
+}

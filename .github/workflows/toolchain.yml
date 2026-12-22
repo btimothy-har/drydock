@@ -1,0 +1,55 @@
+name: Toolchain
+
+# Evaluates the toolchain tree for every system with the values a machine could be given, and
+# builds it for x86_64 Linux with base alone and with every profile. It runs only when what it
+# proves changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - toolchain/**
+      - dev/tests/toolchain/**
+      - recipe/server/pins.json
+      - .github/workflows/toolchain.yml
+  pull_request:
+    paths:
+      - toolchain/**
+      - dev/tests/toolchain/**
+      - recipe/server/pins.json
+      - .github/workflows/toolchain.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Nix from its release, checked against the hash pinned beside the one cloud-init uses.
+      - name: Install Nix
+        run: |
+          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/server/pins.json)
+          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/server/pins.json)
+          curl -fsSL -o /tmp/nix-install "https://releases.nixos.org/nix/nix-$version/install"
+          echo "$sha256  /tmp/nix-install" | sha256sum -c -
+          sh /tmp/nix-install --daemon --yes
+          echo "experimental-features = nix-command flakes" | sudo tee -a /etc/nix/nix.conf
+          echo /nix/var/nix/profiles/default/bin >>"$GITHUB_PATH"
+      - name: Every profile evaluates on every system, and bad values are refused
+        run: dev/tests/toolchain/values.sh
+      - name: Build with base alone
+        run: |
+          nix build --no-update-lock-file --out-link /tmp/base \
+            "path:$PWD/toolchain#homeConfigurations.\"toolchain@x86_64-linux\".activationPackage"
+      - name: Build with every profile
+        run: |
+          cp -R toolchain /tmp/all
+          cat >/tmp/all/machine/values.json <<'EOF'
+          {"version":1,"user":"check","home":"/home/check","profiles":["base","identity","development","private"],"packages":[],
+           "identity":{"name":"Test One","email":"test1@example.test","signing_key":null},"private":null}
+          EOF
+          nix build --no-update-lock-file --out-link /tmp/all-profiles \
+            "path:/tmp/all#homeConfigurations.\"toolchain@x86_64-linux\".activationPackage"
