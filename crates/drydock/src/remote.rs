@@ -22,7 +22,6 @@ use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256}
 
 use crate::server_tree;
 use crate::ssh::Login;
-use crate::toolchain_tree;
 
 /// Starts the message of a call in which `ssh` failed or the program exited non-zero.
 pub const UNREACHABLE: &str = "server unreachable";
@@ -135,7 +134,7 @@ impl<'a> Remote<'a> {
             .login
             .run_stdin_bytes(&toolchain_cmd(tree, values), tar)?;
         self.step(&out, "the toolchain switch on the server failed")?;
-        Ok(toolchain_tree::warnings(&out.stderr))
+        Ok(toolchain_warnings(&out.stderr))
     }
 
     /// Stages and builds the server code, unless the server holds this tree's build.
@@ -254,6 +253,16 @@ pub(crate) fn said_failed(what: &str, status: i32, out: &Output) -> Error {
     } else {
         Error::failure(format!("{what} (status {status}): {tail}"))
     }
+}
+
+/// The lines `toolchain.sh` warns with on standard error after a switch that still ends well, in
+/// order and made plain.
+pub(crate) fn toolchain_warnings(said: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(said)
+        .lines()
+        .filter(|line| line.starts_with("toolchain.sh: warning:"))
+        .map(plain)
+        .collect()
 }
 
 /// Text from outside (a server, a vendor, a program) with its control characters, but the line

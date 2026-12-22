@@ -22,9 +22,8 @@ use super::event::{Ending, Event};
 use super::plan::{Account, PERSONAL, Plan, Verb};
 use super::toolchain::{FILL_IN, Machine, Private, Wanted, row, switch_row, unique, wanted, words};
 use crate::model::MacFile;
-use crate::remote::said_failed;
+use crate::remote::{said_failed, toolchain_warnings};
 use crate::store::Want;
-use crate::toolchain_tree;
 
 const TREE: &str = "toolchain";
 const MARKER: &str = "toolchain.applied";
@@ -320,6 +319,6 @@ impl Engine<'_> {
             return Err(said_failed("the toolchain switch failed", out.status, &out));
         }
         write_atomic(&marker, wanted.marker().as_bytes(), 0o600, 0o700)?;
-        Ok(toolchain_tree::warnings(&out.stderr))
+        Ok(toolchain_warnings(&out.stderr))
     }
 }

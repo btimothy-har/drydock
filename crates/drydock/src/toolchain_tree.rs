@@ -18,13 +18,3 @@ pub fn files() -> &'static [File<'static>] {
 pub fn name() -> CommitSha {
     name_of(FILES)
 }
-
-/// The lines of what `toolchain.sh` said on standard error that warn the person, in order: it
-/// writes them after a switch that still ends well.
-pub(crate) fn warnings(said: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(said)
-        .lines()
-        .filter(|line| line.starts_with("toolchain.sh: warning:"))
-        .map(str::to_owned)
-        .collect()
-}

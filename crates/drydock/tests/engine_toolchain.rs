@@ -226,8 +226,8 @@ fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
             "a failed switch with packages",
             Some(&["jq"]),
             1,
-            "error: builder failed\n",
-            "the toolchain switch on the server failed (status 1): error: builder failed",
+            "toolchain.sh: warning: the generation current until now may be removed in less than 30 days\nerror: builder failed\n",
+            "the toolchain switch on the server failed (status 1): toolchain.sh: warning: the generation current until now may be removed in less than 30 days\nerror: builder failed",
             vec![hint],
         ),
         (
@@ -266,9 +266,15 @@ fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
 fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
     let warned = "toolchain.sh: warning: removing old generations failed; the switch is done";
     let kept = "toolchain.sh: warning: the generation current until now may be removed in less than 30 days";
-    let said = format!("Starting Home Manager activation\n{kept}\nActivating home\n{warned}\n");
+    let said = format!(
+        "Starting Home Manager activation\n{kept}\ntoolchain.sh: no toolchain here\n{warned}\ntoolchain.sh: warning: \u{1b}[2J\n"
+    );
     let cases: [(&str, &str, Vec<&str>); 2] = [
-        ("a switch that warns", &said, vec![kept, warned]),
+        (
+            "a switch that warns",
+            &said,
+            vec![kept, warned, "toolchain.sh: warning: ?[2J"],
+        ),
         ("a quiet switch", "", vec![]),
     ];
     for (case, says, told) in cases {
@@ -647,17 +653,11 @@ fn a_new_whose_toolchain_ends_well_shows_its_warnings_and_nothing_else_it_said()
     let said = format!("Starting Home Manager activation\n{warned}\n");
     let log_in = "to log in, run ssh admin@orchard";
     for (case, says, told) in [
-        (
-            "a switch that warns",
-            Some(said.as_str()),
-            vec![warned, log_in],
-        ),
-        ("a quiet switch", None, vec![log_in]),
+        ("a switch that warns", said.as_str(), vec![warned, log_in]),
+        ("a quiet switch", "", vec![log_in]),
     ] {
         let world = World::in_memory();
-        if let Some(says) = says {
-            world.set("toolchain-says", says);
-        }
+        world.set("toolchain-says", says);
 
         let ran = world.go(&|| false);
 

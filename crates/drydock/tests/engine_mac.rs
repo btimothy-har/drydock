@@ -363,13 +363,11 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
     let warned = "toolchain.sh: warning: removing old generations failed; the switch is done";
     let said = format!("Starting Home Manager activation\n{warned}\n");
     for (case, says, told) in [
-        ("a switch that warns", Some(said.as_str()), vec![warned]),
-        ("a quiet switch", None, vec![]),
+        ("a switch that warns", said.as_str(), vec![warned]),
+        ("a quiet switch", "", vec![]),
     ] {
         let rig = rig();
-        if let Some(says) = says {
-            rig.knob("sh-says", says);
-        }
+        rig.knob("sh-says", says);
 
         let (ending, events) = rig.run(&mac(None, None));
 
