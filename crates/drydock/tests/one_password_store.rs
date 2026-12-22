@@ -515,37 +515,52 @@ fn a_record_keeps_its_profiles_and_packages_as_comma_separated_fields_a_person_c
 
 #[test]
 fn the_item_personal_loads_as_the_person_and_never_as_a_server() {
-    let rig = rig();
-    by_hand(
-        &rig,
-        &personal_by_hand(&[
-            "git.name[text]=Test One",
-            "git.email[text]=test1@example.com",
-        ]),
+    let filled = &[
+        "git.name[text]=Test One",
+        "git.email[text]=test1@example.com",
+    ];
+    let blank_email = &["git.name[text]=Test One", "git.email[text]="];
+    let bad_email = &[
+        "git.name[text]=Test One",
+        "git.email[text]=test1.example.com",
+    ];
+    let refused = "the item personal cannot be read: the field email of git is not valid";
+    type Case<'c> = (
+        &'c str,
+        &'c [&'c str],
+        Option<&'c str>,
+        Option<&'c str>,
+        Option<&'c str>,
     );
+    let cases: [Case; 3] = [
+        (
+            "filled in",
+            filled,
+            Some("Test One"),
+            Some("test1@example.com"),
+            None,
+        ),
+        (
+            "an email left empty",
+            blank_email,
+            Some("Test One"),
+            None,
+            None,
+        ),
+        ("an email mistyped", bad_email, None, None, Some(refused)),
+    ];
+    for (case, fields, name, email, refusal) in cases {
+        let rig = rig();
+        by_hand(&rig, &personal_by_hand(fields));
 
-    let held = rig.store.load(&Want::default()).unwrap();
+        let held = rig.store.load(&Want::default()).unwrap();
 
-    let personal = held.personal.unwrap();
-    assert_eq!(personal.name.unwrap().as_str(), "Test One");
-    assert_eq!(personal.email.unwrap().as_str(), "test1@example.com");
-    assert!(held.servers.is_empty());
-}
-
-#[test]
-fn a_bad_email_in_the_item_personal_is_refused_naming_its_field() {
-    let rig = rig();
-    by_hand(
-        &rig,
-        &personal_by_hand(&["git.email[text]=test1.example.com"]),
-    );
-
-    let refused = rig.store.load(&Want::default()).unwrap_err();
-
-    assert_eq!(
-        refused.to_string(),
-        "the item personal cannot be read: the field email of git is not valid"
-    );
+        let personal = held.personal.unwrap();
+        assert_eq!(personal.name.as_ref().map(|n| n.as_str()), name, "{case}");
+        assert_eq!(personal.email.as_ref().map(|e| e.as_str()), email, "{case}");
+        assert_eq!(personal.refused.as_deref(), refusal, "{case}");
+        assert!(held.servers.is_empty(), "{case}");
+    }
 }
 
 #[test]

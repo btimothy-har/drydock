@@ -19,7 +19,7 @@ use super::{
     SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
     Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{ServerFile, Settings, VolumeFile};
+use crate::model::{Personal, ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
 
@@ -433,6 +433,23 @@ fn settings_of(item: &Item) -> Result<Settings> {
     read_item(item, "the settings", value)
 }
 
+// The item `personal`, read so that it never fails the load: the person fills it in by hand, and
+// only the profile `identity` reads it. An empty field is not set; fields that fail their check
+// are kept as the refusal `identity` raises.
+fn personal_of(item: &Item) -> Personal {
+    let filled: Fields = (item.fields.iter())
+        .filter(|(_, text)| !text.trim().is_empty())
+        .map(|(key, text)| (key.clone(), text.clone()))
+        .collect();
+    let mut value = json!({});
+    inflate(&filled, GIT, &PERSONAL_ROWS, &mut value)
+        .and_then(|()| read_item(item, "the personal item", value))
+        .unwrap_or_else(|refused| Personal {
+            refused: Some(refused.message),
+            ..Personal::default()
+        })
+}
+
 fn record_of(item: &Item) -> Result<ServerFile> {
     let mut value = json!({ "apps": {} });
     inflate(&item.fields, MACHINE, &MACHINE_ROWS, &mut value)?;
@@ -520,9 +537,7 @@ impl Store for OnePasswordStore {
                 continue;
             }
             if item.title == PERSONAL_TITLE {
-                let mut value = json!({});
-                inflate(&item.fields, GIT, &PERSONAL_ROWS, &mut value)?;
-                personal = Some(read_item(&item, "the personal item", value)?);
+                personal = Some(personal_of(&item));
                 continue;
             }
             let volume = item.title.starts_with(VOLUME_PREFIX);

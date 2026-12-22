@@ -82,6 +82,9 @@ pub struct Personal {
     pub name: Option<PersonName>,
     #[serde(default)]
     pub email: Option<Email>,
+    /// Why the item cannot be read, with neither field set: the profile `identity` raises it.
+    #[serde(skip)]
+    pub refused: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
