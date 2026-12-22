@@ -3,14 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::accounts::{APP_UID_MAX, Accounts};
+use super::super::accounts::{Accounts, SubIds, app_uid, sub_range};
 use super::super::journal::Journal;
 use super::super::tools;
 use super::super::{Ctx, Report, wanted_route};
 use super::{key_text, sshd_text, tmpfiles_line, user};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::paths::APP_UID_BASE;
+use drydock_core::paths::{APP_USER_PREFIX, SUBGID, SUBUID};
 use drydock_core::request::{Did, Request, RequestApp};
 use drydock_core::state::{PrivateRoute, State, StateApp};
 use drydock_core::types::{AppName, CommitSha, ItemTitle, ServiceName, Uid, VaultName};
@@ -44,6 +44,8 @@ pub(super) enum Change {
         app: AppName,
         uid: Uid,
         entry: Entry,
+        /// Whether the sub-id lines of the account must be made exactly the app's range.
+        set_ranges: bool,
     },
     Key(AppName),
     SecretsFolder(AppName),
@@ -88,6 +90,9 @@ pub(super) struct Observed<'a> {
     pub(super) request: &'a Request,
     pub(super) state: Option<State>,
     pub(super) accounts: Accounts,
+    groups: Accounts,
+    pub(super) subuids: SubIds,
+    pub(super) subgids: SubIds,
     pub(super) commit: CommitSha,
     tools_due: bool,
     apparmor: bool,
@@ -143,6 +148,9 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
                 .open_steps()?
                 .contains("sshd-reload"),
         accounts: Accounts::load(&paths.passwd())?,
+        groups: Accounts::load(&paths.group())?,
+        subuids: SubIds::load(&paths.subuid())?,
+        subgids: SubIds::load(&paths.subgid())?,
         request,
         state,
         commit,
@@ -172,29 +180,61 @@ fn private_for(
     routes
 }
 
-/// Refuses what no change could make right, before the first change.
+/// Refuses what no change could make right, before the first change: an account or a record
+/// with another number than the app's name gives, a number someone else holds, and sub-ids
+/// someone else has.
 fn check_accounts(seen: &Observed, apps: &BTreeMap<AppName, StateApp>) -> Result<()> {
+    let mut earlier: BTreeMap<Uid, &AppName> = BTreeMap::new();
     for app in seen.request.apps.keys() {
         let name = user(app.as_str());
+        let n = app_uid(app);
         let have = seen.accounts.uid_of(&name);
         let recorded = apps.get(app).map(|a| u32::from(a.uid));
-        match (have, recorded) {
-            (None, Some(id)) => {
-                if let Some(holder) = seen.accounts.holder_of(id) {
-                    return Err(Error::failure(format!(
-                        "{name}'s recorded id {id} is used by {holder}"
-                    )));
+        if let Some(x) = [have, recorded]
+            .into_iter()
+            .flatten()
+            .find(|x| *x != u32::from(n))
+        {
+            return Err(Error::failure(format!(
+                "{name} has uid {x}, expected {n} from its name"
+            )));
+        }
+        // A rerun after a crash between useradd and the state write finds the app's own
+        // account and group at the number: those are not someone else's.
+        let holder = apps
+            .iter()
+            .find(|(other, recorded)| *other != app && recorded.uid == n)
+            .map(|(other, recorded)| {
+                let holder = user(other.as_str());
+                if recorded.retired {
+                    format!("{holder} (retired)")
+                } else {
+                    holder
                 }
-            }
-            (Some(have), recorded)
-                if !(APP_UID_BASE..=APP_UID_MAX).contains(&have)
-                    || recorded.is_some_and(|id| id != have) =>
-            {
+            })
+            .or_else(|| earlier.get(&n).map(|other| user(other.as_str())))
+            .or_else(|| seen.accounts.holder_of(n.into(), &name).map(str::to_owned))
+            .or_else(|| seen.groups.holder_of(n.into(), &name).map(str::to_owned));
+        if let Some(holder) = holder {
+            return Err(Error::failure(format!(
+                "{name} would have uid {n}, which {holder} has: rename app {app}"
+            )));
+        }
+        earlier.insert(n, app);
+        let range = sub_range(n);
+        // Another wanted app's lines are made right in this run, so they do not count.
+        let ours = |owner: &str| {
+            owner
+                .strip_prefix(APP_USER_PREFIX)
+                .is_some_and(|a| seen.request.apps.keys().any(|k| k.as_str() == a))
+        };
+        for (ids, file) in [(&seen.subuids, SUBUID), (&seen.subgids, SUBGID)] {
+            if let Some(owner) = ids.overlapping(range, ours) {
+                let (first, last) = range;
                 return Err(Error::failure(format!(
-                    "{name} has uid {have}, expected {APP_UID_BASE}-{APP_UID_MAX} and the state's id"
+                    "{name}'s sub-ids {first}-{last} overlap those of {owner} in {file}"
                 )));
             }
-            _ => {}
         }
     }
     Ok(())
@@ -229,40 +269,33 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
             list.push(Change::Unknown(suffix.to_owned()));
         }
     }
-    // Above every id in the state and the password file, so a crash between useradd and the
-    // state write cannot hand an id out twice, and a retired app's id is never given away.
-    let mut top = apps
-        .values()
-        .map(|a| u32::from(a.uid))
-        .chain(seen.accounts.app_range_ids())
-        .fold(APP_UID_BASE - 1, u32::max);
     for (app, wanted) in &request.apps {
         let recorded = apps.get(app);
         let entry = Entry {
             secrets_item: wanted.secrets_item.clone(),
             private: private_for(wanted, recorded, &seen.held_back),
         };
-        let have = seen.accounts.uid_of(&user(app.as_str()));
-        let (verb, id) = match (have, recorded) {
-            (None, Some(r)) => (Some(Verb::Create), u32::from(r.uid)),
-            (None, None) => {
-                top += 1;
-                (Some(Verb::Create), top)
-            }
-            (Some(have), None) => (Some(Verb::Adopt), have),
-            (Some(have), Some(r)) if r.retired => (Some(Verb::Restore), have),
-            (Some(have), Some(r)) => {
+        let name = user(app.as_str());
+        let uid = app_uid(app);
+        let range = vec![sub_range(uid)];
+        let set_ranges =
+            seen.subuids.ranges_of(&name) != range || seen.subgids.ranges_of(&name) != range;
+        let verb = match (seen.accounts.uid_of(&name), recorded) {
+            (None, _) => Some(Verb::Create),
+            (Some(_), None) => Some(Verb::Adopt),
+            (Some(_), Some(r)) if r.retired => Some(Verb::Restore),
+            (Some(_), Some(r)) => {
                 let same = r.secrets_item == entry.secrets_item && r.private == entry.private;
-                ((!same).then_some(Verb::Update), have)
+                (!same || set_ranges).then_some(Verb::Update)
             }
         };
         if let Some(verb) = verb {
-            let uid = Uid::try_from(id).map_err(Error::failure)?;
             list.push(Change::App {
                 verb,
                 app: app.clone(),
                 uid,
                 entry,
+                set_ranges,
             });
         }
         if !seen.keys_current.contains(app) {

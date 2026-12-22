@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
+use super::super::accounts::sub_range;
 use super::super::journal::Journal;
 use super::super::services::service_set;
 use super::super::{Ctx, Report, require_root, tools};
@@ -13,7 +14,7 @@ use drydock_core::files;
 use drydock_core::process::{Cmd, Program};
 use drydock_core::request::DoneStep;
 use drydock_core::state::{State, StateApp, StateVersion};
-use drydock_core::types::AppName;
+use drydock_core::types::{AppName, Uid};
 
 const NOLOGIN: &str = "/usr/sbin/nologin";
 
@@ -88,6 +89,33 @@ fn reopen(ctx: &Ctx, report: &mut Report, name: &str) -> Result<()> {
         name,
         "could not enable linger for",
     );
+    Ok(())
+}
+
+/// Makes the account's lines in the sub-id files exactly its range: every other line of its is
+/// deleted first, so a crash between the commands is finished by the next run.
+fn set_ranges(ctx: &Ctx, seen: &Observed, name: &str, uid: Uid) -> Result<()> {
+    let (first, last) = sub_range(uid);
+    let files = [
+        (&seen.subuids, "--del-subuids", "--add-subuids"),
+        (&seen.subgids, "--del-subgids", "--add-subgids"),
+    ];
+    for (ids, del, add) in files {
+        let have = ids.ranges_of(name);
+        if have == [(first, last)] {
+            continue;
+        }
+        for (f, l) in have {
+            let cmd = Cmd::new(Program::Usermod)
+                .args([del, &format!("{f}-{l}")])
+                .arg(name);
+            must(ctx, cmd, &format!("usermod {del} {name} failed"))?;
+        }
+        let cmd = Cmd::new(Program::Usermod)
+            .args([add, &format!("{first}-{last}")])
+            .arg(name);
+        must(ctx, cmd, &format!("usermod {add} {name} failed"))?;
+    }
     Ok(())
 }
 
@@ -166,13 +194,17 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                 app,
                 uid,
                 entry,
+                set_ranges: ranges,
             } => {
                 let name = user(app.as_str());
                 match verb {
                     Verb::Create => {
                         let id = u32::from(*uid).to_string();
+                        // No range of useradd's choosing: the app's comes from its uid.
                         let cmd = Cmd::new(Program::Useradd)
-                            .args(["-u", &id, "-m", "-K", "HOME_MODE=0700", "-s", "/bin/bash"])
+                            .args(["-u", &id, "-m", "-K", "HOME_MODE=0700"])
+                            .args(["-K", "SUB_UID_COUNT=0", "-K", "SUB_GID_COUNT=0"])
+                            .args(["-s", "/bin/bash"])
                             .arg(&name);
                         must(ctx, cmd, &format!("useradd {name} failed"))?;
                         linger(
@@ -185,6 +217,9 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                     }
                     Verb::Adopt | Verb::Restore => reopen(ctx, report, &name)?,
                     Verb::Update => {}
+                }
+                if *ranges {
+                    set_ranges(ctx, &seen, &name, *uid)?;
                 }
                 state.apps.insert(
                     app.clone(),
