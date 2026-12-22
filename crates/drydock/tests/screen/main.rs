@@ -17,6 +17,7 @@ mod pick;
 mod prepare_row;
 mod scrolling;
 mod select;
+mod storage;
 mod unlock;
 mod views;
 
