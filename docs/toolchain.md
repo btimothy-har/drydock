@@ -1,0 +1,91 @@
+# Toolchain
+
+A toolchain is the set of tools and settings drydock gives the account you work in: the `admin` account on a server, and your own account on your Mac. It is made of profiles, which you pick per machine. drydock builds it with Nix and Home Manager.
+
+## Profiles
+
+| Profile | Everywhere | On a Mac, also |
+|---|---|---|
+| `base`, always on | git with plain defaults and no name or email, delta; gh, op, curl, jq, ripgrep, fd, fzf, bat, tree, htop, neovim, zoxide, tldr; tmux; bash and zsh set up, with your login shell left as it is | Nix before Homebrew on the `PATH`; OpenTofu, which drydock needs |
+| `identity` | your name and email in git | commit signing with your key in 1Password |
+| `development` | node with pnpm as `npm`, bun, uv, go, rust, ruby, the postgresql client, gnupg, git-lfs, lazygit, podman, tlaplus, universal-ctags, overmind, ruff. npm, pnpm, bun and uv install nothing released less than 5 days ago | pinentry, cmake, ninja, act, actionlint, wget, ssh-copy-id. On a server, also herdr-core |
+| `desk` | a prompt (starship), tmux settings, lsd, ov as pager, yazi as file manager (`y`), lazygit's look (`lg`), carapace completions, vim settings, `cat` as bat, yubikey-manager, speedtest | monospace fonts, and settings files for the Ghostty terminal and Herdr. It doesn't install either app |
+| `private` | nothing on a server: a server is on your tailnet from its first start | an ssh server for your account, on your Mac's Tailscale address only, with key login only |
+
+`--package <name>` adds any other package from [nixpkgs](https://search.nixos.org/packages) by its attribute name.
+
+If `base` finds `~/.config/op/plugins.sh`, every shell loads it. `op plugin init gh` writes that file and lets the GitHub client take its token from 1Password.
+
+## Your details in 1Password
+
+`identity` reads the item `personal` in the vault, a Secure Note with these fields in its section `git`:
+
+| Field | Value |
+|---|---|
+| `name` | your name, as git shows it |
+| `email` | your email |
+| `signing key` | optional: the public half of an SSH key kept in 1Password, such as `ssh-ed25519 AAAA…` |
+
+The first time you ask for `identity`, drydock makes the item empty and stops:
+
+> the profile identity needs "name" and "email" in the item "personal" (made empty now): fill them in and run again
+
+Fill in the fields and run the same command again.
+
+Your Mac signs commits through the 1Password app, so the private key never leaves 1Password. Servers don't sign.
+
+Everything a toolchain holds is readable by every account on its machine. On a server with `identity`, every app's account can read your name and email.
+
+## A server
+
+Give a new server its profiles when you make it:
+
+```sh
+drydock server new test1 --profile development --profile desk --package tlaplus
+```
+
+Change them, or bring an older server to this version of drydock, with:
+
+```sh
+drydock toolchain <server> [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]
+drydock toolchain test1 --profile development
+```
+
+- Give each profile and each package its own flag. A list you give replaces the one recorded; a list you leave out stays as it is.
+- `base` and `private` are always on a server, so you don't need to give them.
+- The lists are kept in the server's item, in the fields `profiles` and `packages`. You can edit them there, then run `drydock toolchain <server>`.
+- The plan says what changes: `install` the first time, `change` with the old and new versions, or `check … (unchanged)`, when nothing on the server changes.
+- A newer drydock doesn't touch a server's toolchain until you run `drydock toolchain` for it.
+
+The toolchain goes on the `admin` account only, without sudo. It doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
+
+If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. On a server that already exists, `server new` refuses a different list and tells you to use `drydock toolchain`.
+
+## Your Mac
+
+Before the first run:
+
+1. Install Nix, from [nixos.org](https://nixos.org/download/).
+2. For `private`, install the [Tailscale app](https://tailscale.com/download/mac) and sign in.
+3. For signing with `identity`, keep your SSH key in 1Password as an SSH key item, and put its public key in `personal`.
+
+Then run:
+
+```sh
+drydock toolchain --mac --profile identity --profile development --profile desk
+```
+
+drydock checks that Nix is installed, and Tailscale too when you ask for `private`, and tells you where to get what is missing. It shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address each time it runs.
+
+Your Mac's lists are kept in the item `mac`, which drydock makes the first time. With no profile given then, the Mac gets `base` only. One `mac` item serves every Mac you use, so on a new Mac you install the prerequisites and drydock, and run `drydock toolchain --mac`.
+
+`mac` holds `profiles` and `packages` in its section `machine`. For `private`, it may also hold, in its section `private`:
+
+| Field | Value |
+|---|---|
+| `port` | the port the ssh server listens on; `2222` if empty |
+| `forwards` | the places an ssh login may forward to, as `host:port` or `host:*`, separated by commas; none if empty |
+
+## Old versions
+
+Each run keeps your current toolchain and removes the versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the run still succeeds, with a warning.

@@ -17,7 +17,7 @@ If a run stops or fails, run the same command again. It carries on where it left
 Makes a server.
 
 ```sh
-drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]]
+drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]...
 drydock server new test1 --region sgp --size vc2-1c-2gb
 ```
 
@@ -26,6 +26,12 @@ It creates the machine at Vultr, on your private network only, waits for it to j
 If it fails after the machine exists, run the same command again. It won't make a second machine: it waits for the server to join, logs in and installs.
 
 The install depends on how you got drydock. An installed release has the server download a program, checked against a hash built into drydock. A build from a clone has the server build the program, which takes several minutes on a small server. See [setup](setup.md#the-server-program).
+
+`--profile` and `--package` give the server's `admin` account its [toolchain](toolchain.md) once the server is installed:
+
+```sh
+drydock server new test1 --profile development
+```
 
 `--storage` gives the server a volume:
 
@@ -134,3 +140,14 @@ A destroyed server's volume stays in your account, free. Put it on another serve
 `server destroy --purge` and `storage destroy` ask you to type the volume's name. `--yes` doesn't answer that, so they need a terminal.
 
 `app remove --purge` deletes `/data/<app>` only if `/data` is mounted from that volume's disk. If it isn't, the purge fails and says so. Fix that and run the purge again.
+
+## toolchain
+
+Gives a server's `admin` account, or your own account on your Mac, its tools.
+
+```sh
+drydock toolchain <server> [--profile <profile>]... [--package <name>]...
+drydock toolchain --mac [--profile <profile>]... [--package <name>]...
+```
+
+Each profile and package takes its own flag. The lists you give replace the recorded ones, and the ones you leave out stay. What the profiles hold, and what each run changes, is in [toolchain](toolchain.md).
