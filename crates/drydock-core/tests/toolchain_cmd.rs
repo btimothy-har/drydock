@@ -1,5 +1,6 @@
-//! The remote text of the toolchain switch, run by `sh` in a home of the test's own: the marker
-//! names only a switch that ended well, and a second switch while one runs is refused at once.
+//! The remote texts of the toolchain, run by `sh` in a home of the test's own: the marker names
+//! only a switch that ended well, a switch takes the tree it is sent alone, a second switch while
+//! one runs is refused at once, and the marker reads empty where no switch ended well.
 
 mod common;
 
@@ -10,7 +11,7 @@ use std::process::{Command, Output, Stdio};
 
 use common::{Standins, wait_until};
 use drydock_core::paths::EXIT_LOCK_BUSY;
-use drydock_core::process::toolchain_cmd;
+use drydock_core::process::{toolchain_cmd, toolchain_marker_cmd};
 use drydock_core::types::{CommitSha, Sha256};
 
 const TREE: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -60,8 +61,9 @@ fn the_marker_names_a_switch_only_once_it_ended_well() {
         let standins = Standins::new();
         let home = standins.dir.join("home");
         let state = home.join(".local/state/drydock");
-        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(state.join("toolchain")).unwrap();
         fs::write(state.join("toolchain.applied"), "an earlier switch\n").unwrap();
+        fs::write(state.join("toolchain/stale.nix"), "an earlier tree\n").unwrap();
         // macOS has no `flock`; the lock is the busy test's, which runs on Linux.
         let bin = standins.dir.join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -77,6 +79,28 @@ fn the_marker_names_a_switch_only_once_it_ended_well() {
             marker,
             "{case}"
         );
+        assert!(!state.join("toolchain/stale.nix").exists(), "{case}");
+    }
+}
+
+#[test]
+fn the_marker_reads_as_its_text_or_as_nothing_where_none_was_written() {
+    for (case, marker) in [("written", "tree\nvalues\n"), ("never written", "")] {
+        let standins = Standins::new();
+        let state = standins.dir.join(".local/state/drydock");
+        fs::create_dir_all(&state).unwrap();
+        if !marker.is_empty() {
+            fs::write(state.join("toolchain.applied"), marker).unwrap();
+        }
+
+        let out = Command::new("sh")
+            .args(["-c", toolchain_marker_cmd().as_str()])
+            .env("HOME", &standins.dir)
+            .output()
+            .unwrap();
+
+        assert!(out.status.success(), "{case}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), marker, "{case}");
     }
 }
 

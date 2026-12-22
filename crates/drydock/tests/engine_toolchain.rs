@@ -7,7 +7,7 @@ mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, row};
+use app_rig::{Apps, Fault, row, stop_from};
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Step, Verb};
@@ -190,6 +190,67 @@ fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
 }
 
 #[test]
+fn a_run_ends_at_a_stop_or_a_failed_record_and_switches_nothing_after_it() {
+    for (case, stop, fault, ending, recorded) in [
+        ("a stop before the record", 0, false, Ending::Stopped, false),
+        ("a stop after the record", 1, false, Ending::Stopped, true),
+        (
+            "a record that fails",
+            usize::MAX,
+            true,
+            Ending::Failed,
+            false,
+        ),
+    ] {
+        let apps = Apps::new();
+        if fault {
+            apps.fails(Fault::EntryWrite);
+        }
+
+        let went = apps.go(&toolchain(Some(&["desk"]), None), &stop_from(stop));
+
+        assert_eq!(went.ended.unwrap(), ending, "{case}");
+        assert_eq!(
+            apps.record().profiles == profiles(&["desk"]),
+            recorded,
+            "{case}"
+        );
+        assert!(!went.calls.iter().any(|c| c == "ssh toolchain"), "{case}");
+    }
+}
+
+#[test]
+fn a_run_whose_marker_changed_since_its_plan_is_refused_and_sends_nothing() {
+    let apps = Apps::new();
+    let action = toolchain(None, None);
+    let engine = apps.engine();
+    let plan = engine.plan(&action).unwrap();
+    apps.world.set("marker", "another switch\n");
+
+    let ran = engine.run(&action, &plan, &mut |_| (), &|| false);
+
+    assert!(ran.is_err());
+    assert!(!apps.calls().iter().any(|c| c == "ssh toolchain"));
+}
+
+#[test]
+fn a_marker_the_server_fails_to_give_fails_the_plan() {
+    let apps = Apps::new();
+    apps.ssh_call_fails("marker", 1, "cat: permission denied\n");
+
+    let refused = apps.plan(&toolchain(None, None)).0.unwrap_err();
+
+    assert!(
+        refused
+            .message
+            .starts_with("the toolchain marker could not be read")
+            && refused.message.contains("permission denied"),
+        "{}",
+        refused.message
+    );
+}
+
+#[test]
 fn identity_without_a_name_and_an_email_ends_the_plan_before_the_server_is_asked() {
     let stop = |made: &str| {
         format!(
@@ -264,6 +325,19 @@ fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record()
         "{}",
         world.recorded("install-calls")
     );
+}
+
+#[test]
+fn a_new_run_again_on_a_server_that_holds_its_toolchain_sends_no_tar() {
+    let world = World::in_memory();
+    world.go(&|| false);
+
+    let again = world.go(&|| false);
+
+    assert_eq!(again.ending, Ending::Done);
+    let calls = world.recorded("install-calls");
+    assert_eq!(calls.matches("toolchain").count(), 1, "{calls}");
+    assert!(calls.ends_with("marker\n"), "{calls}");
 }
 
 #[test]

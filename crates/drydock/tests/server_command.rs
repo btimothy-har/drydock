@@ -114,6 +114,7 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ),
         ("new orchard --base main", "unknown option --base"),
         ("destroy orchard --profile desk", USAGE),
+        ("destroy orchard --package jq", USAGE),
         ("new orchard --profile", "--profile needs a value"),
         (
             "new orchard --profile web",

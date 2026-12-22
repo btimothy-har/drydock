@@ -39,8 +39,8 @@ pub fn parse(args: &[String]) -> Result<Request> {
     })
 }
 
-/// A command line without each `--profile <profile>` and `--package <name>` before a `--`, and
-/// what those gave; `None` for an option not given.
+/// A command line without each `--profile <profile>` and `--package <name>`, and what those
+/// gave; `None` for an option not given.
 pub(super) struct Lists {
     pub(super) rest: Vec<String>,
     pub(super) profiles: Option<Vec<Profile>>,
@@ -60,10 +60,6 @@ pub(super) fn lists(args: &[String]) -> Result<Lists> {
         let option = arg.as_str();
         if !matches!(option, "--profile" | "--package") {
             taken.rest.push(arg.clone());
-            if option == "--" {
-                taken.rest.extend(args.cloned());
-                break;
-            }
             continue;
         }
         let value = args

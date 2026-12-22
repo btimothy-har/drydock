@@ -156,11 +156,12 @@ impl<'a> Engine<'a> {
         let (plan, login, wanted) = self.toolchain_plan(&p, server)?;
         refuse_unless_shown(&p, &plan, shown)?;
         let mut c = Course::new(emit, stop);
+        // `asked` also ends the run once a step failed.
         for (at, step) in plan.steps.iter().enumerate() {
             if !c.asked() {
                 break;
             }
-            let went_on = c.step(at, || match step.verb {
+            c.step(at, || match step.verb {
                 Verb::Record => self.store.write(Write {
                     server: server.clone(),
                     record: p.record.clone(),
@@ -173,9 +174,6 @@ impl<'a> Engine<'a> {
                     &wanted.values,
                 ),
             });
-            if !went_on {
-                break;
-            }
         }
         Ok(c.finish())
     }
