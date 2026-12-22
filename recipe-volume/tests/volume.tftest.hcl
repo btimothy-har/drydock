@@ -1,0 +1,59 @@
+# What a plan would create for a volume, with the provider mocked: nothing here reaches an account.
+
+mock_provider "vultr" {}
+
+variables {
+  label   = "example-data"
+  region  = "example-region"
+  size_gb = 40
+  kind    = "performance"
+}
+
+run "a_performance_volume_is_high_perf_and_live" {
+  command = plan
+
+  assert {
+    condition     = vultr_block_storage.volume.block_type == "high_perf"
+    error_message = "performance must be the provider's high_perf"
+  }
+  assert {
+    condition     = vultr_block_storage.volume.live == true
+    error_message = "a volume must attach to a running server with no restart"
+  }
+}
+
+run "a_standard_volume_is_the_providers_storage_type" {
+  command = plan
+
+  variables {
+    kind = "standard"
+  }
+
+  assert {
+    condition     = vultr_block_storage.volume.block_type == "storage_opt"
+    error_message = "standard must be the provider's storage_opt"
+  }
+}
+
+run "a_volume_given_a_server_is_attached_to_it" {
+  command = plan
+
+  variables {
+    attached_to = "example-instance"
+  }
+
+  assert {
+    condition     = vultr_block_storage.volume.attached_to_instance == "example-instance"
+    error_message = "the volume must be attached to the instance it was given"
+  }
+}
+
+run "a_kind_other_than_performance_or_standard_is_refused" {
+  command = plan
+
+  variables {
+    kind = "high_perf"
+  }
+
+  expect_failures = [var.kind]
+}

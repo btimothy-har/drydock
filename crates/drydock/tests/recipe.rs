@@ -21,30 +21,53 @@ const RECIPE_FILES: [&str; 10] = [
     "versions.tf",
 ];
 
-fn recipe_folder() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../recipe")
+const VOLUME_RECIPE_FILES: [&str; 6] = [
+    ".terraform.lock.hcl",
+    "main.tf",
+    "outputs.tf",
+    "pins.json",
+    "variables.tf",
+    "versions.tf",
+];
+
+fn recipe_folder(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(name)
 }
 
-#[test]
-fn the_embedded_recipe_is_the_recipe_files_of_the_folder_byte_for_byte_and_nothing_else() {
-    let embedded = recipe::files();
+type Embedded = &'static [(&'static str, &'static [u8])];
 
-    let names: Vec<&str> = embedded.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, RECIPE_FILES);
-    for (name, bytes) in embedded {
-        assert_eq!(
-            fs::read(recipe_folder().join(name)).unwrap(),
-            *bytes,
-            "{name}"
-        );
+#[test]
+fn each_embedded_recipe_is_the_recipe_files_of_its_folder_byte_for_byte_and_nothing_else() {
+    let rows: [(&str, &str, Embedded, &[&str]); 2] = [
+        ("the server's", "recipe", recipe::files(), &RECIPE_FILES),
+        (
+            "the volume's",
+            "recipe-volume",
+            recipe::volume_files(),
+            &VOLUME_RECIPE_FILES,
+        ),
+    ];
+
+    for (case, folder, embedded, expected) in rows {
+        let names: Vec<&str> = embedded.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, expected, "{case}");
+        for (name, bytes) in embedded {
+            assert_eq!(
+                fs::read(recipe_folder(folder).join(name)).unwrap(),
+                *bytes,
+                "{case} {name}"
+            );
+        }
+        let left_out: Vec<String> = fs::read_dir(recipe_folder(folder))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tf") || name.ends_with(".tftpl"))
+            .filter(|name| !names.contains(&name.as_str()))
+            .collect();
+        assert_eq!(left_out, Vec::<String>::new(), "{case}");
     }
-    let left_out: Vec<String> = fs::read_dir(recipe_folder())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".tf") || name.ends_with(".tftpl"))
-        .filter(|name| !names.contains(&name.as_str()))
-        .collect();
-    assert_eq!(left_out, Vec::<String>::new());
 }
 
 #[test]
@@ -106,6 +129,31 @@ fn the_recipe_is_unpacked_private_into_the_folder_of_its_hash_and_unpacking_agai
     for (name, bytes) in recipe::files() {
         assert_eq!(&fs::read(folder.join(name)).unwrap(), bytes, "{name}");
         assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
+    }
+}
+
+#[test]
+fn the_volume_recipe_is_unpacked_private_into_the_folder_of_its_own_hash_beside_the_servers() {
+    let scratch = PrivateDir::new("drydock-recipe-test").unwrap();
+    let workdir = Workdir::new(scratch.path("state"));
+    let lock = workdir.lock().unwrap();
+
+    let server = workdir.unpack_recipe(&lock).unwrap();
+    let volume = workdir.unpack_volume_recipe(&lock).unwrap();
+
+    assert_eq!(
+        volume,
+        scratch.path(&format!(
+            "state/recipe/{}",
+            RecipeHash::of(recipe::volume_files()).as_str()
+        ))
+    );
+    assert_ne!(volume, server);
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&volume), 0o700);
+    for (name, bytes) in recipe::volume_files() {
+        assert_eq!(&fs::read(volume.join(name)).unwrap(), bytes, "{name}");
+        assert_eq!(mode(&volume.join(name)), 0o600, "{name}");
     }
 }
 

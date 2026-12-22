@@ -1,0 +1,9 @@
+[
+  {
+    "name": "vultr",
+    "kind": "provider",
+    "version": "2.34.0",
+    "released": "2026-12-01",
+    "source": "https://github.com/vultr/terraform-provider-vultr/releases/tag/v2.34.0"
+  }
+]

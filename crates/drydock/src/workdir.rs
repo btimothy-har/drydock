@@ -137,12 +137,21 @@ impl Workdir {
         self.root.join("recipe").join(hash.as_str())
     }
 
-    /// Writes the embedded recipe to the folder of its hash and returns it. Every file is
+    /// Writes the embedded server recipe to the folder of its hash and returns it. Every file is
     /// written again, so one changed or left half-done by an earlier run is restored.
     pub fn unpack_recipe(&self, lock: &Lock) -> Result<PathBuf> {
+        self.unpack(lock, recipe::files())
+    }
+
+    /// The same for the volume's recipe, in the folder of its own hash.
+    pub fn unpack_volume_recipe(&self, lock: &Lock) -> Result<PathBuf> {
+        self.unpack(lock, recipe::volume_files())
+    }
+
+    fn unpack(&self, lock: &Lock, recipe_files: &[(&str, &[u8])]) -> Result<PathBuf> {
         lock.covers(self)?;
-        let folder = self.recipe_dir(&recipe::hash());
-        for (name, bytes) in recipe::files() {
+        let folder = self.recipe_dir(&RecipeHash::of(recipe_files));
+        for (name, bytes) in recipe_files {
             files::write_atomic(&folder.join(name), bytes, 0o600, 0o700)?;
         }
         Ok(folder)

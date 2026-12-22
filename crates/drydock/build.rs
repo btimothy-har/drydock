@@ -1,6 +1,7 @@
-//! Embeds what the binary carries: the OpenTofu recipe (the top-level files of `../../recipe`
-//! that tofu reads: the configuration, its templates, `pins.json` and the provider lock; its
-//! tests, its checks and its notes stay in the repository) and the server's tree (`../../server`
+//! Embeds what the binary carries: the OpenTofu recipes of a server (`../../recipe`) and of a
+//! volume (`../../recipe-volume`), each the top-level files that tofu reads: the configuration,
+//! its templates, `pins.json` and the provider lock; their tests, their checks and their notes
+//! stay in the repository. And the server's tree (`../../server`
 //! with its links followed, as `tree_walk` selects it).
 
 use std::collections::BTreeSet;
@@ -22,7 +23,8 @@ fn is_recipe_file(name: &str) -> bool {
 }
 
 fn main() {
-    embed_recipe();
+    embed_recipe("recipe", "FILES", "recipe_files.rs");
+    embed_recipe("recipe-volume", "VOLUME_FILES", "volume_files.rs");
     embed_server_tree();
     embed_release();
 }
@@ -50,18 +52,20 @@ fn embed_release() {
     .unwrap();
 }
 
-fn embed_recipe() {
-    let recipe = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../recipe");
+fn embed_recipe(folder: &str, constant: &str, out: &str) {
+    let recipe = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../..")
+        .join(folder);
     println!("cargo:rerun-if-changed={}", recipe.display());
 
     let mut names: Vec<String> = fs::read_dir(&recipe)
-        .expect("the recipe folder is two folders above the crate")
+        .expect("the recipe folders are two folders above the crate")
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|name| is_recipe_file(name))
         .collect();
     names.sort();
 
-    let mut source = String::from("const FILES: &[(&str, &[u8])] = &[\n");
+    let mut source = format!("const {constant}: &[(&str, &[u8])] = &[\n");
     for name in &names {
         let path = recipe.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
@@ -72,7 +76,7 @@ fn embed_recipe() {
     }
     source.push_str("];\n");
     fs::write(
-        PathBuf::from(env::var("OUT_DIR").unwrap()).join("recipe_files.rs"),
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join(out),
         source,
     )
     .unwrap();

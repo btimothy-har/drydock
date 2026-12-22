@@ -13,6 +13,19 @@ fn a_state_keeps_its_text_and_gives_its_serial_and_lineage() {
 }
 
 #[test]
+fn the_state_of_a_volume_gives_its_marks_and_is_not_taken_for_a_machine() {
+    let text = include_str!("fixtures/volume-state.json");
+
+    let state = StateFile::parse(text.as_bytes().to_vec()).unwrap();
+
+    assert_eq!(
+        (state.serial(), state.lineage()),
+        (4, "0d9c53a8-3b6b-4a67-a1d2-5f3a6a8e9c11")
+    );
+    assert!(!state.holds_the_machine() && !state.holds_no_resources());
+}
+
+#[test]
 fn text_that_is_not_a_state_is_refused_and_the_error_repeats_none_of_it() {
     let rows: [(&str, &[u8]); 5] = [
         ("not json", b"hunter2 is a password"),
