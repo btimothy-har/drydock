@@ -191,12 +191,8 @@ fn a_replace_whose_wait_finds_vultr_no_longer_lists_the_volume_attaches_and_moun
     let ran = world.go(&|| false);
 
     assert_eq!(ran.ending, Ending::Done, "{}", story(&ran.events));
-    let done = ran
-        .events
-        .iter()
-        .filter(|e| matches!(e, Event::StepDone { .. }))
-        .count();
-    assert_eq!(done, ran.plan.steps.len(), "{}", story(&ran.events));
+    let every: Vec<usize> = (0..ran.plan.steps.len()).collect();
+    assert_eq!(steps_done(&ran), every, "{}", story(&ran.events));
     let about_data: Vec<_> = notes(&ran)
         .into_iter()
         .filter(|n| n.contains("volume data"))
@@ -208,6 +204,42 @@ fn a_replace_whose_wait_finds_vultr_no_longer_lists_the_volume_attaches_and_moun
     assert_eq!(world.volume_applies(), applies, "nothing was attached");
     assert_eq!(mounts(&world), 0, "no mount for a volume that is not there");
     assert_eq!(instance_of_data(&world).as_deref(), Some("inst-orchard"));
+}
+
+// A stop answered after the wait found the volume gone ends the replace there: the attach rows
+// are not shown done.
+#[test]
+fn a_replace_stopped_after_its_wait_found_the_volume_gone_shows_no_attach_row_done() {
+    let world = replacing();
+    world.set("vultr-lost-it", "");
+    let refreshes = || {
+        world
+            .recorded("volume-calls")
+            .matches("-refresh-only")
+            .count()
+    };
+    let before = refreshes();
+
+    let ran = world.go(&|| refreshes() > before);
+
+    assert_eq!(ran.ending, Ending::Stopped, "{}", story(&ran.events));
+    let row = |verb| ran.plan.steps.iter().position(|s| s.verb == verb).unwrap();
+    let done = steps_done(&ran);
+    assert!(done.contains(&row(Verb::Wait)), "{}", story(&ran.events));
+    assert!(!done.contains(&row(Verb::Change)), "{}", story(&ran.events));
+}
+
+fn steps_done(ran: &Ran) -> Vec<usize> {
+    let mut done: Vec<usize> = ran
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::StepDone { step } => Some(*step),
+            _ => None,
+        })
+        .collect();
+    done.sort();
+    done
 }
 
 #[test]
