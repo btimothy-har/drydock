@@ -68,7 +68,7 @@ for s in x86_64-linux aarch64-linux aarch64-darwin; do
 done
 
 # Every profile, on every system: it evaluates, and no activation entry fetches anything.
-all='{"profiles":["base","identity","development","private"],
+all='{"profiles":["base","identity","development","desk","private"],
   "identity":{"name":"Test One","email":"test1@example.test","signing_key":"ssh-ed25519 AAAAexample"},
   "private":{"address":"192.0.2.1","port":2222,"forwards":[]}}'
 values "$all"
