@@ -2,13 +2,14 @@
 //! at `/data` by a unit of our own, and grown to the size of the disk; and `storage-release`,
 //! which unmounts it cleanly before its server is destroyed.
 //!
-//! `mkfs.ext4` here is the only command of the product that can erase data. It runs only on a
-//! disk that `look` read as `Disk::Empty`, after every check of the run has passed: no
-//! signature, a readable disk of at least 2 MiB, and zeros at both ends unless the format this
-//! server started on it was cut short. That format step stays open only until the next apply,
-//! whatever that apply asks for. What is left: a volume that leaves and comes back with no apply
-//! in between, or a root disk restored from a backup taken while a format ran, finds its step
-//! open, and data it holds with no signature is formatted again.
+//! `mkfs.ext4` here is the only command of the server program that writes over a volume. It runs
+//! only on a disk that `look` read as `Disk::Formattable`, after every check of the run has
+//! passed: no signature, nothing mounted on `/data`, a readable disk of at least 2 MiB, and zeros
+//! at both ends unless the format this server started on it was cut short. That format step stays
+//! open only until the next apply that reaches this phase (one whose platform row passed),
+//! whatever that apply asks for. What is left: a volume that leaves and comes back with no such
+//! apply in between, or a root disk restored from a backup taken while a format ran, finds its
+//! step open, and data it holds with no signature is formatted again.
 
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
@@ -20,12 +21,13 @@ use super::journal::Journal;
 use super::{Ctx, Report, require_root, say};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::paths::{APP_USER_PREFIX, DISK_BY_ID, Paths};
+use drydock_core::paths::{APP_USER_PREFIX, DATA_DIR, DISK_BY_ID, Paths};
 use drydock_core::process::{Cmd, Output, Program, Runner};
 use drydock_core::request::{Did, RequestStorage};
 
 const MIB: u64 = 1 << 20;
 const UNIT: &str = "data.mount";
+const FORMAT_STEP: &str = "storage-format";
 const REFUSED: &str = "drydock formats only a disk that shows no data at all and mounts only ext4";
 const UNRECORDED: &str = "storage: /data is mounted but no volume is recorded for this server";
 const HALF_MADE: &str =
@@ -35,13 +37,13 @@ const HALF_MADE: &str =
 /// until it has ended. Only the next apply may finish it: an apply that does not format the disk
 /// again, or a `mkfs.ext4` that fails, ends it.
 fn format_step(storage: &RequestStorage) -> String {
-    format!("storage-format {}", storage.serial)
+    format!("{FORMAT_STEP} {}", storage.serial)
 }
 
 enum Disk {
-    /// No signature, and zeros in the first and the last MiB; or no signature, after a format
-    /// of it that this server started did not end.
-    Empty,
+    /// No signature, and zeros in the first and the last MiB; or no signature and data at an
+    /// end, after a format of it that this server started did not end.
+    Formattable,
     /// One signature, ext4.
     Ext4 { uuid: String },
 }
@@ -55,7 +57,7 @@ struct Seen {
 
 fn unit(uuid: &str) -> String {
     format!(
-        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
+        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere={DATA_DIR}\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
     )
 }
 
@@ -68,13 +70,16 @@ fn first_line(bytes: &[u8]) -> String {
         .to_owned()
 }
 
-/// Runs `cmd`, failing with `storage: <what> failed: <its first line of error>` unless it exits 0.
+/// Runs `cmd`, failing with `storage: <what> failed: <its last line of error>` unless it exits 0:
+/// mke2fs and resize2fs write their version first and the reason last.
 pub(crate) fn run_ok(runner: &Runner, cmd: Cmd, what: &str) -> Result<Output> {
     let out = runner.run(cmd)?;
     if out.status != 0 {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let last = stderr.lines().map(str::trim).rfind(|l| !l.is_empty());
         return Err(Error::failure(format!(
             "storage: {what} failed: {}",
-            first_line(&out.stderr)
+            last.unwrap_or("")
         )));
     }
     Ok(out)
@@ -174,8 +179,8 @@ fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
     }
     match (signatures.as_slice(), blkid.status) {
         ([], 2) => match data_at_an_end(disk) {
-            Ok(None) => Ok(Disk::Empty),
-            Ok(Some(_)) if format_open => Ok(Disk::Empty),
+            Ok(None) => Ok(Disk::Formattable),
+            Ok(Some(_)) if format_open => Ok(Disk::Formattable),
             // What a format cut short leaves, which no other server can tell from data.
             Ok(Some(end)) => Err(Error::failure(format!(
                 "storage: the disk has data in its {end} MiB and no signature: {REFUSED}; {HALF_MADE}"
@@ -242,6 +247,10 @@ fn look(ctx: &Ctx, storage: &RequestStorage) -> Result<Seen> {
             "storage: /data on the root disk is not empty",
         ));
     }
+    // mke2fs's own refusal of a mounted disk is not this code's guard to lean on.
+    if mounted && matches!(disk, Disk::Formattable) {
+        return Err(refuse("no signature while it is mounted on /data"));
+    }
     Ok(Seen { disk, mounted })
 }
 
@@ -268,7 +277,7 @@ pub fn plan(ctx: &Ctx, report: &mut Report) -> Result<()> {
         return Ok(());
     };
     let seen = look(ctx, storage)?;
-    if matches!(seen.disk, Disk::Empty) {
+    if matches!(seen.disk, Disk::Formattable) {
         report.step("storage-format", Did::Created);
     }
     let did = if mount_is_due(ctx, &seen)? {
@@ -281,11 +290,15 @@ pub fn plan(ctx: &Ctx, report: &mut Report) -> Result<()> {
 }
 
 pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    require_root(ctx.runner, "apply")?;
     let journal = Journal::new(ctx.paths.journal());
     let wanted = ctx.request.storage.as_ref().map(format_step);
     // A format left open is finished only by the next apply, and only for its own volume.
     for open in journal.open_steps()? {
-        if open.starts_with("storage-format ") && Some(&open) != wanted.as_ref() {
+        let format = open
+            .strip_prefix(FORMAT_STEP)
+            .is_some_and(|s| s.starts_with(' '));
+        if format && Some(&open) != wanted.as_ref() {
             journal.done(&open)?;
         }
     }
@@ -298,7 +311,7 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
     if !matches!(
         looked,
         Ok(Seen {
-            disk: Disk::Empty,
+            disk: Disk::Formattable,
             ..
         })
     ) && journal.open_steps()?.contains(&step)
@@ -307,26 +320,25 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
     }
     let seen = looked?;
     let disk = ctx.paths.disk(&storage.serial);
-    let seen = match seen.disk {
-        Disk::Empty => {
-            // Never -F, which overrides mke2fs's own refusals (a mounted disk among them).
-            // Without a terminal mke2fs does not look for an existing filesystem: `look` is
-            // the guard. The journal keeps the format open while it runs, so a run cut during
-            // it is finished by the next if the disk still shows no signature.
-            journal.start(&step)?;
-            let mkfs = Cmd::new(Program::MkfsExt4)
-                .args(["-E", "nodiscard"])
-                .arg(&disk);
-            let made = run_ok(ctx.runner, mkfs, "mkfs.ext4");
-            journal.done(&step)?;
-            made?;
-            report.step("storage-format", Did::Created);
-            Seen {
-                disk: probe(ctx.runner, &disk, false)?,
-                mounted: false,
-            }
+    let seen = if matches!(seen.disk, Disk::Formattable) {
+        // Never -F, which overrides mke2fs's own refusals (a mounted disk among them).
+        // Without a terminal mke2fs does not look for an existing filesystem: `look` is
+        // the guard. The journal keeps the format open while it runs, so a run cut during
+        // it is finished by the next if the disk still shows no signature.
+        journal.start(&step)?;
+        let mkfs = Cmd::new(Program::MkfsExt4)
+            .args(["-E", "nodiscard"])
+            .arg(&disk);
+        let made = run_ok(ctx.runner, mkfs, "mkfs.ext4");
+        journal.done(&step)?;
+        made?;
+        report.step("storage-format", Did::Created);
+        Seen {
+            disk: probe(ctx.runner, &disk, false)?,
+            mounted: false,
         }
-        ext4 => Seen { disk: ext4, ..seen },
+    } else {
+        seen
     };
     let Disk::Ext4 { uuid } = &seen.disk else {
         return Err(Error::failure(
