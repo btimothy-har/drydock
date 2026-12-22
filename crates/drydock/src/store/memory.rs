@@ -39,12 +39,6 @@ impl MemoryStore {
         MemoryStore::default()
     }
 
-    /// A store that already holds the item `personal`.
-    pub fn with_personal(self, personal: Personal) -> MemoryStore {
-        self.held().personal = Some(personal);
-        self
-    }
-
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }

@@ -499,7 +499,7 @@ fn a_record_keeps_its_profiles_and_packages_as_comma_separated_fields_a_person_c
             "server orchard",
             "--vault",
             "drydock",
-            "machine.profiles[text]=desk,development",
+            "machine.profiles[text]=desk,development,",
         ],
     );
 
@@ -518,20 +518,10 @@ fn the_item_personal_loads_as_the_person_and_never_as_a_server() {
     let rig = rig();
     by_hand(
         &rig,
-        &[
-            "item",
-            "create",
-            "--category",
-            "Secure Note",
-            "--title",
-            "personal",
-            "--vault",
-            "drydock",
-            "--tags",
-            "drydock",
+        &personal(&[
             "git.name[text]=Test One",
             "git.email[text]=test1@example.com",
-        ],
+        ]),
     );
 
     let held = rig.store.load(&Want::default()).unwrap();
@@ -540,6 +530,36 @@ fn the_item_personal_loads_as_the_person_and_never_as_a_server() {
     assert_eq!(personal.name.unwrap().as_str(), "Test One");
     assert_eq!(personal.email.unwrap().as_str(), "test1@example.com");
     assert!(held.servers.is_empty());
+}
+
+#[test]
+fn a_bad_email_in_the_item_personal_is_refused_naming_its_field() {
+    let rig = rig();
+    by_hand(&rig, &personal(&["git.email[text]=test1.example.com"]));
+
+    let refused = rig.store.load(&Want::default()).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "the item personal cannot be read: the field email of git is not valid"
+    );
+}
+
+// The call an owner makes to fill in the item `personal` with `fields`.
+fn personal<'a>(fields: &[&'a str]) -> Vec<&'a str> {
+    let create = [
+        "item",
+        "create",
+        "--category",
+        "Secure Note",
+        "--title",
+        "personal",
+        "--vault",
+        "drydock",
+        "--tags",
+        "drydock",
+    ];
+    [&create[..], fields].concat()
 }
 
 #[test]
