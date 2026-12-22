@@ -75,6 +75,14 @@ fn the_account_service_and_key_programs_run_under_their_own_name_and_variable() 
             "apparmor_parser",
             "DRYDOCK_APPARMOR_PARSER",
         ),
+        (Program::Blkid, "blkid", "DRYDOCK_BLKID"),
+        (Program::Wipefs, "wipefs", "DRYDOCK_WIPEFS"),
+        (Program::MkfsExt4, "mkfs.ext4", "DRYDOCK_MKFS_EXT4"),
+        (Program::Chattr, "chattr", "DRYDOCK_CHATTR"),
+        (Program::Findmnt, "findmnt", "DRYDOCK_FINDMNT"),
+        (Program::Lsblk, "lsblk", "DRYDOCK_LSBLK"),
+        (Program::Resize2fs, "resize2fs", "DRYDOCK_RESIZE2FS"),
+        (Program::Sync, "sync", "DRYDOCK_SYNC"),
     ];
     for (program, name, var) in rows {
         assert_eq!((program.name(), program.env_var()), (name, var));

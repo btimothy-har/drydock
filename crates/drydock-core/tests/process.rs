@@ -165,6 +165,14 @@ fn a_token_for_any_program_but_op_is_refused() {
         Program::SshAgent,
         Program::SshAdd,
         Program::Sh,
+        Program::Blkid,
+        Program::Wipefs,
+        Program::MkfsExt4,
+        Program::Chattr,
+        Program::Findmnt,
+        Program::Lsblk,
+        Program::Resize2fs,
+        Program::Sync,
     ];
     for program in others {
         assert!(Cmd::new(program).op_token(&token()).is_err(), "{program:?}");

@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::types::DiskSerial;
+
 // Users and group.
 pub const PLATFORM_USER: &str = "drydock";
 pub const DRYDOCK_GROUP: &str = "drydock";
@@ -31,6 +33,11 @@ pub const OP_ENV: &str = "/home/drydock/.config/drydock/op.env";
 pub const TUNNEL_TOKEN: &str = "/home/drydock/.config/drydock/tunnel-token";
 pub const PASSWD: &str = "/etc/passwd";
 pub const TUNNEL_UNIT: &str = "/etc/systemd/user/drydock-tunnel.service";
+/// Where the volume is mounted, by the unit of that name.
+pub const DATA_DIR: &str = "/data";
+pub const DATA_UNIT: &str = "/etc/systemd/system/data.mount";
+/// A virtio disk by its serial: this, then the serial.
+pub const DISK_BY_ID: &str = "/dev/disk/by-id/virtio-";
 
 /// The journal: one line per start and finish of a step that a rerun must be able to complete.
 pub const JOURNAL: &str = "/var/lib/drydock/journal";
@@ -291,5 +298,17 @@ impl Paths {
 
     pub fn op_checked(&self) -> PathBuf {
         self.under(OP_CHECKED)
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        self.under(DATA_DIR)
+    }
+
+    pub fn data_unit(&self) -> PathBuf {
+        self.under(DATA_UNIT)
+    }
+
+    pub fn disk(&self, serial: &DiskSerial) -> PathBuf {
+        self.under(&format!("{DISK_BY_ID}{serial}"))
     }
 }

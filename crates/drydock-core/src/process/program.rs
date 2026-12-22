@@ -21,6 +21,14 @@ pub enum Program {
     SshAgent,
     SshAdd,
     Sh,
+    Blkid,
+    Wipefs,
+    MkfsExt4,
+    Chattr,
+    Findmnt,
+    Lsblk,
+    Resize2fs,
+    Sync,
 }
 
 impl Program {
@@ -46,6 +54,14 @@ impl Program {
             Program::SshAgent => "ssh-agent",
             Program::SshAdd => "ssh-add",
             Program::Sh => "sh",
+            Program::Blkid => "blkid",
+            Program::Wipefs => "wipefs",
+            Program::MkfsExt4 => "mkfs.ext4",
+            Program::Chattr => "chattr",
+            Program::Findmnt => "findmnt",
+            Program::Lsblk => "lsblk",
+            Program::Resize2fs => "resize2fs",
+            Program::Sync => "sync",
         }
     }
 
@@ -71,6 +87,14 @@ impl Program {
             Program::SshAgent => "DRYDOCK_SSH_AGENT",
             Program::SshAdd => "DRYDOCK_SSH_ADD",
             Program::Sh => "DRYDOCK_SH",
+            Program::Blkid => "DRYDOCK_BLKID",
+            Program::Wipefs => "DRYDOCK_WIPEFS",
+            Program::MkfsExt4 => "DRYDOCK_MKFS_EXT4",
+            Program::Chattr => "DRYDOCK_CHATTR",
+            Program::Findmnt => "DRYDOCK_FINDMNT",
+            Program::Lsblk => "DRYDOCK_LSBLK",
+            Program::Resize2fs => "DRYDOCK_RESIZE2FS",
+            Program::Sync => "DRYDOCK_SYNC",
         }
     }
 }
