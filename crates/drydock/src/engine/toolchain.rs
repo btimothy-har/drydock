@@ -305,7 +305,7 @@ impl<'a> Engine<'a> {
             if !went && step.verb != Verb::Record && !record.packages.is_empty() {
                 c.emit(Event::Note {
                     message: format!(
-                        r#"the record of {server} holds the packages {}, and a name the server does not know fails the switch: give the right ones with drydock toolchain {server} --package <name>, or edit "packages" in the section "machine" of the item "{server}""#,
+                        r#"the record of {server} holds the packages {}, and a name the server does not know fails the switch: give the right ones with drydock toolchain {server} --package <name>, or edit "packages" in the section "machine" of the item "server {server}""#,
                         words(record.packages.iter().map(|p| p.as_str()))
                     ),
                 });

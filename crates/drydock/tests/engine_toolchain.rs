@@ -212,7 +212,7 @@ fn a_run_keeps_a_list_it_is_not_given_and_switches_only_when_a_list_changed() {
 
 #[test]
 fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
-    let hint = r#"the record of orchard holds the packages jq, and a name the server does not know fails the switch: give the right ones with drydock toolchain orchard --package <name>, or edit "packages" in the section "machine" of the item "orchard""#;
+    let hint = r#"the record of orchard holds the packages jq, and a name the server does not know fails the switch: give the right ones with drydock toolchain orchard --package <name>, or edit "packages" in the section "machine" of the item "server orchard""#;
     type Case = (
         &'static str,
         Option<&'static [&'static str]>,
@@ -247,6 +247,16 @@ fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
 
         assert_eq!(went.ended.unwrap(), Ending::Failed, "{case}");
         assert_eq!(notes(&went.events), told, "{case}");
+        let titles = apps.world.vault_titles();
+        for note in notes(&went.events) {
+            for named in note.split(r#"item ""#).skip(1) {
+                let title = &named[..named.find('"').unwrap()];
+                assert!(
+                    titles.iter().any(|t| t == title),
+                    "{case}: no item {title:?} in {titles:?}"
+                );
+            }
+        }
         assert_eq!(what_failed(&went.events), message, "{case}");
         assert_eq!(apps.record().profiles, profiles(&["desk"]), "{case}");
     }
