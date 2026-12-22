@@ -444,7 +444,7 @@ impl<'a> Engine<'a> {
                     notes.extend(self.release_volume(&p, name));
                     Ok(())
                 }
-                Account::Server if s.mounts_a_volume() => self.mount_held(name, &mut notes),
+                Account::Server if s.mounts_a_volume() => self.mount_held(&p, name, &mut notes),
                 Account::Server if s.stops_the_connector() => {
                     notes.extend(self.stop_connector(&p, name));
                     Ok(())

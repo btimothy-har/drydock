@@ -180,6 +180,36 @@ fn a_replace_that_ended_before_its_attach_is_finished_by_storage_attach() {
     }
 }
 
+// The volume was deleted in Vultr's console before the replace: nothing is attached, the attach
+// and the mount have nothing to do, and the server's own rows finish.
+#[test]
+fn a_replace_whose_wait_finds_vultr_no_longer_lists_the_volume_attaches_and_mounts_nothing() {
+    let world = replacing();
+    world.set("vultr-lost-it", "");
+    let applies = world.volume_applies();
+
+    let ran = world.go(&|| false);
+
+    assert_eq!(ran.ending, Ending::Done, "{}", story(&ran.events));
+    let done = ran
+        .events
+        .iter()
+        .filter(|e| matches!(e, Event::StepDone { .. }))
+        .count();
+    assert_eq!(done, ran.plan.steps.len(), "{}", story(&ran.events));
+    let about_data: Vec<_> = notes(&ran)
+        .into_iter()
+        .filter(|n| n.contains("volume data"))
+        .collect();
+    assert_eq!(
+        about_data,
+        ["Vultr no longer has volume data: its item in 1Password is stale, and was left as it was"]
+    );
+    assert_eq!(world.volume_applies(), applies, "nothing was attached");
+    assert_eq!(mounts(&world), 0, "no mount for a volume that is not there");
+    assert_eq!(instance_of_data(&world).as_deref(), Some("inst-orchard"));
+}
+
 #[test]
 fn a_replace_whose_machine_apply_fails_says_where_the_volume_is() {
     type Setup = fn(&World);

@@ -34,6 +34,8 @@ pub(super) struct ServerVolume {
     pub(super) gone: bool,
     // The release on the server stopped the apps and unmounted the volume.
     released: Cell<bool>,
+    // A wait found that Vultr no longer lists the volume: the rows after it have nothing to do.
+    lost: Cell<bool>,
 }
 
 impl ServerVolume {
@@ -104,6 +106,7 @@ impl Engine<'_> {
             also,
             gone,
             released: Cell::new(false),
+            lost: Cell::new(false),
         };
         let instance = state.and_then(|s| s.output("instance_id"));
         if let Some(instance) = instance {
@@ -305,15 +308,20 @@ impl Engine<'_> {
         };
         let (described, name, server) = (volume.described(), &volume.name, &volume.server);
         if lost {
+            volume.lost.set(true);
             notes.push(format!(
                 "Vultr no longer has volume {name}: its item in 1Password is stale, and was left as it was"
             ));
-            let n = if purged || attached {
-                n + group(&rows[n..])
-            } else {
-                n
-            };
-            return (ending, n);
+            if !(purged || attached) {
+                return (ending, n);
+            }
+            // The purge's or the attach's rows are done with nothing to do at Vultr.
+            let more = group(&rows[n..]);
+            for step in first + n..first + n + more {
+                emit(Event::StepStarted { step });
+                emit(Event::StepDone { step });
+            }
+            return (ending, n + more);
         }
         // The purge or the attach that follows the wait runs on in the same call, so a stop
         // answered before it still says what is left to do.
@@ -354,8 +362,17 @@ impl Engine<'_> {
     }
 
     /// The server's apply that mounts the volume on its machine, read from the stored state:
-    /// after a replace the machine is new, and only the store knows its id.
-    pub(super) fn mount_held(&self, name: &ServerName, notes: &mut Vec<String>) -> Result<()> {
+    /// after a replace the machine is new, and only the store knows its id. A volume Vultr no
+    /// longer lists has nothing to mount.
+    pub(super) fn mount_held(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+        notes: &mut Vec<String>,
+    ) -> Result<()> {
+        if p.volume.as_ref().is_some_and(|v| v.lost.get()) {
+            return Ok(());
+        }
         let instance = self
             .stored_instance(name)?
             .ok_or_else(|| Error::failure(format!("{name} has no machine recorded to mount on")))?;
