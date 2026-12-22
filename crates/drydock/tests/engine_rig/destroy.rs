@@ -105,6 +105,10 @@ impl Store for BeforeForget {
     fn make_personal(&self) -> Result<()> {
         self.inner.make_personal()
     }
+
+    fn write_mac(&self, record: &drydock::model::MacFile) -> Result<()> {
+        self.inner.write_mac(record)
+    }
 }
 
 // The run in a process of its own; leaving scope ends it, however the test went.
