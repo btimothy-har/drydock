@@ -34,7 +34,7 @@ use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
 use crate::tofu::Tofu;
 use crate::workdir::Lock;
-use rows::{Built, app_plan, describe, request_for};
+use rows::{Built, app_plan, describe, note_what_is_kept, request_for};
 
 // What a person asked of one app.
 struct Job<'a> {
@@ -177,7 +177,8 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        let mut request = request_for(record, job, true)?;
+        let storage = p.storage.clone();
+        let mut request = request_for(record, job, true, storage.clone())?;
         // The apps as the action leaves them, which OpenTofu is given.
         let mut after = record.clone();
         match job.wanted() {
@@ -226,7 +227,8 @@ impl<'a> Engine<'a> {
             )));
         }
         let vault = self.op.map(OpClient::vault);
-        let built = app_plan(job, record, vault, planned, address, connector, token);
+        let mut built = app_plan(job, record, vault, planned, address, connector, token);
+        note_what_is_kept(&mut built.plan, job, storage.as_ref());
         Ok((login, tofu, built))
     }
 }

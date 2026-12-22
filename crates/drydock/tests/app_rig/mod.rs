@@ -26,12 +26,12 @@ use std::time::Duration;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Action, Engine, Service};
-use drydock::model::{App, ServerFile};
+use drydock::model::{App, ServerFile, VolumeFile};
 use drydock::op::OpClient;
 use drydock::server_tree;
-use drydock::store::{StateFile, Want, Write};
+use drydock::store::{StateFile, VolumeWrite, Want, Write};
 use drydock_core::error::Error;
-use drydock_core::types::{AppName, Hostname, Port, ServiceName};
+use drydock_core::types::{AppName, Hostname, Port, ServiceName, VolumeName};
 
 use crate::engine_rig::{World, orchard_name, state_text};
 use crate::support::server;
@@ -389,6 +389,11 @@ impl Apps {
 
     /// The same, the record changed by `change`.
     pub fn holding(change: impl FnOnce(&mut ServerFile)) -> Apps {
+        Apps::on_machine(change, None)
+    }
+
+    /// The same, the server's state naming its machine `instance` as its `instance_id`.
+    pub fn on_machine(change: impl FnOnce(&mut ServerFile), instance: Option<&str>) -> Apps {
         let world = World::over_vault();
         let mut record = ServerFile {
             secret_service_account: None,
@@ -397,7 +402,15 @@ impl Apps {
         };
         change(&mut record);
         world.store().load(&Want::default()).unwrap();
-        let state = StateFile::parse(state_text(1, "line", "opaque").into_bytes()).unwrap();
+        let mut text = state_text(1, "line", "opaque");
+        if let Some(instance) = instance {
+            let outputs = format!(r#""outputs":{{"instance_id":{{"value":"{instance}"}}}},"#);
+            text = text.replace(
+                r#""encrypted_data""#,
+                &format!(r#"{outputs}"encrypted_data""#),
+            );
+        }
+        let state = StateFile::parse(text.into_bytes()).unwrap();
         let row = Write {
             server: orchard_name(),
             record,
@@ -432,6 +445,23 @@ impl Apps {
             check,
             by_curl: Cell::new(false),
         }
+    }
+
+    /// The store also holds the volume `pgdata`, attached to the machine `instance`, or free.
+    pub fn with_a_volume(self, instance: Option<&str>) -> Apps {
+        let record: VolumeFile = serde_json::from_value(serde_json::json!({
+            "region": "sgp", "size_gb": 40, "kind": "performance",
+            "mount_id": "sgp-0123456789abcd", "instance": instance,
+        }))
+        .unwrap();
+        let text = r#"{"serial":1,"lineage":"vol","resources":[{"mode":"managed","type":"vultr_block_storage","name":"v","instances":[{}]}]}"#;
+        let write = VolumeWrite {
+            volume: VolumeName::try_from("pgdata".to_owned()).unwrap(),
+            record,
+            state: Some(StateFile::parse(text.as_bytes().to_vec()).unwrap()),
+        };
+        self.world.store().write_volume(write).unwrap();
+        self
     }
 
     /// `orchard` after an add of `tally` that ended done: its entry with the key, the key item
