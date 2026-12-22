@@ -129,7 +129,7 @@ fn a_refreshed_copy_that_still_holds_the_volume_replaces_the_state_and_goes() {
     let copy = folder.state_path().with_extension("refreshed");
     fs::write(&copy, volume_state(4, "abc").bytes()).unwrap();
 
-    let taken = folder.take_refreshed(&copy).unwrap();
+    let taken = folder.take_refreshed(&copy).unwrap().unwrap();
 
     assert_eq!(taken.bytes(), volume_state(4, "abc").bytes());
     assert_eq!(folder.state().unwrap().unwrap().bytes(), taken.bytes());
@@ -138,18 +138,10 @@ fn a_refreshed_copy_that_still_holds_the_volume_replaces_the_state_and_goes() {
 }
 
 #[test]
-fn a_refreshed_copy_that_lost_the_volume_is_deleted_and_the_state_stays_and_the_refusal_names_it() {
+fn a_refreshed_copy_that_lost_the_volume_is_deleted_and_the_state_stays() {
     let lost = br#"{"serial": 4, "lineage": "abc", "resources": []}"#;
     let held = include_str!("fixtures/volume-state.json");
-    let rows = [
-        (
-            "a state with the volume",
-            Some(held),
-            "Vultr no longer lists the volume pgdata (00000000-0000-4000-8000-000000000001)",
-        ),
-        ("no state", None, "Vultr no longer lists the volume pgdata"),
-    ];
-    for (case, before, said) in rows {
+    for (case, before) in [("a state with the volume", Some(held)), ("no state", None)] {
         let scratch = PrivateDir::new("drydock-volume-test").unwrap();
         let workdir = Workdir::new(scratch.path("state"));
         let lock = workdir.lock().unwrap();
@@ -162,9 +154,9 @@ fn a_refreshed_copy_that_lost_the_volume_is_deleted_and_the_state_stays_and_the_
         let copy = folder.state_path().with_extension("refreshed");
         fs::write(&copy, lost).unwrap();
 
-        let refused = folder.take_refreshed(&copy).unwrap_err();
+        let taken = folder.take_refreshed(&copy).unwrap();
 
-        assert_eq!(refused.to_string(), said, "{case}");
+        assert!(taken.is_none(), "{case}");
         assert!(!copy.exists(), "{case}");
         assert_eq!(
             folder.state().unwrap().map(|state| state.bytes().to_vec()),

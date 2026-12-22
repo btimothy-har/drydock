@@ -493,13 +493,7 @@ impl<'a> Engine<'a> {
             .and_then(|row| row.state.as_ref())
             .and_then(|state| state.output("instance_id"));
         if let (Action::Destroy { .. }, Some(instance)) = (action, instance)
-            && let Some(volume) = snapshot.volumes.iter().find_map(|(volume, held)| {
-                held.record
-                    .instance
-                    .as_ref()
-                    .is_some_and(|i| i.as_str() == instance)
-                    .then_some(volume)
-            })
+            && let Some(volume) = self.volume_on(lock, &snapshot.volumes, instance)?
         {
             return Err(Error::failure(format!(
                 "{name} holds volume {volume}: drydock does not destroy a server that holds a volume yet"

@@ -47,6 +47,19 @@ run "a_volume_given_a_server_is_attached_to_it" {
     condition     = vultr_block_storage.volume.attached_to_instance == "example-instance"
     error_message = "the volume must be attached to the instance it was given"
   }
+  assert {
+    condition     = length(data.vultr_instance.target) == 1
+    error_message = "an attach must look up the instance it is for, so a plan fails when it is gone"
+  }
+}
+
+run "a_volume_given_no_server_looks_up_no_instance" {
+  command = plan
+
+  assert {
+    condition     = length(data.vultr_instance.target) == 0
+    error_message = "a plan that attaches nothing must not depend on any instance"
+  }
 }
 
 run "a_kind_other_than_performance_or_standard_is_refused" {
@@ -74,6 +87,11 @@ run "a_label_that_is_not_a_volume_name_is_refused" {
 # volume, the next one plans with other variables.
 run "a_volume_is_made" {
   command = apply
+
+  assert {
+    condition     = output.region == "example-region" && output.kind == "performance" && output.size_gb == 40
+    error_message = "the outputs must give back the volume's region, kind word and size"
+  }
 }
 
 run "the_region_and_block_type_of_a_volume_that_exists_are_kept" {

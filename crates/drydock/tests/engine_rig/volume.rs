@@ -1,13 +1,16 @@
 //! A volume's stack in the world: the stand-in `tofu` hands every call made in the volume recipe
 //! to `tofu-volume`, which keeps the volume's state as OpenTofu would and leaves each call's
-//! arguments in `volume-calls`. A plan keeps its action and the instance it attaches to in its
-//! plan file; `show` reads them back with what the state holds.
+//! arguments in `volume-calls`. A plan keeps its action, the instance it attaches to and the size
+//! it asks in its plan file; `show` reads them back with what the state holds. Vultr is what the
+//! state says, but for the knobs.
 //!
 //! Knobs (`World::set`):
 //! - `attached-at-vultr`: the instance Vultr lists the volume on at a refresh (empty: free);
-//! - `vultr-lost-it`: Vultr no longer lists the volume at a refresh;
-//! - `plan-action`: the action the plan finds for the volume (`replace`, `create`) instead of
-//!   its own;
+//! - `size-at-vultr`: the size Vultr lists the volume with at a refresh;
+//! - `vultr-lost-it`: Vultr no longer lists the volume at a refresh; a destroy's apply sets it, a
+//!   create's removes it;
+//! - `plan-action`: the action the plan finds for the volume (`replace`, `create`, `delete`,
+//!   `no-op`) instead of its own;
 //! - `attached-since-refresh`: the instance the plan finds the volume on, when the console
 //!   attached it after the refresh;
 //! - `plan-attaches-to`: the instance the plan attaches the volume to instead of the one asked;
@@ -28,45 +31,57 @@ use super::{World, made, orchard_name};
 pub const TOFU_VOLUME: &str = r#"#!/bin/sh
 d=${0%/*}
 echo "$*" >>"$d/volume-calls"
-state= out= copy= last= destroy= refresh= attach=
+state= out= copy= last= destroy= refresh= attach= ask= region= kind=
 for a in "$@"; do case $a in
     -state=*) state=${a#-state=} ;; -out=*) out=${a#-out=} ;; -state-out=*) copy=${a#-state-out=} ;;
     -destroy) destroy=1 ;; -refresh-only) refresh=1 ;; -var=attached_to=*) attach=${a#-var=attached_to=} ;;
+    -var=size_gb=*) ask=${a#-var=size_gb=} ;; -var=region=*) region=${a#-var=region=} ;; -var=kind=*) kind=${a#-var=kind=} ;;
 esac; last=$a; done
-on=$(sed -n 's/.*"attached_to":{"value":"\([^"]*\)".*/\1/p' "$state" 2>/dev/null)
+out_of() { sed -n "s/.*\"$1\":{\"value\":\"\{0,1\}\([^\",}]*\)\"\{0,1\}}.*/\1/p" "$state" 2>/dev/null; }
+on=$(out_of attached_to); size=$(out_of size_gb)
+[ -n "$(out_of region)" ] && region=$(out_of region)
+[ -n "$(out_of kind)" ] && kind=$(out_of kind)
 n=$(sed -n 's/.*"serial":\([0-9]*\).*/\1/p' "$state" 2>/dev/null); n=$((${n:-0}+1))
 line=$(sed -n 's/.*"lineage":"\([^"]*\)".*/\1/p' "$state" 2>/dev/null); line=${line:-volume-line}
+# write <file> <attached to, or gone> <size>
 write() {
     if [ "$2" = gone ]; then printf '{"serial":%s,"lineage":"%s","resources":[]}' "$n" "$line" >"$1"
-    else printf '{"serial":%s,"lineage":"%s","outputs":{"id":{"value":"vol-1"},"mount_id":{"value":"sgp-0123456789abcd"},"attached_to":{"value":"%s"}},"resources":[{"mode":"managed","type":"vultr_block_storage","name":"volume","instances":[{}]}]}' "$n" "$line" "$2" >"$1"; fi
+    else printf '{"serial":%s,"lineage":"%s","outputs":{"id":{"value":"vol-1"},"mount_id":{"value":"sgp-0123456789abcd"},"attached_to":{"value":"%s"},"size_gb":{"value":%s},"region":{"value":"%s"},"kind":{"value":"%s"}},"resources":[{"mode":"managed","type":"vultr_block_storage","name":"volume","instances":[{}]}]}' "$n" "$line" "$2" "$3" "$region" "$kind" >"$1"; fi
 }
 case $1 in
 plan)
     if [ -n "$destroy" ]; then act=delete; elif grep -q vultr_block_storage "$state" 2>/dev/null; then act=update; else act=create; fi
     [ -e "$d/plan-action" ] && act=$(cat "$d/plan-action")
-    echo "$act $attach" >"$out"
+    # `show` is given no state: the plan file carries what it held.
+    echo "$act ${ask:-0} $region $kind ${size:-0} ${on:--} ${attach:--}" >"$out"
     echo "{\"type\":\"planned_change\",\"change\":{\"resource\":{\"addr\":\"vultr_block_storage.volume\"},\"action\":\"$act\"}}"
     echo '{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}' ;;
 show)
-    read -r act to <"$last"
+    read -r act ask region kind size on to <"$last"
+    [ "$on" = - ] && on=; [ "$to" = - ] && to=
     [ -e "$d/attached-since-refresh" ] && on=$(cat "$d/attached-since-refresh")
     [ "$act" = delete ] || [ -n "$to" ] || to=$on
     [ -e "$d/plan-attaches-to" ] && to=$(cat "$d/plan-attaches-to")
-    size=40; [ -e "$d/plan-changes-size" ] && size=80
+    [ -e "$d/plan-changes-size" ] && ask=$((${size:-0}+40))
     actions="\"$act\""; [ "$act" = replace ] && actions='"delete","create"'
-    echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{\"attached_to_instance\":\"$on\",\"size_gb\":40},\"after\":{\"attached_to_instance\":\"$to\",\"size_gb\":$size}}}]}" ;;
+    echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{\"attached_to_instance\":\"$on\",\"size_gb\":${size:-0}},\"after\":{\"attached_to_instance\":\"$to\",\"size_gb\":$ask}}}]}" ;;
 apply)
     if [ -n "$refresh" ]; then
-        if [ -e "$d/vultr-lost-it" ]; then write "$copy" gone
-        else [ -e "$d/attached-at-vultr" ] && on=$(cat "$d/attached-at-vultr"); write "$copy" "$on"; fi
+        [ -e "$d/attached-at-vultr" ] && on=$(cat "$d/attached-at-vultr")
+        [ -e "$d/size-at-vultr" ] && size=$(cat "$d/size-at-vultr")
+        # A refresh reads back only what the state holds, as OpenTofu's does.
+        if [ -e "$d/vultr-lost-it" ] || ! grep -q vultr_block_storage "$state"; then write "$copy" gone
+        else write "$copy" "$on" "$size"; fi
     else
         if [ -e "$d/volume-apply-fails" ]; then
             echo '{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Vultr refused the change"}}'
             exit 1
         fi
-        read -r act to <"$last"
+        read -r act ask region kind _ _ to <"$last"
+        [ "$to" = - ] && to=
         [ -s "$state" ] && cp "$state" "$state.backup"
-        if [ "$act" = delete ]; then write "$state" gone; else write "$state" "${to:-$on}"; fi
+        if [ "$act" = delete ]; then write "$state" gone; touch "$d/vultr-lost-it"
+        else write "$state" "${to:-$on}" "$ask"; rm -f "$d/vultr-lost-it"; fi
     fi
     echo '{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}' ;;
 esac

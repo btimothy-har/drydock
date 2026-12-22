@@ -346,28 +346,20 @@ impl VolumeDir<'_> {
     }
 
     /// Takes the state a refresh wrote to `copy` as the folder's state, when it still holds the
-    /// volume. A copy that does not (Vultr no longer lists the volume) is deleted, and the folder's
-    /// state is left as it is: moving it over the state would leave a state without the volume,
-    /// from which a later apply would make a new, empty one.
-    pub fn take_refreshed(&self, copy: &Path) -> Result<StateFile> {
+    /// volume. A copy that does not (Vultr no longer lists the volume) is deleted, the folder's
+    /// state is left as it is, and the answer is `None`: moving it over the state would leave a
+    /// state without the volume, from which a later apply would make a new, empty one.
+    pub fn take_refreshed(&self, copy: &Path) -> Result<Option<StateFile>> {
         let read = fs::read(copy)
             .map_err(|e| Error::failure(format!("cannot read {}: {e}", copy.display())))?;
         let refreshed = StateFile::parse(read)?;
         if refreshed.holds_the_volume() {
             self.put_state(&refreshed)?;
             self.gone(fs::remove_file(copy))?;
-            return Ok(refreshed);
+            return Ok(Some(refreshed));
         }
-        let id = match self.state() {
-            Ok(Some(held)) => held.output("id").map(|id| format!(" ({id})")),
-            _ => None,
-        };
         self.gone(fs::remove_file(copy))?;
-        Err(Error::failure(format!(
-            "Vultr no longer lists the volume {}{}",
-            self.name,
-            id.unwrap_or_default()
-        )))
+        Ok(None)
     }
 }
 

@@ -13,6 +13,16 @@ output "size_gb" {
   value       = vultr_block_storage.volume.size_gb
 }
 
+output "region" {
+  description = "Vultr region ID of the volume."
+  value       = vultr_block_storage.volume.region
+}
+
+output "kind" {
+  description = "The kind of the volume, performance or standard; null for a block type drydock has no word for."
+  value       = one([for kind, type in local.block_types : kind if type == vultr_block_storage.volume.block_type])
+}
+
 output "attached_to" {
   description = "Vultr instance ID of the server the volume is attached to; empty when it is free."
   value       = vultr_block_storage.volume.attached_to_instance

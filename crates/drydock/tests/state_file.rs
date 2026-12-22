@@ -65,7 +65,9 @@ fn volume_state(attached_to: &str) -> StateFile {
         "attached_to": {"value": attached_to, "type": "string"},
         "id": {"value": "00000000-0000-4000-8000-000000000001", "type": "string"},
         "mount_id": {"value": "sgp-0123456789abcd", "type": "string"},
-        "size_gb": {"value": 40, "type": "number"}
+        "size_gb": {"value": 40, "type": "number"},
+        "region": {"value": "sgp", "type": "string"},
+        "kind": {"value": "performance", "type": "string"}
     });
     let resources = json!([{
         "mode": "managed",
@@ -94,6 +96,9 @@ fn a_volume_state_holds_the_volume_and_gives_its_outputs_with_a_free_volume_atta
             "{case}"
         );
         assert_eq!(state.output("attached_to"), expected, "{case}");
+        assert_eq!(state.output("size_gb"), Some("40"), "{case}");
+        assert_eq!(state.output("region"), Some("sgp"), "{case}");
+        assert_eq!(state.output("kind"), Some("performance"), "{case}");
     }
 }
 

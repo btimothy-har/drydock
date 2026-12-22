@@ -27,6 +27,13 @@ pub fn kind_word(kind: VolumeKind) -> &'static str {
     }
 }
 
+/// The kind `kind_word` names, as the recipe's `kind` output gives it back.
+pub fn kind_of(word: &str) -> Option<VolumeKind> {
+    [VolumeKind::Performance, VolumeKind::Standard]
+        .into_iter()
+        .find(|kind| kind_word(*kind) == word)
+}
+
 /// The variables as arguments and Vultr's key as an environment secret: the only credential the
 /// volume's stack reads.
 pub fn inputs<'a>(volume: &Volume, item: &'a Item) -> Result<Inputs<'a>> {

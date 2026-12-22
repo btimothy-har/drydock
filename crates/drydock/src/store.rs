@@ -169,7 +169,15 @@ const VOLUME_TYPE: &str = "vultr_block_storage";
 
 // The outputs of a state that `output` gives: a volume's, and a server's instance. The others are
 // not kept, one of a server's being the token that runs its tunnel.
-const OUTPUTS: [&str; 4] = ["id", "mount_id", "attached_to", "instance_id"];
+const OUTPUTS: [&str; 7] = [
+    "id",
+    "mount_id",
+    "attached_to",
+    "size_gb",
+    "region",
+    "kind",
+    "instance_id",
+];
 
 impl StateFile {
     /// The error says nothing of what the bytes hold.
@@ -211,8 +219,12 @@ impl StateFile {
         let outputs = OUTPUTS
             .into_iter()
             .filter_map(|name| {
-                let value = marks.outputs.get(name)?.value.as_str()?;
-                (!value.is_empty()).then(|| (name, value.to_owned()))
+                let value = match &marks.outputs.get(name)?.value {
+                    serde_json::Value::String(text) => text.clone(),
+                    serde_json::Value::Number(number) => number.to_string(),
+                    _ => return None,
+                };
+                (!value.is_empty()).then_some((name, value))
             })
             .collect();
         Ok(StateFile {
@@ -253,9 +265,10 @@ impl StateFile {
         self.volume
     }
 
-    /// The string output `name` of the state: `id`, `mount_id` and `attached_to` of a volume,
-    /// `instance_id` of a server. None when the state has no such output or it is empty (a volume
-    /// that is attached to nothing has an empty `attached_to`); no other output is read.
+    /// The output `name` of the state, a string or a number: `id`, `mount_id`, `attached_to`,
+    /// `size_gb`, `region` and `kind` of a volume, `instance_id` of a server. None when the state
+    /// has no such output or it is empty (a volume that is attached to nothing has an empty
+    /// `attached_to`); no other output is read.
     pub fn output(&self, name: &str) -> Option<&str> {
         self.outputs.get(name).map(String::as_str)
     }
