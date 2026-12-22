@@ -114,10 +114,14 @@ pub fn data() -> VolumeName {
 }
 
 pub fn new_data(size_gb: u32) -> VolumeAction {
+    new_named(data(), size_gb, VolumeKind::Performance)
+}
+
+pub fn new_named(name: VolumeName, size_gb: u32, kind: VolumeKind) -> VolumeAction {
     VolumeAction::New {
-        name: data(),
+        name,
         size_gb,
-        kind: VolumeKind::Performance,
+        kind,
     }
 }
 
@@ -188,11 +192,16 @@ impl World {
 
     /// The store's row of the volume `data`, with its state.
     pub fn data_row(&self) -> Option<VolumeRow> {
+        self.item_of(&data())
+    }
+
+    /// The store's row of the volume `name`, with its state.
+    pub fn item_of(&self, name: &VolumeName) -> Option<VolumeRow> {
         let want = Want {
             states: BTreeSet::new(),
-            volume_states: BTreeSet::from([data()]),
+            volume_states: BTreeSet::from([name.clone()]),
         };
-        self.store().load(&want).unwrap().volumes.remove(&data())
+        self.store().load(&want).unwrap().volumes.remove(name)
     }
 
     /// How many applies the volume's stack had that change Vultr; a refresh is not one.

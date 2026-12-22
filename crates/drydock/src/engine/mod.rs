@@ -8,6 +8,7 @@ mod app;
 mod destroy;
 mod install;
 mod join;
+mod new_volume;
 mod record;
 mod server_volume;
 mod service;
@@ -39,6 +40,7 @@ use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
+use new_volume::{Chosen, chosen_volume};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
 use record::{Left, record_of, settle, unreadable};
 use server_volume::ServerVolume;
@@ -136,6 +138,8 @@ struct Prepared<'l> {
     // state is stored and the folder with it goes.
     run_token: Option<Secret>,
     volume: Option<ServerVolume>,
+    // The volume a new server is given.
+    chosen: Option<Chosen>,
 }
 
 impl Prepared<'_> {
@@ -370,6 +374,7 @@ impl<'a> Engine<'a> {
         let mut applied = false;
         // The rows of a volume's group after its first, which the group ran.
         let mut through = 0;
+        let mut installed = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
@@ -390,8 +395,12 @@ impl<'a> Engine<'a> {
             // A volume group asks for a stop before each of its rows, and says what it left.
             if s.is_volume() && s.account != Account::Server {
                 let rows = &shown.steps[step..record];
-                let (end, n) =
-                    self.volume_group(&lock, &p, action, rows, step, &mut notes, emit, stop);
+                let (end, n) = match &p.chosen {
+                    Some(chosen) => self.chosen_group(&lock, chosen, rows, step, emit, stop),
+                    None => {
+                        self.volume_group(&lock, &p, action, rows, step, &mut notes, emit, stop)
+                    }
+                };
                 through = step + n;
                 if end == Ending::Done {
                     continue;
@@ -478,7 +487,11 @@ impl<'a> Engine<'a> {
                 ending = Ending::Failed;
                 break;
             }
+            installed |= s.installs_the_server();
             emit(Event::StepDone { step });
+        }
+        if installed && ending != Ending::Done {
+            notes.extend(p.chosen.as_ref().map(Chosen::unfinished));
         }
         notes.extend(self.volume_note(&p, action));
         let destroyed = destroy && ending == Ending::Done;
@@ -554,6 +567,16 @@ impl<'a> Engine<'a> {
             .into_iter()
             .map(|(volume, row)| (volume, row.record))
             .collect();
+        let chosen = chosen_volume(
+            &volumes,
+            volume.as_ref(),
+            action,
+            &settings.defaults.region,
+            &record.region,
+        )?;
+        // A volume the old machine left is taken again when it is the one asked for, and not
+        // told of as left behind.
+        let volume = volume.filter(|v| chosen.as_ref().is_none_or(|c| !c.is(&v.name)));
         // The volume the server holds, read before the first write ends the folder; only an
         // app action sends it.
         let storage = match action.is_app() {
@@ -573,6 +596,7 @@ impl<'a> Engine<'a> {
             storage,
             run_token: None,
             volume,
+            chosen,
         })
     }
 
@@ -686,7 +710,9 @@ impl<'a> Engine<'a> {
             footnote: None,
         };
         let volume = self.volume_rows(lock, p, action, held && changes.machine_made)?;
+        let (made, attached) = self.chosen_rows(lock, p)?;
         let mut steps: Vec<Step> = volume.before;
+        steps.extend(made);
         let known = p.record.host_key.is_some() && !changes.machine_made;
         let machine;
         let own: &Summary = if destroy {
@@ -741,6 +767,7 @@ impl<'a> Engine<'a> {
                 None,
             ));
         }
+        steps.extend(attached);
         steps.extend(volume.last);
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
