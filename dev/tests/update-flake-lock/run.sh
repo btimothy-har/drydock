@@ -11,8 +11,9 @@ trap 'rm -rf "$dir"' EXIT
 cat >"$dir/gh" <<'EOF'
 #!/usr/bin/env bash
 case $2 in
-*NixOS/nixpkgs*) cat "$(dirname "$0")/nixpkgs.json" ;;
-*home-manager*until=*) cat "$(dirname "$0")/home-manager.json" ;;
+'repos/NixOS/nixpkgs/activity?ref=refs/heads/nixpkgs-unstable&activity_type=push&per_page=100') cat "$(dirname "$0")/nixpkgs.json" ;;
+'repos/nix-community/home-manager/commits?sha=master&until='*'&per_page=100') cat "$(dirname "$0")/home-manager.json" ;;
+*) exit 1 ;;
 esac
 EOF
 cat >"$dir/nix" <<'EOF'
@@ -37,7 +38,8 @@ push() { jq -n --arg t "$(days_ago "$1")" --arg a "$(rev "$2")" '{timestamp: $t,
 commit() { jq -n --arg d "$(days_ago "$1")" --arg s "$(rev "$2")" '{sha: $s, commit: {committer: {date: $d}}}'; }
 
 # A new root with the real server lock, and a toolchain lock when asked, and the usual answers:
-# nixpkgs reached revision 1 a day ago, 2 six days ago and 3 nine days ago.
+# nixpkgs reached revision 1 just under 5 days ago, 2 just over, and 3 nine days ago, as GitHub
+# lists them, newest first; Home Manager's commit 8 is just under 5 days old and 7 just over.
 setup() { # with-toolchain|server-only
   rm -rf "$dir/root" "$dir"/prefetch-*.json
   mkdir -p "$dir/root/dev" "$dir/root/server"
@@ -47,8 +49,8 @@ setup() { # with-toolchain|server-only
     mkdir "$dir/root/toolchain"
     cp "$repo/server/flake.lock" "$dir/root/toolchain/"
   fi
-  jq -s . <(push 9 3) <(push 1 1) <(push 6 2) >"$dir/nixpkgs.json"
-  jq -s . <(commit 7 7) >"$dir/home-manager.json"
+  jq -s . <(push 4.9 1) <(push 5.1 2) <(push 9 3) >"$dir/nixpkgs.json"
+  jq -s . <(commit 4.9 8) <(commit 5.1 7) >"$dir/home-manager.json"
 }
 run() { (cd "$dir/root" && GH="$dir/gh" NIX="$dir/nix" dev/update-flake-lock.sh 2>&1); }
 lock_state() { cat "$dir/root"/*/flake.lock; }
@@ -99,11 +101,12 @@ bad_case() { # description, then the file to break and its content
 }
 bad_case "no push of the channel" nixpkgs.json '[]'
 bad_case "a channel answer that is not JSON" nixpkgs.json 'rate limited'
-bad_case "only pushes under 5 days old" nixpkgs.json "[{\"timestamp\":\"$(days_ago 1)\",\"after\":\"$(rev 1)\"}]"
+bad_case "only pushes under 5 days old" nixpkgs.json "[{\"timestamp\":\"$(days_ago 4.9)\",\"after\":\"$(rev 1)\"}]"
 bad_case "a push with a malformed date" nixpkgs.json "[{\"timestamp\":\"0\",\"after\":\"$(rev 1)\"}]"
-bad_case "a revision that is not a hash" nixpkgs.json "[{\"timestamp\":\"$(days_ago 6)\",\"after\":\"main\"}]"
 bad_case "no Home Manager commit" home-manager.json '[]'
-bad_case "a Home Manager commit under 5 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 2)\"}}}]"
+bad_case "only Home Manager commits under 5 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 4.9)\"}}}]"
+bad_case "a Home Manager commit with no date" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{}}]"
+bad_case "a Home Manager commit with a malformed date" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"0\"}}}]"
 bad_case "a prefetch of another revision" prefetch-home-manager.json "{\"locked\":{\"rev\":\"$(rev 9)\"}}"
 for input in nixpkgs home-manager; do
   bad_case "a lock with no $input input" root/toolchain/flake.lock "$(jq --arg i "$input" 'del(.nodes[$i])' "$repo/server/flake.lock")"

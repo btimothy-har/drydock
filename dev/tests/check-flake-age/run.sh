@@ -24,10 +24,10 @@ check() { # description, expected exit code, expected output, script arguments
   fi
 }
 
-write_lock "$dir/old.lock" a 6
+write_lock "$dir/old.lock" a 5.1
 cp "$dir/old.lock" "$dir/old-same.lock"
-write_lock "$dir/old-other.lock" b 6
-write_lock "$dir/young.lock" c 4
+write_lock "$dir/old-other.lock" b 5.1
+write_lock "$dir/young.lock" c 4.9
 check "old locks at the same revisions pass silently" 0 "" "$dir/old.lock" "$dir/old-same.lock"
 check "an input under 5 days old fails" 1 "input nixpkgs in $dir/young.lock was last modified under 5 days ago" "$dir/young.lock"
 check "a lock at other revisions than the first fails" 1 "$dir/old-other.lock pins other revisions than $dir/old.lock" "$dir/old.lock" "$dir/old-other.lock"

@@ -16,27 +16,26 @@ fail() {
   exit 1
 }
 
-# Pushes of the channel branch, newest first: the one before the cutoff is the newest revision the
-# channel held for 5 days. Dates are zero-padded UTC, so they compare as text.
+# Dates are zero-padded UTC, so a well-formed one compares as text; a missing or odd one is no date.
+iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+
+# Pushes of the channel branch: the newest one before the cutoff is the newest revision the channel
+# held for 5 days.
 nixpkgs_rev=$("$gh" api 'repos/NixOS/nixpkgs/activity?ref=refs/heads/nixpkgs-unstable&activity_type=push&per_page=100' |
-  jq -er --arg cutoff "$cutoff" \
-    '[.[] | select((.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and .timestamp <= $cutoff)] | sort_by(.timestamp) | last | .after') ||
+  jq -er --arg cutoff "$cutoff" --arg iso "$iso" \
+    '[.[] | select((.timestamp | test($iso)) and .timestamp <= $cutoff)] | sort_by(.timestamp) | last | .after') ||
   fail "no push of nixpkgs-unstable at least 5 days old"
 
 # The date is checked as well as asked for: an answer that ignores `until` must not pass.
-home_manager_rev=$("$gh" api "repos/nix-community/home-manager/commits?sha=master&until=$cutoff&per_page=1" |
-  jq -er --arg cutoff "$cutoff" '.[0] | select(.commit.committer.date <= $cutoff) | .sha') ||
+home_manager_rev=$("$gh" api "repos/nix-community/home-manager/commits?sha=master&until=$cutoff&per_page=100" |
+  jq -er --arg cutoff "$cutoff" --arg iso "$iso" \
+    '[.[] | select((.commit.committer.date | test($iso)) and .commit.committer.date <= $cutoff)] | sort_by(.commit.committer.date) | last | .sha') ||
   fail "no Home Manager commit at least 5 days old"
 
-for rev in "$nixpkgs_rev" "$home_manager_rev"; do
-  [[ $rev =~ ^[0-9a-f]{40}$ ]] || fail "not a revision: $rev"
-done
-
+# A revision that is not a full hash is never locked: nix reports the full one, which differs.
 prefetch() { # owner/repo rev
-  local locked
-  locked=$("$nix" flake prefetch "github:$1/$2" --json | jq -ec --arg rev "$2" '.locked | select(.rev == $rev)') ||
+  "$nix" flake prefetch "github:$1/$2" --json | jq -ec --arg rev "$2" '.locked | select(.rev == $rev)' ||
     fail "nix did not lock $1 at $2"
-  echo "$locked"
 }
 nixpkgs=$(prefetch NixOS/nixpkgs "$nixpkgs_rev")
 home_manager=$(prefetch nix-community/home-manager "$home_manager_rev")
