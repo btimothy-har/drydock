@@ -36,11 +36,13 @@ jobs:
       - run: shellcheck -x -P SCRIPTDIR recipe/check.sh recipe/check-pins.sh
       - run: shellcheck -x -P SCRIPTDIR server/setup.sh crates/drydock-server/tests/container/run.sh crates/drydock-server/tests/container/scenario.sh
       - run: shellcheck -x -P SCRIPTDIR install.sh dev/tests/install/run.sh
+      - run: shellcheck -x -P SCRIPTDIR toolchain/toolchain.sh dev/tests/toolchain/run.sh dev/tests/toolchain/values.sh
       - run: dev/tests/crate-age/run.sh
       - run: dev/tests/install/run.sh
       - run: dev/tests/test-groups/run.sh
       - run: dev/tests/check-flake-age/run.sh
       - run: dev/tests/update-flake-lock/run.sh
+      - run: dev/tests/toolchain/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
       - run: dev/check-crate-age.sh crates/drydock/Cargo.lock
       - run: dev/check-crate-age.sh crates/drydock-core/Cargo.lock

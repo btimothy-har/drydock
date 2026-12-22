@@ -109,4 +109,5 @@ jobs:
           fi
           gh workflow run ci.yml --ref "$BRANCH"
           gh workflow run container.yml --ref "$BRANCH"
+          gh workflow run toolchain.yml --ref "$BRANCH"
           echo "Open the pull request: https://github.com/$GH_REPO/compare/$DEFAULT...$BRANCH?expand=1" >>"$GITHUB_STEP_SUMMARY"
