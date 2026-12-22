@@ -78,7 +78,7 @@ pub(super) fn address_rows(
     changes: &Summary,
     apps: &BTreeMap<AppName, App>,
 ) -> Vec<Step> {
-    let mut rows = define_service(name, changes, apps);
+    let mut rows = define_service(changes, apps);
     rows.extend(define_public(name, changes));
     rows
 }

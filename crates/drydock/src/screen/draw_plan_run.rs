@@ -5,21 +5,27 @@ use std::time::Duration;
 use drydock_core::types::ServerName;
 
 use crate::engine::Action;
-use crate::engine::event::{Ending, PREPARING};
+use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
 use super::Page;
 use super::draw::{TEXT_WIDTH, broken, right_aligned, rule, wrapped};
 use super::plan_run::{HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing};
 
-// The step rows: a mark or number, the place, the verb, then the target wrapped under itself.
+// The step rows: a number (on a run, after its mark), the place, the verb, then the target wrapped
+// under itself.
 pub(super) const LEAD: usize = 26;
 pub(super) const TARGET_WIDTH: usize = 50;
 
-// The width of the place column and of what leads a step row, and what is left of the page for
-// the target. A server's name is never cut: a name of 11 letters or more widens the column and the
+// The width of what leads a step row on a plan page, its number, and on a run page, its mark and
+// its number.
+const PLAN_LABEL: usize = 4;
+const RUN_LABEL: usize = 6;
+
+// The width of the place column and of what leads a step row (two spaces, a label of `label` wide,
+// the place and the verb), and what is left of the page for the target. A server's name is never cut: a name of 11 letters or more widens the column and the
 // target gets that much less.
-fn columns(plan: &Plan, server: &ServerName) -> (usize, usize, usize) {
+fn columns(plan: &Plan, server: &ServerName, label: usize) -> (usize, usize, usize) {
     let longest = plan
         .steps
         .iter()
@@ -27,7 +33,7 @@ fn columns(plan: &Plan, server: &ServerName) -> (usize, usize, usize) {
         .max()
         .unwrap_or(0);
     let place = (LEAD - 15).max(longest);
-    let lead = LEAD - 11 + place;
+    let lead = 2 + label + place + 9;
     (
         place,
         lead,
@@ -64,6 +70,11 @@ fn mark(run: &Run, step: usize) -> &'static str {
     } else {
         run.marks[step].symbol()
     }
+}
+
+// A step's row on a run: its mark, then its number.
+fn run_label(run: &Run, step: usize) -> String {
+    format!("{} {}.", mark(run, step), step + 1)
 }
 
 pub fn review_header(review: &Review) -> String {
@@ -115,6 +126,7 @@ pub fn review_body(review: &Review) -> Vec<String> {
     rows.extend(step_rows(
         &shown.plan,
         review.action.name(),
+        PLAN_LABEL,
         |i| format!("{}.", i + 1),
         |_| Vec::new(),
     ));
@@ -205,10 +217,11 @@ pub fn indented(text: &str) -> Vec<String> {
 fn step_rows(
     plan: &Plan,
     server: &ServerName,
+    label_width: usize,
     label: impl Fn(usize) -> String,
     under: impl Fn(usize) -> Vec<String>,
 ) -> Vec<String> {
-    step_row_groups(plan, server, label, under).concat()
+    step_row_groups(plan, server, label_width, label, under).concat()
 }
 
 const FOOTNOTE_MARKS: [&str; 3] = ["*", "†", "‡"];
@@ -251,17 +264,18 @@ fn footnote_space(plan: &Plan) -> Vec<String> {
 fn step_row_groups(
     plan: &Plan,
     server: &ServerName,
+    label_width: usize,
     label: impl Fn(usize) -> String,
     under: impl Fn(usize) -> Vec<String>,
 ) -> Vec<Vec<String>> {
-    let (place, lead, width) = columns(plan, server);
+    let (place, lead, width) = columns(plan, server, label_width);
     let marks = footnote_marks(plan);
     plan.steps
         .iter()
         .enumerate()
         .map(|(i, step)| {
             let words = format!(
-                "  {:<4}{:<place$}{:<9}",
+                "  {:<label_width$}{:<place$}{:<9}",
                 label(i),
                 step.account.place(server),
                 step.verb.to_string()
@@ -361,30 +375,24 @@ pub fn run_body(run: &Run) -> Vec<String> {
         let mut rows = step_rows(
             &run.plan,
             run.action.name(),
-            |i| mark(run, i).to_owned(),
+            RUN_LABEL,
+            |i| run_label(run, i),
             |i| state_rows(run, i),
         );
         rows.extend(footnote_space(&run.plan));
         return rows;
     }
-    // The preparation is no step of the plan: it has no number and is under the same columns.
+    // The preparation is no step of the plan: its mark is in the marks' column, and it has no number.
     let prepare: Vec<String> = run
         .prepare
         .iter()
-        .map(|mark| {
-            let (place, ..) = columns(&run.plan, run.action.name());
-            format!(
-                "  {:<4}{:<w$}{PREPARING}",
-                mark.symbol(),
-                "prepare",
-                w = place + 9
-            )
-        })
+        .map(|mark| format!("  {} prepare", mark.symbol()))
         .collect();
     let mut groups = step_row_groups(
         &run.plan,
         run.action.name(),
-        |i| mark(run, i).to_owned(),
+        RUN_LABEL,
+        |i| run_label(run, i),
         |i| match (&run.marks[i], &run.over) {
             (Mark::Started, None) => state_rows(run, i),
             _ => Vec::new(),
@@ -585,7 +593,7 @@ fn state_rows(run: &Run, step: usize) -> Vec<String> {
             format!("failed{after}: {message}")
         }
     };
-    let (.., width) = columns(&run.plan, run.action.name());
+    let (.., width) = columns(&run.plan, run.action.name(), RUN_LABEL);
     wrapped(&broken(&state, width), width)
 }
 

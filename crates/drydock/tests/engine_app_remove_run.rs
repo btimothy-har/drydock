@@ -263,10 +263,7 @@ struct Unbuilt {
 }
 
 fn unbuilt_server_row() -> Step {
-    Step {
-        footnote: Some("a build of several minutes on a small server".to_owned()),
-        ..row(Account::Server, Verb::Remove, "app: tally", None)
-    }
+    row(Account::Server, Verb::Remove, "app: tally", None)
 }
 
 #[test]

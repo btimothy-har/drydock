@@ -33,9 +33,7 @@ fn step(verb: Verb, target: &str) -> Step {
 fn approve(name: &str) -> Step {
     step(
         Verb::ByHand,
-        &format!(
-            "approve orchard as host of Service \"{name}\", unless the tailnet's policy approves it"
-        ),
+        &format!("approve {name} in Tailscale if required"),
     )
 }
 
@@ -118,12 +116,12 @@ fn services_are_defined_in_one_step_and_each_new_one_needs_its_host_approved_by_
     for (case, resources, expected) in rows {
         let lines: Vec<(&str, &str)> = resources.iter().map(|(a, b)| (a.as_str(), *b)).collect();
 
-        let steps = define_service(&orchard(), &plan_of(&lines), &apps_of(TALLY_WIKI));
+        let steps = define_service(&plan_of(&lines), &apps_of(TALLY_WIKI));
 
         assert_eq!(steps, expected, "{case}");
     }
     assert_eq!(
-        define_service(&orchard(), &Summary::default(), &apps_of(TALLY_WIKI)),
+        define_service(&Summary::default(), &apps_of(TALLY_WIKI)),
         vec![]
     );
 }
@@ -184,7 +182,7 @@ fn a_new_machine_needs_the_host_of_every_private_service_approved_changed_or_not
     for (case, apps, resources, expected) in rows {
         let lines: Vec<(&str, &str)> = resources.iter().map(|(a, b)| (a.as_str(), *b)).collect();
 
-        let steps = define_service(&orchard(), &plan_of(&lines), &apps_of(apps));
+        let steps = define_service(&plan_of(&lines), &apps_of(apps));
 
         assert_eq!(steps, expected, "{case}");
     }

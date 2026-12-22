@@ -108,19 +108,19 @@ fn tick(seconds: u64) -> Msg {
 fn details_page(state: &str, marks: [&str; 4], says: [&str; 4], bar: &str) -> String {
     let header = format!(" drydock ─ new server \"orchard\" ─ {state}");
     let rule = rule();
-    let under = " ".repeat(26);
+    let under = " ".repeat(28);
     let says = says.map(|says| format!("{under}{says}"));
     let rows = [
         format!(
-            "  {}   Vultr      create   server orchard (add 2, change 0, destroy 0)",
+            "  {} 1.  Vultr      create   server orchard (add 2, change 0, destroy 0)",
             marks[0]
         ),
         format!(
-            "  {}   Tailscale  wait     orchard joins the tailnet",
+            "  {} 2.  Tailscale  wait     orchard joins the tailnet",
             marks[1]
         ),
-        format!("  {}   orchard    check    admin login", marks[2]),
-        format!("  {}   1Password  record   server orchard", marks[3]),
+        format!("  {} 3.  orchard    check    admin login", marks[2]),
+        format!("  {} 4.  1Password  record   server orchard", marks[3]),
     ];
     page(
         &[
@@ -161,7 +161,7 @@ fn a_running_step_says_under_its_row_how_long_it_has_run_until_it_is_done() {
     let mut screen = running();
     heard(&mut screen, [started(0), tick(65)]);
 
-    let under = format!("{:26}running, 1 min 5 s so far", "");
+    let under = format!("{:28}running, 1 min 5 s so far", "");
     assert!(text(&screen).contains(&under), "{}", text(&screen));
 
     heard(&mut screen, [done(0)]);

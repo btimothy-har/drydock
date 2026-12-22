@@ -7,21 +7,11 @@ use std::fmt;
 use drydock_core::types::{AppName, ServerName, required};
 use serde::{Deserialize, Serialize};
 
-use crate::server_tree;
-
 /// What the login step of a new server says when it learns the host key.
 pub const ADMIN_LOGIN: &str = "admin login";
 
 /// What the target of the step that installs the server program on a new server is.
 pub const SERVER_INSTALL: &str = "drydock-server";
-
-/// What the install step says under its row when this program was built from a clone: the server
-/// builds the program itself. `None` for a release, whose program the server downloads.
-pub fn install_footnote() -> Option<String> {
-    server_tree::release()
-        .is_none()
-        .then(|| "a build of several minutes on a small server".to_owned())
-}
 
 /// What the target of the step that removes the server's machine from Tailscale starts with.
 pub const MACHINE: &str = "machine: ";

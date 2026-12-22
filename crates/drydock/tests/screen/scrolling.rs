@@ -25,9 +25,10 @@ fn long_plan() -> Plan {
     plan_of(25)
 }
 
-fn step_rows(steps: usize, label: impl Fn(usize) -> String) -> Vec<String> {
+// A row's label is padded to `width`: 4 on the plan page, 6 on the run page.
+fn step_rows(steps: usize, width: usize, label: impl Fn(usize) -> String) -> Vec<String> {
     (1..=steps)
-        .map(|i| format!("  {:<4}Vultr      create   target {i}", label(i)))
+        .map(|i| format!("  {:<width$}Vultr      create   target {i}", label(i)))
         .collect()
 }
 
@@ -42,7 +43,7 @@ fn long_page(header: &str, rows: &[String], top: usize, counts: &str, bar: &str)
 
 fn plan_rows(steps: usize) -> Vec<String> {
     let mut rows = vec!["  Make server orchard.".to_owned(), String::new()];
-    rows.extend(step_rows(steps, |i| format!("{i}.")));
+    rows.extend(step_rows(steps, 4, |i| format!("{i}.")));
     rows.extend([String::new(), "  Writes to 1Password: 0".to_owned()]);
     rows
 }
@@ -241,10 +242,9 @@ fn a_run_longer_than_the_page_scrolls_with_its_marks() {
     let mut screen = planned(long_plan());
     pressed(&mut screen, &[key(KeyCode::PageDown)]);
     screen.key(press('y'));
-    let prepare =
-        |mark| format!("  {mark:<4}prepare             read 1Password, plan; nothing changes");
+    let prepare = |mark| format!("  {mark} prepare");
     let mut rows = vec![prepare("…")];
-    rows.extend(step_rows(25, |_| "·".to_owned()));
+    rows.extend(step_rows(25, 6, |i| format!("· {i}.")));
     let started = |step| Msg::Progress(Event::StepStarted { step });
     let first_page = long_page(
         run_header,
@@ -259,8 +259,8 @@ fn a_run_longer_than_the_page_scrolls_with_its_marks() {
     screen.on(started(24));
 
     rows[0] = prepare("✓");
-    rows[25] = "  …   Vultr      create   target 25".to_owned();
-    rows.insert(26, format!("{:26}running, 0 s so far", ""));
+    rows[25] = "  … 25. Vultr      create   target 25".to_owned();
+    rows.insert(26, format!("{:28}running, 0 s so far", ""));
     assert_eq!(
         text(&screen),
         long_page(
@@ -281,9 +281,9 @@ fn the_details_of_a_long_run_scroll_from_the_top_and_d_goes_back_to_the_steps_fr
     pressed(&mut screen, &[key(KeyCode::PageDown)]);
     screen.key(press('y'));
     let steps = text(&screen);
-    let details: Vec<String> = step_rows(25, |_| "·".to_owned())
+    let details: Vec<String> = step_rows(25, 6, |i| format!("· {i}."))
         .into_iter()
-        .flat_map(|row| [row, format!("{}waiting", " ".repeat(26))])
+        .flat_map(|row| [row, format!("{}waiting", " ".repeat(28))])
         .collect();
 
     screen.key(press('d'));

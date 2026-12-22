@@ -230,9 +230,12 @@ fn add_run_page(state: &str, mark: [&str; 3], tail: &[&str], bar: &str) -> Strin
     let head = format!(" drydock ─ add \"loom\" to \"orchard\" ─ {state}");
     let rule = rule();
     let steps = [
-        format!("  {}   1Password  create   login key pair of loom", mark[0]),
-        format!("  {}   orchard    create   app loom", mark[1]),
-        format!("  {}   1Password  record   app loom on orchard", mark[2]),
+        format!(
+            "  {} 1.  1Password  create   login key pair of loom",
+            mark[0]
+        ),
+        format!("  {} 2.  orchard    create   app loom", mark[1]),
+        format!("  {} 3.  1Password  record   app loom on orchard", mark[2]),
     ];
     let mut top = vec![head.as_str(), rule.as_str()];
     top.extend(steps.iter().map(String::as_str));
