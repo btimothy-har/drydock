@@ -123,12 +123,18 @@ impl<'a> Remote<'a> {
     }
 
     /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds
-    /// `tree` and `values`.
-    pub fn apply_toolchain(&self, tar: Vec<u8>, tree: &CommitSha, values: &Sha256) -> Result<()> {
+    /// `tree` and `values`. Gives the warnings of a switch that ended well.
+    pub fn apply_toolchain(
+        &self,
+        tar: Vec<u8>,
+        tree: &CommitSha,
+        values: &Sha256,
+    ) -> Result<Vec<String>> {
         let out = self
             .login
             .run_stdin_bytes(&toolchain_cmd(tree, values), tar)?;
-        self.step(&out, "the toolchain switch on the server failed")
+        self.step(&out, "the toolchain switch on the server failed")?;
+        Ok(toolchain_warnings(&out.stderr))
     }
 
     /// Stages and builds the server code, unless the server holds this tree's build.
@@ -247,6 +253,16 @@ pub(crate) fn said_failed(what: &str, status: i32, out: &Output) -> Error {
     } else {
         Error::failure(format!("{what} (status {status}): {tail}"))
     }
+}
+
+/// The lines `toolchain.sh` warns with on standard error after a switch that still ends well, in
+/// order and made plain.
+pub(crate) fn toolchain_warnings(said: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(said)
+        .lines()
+        .filter(|line| line.starts_with("toolchain.sh: warning:"))
+        .map(plain)
+        .collect()
 }
 
 /// Text from outside (a server, a vendor, a program) with its control characters, but the line
