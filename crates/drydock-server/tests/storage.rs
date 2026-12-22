@@ -48,6 +48,7 @@ else echo "The filesystem is already 1024 (4k) blocks long.  Nothing to do!" >&2
 
 const FORMAT: &str = r#"{"step":"storage-format","did":"created"}"#;
 const MOUNT_CREATED: &str = r#"{"step":"storage-mount","did":"created"}"#;
+const AMBIVALENT: &str = "ambivalent result (probably more signatures detected, use wipefs)\n";
 const MOUNT_UNCHANGED: &str = r#"{"step":"storage-mount","did":"unchanged"}"#;
 const GROW_UNCHANGED: &str = r#"{"step":"storage-grow","did":"unchanged"}"#;
 const GROW_CHANGED: &str = r#"{"step":"storage-grow","did":"changed"}"#;
@@ -58,8 +59,20 @@ type SetUp = fn(&Host);
 
 fn unit(uuid: &str) -> String {
     format!(
-        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail\n\n[Install]\nWantedBy=local-fs.target\n"
+        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
     )
+}
+
+fn refused(what: &str) -> String {
+    format!(
+        "storage: the disk has {what}: drydock formats only a disk that shows no data at all and mounts only ext4"
+    )
+}
+
+/// What a format cut short leaves; another server cannot tell it from data.
+fn half_made(end: &str) -> String {
+    refused(&format!("data in its {end} MiB and no signature"))
+        + "; if nothing was ever written to this volume, storage destroy then storage new"
 }
 
 /// A server whose request names the volume `pgdata` on the disk `S1`: a link, as udev makes it,
@@ -98,20 +111,6 @@ impl Host {
             "wipefs.err",
             "busy",
             "resize.out",
-        ] {
-            let _ = fs::remove_file(self.world.standins.dir.join(name));
-        }
-        self.forget_the_disk();
-        let mut request = self.world.request();
-        request["storage"] = json!({"volume": "pgdata", "serial": "S1"});
-        self.world.set_request(&request);
-        self.make_disk();
-        self.world.clear_calls();
-    }
-
-    /// Nothing mounted, and a disk that shows no signature to blkid and wipefs.
-    fn forget_the_disk(&self) {
-        for name in [
             "mounted",
             "blkid.out",
             "blkid.err",
@@ -121,24 +120,22 @@ impl Host {
         ] {
             let _ = fs::remove_file(self.world.standins.dir.join(name));
         }
-    }
-
-    /// A 4 MiB disk of zeros at the device, linked from its serial.
-    fn make_disk(&self) {
+        let mut request = self.world.request();
+        request["storage"] = json!({"volume": "pgdata", "serial": "S1"});
+        self.world.set_request(&request);
         let device = self.device();
         fs::create_dir_all(device.parent().unwrap()).unwrap();
         fs::File::create(&device).unwrap().set_len(4 * MIB).unwrap();
         fs::create_dir_all(self.disk().parent().unwrap()).unwrap();
-        let _ = symlink(&device, self.disk());
+        symlink(&device, self.disk()).unwrap();
+        self.world.clear_calls();
     }
 
-    /// The disk as a format cut short leaves it: no signature, data in its first MiB, nothing
-    /// mounted, and `mkfs.ext4` no longer failing.
-    fn half_made(&self) {
-        self.forget_the_disk();
-        let _ = fs::remove_file(self.world.standins.dir.join("fail-mkfs.ext4"));
-        self.make_disk();
-        self.write_byte(4096);
+    /// A format of the disk `serial` that this server started and did not see end.
+    fn format_open(&self, serial: &str) {
+        Journal::new(self.world.paths.journal())
+            .start(&format!("storage-format {serial}"))
+            .unwrap();
     }
 
     fn device(&self) -> PathBuf {
@@ -256,16 +253,6 @@ fn a_rerun_after_the_volume_is_mounted_changes_nothing_and_never_formats_again()
 fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply_before_any_change()
 {
     let host = Host::new();
-    let refused = |what: &str| {
-        format!(
-            "storage: the disk has {what}: drydock formats only a disk that shows no data at all and mounts only ext4"
-        )
-    };
-    // What a format cut short leaves; another server cannot tell it from data.
-    let half_made = |end: &str| {
-        refused(&format!("data in its {end} MiB and no signature"))
-            + "; if nothing was ever written to this volume, storage destroy then storage new"
-    };
     let rows: Vec<(&str, SetUp, String)> = vec![
         ("a partition table", |h| h.shows(0, "PTTYPE=gpt\n", 0, "gpt\ngpt\nPMBR\n"), refused("the signatures gpt, PMBR")),
         ("xfs", |h| h.shows(0, "TYPE=xfs\n", 0, "xfs\n"), refused("the signature xfs")),
@@ -273,13 +260,9 @@ fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply
         ("LVM", |h| h.shows(0, "TYPE=LVM2_member\n", 0, "LVM2_member\n"), refused("the signature LVM2_member")),
         ("RAID", |h| h.shows(0, "TYPE=linux_raid_member\n", 0, "linux_raid_member\n"), refused("the signature linux_raid_member")),
         ("swap", |h| h.shows(0, "TYPE=swap\n", 0, "swap\n"), refused("the signature swap")),
-        ("two signatures", |h| h.shows(8, "", 0, "ext4\nxfs\n"), refused("the signatures ext4, xfs")),
+        ("two signatures", |h| { h.shows(8, "", 0, "ext4\nxfs\n"); h.says("blkid.err", AMBIVALENT) }, refused("the signatures ext4, xfs")),
         ("data in the first MiB", |h| h.write_byte(4096), half_made("first")),
         ("data in the last MiB", |h| h.write_byte(4 * MIB - 4096), half_made("last")),
-        ("data, and a format of another disk cut short here", |h| {
-            Journal::new(h.world.paths.journal()).start("storage-format S2").unwrap();
-            h.write_byte(4096);
-        }, half_made("first")),
         ("data, and a format of this disk that ended", |h| {
             let journal = Journal::new(h.world.paths.journal());
             journal.start("storage-format S1").unwrap();
@@ -289,7 +272,7 @@ fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply
         ("blkid finds nothing, wipefs one ext4", |h| h.shows(2, "", 0, "ext4\n"), refused("the signature ext4")),
         ("wipefs lists a signature with no type", |h| h.shows(2, "", 0, "\n"), refused("the signature (no type)")),
         ("blkid cannot read it", |h| h.shows(4, "", 0, "ext4\n"), refused("an unreadable disk (blkid exit 4)")),
-        ("one ext4 to wipefs, more than one signature to blkid", |h| h.shows(8, "", 0, "ext4\n"), refused("the signature ext4")),
+        ("one ext4 to wipefs, more than one signature to blkid", |h| { h.shows(8, "", 0, "ext4\n"); h.says("blkid.err", AMBIVALENT) }, refused("the signature ext4")),
         ("wipefs cannot read it", |h| h.shows(2, "", 1, ""), refused("an unreadable disk (wipefs exit 1)")),
         ("wipefs warns", |h| h.says("wipefs.err", "warn\n"), refused("an unreadable disk (wipefs exit 0: warn)")),
         ("blkid warns", |h| h.says("blkid.err", "warn\n"), refused("an unreadable disk (blkid exit 2: warn)")),
@@ -345,38 +328,160 @@ fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply
 }
 
 #[test]
-fn an_apply_that_does_not_format_again_ends_a_format_left_open() {
+fn an_apply_ends_a_format_left_open_unless_it_formats_that_disk_again() {
     let host = Host::new();
     let journal = Journal::new(host.world.paths.journal());
-    let rows: Vec<(&str, SetUp)> = vec![
-        ("the disk shows xfs", |h| {
-            h.shows(0, "TYPE=xfs\n", 0, "xfs\n")
-        }),
-        ("the disk shows one ext4", Host::shows_ext4),
-        ("/data is mounted from the disk", Host::mounted),
-        ("the disk is not there", |h| {
-            fs::remove_file(h.disk()).unwrap()
-        }),
-        ("mkfs.ext4 fails", |h| h.world.fail("mkfs.ext4")),
+    let fails = |message: &str| outcome(&[], &[], Some(("storage", message)));
+    let mounted = |did: &str| [did, GROW_UNCHANGED].map(str::to_owned);
+    let rows: Vec<(&str, SetUp, String, bool)> = vec![
+        (
+            "the disk shows xfs",
+            |h| {
+                h.format_open("S1");
+                h.shows(0, "TYPE=xfs\n", 0, "xfs\n");
+            },
+            fails(&refused("the signature xfs")),
+            false,
+        ),
+        (
+            "blkid finds nothing, wipefs one ext4",
+            |h| {
+                h.format_open("S1");
+                h.shows(2, "", 0, "ext4\n");
+            },
+            fails(&refused("the signature ext4")),
+            false,
+        ),
+        (
+            "the disk shows one ext4",
+            |h| {
+                h.format_open("S1");
+                h.shows_ext4();
+            },
+            outcome(&mounted(MOUNT_CREATED), &[], None),
+            false,
+        ),
+        (
+            "/data is mounted from the disk",
+            |h| {
+                h.format_open("S1");
+                h.mounted();
+            },
+            outcome(&mounted(MOUNT_UNCHANGED), &[], None),
+            false,
+        ),
+        (
+            "/data is mounted from the disk, which shows no signature and data",
+            |h| {
+                h.format_open("S1");
+                h.says("mounted", &format!("{}\n", h.device().display()));
+                h.write_byte(4096);
+            },
+            fails(&half_made("first")),
+            false,
+        ),
+        (
+            "the disk is not there",
+            |h| {
+                h.format_open("S1");
+                fs::remove_file(h.disk()).unwrap();
+            },
+            fails(
+                "storage: no disk /dev/disk/by-id/virtio-S1: the volume is not attached to this server or not visible yet",
+            ),
+            false,
+        ),
+        (
+            "the system disk",
+            |h| {
+                h.format_open("S1");
+                h.says("lsblk.out", "\n/\n");
+            },
+            fails("storage: the disk S1 holds the root filesystem"),
+            false,
+        ),
+        (
+            "blkid cannot read it",
+            |h| {
+                h.format_open("S1");
+                h.shows(4, "", 0, "");
+            },
+            fails(&refused("an unreadable disk (blkid exit 4)")),
+            false,
+        ),
+        (
+            "wipefs warns",
+            |h| {
+                h.format_open("S1");
+                h.says("wipefs.err", "warn\n");
+                h.write_byte(4096);
+            },
+            fails(&refused("an unreadable disk (wipefs exit 0: warn)")),
+            false,
+        ),
+        (
+            "the disk cannot be opened",
+            |h| {
+                h.format_open("S1");
+                fs::set_permissions(h.device(), fs::Permissions::from_mode(0o000)).unwrap();
+            },
+            fails(&refused(
+                "an unreadable disk (Permission denied (os error 13))",
+            )),
+            false,
+        ),
+        (
+            "a disk smaller than 2 MiB",
+            |h| {
+                h.format_open("S1");
+                fs::File::create(h.device()).unwrap().set_len(MIB).unwrap();
+                h.write_byte(4096);
+            },
+            fails(&refused("an unreadable disk (smaller than 2 MiB)")),
+            false,
+        ),
+        (
+            "mkfs.ext4 fails",
+            |h| {
+                h.format_open("S1");
+                h.world.fail("mkfs.ext4");
+            },
+            fails("storage: mkfs.ext4 failed: "),
+            true,
+        ),
+        (
+            "the format left open is another disk's",
+            |h| {
+                h.format_open("S2");
+                h.write_byte(4096);
+            },
+            fails(&half_made("first")),
+            false,
+        ),
+        (
+            "no volume is requested",
+            |h| {
+                h.format_open("S1");
+                let mut request = h.world.request();
+                request["storage"] = serde_json::Value::Null;
+                h.world.set_request(&request);
+            },
+            outcome(&[], &[], None),
+            false,
+        ),
     ];
-    for (case, set_up) in rows {
+    for (case, set_up, expected, formats) in rows {
         host.fresh();
-        journal.start("storage-format S1").unwrap();
         set_up(&host);
-        host.run(true);
-        // Then the disk as a cut format leaves it, unmounted, as after a release.
-        host.half_made();
-        host.world.clear_calls();
 
         let document = host.run(true);
 
-        let refusal = "storage: the disk has data in its first MiB and no signature: drydock formats only a disk that shows no data at all and mounts only ext4; if nothing was ever written to this volume, storage destroy then storage new";
+        assert_eq!(document, expected, "{case}");
         assert_eq!(
-            document,
-            outcome(&[], &[], Some(("storage", refusal))),
+            host.calls_to("mkfs.ext4").len(),
+            usize::from(formats),
             "{case}"
         );
-        assert_eq!(host.calls_to("mkfs.ext4"), Vec::<String>::new(), "{case}");
         assert!(journal.open_steps().unwrap().is_empty(), "{case}");
     }
 }

@@ -4,8 +4,11 @@
 //!
 //! `mkfs.ext4` here is the only command of the product that can erase data. It runs only on a
 //! disk that `look` read as `Disk::Empty`, after every check of the run has passed: no
-//! signature, and zeros at both ends unless the format this server started on it just before
-//! was cut short.
+//! signature, a readable disk of at least 2 MiB, and zeros at both ends unless the format this
+//! server started on it was cut short. That format step stays open only until the next apply,
+//! whatever that apply asks for. What is left: a volume that leaves and comes back with no apply
+//! in between, or a root disk restored from a backup taken while a format ran, finds its step
+//! open, and data it holds with no signature is formatted again.
 
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
@@ -52,7 +55,7 @@ struct Seen {
 
 fn unit(uuid: &str) -> String {
     format!(
-        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail\n\n[Install]\nWantedBy=local-fs.target\n"
+        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
     )
 }
 
@@ -123,16 +126,17 @@ fn refuse(what: impl std::fmt::Display) -> Error {
 }
 
 /// What the disk shows, or the refusal that names what it shows. Reads only. `format_open`: a
-/// format of this disk that this server started did not end, so a disk showing no signature is
-/// that format's leftover and is made again, whatever its bytes are.
+/// format of this disk that this server started did not end, so data at an end of a disk
+/// showing no signature is that format's leftover and is made again.
 fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
     let blkid = runner.run(
         Cmd::new(Program::Blkid)
             .args(["-p", "-o", "export"])
             .arg(disk),
     )?;
-    // 2 is "nothing found" and 8 "more than one signature", which wipefs names below.
-    if !blkid.stderr.is_empty() || ![0, 2, 8].contains(&blkid.status) {
+    // 2 is "nothing found" and 8 "more than one signature", which blkid warns of on standard
+    // error and wipefs names below.
+    if ![0, 2, 8].contains(&blkid.status) || (blkid.status != 8 && !blkid.stderr.is_empty()) {
         return Err(refuse(unreadable("blkid", &blkid)));
     }
     let wipefs = runner.run(
@@ -169,9 +173,9 @@ fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
         }
     }
     match (signatures.as_slice(), blkid.status) {
-        ([], 2) if format_open => Ok(Disk::Empty),
         ([], 2) => match data_at_an_end(disk) {
             Ok(None) => Ok(Disk::Empty),
+            Ok(Some(_)) if format_open => Ok(Disk::Empty),
             // What a format cut short leaves, which no other server can tell from data.
             Ok(Some(end)) => Err(Error::failure(format!(
                 "storage: the disk has data in its {end} MiB and no signature: {REFUSED}; {HALF_MADE}"
@@ -277,11 +281,18 @@ pub fn plan(ctx: &Ctx, report: &mut Report) -> Result<()> {
 }
 
 pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    let journal = Journal::new(ctx.paths.journal());
+    let wanted = ctx.request.storage.as_ref().map(format_step);
+    // A format left open is finished only by the next apply, and only for its own volume.
+    for open in journal.open_steps()? {
+        if open.starts_with("storage-format ") && Some(&open) != wanted.as_ref() {
+            journal.done(&open)?;
+        }
+    }
     let Some(storage) = &ctx.request.storage else {
         without_volume(ctx, report);
         return Ok(());
     };
-    let journal = Journal::new(ctx.paths.journal());
     let step = format_step(storage);
     let looked = look(ctx, storage);
     if !matches!(
