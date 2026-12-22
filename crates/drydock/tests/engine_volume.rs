@@ -10,6 +10,7 @@ use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Verb};
 use drydock::engine::{Action, VolumeAction};
 use drydock::model::VolumeFile;
+use drydock::store::VolumeWrite;
 use drydock_core::types::{VolumeKind, VolumeName};
 use engine_rig::volume::*;
 use engine_rig::{World, orchard_name, what_failed};
@@ -579,38 +580,76 @@ fn a_volume_run_whose_plan_is_no_longer_the_one_shown_or_that_is_stopped_applies
     }
 }
 
+// `data` naming orchard by its name, on a machine orchard had before.
+fn data_named_for_orchard_on_an_older_machine(world: &World) {
+    data_attached(world);
+    let row = world.data_row().unwrap();
+    let record = VolumeFile {
+        instance: Some("inst-older".to_owned().try_into().unwrap()),
+        ..row.record
+    };
+    let write = VolumeWrite {
+        volume: VolumeName::try_from("data".to_owned()).unwrap(),
+        record,
+        state: row.state,
+    };
+    world.store().write_volume(write).unwrap();
+}
+
+// The volume a destroy releases, waits for and records is the one on orchard's machine, as its
+// item or its folder's newer state shows it; the server's name in an item binds nothing.
 #[test]
-fn a_server_whose_instance_holds_a_volume_is_not_destroyed() {
+fn a_destroy_binds_the_volume_on_the_servers_machine_by_its_instance() {
     let cases = [
         (
             "recorded with the server's name",
             data_attached as fn(&World),
+            true,
         ),
-        ("recorded by its instance alone", |world: &World| {
-            data_moved_to(world, "inst-orchard")
-        }),
+        (
+            "recorded by its instance alone",
+            |world: &World| data_moved_to(world, "inst-orchard"),
+            true,
+        ),
         (
             "attached in a newer state in the folder",
             data_attached_in_the_folder_alone,
+            true,
+        ),
+        (
+            "named for the server on another machine",
+            data_named_for_orchard_on_an_older_machine,
+            false,
         ),
     ];
-    for (case, setup) in cases {
-        let world = with_orchard();
+    for (case, setup, bound) in cases {
+        let world = with_orchard().ready_to_destroy();
         setup(&world);
 
-        let refused = world
+        let plan = world
             .engine()
             .plan(&Action::Destroy {
                 name: orchard_name(),
-                purge: false,
+                purge: true,
             })
-            .map(|_| ())
-            .map_err(|e| e.message);
+            .unwrap();
 
-        assert_eq!(
-            refused,
-            Err("orchard holds volume data: drydock does not destroy a server that holds a volume yet".to_owned()),
-            "{case}"
-        );
+        let volume_rows: Vec<_> = plan
+            .steps
+            .iter()
+            .filter(|s| s.target.starts_with("volume: ") && !s.is_left_behind())
+            .map(|s| (s.account, s.verb))
+            .collect();
+        let expected = match bound {
+            true => vec![
+                (Account::Server, Verb::Release),
+                (Account::Vultr, Verb::Wait),
+                (Account::OnePassword, Verb::Record),
+                (Account::Vultr, Verb::Remove),
+                (Account::OnePassword, Verb::Remove),
+            ],
+            false => vec![],
+        };
+        assert_eq!(volume_rows, expected, "{case}");
     }
 }

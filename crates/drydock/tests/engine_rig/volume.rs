@@ -157,6 +157,16 @@ pub fn orchard_on_its_instance(world: World) -> World {
     world
 }
 
+/// orchard holding the volume `data`, ready to be destroyed; Vultr shows the volume free once the
+/// machine is gone.
+pub fn holding_data() -> World {
+    let world = with_orchard();
+    world.volume(&new_data(40)).unwrap();
+    world.volume(&attach_data_to("orchard")).unwrap();
+    world.set("attached-at-vultr", "");
+    world.ready_to_destroy()
+}
+
 impl World {
     /// `action` from its plan to its end, or the error that refused it.
     pub fn volume(&self, action: &VolumeAction) -> Result<VolumeRan, Error> {

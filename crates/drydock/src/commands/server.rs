@@ -16,10 +16,10 @@ use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json"],
+    flags: &["dry-run", "yes", "json", "purge"],
     valued: &["region", "size"],
     positionals: 0..=usize::MAX,
 };
@@ -59,6 +59,12 @@ pub trait Order {
     fn subject(&self) -> &dyn Display;
 
     fn yes(&self) -> Yes<'_>;
+
+    /// A volume the plan deletes besides, whose name is typed as well: `Yes::NameTyped`'s rule.
+    fn also_typed<'p>(&self, plan: &'p Plan) -> Option<&'p str> {
+        let _ = plan;
+        None
+    }
 }
 
 impl Order for Action {
@@ -86,6 +92,10 @@ impl Order for Action {
             Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => Yes::Asked,
         }
     }
+
+    fn also_typed<'p>(&self, plan: &'p Plan) -> Option<&'p str> {
+        plan.steps.iter().find_map(|s| s.deletes_a_volume())
+    }
 }
 
 pub fn parse(args: &[String]) -> Result<Request> {
@@ -101,8 +111,9 @@ pub fn parse(args: &[String]) -> Result<Request> {
             .transpose()
     };
     let name = ServerName::try_from(name.clone()).map_err(Error::usage)?;
+    let purge = parsed.flags.contains("purge");
     let action = match command.as_str() {
-        "new" => Action::New {
+        "new" if !purge => Action::New {
             name,
             region: vendor_word("region")?,
             size: vendor_word("size")?,
@@ -111,7 +122,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
         "destroy"
             if !parsed.values.contains_key("region") && !parsed.values.contains_key("size") =>
         {
-            Action::Destroy { name, purge: false }
+            Action::Destroy { name, purge }
         }
         _ => return Err(Error::usage(USAGE)),
     };
@@ -220,6 +231,11 @@ pub fn drive<A: Order>(
         Yes::Name(name) => confirm_name(name, request.yes, asked, input, out)?,
         Yes::NameTyped(name) => type_name(name, asked, input, out)?,
     };
+    let confirmed = confirmed
+        && match request.action.also_typed(&plan) {
+            Some(volume) => type_name(volume, asked, input, out)?,
+            None => true,
+        };
     if !confirmed {
         return emit(out, "Nothing was done.");
     }

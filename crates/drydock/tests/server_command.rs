@@ -15,9 +15,10 @@ use drydock_core::error::Error;
 use drydock_core::types::ServerName;
 use engine_rig::destroy::destroy_orchard;
 use engine_rig::outputs::CREATING;
+use engine_rig::volume::holding_data;
 use engine_rig::{World, orchard, orchard_in, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
@@ -86,6 +87,7 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("destroy orchard --region sgp", USAGE),
         ("new", USAGE),
         ("new orchard extra", USAGE),
+        ("new orchard --purge", USAGE),
         (
             "new Orchard",
             "server name \"Orchard\" must match [a-z][a-z0-9-]{0,30}",
@@ -123,6 +125,19 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
     let line = "new orchard --region ewr --size vc2-2c-4gb --dry-run --yes --json";
     assert_eq!(server::parse(&words(line)), Ok(all));
     assert_eq!(server::parse(&words("destroy orchard")), Ok(destroy));
+    let purge = Request {
+        action: drydock::engine::Action::Destroy {
+            name: engine_rig::orchard_name(),
+            purge: true,
+        },
+        dry_run: false,
+        yes: true,
+        json: false,
+    };
+    assert_eq!(
+        server::parse(&words("destroy orchard --purge --yes")),
+        Ok(purge)
+    );
 }
 
 #[test]
@@ -298,6 +313,36 @@ fn on_a_terminal_a_new_is_asked_yes_or_no_and_a_destroy_for_the_servers_name() {
         let (_, after) = out.split_once(question).expect(&out);
         assert_eq!(done, Ok(()), "{line} {answer:?}");
         assert_eq!(after.lines().last(), Some(last), "{line} {answer:?}");
+    }
+}
+
+#[test]
+fn a_purge_goes_on_only_when_the_volumes_name_is_typed_on_a_terminal_whatever_yes_says() {
+    let rows = [
+        (
+            "--yes with no terminal",
+            None,
+            Err(Error::failure(
+                "nothing was done: data is removed only when its name is typed on a terminal, and --yes does not stand in for it",
+            )),
+            true,
+        ),
+        ("another name typed", Some("dat\n"), Ok(()), true),
+        ("its name typed", Some("data\n"), Ok(()), false),
+    ];
+    for (case, input, result, kept) in rows {
+        let world = holding_data();
+
+        let (out, done) = run(&world, "destroy orchard --purge --yes", input);
+
+        assert_eq!(done, result, "{case}");
+        assert_eq!(
+            out.contains("Type data to delete the volume and all data on it: "),
+            input.is_some(),
+            "{case}"
+        );
+        assert_eq!(world.data_row().is_some(), kept, "{case}");
+        assert_eq!(world.row().is_some(), kept, "{case}");
     }
 }
 

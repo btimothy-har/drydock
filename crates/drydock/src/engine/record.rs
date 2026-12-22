@@ -56,6 +56,7 @@ pub(super) fn record_of(
             secret_service_account: None,
             host_key: None,
             device_id: None,
+            volume: None,
             apps: BTreeMap::new(),
         });
     };

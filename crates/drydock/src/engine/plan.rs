@@ -101,6 +101,25 @@ impl Step {
         self.target.starts_with(VOLUME)
     }
 
+    /// The step that stops the apps and unmounts `volume` on the server before its machine goes.
+    pub fn release(volume: &VolumeName) -> Step {
+        Step {
+            account: Account::Server,
+            verb: Verb::Release,
+            target: format!("{VOLUME}{volume}"),
+            undo: None,
+            footnote: None,
+        }
+    }
+
+    /// The volume whose removal from Vultr this step is: the one deleted with all its data.
+    pub fn deletes_a_volume(&self) -> Option<&str> {
+        let what = self.target.strip_prefix(VOLUME)?;
+        (self.account == Account::Vultr && self.verb == Verb::Remove)
+            .then(|| what.split(' ').next())
+            .flatten()
+    }
+
     /// The login that learns the server's host key, not the one that checks it against the record.
     pub fn learns_the_host_key(&self) -> bool {
         self.account == Account::Server && self.verb == Verb::Check && self.target == ADMIN_LOGIN
@@ -210,6 +229,7 @@ pub enum Verb {
     Install,
     Wait,
     Mount,
+    Release,
     Check,
     /// A step only a person can take, such as one in a vendor's console: the run never
     /// takes it and ends on its words as a note.

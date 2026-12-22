@@ -35,8 +35,8 @@ pub fn confirm_name(
     })
 }
 
-/// As `confirm_name`, for what deletes data: `--yes` does not answer it, and with no terminal
-/// nothing happens.
+/// For what deletes a volume's data: only its name typed is a yes, `--yes` does not answer it,
+/// and with no terminal nothing happens.
 pub fn type_name(
     name: &str,
     terminal: bool,
@@ -48,7 +48,11 @@ pub fn type_name(
             "nothing was done: {name} is removed only when its name is typed on a terminal, and --yes does not stand in for it"
         )));
     }
-    confirm_name(name, false, terminal, input, out)
+    let question = format!("Type {name} to delete the volume and all data on it");
+    let prompt = format!("{question}: ");
+    ask(&question, &prompt, false, terminal, input, out, |answer| {
+        answer == name
+    })
 }
 
 fn ask(

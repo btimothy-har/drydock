@@ -50,13 +50,15 @@ const SETTINGS: [Row; 7] = [
     ("default size", &["defaults", "size"], Kind::Text),
 ];
 
-const MACHINE_ROWS: [Row; 6] = [
+const MACHINE_ROWS: [Row; 8] = [
     ("region", &["region"], Kind::Text),
     ("size", &["size"], Kind::Text),
     ("image", &["image"], Kind::Text),
     ("service account", &["secret_service_account"], Kind::Text),
     ("host key", &["host_key"], Kind::Text),
     ("tailnet device", &["device_id"], Kind::Text),
+    ("volume", &["volume", "name"], Kind::Text),
+    ("volume instance", &["volume", "instance"], Kind::Text),
 ];
 
 const VOLUME_ROWS: [Row; 6] = [
