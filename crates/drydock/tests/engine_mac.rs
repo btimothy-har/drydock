@@ -471,6 +471,13 @@ fn an_address_tailscale_cannot_give_refuses_the_plan_and_nothing_is_written() {
             "0",
             outside("100.128.0.1"),
         ),
+        (
+            "another first octet",
+            true,
+            "10.64.0.1\n",
+            "0",
+            outside("10.64.0.1"),
+        ),
         ("not installed", false, "", "0", missing.to_owned()),
     ];
     for (case, installed, out, status, refused) in cases {
@@ -652,11 +659,14 @@ fn a_mistyped_signing_key_refuses_the_mac_toolchain_with_identity() {
 
 #[test]
 fn a_signing_key_without_1passwords_signing_helper_that_runs_refuses_the_plan() {
-    // Whether `personal` has a signing key, and what is left of the stand-in helper.
-    for (key, helper) in [
-        (true, "missing"),
-        (true, "not runnable"),
-        (false, "missing"),
+    // The profiles planned, whether `personal` has a signing key, and what is left of the
+    // stand-in helper. Only identity turns signing on.
+    for (profiles, key, helper) in [
+        (Profile::Identity, true, "missing"),
+        (Profile::Identity, true, "not runnable"),
+        (Profile::Identity, true, "a folder"),
+        (Profile::Identity, false, "missing"),
+        (Profile::Base, true, "missing"),
     ] {
         let rig = rig();
         let mut fields = vec![
@@ -672,18 +682,22 @@ fn a_signing_key_without_1passwords_signing_helper_that_runs_refuses_the_plan() 
         let path = rig.fake.path().with_file_name("op-ssh-sign");
         match helper {
             "missing" => fs::remove_file(&path).unwrap(),
+            "a folder" => {
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
+            }
             _ => fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap(),
         }
 
-        let planned = rig.plan(&mac(Some(&[Profile::Identity]), None));
+        let planned = rig.plan(&mac(Some(&[profiles]), None));
 
         let refused = format!(
             r#"commits on this Mac are signed with the 1Password app's helper {}, which is not there: install the 1Password app (https://1password.com/downloads/mac) in /Applications, or remove "signing key" from the item "personal""#,
             path.display()
         );
-        match key {
+        match profiles == Profile::Identity && key {
             true => assert_eq!(planned.unwrap_err().to_string(), refused, "{helper}"),
-            false => assert!(planned.is_ok(), "without a key: {planned:?}"),
+            false => assert!(planned.is_ok(), "{profiles:?}, key {key}: {planned:?}"),
         }
     }
 }

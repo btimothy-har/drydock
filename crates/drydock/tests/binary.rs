@@ -107,6 +107,7 @@ impl Rig {
         command
             .args(line.split_whitespace())
             .env_remove("DRYDOCK_VAULT")
+            .env("HOME", &self.dir)
             .env("XDG_STATE_HOME", self.dir.join("state"));
         for (var, file) in [
             ("DRYDOCK_OP", "op"),
@@ -285,7 +286,7 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
 fn a_mac_toolchain_plan_reads_no_operator_item() {
     let rig = Rig::new();
     fs::remove_file(rig.dir.join("item.operator")).unwrap();
-    let uid = fs::metadata(std::env::var("HOME").unwrap()).unwrap().uid();
+    let uid = fs::metadata(&rig.dir).unwrap().uid();
     rig.script("nix", "#!/bin/sh\n");
     rig.script("id", &format!("#!/bin/sh\necho {uid}\n"));
 

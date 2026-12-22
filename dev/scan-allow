@@ -46,7 +46,9 @@ email crates/drydock/tests/engine_ test1@example.com
 
 # Tailscale's own range, which the Mac's private address must be in, and dummy addresses
 # inside and just outside it in the Mac's tests.
-address crates/drydock/ 100.64.0.0
+address crates/drydock/src/engine/mac.rs 100.64.0.0
+address crates/drydock/tests/engine_mac.rs 100.64.0.0
 address crates/drydock/tests/engine_mac.rs 100.64.0.1
 address crates/drydock/tests/engine_mac.rs 100.63.255.255
 address crates/drydock/tests/engine_mac.rs 100.128.0.1
+address crates/drydock/tests/engine_mac.rs 10.64.0.1
