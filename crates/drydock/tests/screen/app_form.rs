@@ -7,7 +7,7 @@ use super::apps::{form_on, form_with};
 use super::*;
 
 #[test]
-fn the_arrows_change_no_domain_from_private_or_from_public_while_it_is_off() {
+fn the_arrows_act_only_on_public_while_it_is_on() {
     let (tab, back, space) = (key(KeyCode::Tab), key(KeyCode::BackTab), press(' '));
     let (left, right) = (key(KeyCode::Left), key(KeyCode::Right));
     let table = [
@@ -27,9 +27,13 @@ fn the_arrows_change_no_domain_from_private_or_from_public_while_it_is_off() {
             screen.key(code);
         }
 
+        let shown = rows(&screen, 80, 24);
         assert_eq!(
-            rows(&screen, 80, 24)[5],
-            "  Public        [x]  loom.example.test   ‹ 1 of 2 ›",
+            shown[4], "  Private       [x]  loom.example-tailnet.ts.net",
+            "{case}"
+        );
+        assert_eq!(
+            shown[5], "  Public        [x]  loom.example.test   ‹ 1 of 2 ›",
             "{case}"
         );
     }
@@ -51,6 +55,13 @@ fn the_key_bar_names_space_and_the_arrows_only_where_they_act() {
             vec![press(' ')],
             3,
             &["a.test"],
+            space,
+        ),
+        (
+            "private with public on and several domains",
+            vec![press(' '), key(KeyCode::BackTab)],
+            3,
+            &["a.test", "b.test"],
             space,
         ),
         (

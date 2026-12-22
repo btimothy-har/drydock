@@ -2,7 +2,7 @@
 
 use super::draw::{VALUE_WIDTH, chars, clipped, rule};
 use super::draw_plan_run::indented;
-use super::new_app::{self, NewApp};
+use super::new_app::{self, LABEL_WIDTH, NewApp};
 use super::new_server::{LABELS, NewServer};
 use super::pick::Pick;
 
@@ -51,7 +51,7 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
                 shown
             }
         };
-        rows.push(format!("  {label:<14}{shown}"));
+        rows.push(format!("  {label:<LABEL_WIDTH$}{shown}"));
     }
     if let Some(error) = &form.error {
         rows.push(String::new());

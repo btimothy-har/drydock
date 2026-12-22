@@ -14,8 +14,10 @@ pub const LABELS: [&str; 4] = ["App name", "Port", "Private", "Public"];
 pub const PRIVATE: usize = 2;
 pub const PUBLIC: usize = 3;
 
-// What a row's value may fill: the page's text, less the label's columns.
-const VALUE_ROOM: usize = TEXT_WIDTH - 16;
+/// The columns of a row's label, which the drawing pads to.
+pub const LABEL_WIDTH: usize = 14;
+// What a row's value may fill: the page's text, less the indent and the label's columns.
+const VALUE_ROOM: usize = TEXT_WIDTH - 2 - LABEL_WIDTH;
 
 /// A port no app of `server` on Home has, for the form to start with.
 pub fn free_port_on(home: &Home, server: &ServerName) -> Option<Port> {
@@ -154,8 +156,8 @@ impl NewApp {
         }
     }
 
-    /// Whether the focus is on one of the two typed fields, the others being switches.
-    pub fn typing(&self) -> bool {
+    // Whether the focus is on one of the two typed fields, the others being switches.
+    fn typing(&self) -> bool {
         self.focus < PRIVATE
     }
 
@@ -178,7 +180,8 @@ impl NewApp {
         };
     }
 
-    /// Whether the key bar names Space, and whether it names the arrows too: where they act.
+    /// Whether the key bar names Space, and whether it names the arrows too: Space where a switch
+    /// is in focus, the arrows where they pick between several domains.
     pub fn keys_named(&self) -> (bool, bool) {
         let switches = match self.focus {
             PRIVATE => true,
