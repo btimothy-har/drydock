@@ -185,8 +185,8 @@ pub enum Account {
 
 impl Account {
     /// The words of the left column: the account as its owner writes it, the server's own name
-    /// for what happens on the server.
-    pub fn place(self, server: &ServerName) -> String {
+    /// (or the volume's, in a volume's plan) for what happens on the server.
+    pub fn place(self, server: &dyn fmt::Display) -> String {
         match self {
             Account::Vultr => "Vultr".to_owned(),
             Account::Tailscale => "Tailscale".to_owned(),

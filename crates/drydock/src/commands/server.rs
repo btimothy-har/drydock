@@ -1,6 +1,7 @@
 //! `drydock server new` and `drydock server destroy`: the engine's plan and run, printed as lines
-//! and asked about once.
+//! and asked about once. `drive` does the same for an app's action and a volume's.
 
+use std::fmt::Display;
 use std::io::{BufRead, Write};
 
 use drydock_core::cli::{Spec, parse as read};
@@ -8,7 +9,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
 use drydock_core::types::{ServerName, VendorWord};
 
-use super::ask::{confirm, confirm_name};
+use super::ask::{confirm, confirm_name, type_name};
 use super::interrupt;
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
@@ -25,11 +26,66 @@ const OPTIONS: Spec = Spec {
 
 /// A command line that is accepted: nothing has been read or touched to accept it.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Request {
-    pub action: Action,
+pub struct Request<A = Action> {
+    pub action: A,
     pub dry_run: bool,
     pub yes: bool,
     pub json: bool,
+}
+
+/// How a person says yes to an order.
+pub enum Yes<'a> {
+    /// `y`, or `--yes`.
+    Asked,
+    /// The name typed, or `--yes`.
+    Name(&'a str),
+    /// The name typed on a terminal, whatever else is given: for what deletes data.
+    NameTyped(&'a str),
+}
+
+/// What `drive` plans, asks about and runs: a server's or an app's action, or a volume's.
+pub trait Order {
+    fn plan(&self, engine: &Engine) -> Result<Plan>;
+
+    fn run(
+        &self,
+        engine: &Engine,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending>;
+
+    /// What the rows of the server's own part name in their left column.
+    fn subject(&self) -> &dyn Display;
+
+    fn yes(&self) -> Yes<'_>;
+}
+
+impl Order for Action {
+    fn plan(&self, engine: &Engine) -> Result<Plan> {
+        engine.plan(self)
+    }
+
+    fn run(
+        &self,
+        engine: &Engine,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        engine.run(self, shown, emit, stop)
+    }
+
+    fn subject(&self) -> &dyn Display {
+        self.name()
+    }
+
+    fn yes(&self) -> Yes<'_> {
+        match self {
+            Action::Destroy { name, .. } => Yes::Name(name.as_str()),
+            Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => Yes::Asked,
+        }
+    }
 }
 
 pub fn parse(args: &[String]) -> Result<Request> {
@@ -74,7 +130,7 @@ fn emit(out: &mut impl Write, text: &str) -> Result<()> {
 // The text of an event; none for a step's output, which only `--json` carries. A message can
 // quote what OpenTofu or a vendor said, so its control characters are replaced as in a step's
 // output; `--json` escapes them.
-fn event_line(event: &Event, plan: &Plan, name: &ServerName, json: bool) -> Option<String> {
+fn event_line(event: &Event, plan: &Plan, name: &dyn Display, json: bool) -> Option<String> {
     if json {
         return Some(serde_json::to_string(event).expect("an event is JSON"));
     }
@@ -104,7 +160,7 @@ fn event_line(event: &Event, plan: &Plan, name: &ServerName, json: bool) -> Opti
 
 /// The plan as the plain command prints it: its rows, each with its `note:` footnote under it
 /// when it has one, then each distinct undo sentence once.
-pub fn plan_lines(plan: &Plan, name: &ServerName) -> String {
+pub fn plan_lines(plan: &Plan, name: &dyn Display) -> String {
     let mut lines = vec![plan.title.clone()];
     let mut undo: Vec<&str> = Vec::new();
     for (n, step) in plan.steps.iter().enumerate() {
@@ -131,9 +187,9 @@ pub fn plan_lines(plan: &Plan, name: &ServerName) -> String {
 }
 
 /// Plans and shows the plan (stops there with `--dry-run`), asks once (for a destroy, the
-/// server's name typed), runs, and prints each event. A run that does not end done is an error.
-pub fn drive(
-    request: &Request,
+/// name typed), runs, and prints each event. A run that does not end done is an error.
+pub fn drive<A: Order>(
+    request: &Request<A>,
     runner: &Runner,
     engine: &Engine,
     terminal: bool,
@@ -141,7 +197,7 @@ pub fn drive(
     out: &mut impl Write,
 ) -> Result<()> {
     interrupt::planning(true);
-    let planned = engine.plan(&request.action);
+    let planned = request.action.plan(engine);
     interrupt::planning(false);
     // A Ctrl-C while planning cancelled the work: the plan's error says nothing a person needs.
     if interrupt::asked() {
@@ -151,7 +207,7 @@ pub fn drive(
     let shown = if request.json {
         serde_json::to_string(&plan).expect("a plan is JSON")
     } else {
-        plan_lines(&plan, request.action.name())
+        plan_lines(&plan, request.action.subject())
     };
     emit(out, &shown)?;
     if request.dry_run {
@@ -159,13 +215,10 @@ pub fn drive(
     }
     // A script reads a `--json` run: nothing is asked of it.
     let asked = terminal && !request.json;
-    let confirmed = match &request.action {
-        Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => {
-            confirm("Do this?", request.yes, asked, input, out)?
-        }
-        Action::Destroy { name, .. } => {
-            confirm_name(name.as_str(), request.yes, asked, input, out)?
-        }
+    let confirmed = match request.action.yes() {
+        Yes::Asked => confirm("Do this?", request.yes, asked, input, out)?,
+        Yes::Name(name) => confirm_name(name, request.yes, asked, input, out)?,
+        Yes::NameTyped(name) => type_name(name, asked, input, out)?,
     };
     if !confirmed {
         return emit(out, "Nothing was done.");
@@ -173,8 +226,8 @@ pub fn drive(
     let mut broken = None;
     let mut begun = false;
     interrupt::begin_run(runner);
-    let ending = engine.run(
-        &request.action,
+    let ending = request.action.run(
+        engine,
         &plan,
         &mut |event| {
             match event {
@@ -186,7 +239,7 @@ pub fn drive(
                 }
                 _ => {}
             }
-            if let Some(line) = event_line(&event, &plan, request.action.name(), request.json)
+            if let Some(line) = event_line(&event, &plan, request.action.subject(), request.json)
                 && let Err(e) = emit(out, &line)
             {
                 broken.get_or_insert(e);

@@ -35,6 +35,22 @@ pub fn confirm_name(
     })
 }
 
+/// As `confirm_name`, for what deletes data: `--yes` does not answer it, and with no terminal
+/// nothing happens.
+pub fn type_name(
+    name: &str,
+    terminal: bool,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<bool> {
+    if !terminal {
+        return Err(Error::failure(format!(
+            "nothing was done: {name} is removed only when its name is typed on a terminal, and --yes does not stand in for it"
+        )));
+    }
+    confirm_name(name, false, terminal, input, out)
+}
+
 fn ask(
     question: &str,
     prompt: &str,
