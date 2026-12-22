@@ -10,6 +10,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use common::world::{World, uid, user_step};
+use drydock_core::types::AppName;
+use drydock_server::admin::purge;
 use serde_json::json;
 
 const NOT_MOUNTED: &str = "exit 1\n";
@@ -351,6 +353,95 @@ fn without_a_volume_or_a_mount_the_phase_does_nothing() {
             world.calls().iter().all(|c| c.starts_with("findmnt ")),
             "{row}: {:?}",
             world.calls()
+        );
+    }
+}
+
+/// alpha and hearth with their folders on the mounted volume, each holding a file, and hearth
+/// retired; a link in hearth's folder points at `victim`, outside the volume.
+fn hearth_retired() -> World {
+    let world = host(&["alpha", "hearth"]);
+    world.apply("users").unwrap();
+    world.apply("data").unwrap();
+    for app in ["alpha", "hearth"] {
+        fs::write(data(&world, app).join("db"), app).unwrap();
+    }
+    fs::write(world.root.join("victim"), "victim").unwrap();
+    symlink(
+        world.root.join("victim"),
+        data(&world, "hearth").join("leak"),
+    )
+    .unwrap();
+    wanted(&world, &["alpha"], true);
+    world.apply("users").unwrap();
+    world
+}
+
+fn run_purge(world: &World) -> String {
+    let mut out = Vec::new();
+    let hearth = AppName::try_from("hearth".to_owned()).unwrap();
+    purge(&world.paths, &world.runner(), &hearth, &mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn a_purge_deletes_the_apps_folder_on_the_mounted_volume_and_nothing_else() {
+    let link_in_its_place: SetUp = |w| {
+        fs::remove_dir_all(data(w, "hearth")).unwrap();
+        fs::create_dir(w.root.join("elsewhere")).unwrap();
+        symlink(w.root.join("elsewhere"), data(w, "hearth")).unwrap();
+    };
+    let account_gone_first: SetUp = |w| {
+        w.standin("findmnt", NOT_MOUNTED);
+        run_purge(w);
+        w.standin("findmnt", MOUNTED);
+    };
+    // (row, set-up, what the purge prints, @ for the folder's path; the folder kept)
+    let rows: [(&str, SetUp, &str, bool); 4] = [
+        (
+            "mounted",
+            |_| {},
+            "purge hearth\ndeleted @ and all data in it\n",
+            false,
+        ),
+        (
+            "not mounted",
+            |w| w.standin("findmnt", NOT_MOUNTED),
+            "purge hearth\n",
+            true,
+        ),
+        (
+            "a link",
+            link_in_its_place,
+            "purge hearth\nleft alone: @ is not a directory\n",
+            true,
+        ),
+        (
+            "a rerun",
+            account_gone_first,
+            "deleted @ and all data in it\n",
+            false,
+        ),
+    ];
+    for (row, set_up, said, kept) in rows {
+        let world = hearth_retired();
+        set_up(&world);
+        let hearth = data(&world, "hearth");
+
+        let printed = run_purge(&world);
+
+        let said = said.replace('@', &hearth.display().to_string());
+        assert_eq!(printed, said, "{row}");
+        assert_eq!(fs::symlink_metadata(&hearth).is_ok(), kept, "{row}");
+        assert_eq!(
+            fs::read_to_string(data(&world, "alpha").join("db")).unwrap(),
+            "alpha",
+            "{row}"
+        );
+        assert_eq!(
+            fs::read_to_string(world.root.join("victim")).unwrap(),
+            "victim",
+            "{row}"
         );
     }
 }

@@ -250,13 +250,16 @@ pub(super) fn app_plan(
     }
 }
 
-// A removal never touches what the app keeps on the server's volume, and the last row says so.
+// A removal keeps what the app has on the server's volume and a purge deletes it; the last row
+// says which.
 pub(super) fn note_what_is_kept(plan: &mut Plan, job: &Job, storage: Option<&RequestStorage>) {
     if let (None, Some(storage)) = (job.wanted(), storage) {
         let record = plan.steps.last_mut().expect("a plan ends with the record");
-        record.footnote = Some(format!(
-            "Kept: /data/{} on volume {}",
-            job.app, storage.volume
-        ));
+        let (app, volume) = (job.app, &storage.volume);
+        record.footnote = Some(if job.purge() {
+            format!("Deleted: /data/{app} on volume {volume} and all data in it")
+        } else {
+            format!("Kept: /data/{app} on volume {volume}")
+        });
     }
 }

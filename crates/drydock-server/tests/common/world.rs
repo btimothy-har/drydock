@@ -295,6 +295,7 @@ impl World {
             ("stat", &format!("{OWNERS}{STAT}")),
             ("chown", &format!("{OWNERS}{CHOWN}")),
             ("chmod", &format!("{OWNERS}{CHMOD}")),
+            ("findmnt", "exit 1\n"),
         ] {
             self.standin(name, body);
         }

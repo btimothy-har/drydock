@@ -39,16 +39,25 @@ fn an_app_action_sends_the_server_the_volume_its_own_machine_holds_and_no_other(
 }
 
 #[test]
-fn removing_an_app_says_what_it_leaves_on_the_volume_only_when_the_server_holds_one() {
+fn removing_an_app_says_what_it_does_with_its_folder_on_the_volume_only_when_the_server_holds_one()
+{
+    // (the machine the volume is attached to, purge, the record row's footnote)
     let cases = [
         (
             Some("i-1"),
+            false,
             Some("Kept: /data/tally on volume pgdata".to_owned()),
         ),
-        (None, None),
+        (
+            Some("i-1"),
+            true,
+            Some("Deleted: /data/tally on volume pgdata and all data in it".to_owned()),
+        ),
+        (None, false, None),
+        (None, true, None),
     ];
 
-    for (attached_to, footnote) in cases {
+    for (attached_to, purge, footnote) in cases {
         let apps = Apps::on_machine(
             |record| {
                 record
@@ -59,10 +68,10 @@ fn removing_an_app_says_what_it_leaves_on_the_volume_only_when_the_server_holds_
         )
         .with_a_volume(attached_to);
 
-        let plan = apps.plan(&remove_tally(false)).0.unwrap();
+        let plan = apps.plan(&remove_tally(purge)).0.unwrap();
 
         let record = plan.steps.last().unwrap();
-        assert_eq!(record.footnote, footnote, "{attached_to:?}");
+        assert_eq!(record.footnote, footnote, "{attached_to:?} purge {purge}");
     }
 }
 
