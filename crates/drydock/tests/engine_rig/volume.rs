@@ -9,7 +9,10 @@
 //! - `plan-action`: the action the plan finds for the volume (`replace`, `create`) instead of
 //!   its own;
 //! - `attached-since-refresh`: the instance the plan finds the volume on, when the console
-//!   attached it after the refresh.
+//!   attached it after the refresh;
+//! - `plan-attaches-to`: the instance the plan attaches the volume to instead of the one asked;
+//! - `plan-changes-size`: the plan also changes the volume's size;
+//! - `volume-apply-fails`: an apply fails and leaves the state as it was.
 
 use std::collections::BTreeSet;
 
@@ -35,7 +38,7 @@ n=$(sed -n 's/.*"serial":\([0-9]*\).*/\1/p' "$state" 2>/dev/null); n=$((${n:-0}+
 line=$(sed -n 's/.*"lineage":"\([^"]*\)".*/\1/p' "$state" 2>/dev/null); line=${line:-volume-line}
 write() {
     if [ "$2" = gone ]; then printf '{"serial":%s,"lineage":"%s","resources":[]}' "$n" "$line" >"$1"
-    else printf '{"serial":%s,"lineage":"%s","outputs":{"id":{"value":"vol-1"},"mount_id":{"value":"sgp-5a603325fbc646"},"attached_to":{"value":"%s"}},"resources":[{"mode":"managed","type":"vultr_block_storage","name":"volume","instances":[{}]}]}' "$n" "$line" "$2" >"$1"; fi
+    else printf '{"serial":%s,"lineage":"%s","outputs":{"id":{"value":"vol-1"},"mount_id":{"value":"sgp-0123456789abcd"},"attached_to":{"value":"%s"}},"resources":[{"mode":"managed","type":"vultr_block_storage","name":"volume","instances":[{}]}]}' "$n" "$line" "$2" >"$1"; fi
 }
 case $1 in
 plan)
@@ -48,12 +51,19 @@ show)
     read -r act to <"$last"
     [ -e "$d/attached-since-refresh" ] && on=$(cat "$d/attached-since-refresh")
     [ "$act" = delete ] || [ -n "$to" ] || to=$on
-    echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[\"$act\"],\"before\":{\"attached_to_instance\":\"$on\",\"size_gb\":40},\"after\":{\"attached_to_instance\":\"$to\",\"size_gb\":40}}}]}" ;;
+    [ -e "$d/plan-attaches-to" ] && to=$(cat "$d/plan-attaches-to")
+    size=40; [ -e "$d/plan-changes-size" ] && size=80
+    actions="\"$act\""; [ "$act" = replace ] && actions='"delete","create"'
+    echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{\"attached_to_instance\":\"$on\",\"size_gb\":40},\"after\":{\"attached_to_instance\":\"$to\",\"size_gb\":$size}}}]}" ;;
 apply)
     if [ -n "$refresh" ]; then
         if [ -e "$d/vultr-lost-it" ]; then write "$copy" gone
         else [ -e "$d/attached-at-vultr" ] && on=$(cat "$d/attached-at-vultr"); write "$copy" "$on"; fi
     else
+        if [ -e "$d/volume-apply-fails" ]; then
+            echo '{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Vultr refused the change"}}'
+            exit 1
+        fi
         read -r act to <"$last"
         [ -s "$state" ] && cp "$state" "$state.backup"
         if [ "$act" = delete ]; then write "$state" gone; else write "$state" "${to:-$on}"; fi
@@ -100,9 +110,14 @@ pub fn destroy_data() -> VolumeAction {
     VolumeAction::Destroy { name: data() }
 }
 
-/// A world whose server orchard was made on the instance `inst-orchard`.
+/// A world whose server orchard was made on the instance `inst-orchard`, its store in memory.
 pub fn with_orchard() -> World {
-    let (world, record, lineage) = made(World::in_memory());
+    orchard_on_its_instance(World::in_memory())
+}
+
+/// `world` once its server orchard was made on the instance `inst-orchard`.
+pub fn orchard_on_its_instance(world: World) -> World {
+    let (world, record, lineage) = made(world);
     let serial = world.row().unwrap().state_serial + 1;
     let state = format!(
         r#"{{"serial":{serial},"lineage":"{lineage}","outputs":{{"instance_id":{{"value":"inst-orchard"}}}},"resources":[{{"mode":"managed","type":"vultr_instance","name":"server","instances":[{{}}]}}]}}"#

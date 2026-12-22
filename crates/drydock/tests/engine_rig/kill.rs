@@ -13,9 +13,11 @@ use drydock::op::OpClient;
 use drydock::store::{OnePasswordStore, Snapshot, Store, VolumeWrite, Want, Write};
 use drydock::workdir::Workdir;
 use drydock_core::error::{Error, Result};
+use drydock_core::process::Runner;
 use drydock_core::types::{ServerName, VolumeName};
 
 use super::vault::VAULT_OP;
+use super::volume::{attach_data_to, destroy_data, grow_data, new_data};
 use super::{World, operator_item, orchard};
 use crate::common::{NO_WAIT, runner_of};
 use crate::support::kill;
@@ -25,13 +27,16 @@ const REFUSES: &str = "store-refuses";
 /// The folder of the world a child process works in.
 const WORLD_DIR: &str = "DRYDOCK_RIG_DIR";
 
-// The vault stand-in, but a call that carries a state never gets to the vault: it says where it
-// stands and waits, as an `op` the machine was cut off from would. It is `exec`ed into `sleep`,
-// so the one process is all there is to end.
+/// The volume action a killed volume run does.
+const VOLUME_ACTION: &str = "DRYDOCK_RIG_VOLUME";
+
+// The vault stand-in, but a call that carries a state, or deletes an item, never gets to the
+// vault: it says where it stands and waits, as an `op` the machine was cut off from would. It is
+// `exec`ed into `sleep`, so the one process is all there is to end.
 const STUCK_OP: &str = r#"#!/bin/sh
 d=${0%/*}
 case "$*" in
-*state\[file\]=*) echo $$ >"$d/stuck.tmp"; mv "$d/stuck.tmp" "$d/stuck"; exec sleep 600 ;;
+*state\[file\]=*|item\ delete\ *) echo $$ >"$d/stuck.tmp"; mv "$d/stuck.tmp" "$d/stuck"; exec sleep 600 ;;
 esac
 exec "$d/op-real" "$@"
 "#;
@@ -135,16 +140,29 @@ impl World {
     /// this world's folder and vault, and kills it with SIGKILL while its `op` is stuck in the
     /// write that carries the state: OpenTofu has applied, the vault has nothing.
     pub fn kill_a_run_in_its_state_write(&self, child: &str) {
+        self.kill_in_state_write(child, None);
+    }
+
+    /// The same for the volume action `words` names (`new`, `attach`, `grow`, or `destroy` stuck in
+    /// its forget), run by
+    /// `run_volume_for_the_test_that_kills_it`.
+    pub fn kill_a_volume_run_in_its_1password_write(&self, child: &str, words: &str) {
+        self.kill_in_state_write(child, Some(words));
+    }
+
+    fn kill_in_state_write(&self, child: &str, volume: Option<&str>) {
         self.fake.script("op-real", VAULT_OP);
         self.fake.script("op", STUCK_OP);
-        let child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args(["--exact", child, "--ignored", "--nocapture"])
             .env(WORLD_DIR, &self.dir)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::null());
+        if let Some(words) = volume {
+            command.env(VOLUME_ACTION, words);
+        }
         let mut run = Run {
-            child,
+            child: command.spawn().unwrap(),
             stuck: self.dir.join("stuck"),
         };
         run.wait_until_stuck();
@@ -155,18 +173,7 @@ impl World {
     /// The run `kill_a_run_in_its_state_write` starts, in the world it names. It does not return
     /// while its `op` is stuck.
     pub fn run_for_the_test_that_kills_it() {
-        let dir = PathBuf::from(
-            std::env::var_os(WORLD_DIR).expect("the test that kills this run starts it"),
-        );
-        let runner = runner_of(&[
-            ("DRYDOCK_TOFU", &dir.join("tofu")),
-            ("DRYDOCK_SSH", &dir.join("ssh")),
-            ("DRYDOCK_SSH_AGENT", &dir.join("ssh-agent")),
-            ("DRYDOCK_SSH_ADD", &dir.join("ssh-add")),
-            ("DRYDOCK_CURL", &dir.join("curl")),
-        ]);
-        let op = runner_of(&[("DRYDOCK_OP", &dir.join("op"))]);
-        let store = OnePasswordStore::new(OpClient::new(op, NO_WAIT, |_| None));
+        let (dir, runner, store) = killed_world();
         let workdir = Workdir::new(dir.join("work"));
         let item = operator_item("vault-a");
         let mut engine = Engine::new(&runner, &store, &workdir, &item);
@@ -177,4 +184,39 @@ impl World {
             .run(&orchard(), &plan, &mut |_| (), &|| false)
             .unwrap();
     }
+
+    /// The volume run `kill_a_volume_run_in_its_1password_write` starts.
+    pub fn run_volume_for_the_test_that_kills_it() {
+        let (dir, runner, store) = killed_world();
+        let workdir = Workdir::new(dir.join("work"));
+        let item = operator_item("vault-a");
+        let engine = Engine::new(&runner, &store, &workdir, &item);
+        let action = match std::env::var(VOLUME_ACTION).unwrap().as_str() {
+            "new" => new_data(40),
+            "attach" => attach_data_to("orchard"),
+            "grow" => grow_data(80),
+            "destroy" => destroy_data(),
+            other => panic!("no volume action {other}"),
+        };
+        let plan = engine.plan_volume(&action).unwrap();
+        engine
+            .run_volume(&action, &plan, &mut |_| (), &|| false)
+            .unwrap();
+    }
+}
+
+// The folder, the runner over its stand-ins and the vault store of the world a killed run works in.
+fn killed_world() -> (PathBuf, Runner, OnePasswordStore) {
+    let dir =
+        PathBuf::from(std::env::var_os(WORLD_DIR).expect("the test that kills this run starts it"));
+    let runner = runner_of(&[
+        ("DRYDOCK_TOFU", &dir.join("tofu")),
+        ("DRYDOCK_SSH", &dir.join("ssh")),
+        ("DRYDOCK_SSH_AGENT", &dir.join("ssh-agent")),
+        ("DRYDOCK_SSH_ADD", &dir.join("ssh-add")),
+        ("DRYDOCK_CURL", &dir.join("curl")),
+    ]);
+    let op = runner_of(&[("DRYDOCK_OP", &dir.join("op"))]);
+    let store = OnePasswordStore::new(OpClient::new(op, NO_WAIT, |_| None));
+    (dir, runner, store)
 }

@@ -73,6 +73,8 @@ struct Held<'l> {
     removed: bool,
     // The row of the server an attach is for.
     target: Option<ServerRow>,
+    // Another volume 1Password records on that server's instance.
+    target_holds: Option<VolumeName>,
 }
 
 impl<'l> Held<'l> {
@@ -110,23 +112,27 @@ fn volume_of<'v>(
     }
 }
 
-// Rule of every volume apply: a plan that would make, replace or delete a volume where the
-// command does not is refused, for it would lose a volume that holds data or make an empty one.
+// Rule of every volume apply: a plan that would replace a volume, or make or delete one where the
+// command does not, is refused, for it would lose a volume that holds data or make an empty one.
 fn refuse_unasked(action: &VolumeAction, plan: &Summary) -> Result<()> {
     let name = action.name();
+    let destroy = matches!(action, VolumeAction::Destroy { .. });
+    let new = matches!(action, VolumeAction::New { .. });
     for resource in plan.resources.iter().filter(|r| r.kind() == VOLUME_TYPE) {
-        match resource.action {
-            Change::Replace | Change::Delete if !matches!(action, VolumeAction::Destroy { .. }) => {
-                return Err(Error::failure(format!(
-                    "the plan would replace volume {name} and lose its data: drydock never does that"
-                )));
-            }
-            Change::Create if !matches!(action, VolumeAction::New { .. }) => {
+        let loses = match resource.action {
+            Change::Replace => true,
+            Change::Delete => !destroy,
+            Change::Create if !new => {
                 return Err(Error::failure(format!(
                     "the plan would make a new volume {name}: only storage new makes one"
                 )));
             }
-            _ => {}
+            _ => false,
+        };
+        if loses {
+            return Err(Error::failure(format!(
+                "the plan would replace volume {name} and lose its data: drydock never does that"
+            )));
         }
     }
     Ok(())
@@ -253,6 +259,14 @@ impl<'a> Engine<'a> {
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let target = server.and_then(|server| snapshot.servers.remove(server));
         let row = snapshot.volumes.remove(name);
+        let target_holds = target
+            .as_ref()
+            .and_then(|row| row.state.as_ref()?.output("instance_id"))
+            .and_then(|instance| {
+                snapshot.volumes.iter().find_map(|(other, held)| {
+                    (held.record.instance.as_ref()?.as_str() == instance).then(|| other.clone())
+                })
+            });
         let mut dir = self.workdir.volume(lock, name, row.as_ref())?;
         dir.claim(self.item.vault_id()?)?;
         if tofu::still_running(&dir.state_path()) {
@@ -293,6 +307,7 @@ impl<'a> Engine<'a> {
             left,
             removed,
             target,
+            target_holds,
         })
     }
 
@@ -349,6 +364,11 @@ impl<'a> Engine<'a> {
                     return Err(Error::failure(format!(
                         "volume {name} is attached to {}: it is freed when that server is destroyed",
                         holder(record, other.as_str())
+                    )));
+                }
+                if let Some(other) = &held.target_holds {
+                    return Err(Error::failure(format!(
+                        "{server} already holds volume {other}: a server holds one volume"
                     )));
                 }
                 let attach = step(
