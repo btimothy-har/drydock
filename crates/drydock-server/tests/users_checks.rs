@@ -48,7 +48,7 @@ fn assert_refused_before_any_change(world: &World, case: &str, message: &str) {
 
 #[test]
 fn an_account_or_a_record_with_another_id_than_the_name_gives_is_refused_before_any_change() {
-    let rows: [(&str, Damage, &str); 3] = [
+    let rows: [(&str, Damage, &str); 4] = [
         (
             "the account has another id than the name gives",
             Box::new(|w| {
@@ -56,7 +56,7 @@ fn an_account_or_a_record_with_another_id_than_the_name_gives_is_refused_before_
                     l.replace("app-hearth:x:51391:51391", "app-hearth:x:20005:20005")
                 });
             }),
-            "app-hearth has uid 20005, expected 51391 from its name",
+            "users: app-hearth has uid 20005, expected 51391 from its name",
         ),
         (
             "the state records another id than the name gives",
@@ -65,7 +65,7 @@ fn an_account_or_a_record_with_another_id_than_the_name_gives_is_refused_before_
                 state["apps"]["hearth"]["uid"] = 20001.into();
                 fs::write(w.state_file(), state.to_string()).unwrap();
             }),
-            "app-hearth has uid 20001, expected 51391 from its name",
+            "users: app-hearth has uid 20001, expected 51391 from its name",
         ),
         (
             "an account of the app outside the app range, with no state",
@@ -75,7 +75,16 @@ fn an_account_or_a_record_with_another_id_than_the_name_gives_is_refused_before_
                     l.replace("app-hearth:x:51391:51391", "app-hearth:x:1500:1500")
                 });
             }),
-            "app-hearth has uid 1500, expected 51391 from its name",
+            "users: app-hearth has uid 1500, expected 51391 from its name",
+        ),
+        (
+            "the account has the right uid and another primary group",
+            Box::new(|w| {
+                rewrite_passwd(w, |l| {
+                    l.replace("app-hearth:x:51391:51391", "app-hearth:x:51391:100")
+                });
+            }),
+            "users: app-hearth has gid 100, expected 51391 from its name",
         ),
     ];
     for (case, damage, message) in rows {
@@ -103,7 +112,7 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
                 world.desired(&["ah", "cv"]);
                 world
             },
-            "app-cv would have uid 31731, which app-ah has: rename app cv",
+            "users: app-cv would have uid 31731, which app-ah has: rename app cv",
         ),
         (
             "a new app against an app of the state that is earlier in name order",
@@ -112,7 +121,7 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
                 world.desired(&["ah", "cv"]);
                 world
             },
-            "app-cv would have uid 31731, which app-ah has: rename app cv",
+            "users: app-cv would have uid 31731, which app-ah has: rename app cv",
         ),
         (
             "a new app against an app of the state that is later in name order",
@@ -121,7 +130,7 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
                 world.desired(&["ah", "cv"]);
                 world
             },
-            "app-ah would have uid 31731, which app-cv has: rename app ah",
+            "users: app-ah would have uid 31731, which app-cv has: rename app ah",
         ),
         (
             "a new app against a retired app",
@@ -132,7 +141,7 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
                 world.desired(&["cv"]);
                 world
             },
-            "app-cv would have uid 31731, which app-ah (retired) has: rename app cv",
+            "users: app-cv would have uid 31731, which app-ah (retired) has: rename app cv",
         ),
         (
             "an account that is not an app's",
@@ -142,7 +151,7 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
                 world.desired(&["alpha"]);
                 world
             },
-            "app-alpha would have uid 58717, which postgres has: rename app alpha",
+            "users: app-alpha would have uid 58717, which postgres has: rename app alpha",
         ),
         (
             "a group with no account",
@@ -152,7 +161,7 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
                 world.desired(&["alpha"]);
                 world
             },
-            "app-alpha would have uid 58717, which staff2 has: rename app alpha",
+            "users: app-alpha would have uid 58717, which staff2 has: rename app alpha",
         ),
     ];
     for (case, setup, message) in rows {
@@ -162,24 +171,70 @@ fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_ch
 
 #[test]
 fn sub_ids_that_overlap_those_of_another_owner_are_refused_before_any_change() {
+    // alpha's block is 2737357312-2737422847. bob's range ends at 4295067295: his count does not
+    // fit 32 bits.
+    let rows = [
+        ("etc/subuid", "someone:2737357312:10", "someone"),
+        ("etc/subgid", "someone:2737357312:10", "someone"),
+        ("etc/subuid", "someone:2737422847:1", "someone"),
+        ("etc/subuid", "bob:100000:4294967296", "bob"),
+    ];
+    for (file, line, owner) in rows {
+        let world = World::new();
+        fs::write(world.root.join(file), format!("{line}\n")).unwrap();
+        world.desired(&["alpha"]);
+        let message = format!(
+            "users: app-alpha's sub-ids 2737357312-2737422847 overlap those of {owner} in /{file}"
+        );
+
+        assert_refused_before_any_change(&world, &format!("{file} {line}"), &message);
+    }
+}
+
+#[test]
+fn sub_ids_next_to_the_block_of_an_app_are_not_an_overlap() {
     // alpha's block is 2737357312-2737422847.
     let rows = [
-        (
-            "etc/subuid",
-            "app-alpha's sub-ids 2737357312-2737422847 overlap those of someone in /etc/subuid",
-        ),
-        (
-            "etc/subgid",
-            "app-alpha's sub-ids 2737357312-2737422847 overlap those of someone in /etc/subgid",
-        ),
+        ("etc/subuid", "someone:2737357311:1"),
+        ("etc/subgid", "someone:2737422848:5"),
     ];
-    for (file, message) in rows {
+    for (file, line) in rows {
         let world = World::new();
-        fs::write(world.root.join(file), "someone:2737357312:10\n").unwrap();
+        fs::write(world.root.join(file), format!("{line}\n")).unwrap();
         world.desired(&["alpha"]);
 
-        assert_refused_before_any_change(&world, file, message);
+        world.plan("users").unwrap();
+        world.apply("users").unwrap();
+
+        assert_eq!(
+            fs::read_to_string(world.root.join(file)).unwrap(),
+            format!("{line}\napp-alpha:2737357312:65536\n"),
+            "{file}"
+        );
     }
+}
+
+#[test]
+fn a_stale_sub_id_line_of_another_wanted_app_over_a_block_is_replaced_not_refused() {
+    let world = World::new();
+    fs::write(
+        world.root.join("etc/subuid"),
+        "app-hearth:2737357312:65536\n",
+    )
+    .unwrap();
+    world.desired(&["alpha", "hearth"]);
+
+    world.plan("users").unwrap();
+    world.apply("users").unwrap();
+
+    for file in ["etc/subuid", "etc/subgid"] {
+        assert_eq!(
+            fs::read_to_string(world.root.join(file)).unwrap(),
+            "app-alpha:2737357312:65536\napp-hearth:2257240576:65536\n",
+            "{file}"
+        );
+    }
+    assert!(world.plan("users").unwrap().is_empty());
 }
 
 fn rename_app(request: &mut serde_json::Value, name: &str) {
@@ -650,7 +705,7 @@ fn links_an_app_plants_are_never_followed_by_a_key_change_or_a_retire() {
 }
 
 #[test]
-fn a_purged_app_can_come_back_with_its_recorded_id() {
+fn a_purged_app_can_come_back_with_its_recorded_id_and_its_sub_ids() {
     let world = retired_hearth();
     run_purge(&world, "hearth").0.unwrap();
 
@@ -664,6 +719,17 @@ fn a_purged_app_can_come_back_with_its_recorded_id() {
             folder("hearth")
         ]
     );
+
+    world.apply("users").unwrap();
+
+    for file in ["etc/subuid", "etc/subgid"] {
+        let text = fs::read_to_string(world.root.join(file)).unwrap();
+        let hearth: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("app-hearth:"))
+            .collect();
+        assert_eq!(hearth, ["app-hearth:2257240576:65536"], "{file}");
+    }
 }
 
 #[test]

@@ -452,6 +452,30 @@ fn a_failed_build_keeps_the_old_commit_in_the_state_so_the_next_apply_builds_aga
 }
 
 #[test]
+fn an_account_made_just_before_a_crash_gets_its_sub_ids_when_it_is_adopted() {
+    let world = applied(&["alpha"]);
+    fs::remove_file(world.state_file()).unwrap();
+    for file in ["etc/subuid", "etc/subgid"] {
+        fs::write(world.root.join(file), "").unwrap();
+    }
+
+    assert_eq!(
+        world.plan("users").unwrap(),
+        [tools_step(), vault_step(), user_step("alpha", "changed")]
+    );
+    world.apply("users").unwrap();
+
+    for file in ["etc/subuid", "etc/subgid"] {
+        assert_eq!(
+            fs::read_to_string(world.root.join(file)).unwrap(),
+            "app-alpha:2737357312:65536\n",
+            "{file}"
+        );
+    }
+    assert!(world.plan("users").unwrap().is_empty());
+}
+
+#[test]
 fn a_staged_commit_that_is_not_a_commit_stops_the_apply_naming_the_file() {
     let world = World::new();
     world.desired(&["alpha"]);

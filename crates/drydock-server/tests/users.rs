@@ -932,13 +932,6 @@ fn the_uid_and_sub_id_range_of_every_app_come_from_its_name_and_these_numbers_ne
             "{file}"
         );
     }
-    assert_eq!(
-        calls_of(&world, "usermod")[..2],
-        [
-            "usermod [--add-subuids] [2737357312-2737422847] [app-alpha]",
-            "usermod [--add-subgids] [2737357312-2737422847] [app-alpha]"
-        ]
-    );
 }
 
 #[test]

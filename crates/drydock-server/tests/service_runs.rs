@@ -86,11 +86,7 @@ impl Server {
             "root:x:0:0::/root:/bin/sh\ndrydock:x:995:995::/home/drydock:/usr/sbin/nologin\n",
         )
         .unwrap();
-        fs::write(
-            paths.passwd().with_file_name("group"),
-            "root:x:0:\ndrydock:x:995:\n",
-        )
-        .unwrap();
+        fs::write(paths.group(), "root:x:0:\ndrydock:x:995:\n").unwrap();
         let server = Server { world };
         server.set_state(json!({}));
         server.set_live(false);
