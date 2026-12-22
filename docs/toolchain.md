@@ -67,7 +67,7 @@ Before the first run:
 
 1. Install [Nix](https://nixos.org/download/). drydock runs it from `/nix/var/nix/profiles/default/bin/nix`; if yours is elsewhere, set `DRYDOCK_NIX` to its absolute path.
 2. For `private`, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings. `DRYDOCK_TAILSCALE` names another `tailscale`.
-3. For signing with `identity`, import your SSH key into 1Password as an SSH Key item.
+3. For signing with `identity`, import your SSH key into 1Password as an SSH Key item, and have the [1Password app](https://1password.com/downloads/mac) in `/Applications`: its signing helper signs your commits.
 4. If a shell file of yours holds a token or key in plain text, move it into a 1Password item and use it through `op`: a shell plugin, `op run` or an Environment.
 
 Then run:
@@ -76,9 +76,9 @@ Then run:
 drydock toolchain --mac --profile identity --profile development --profile desk
 ```
 
-Without Nix, drydock stops before it reads anything and says where to get it. The first run with `identity` makes the item `personal` and stops. Fill in `name`, `email` and `signing key` (the public half of your key, one line starting `ssh-`), as in [your details](#your-details-in-1password), and run the same command again.
+Run it as your own account, without sudo. Without Nix, drydock stops before it reads anything and says where to get it. The first run with `identity` makes the item `personal` and stops. Fill in `name`, `email` and `signing key` (the public half of your key, one line starting `ssh-`), as in [your details](#your-details-in-1password), and run the same command again.
 
-drydock shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address for every plan and never stores it.
+drydock shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address for every plan and never keeps it in 1Password. It refuses an address that isn't one Tailscale gives out.
 
 If drydock is stopped during a switch, the switch keeps running. Until it ends, the next run says so and asks you to run the same command again when it ends.
 
@@ -95,4 +95,4 @@ drydock never makes these fields, and removes one left empty the next time it wr
 
 ## Old versions
 
-Each time drydock installs or changes a toolchain, it keeps the current one and removes the versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the run still succeeds, with a warning.
+Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the run still succeeds, with a warning.
