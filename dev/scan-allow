@@ -39,3 +39,8 @@ email crates/drydock-server/tests/storage.rs user@20002.service
 
 # The first line of the key pair a test has an add make.
 key crates/drydock/tests/engine_app_run.rs BEGIN OPENSSH PRIVATE KEY
+
+# The dummy name and email of the item `personal` a test has a toolchain read.
+email crates/drydock-core/tests/types.rs test1@example.com
+email crates/drydock/tests/one_password_store.rs test1@example.com
+email crates/drydock/tests/engine_toolchain.rs test1@example.com

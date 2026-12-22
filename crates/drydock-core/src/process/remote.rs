@@ -1,6 +1,6 @@
 //! The text `ssh` runs on the server, and the fixed commands the Mac sends.
 
-use crate::paths::{build_script, fetch_script, locked, stage_script};
+use crate::paths::{build_script, exit_lock_busy, fetch_script, locked, stage_script};
 use crate::types::{
     AppName, CloudflareHash, CommitSha, DiskSerial, ReleaseVersion, ServerRelease, Sha256,
 };
@@ -162,4 +162,27 @@ pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
         Some(serial) => cmd.arg(serial),
         None => cmd,
     }
+}
+
+/// The remote text that prints the toolchain marker of the login's account, or nothing when
+/// no toolchain switch has ended well there.
+pub fn toolchain_marker_cmd() -> RemoteCmd {
+    RemoteCmd::literal(
+        "sh -c 'cat \"$HOME/.local/state/drydock/toolchain.applied\" 2>/dev/null; exit 0'",
+    )
+}
+
+/// The remote text that unpacks the tar on standard input as the account's toolchain tree and
+/// runs its `toolchain.sh`, as the login's own account, under a lock of that account; exits
+/// `EXIT_LOCK_BUSY` at once when another switch holds it. The marker goes before the switch and
+/// is written, `tree` and `values` on two lines, only once the switch ended well, so a switch
+/// that failed or was cut is never taken for done. The lock stays out of what the switch starts.
+pub fn toolchain_cmd(tree: &CommitSha, values: &Sha256) -> RemoteCmd {
+    RemoteCmd::literal(concat!(
+        "sh -c 'set -e; d=\"$HOME/.local/state/drydock\"; mkdir -p \"$d\"; exec 9>>\"$d/toolchain.lock\"; flock -n -E ",
+        exit_lock_busy!(),
+        " 9; rm -f \"$d/toolchain.applied\"; rm -rf \"$d/toolchain\"; mkdir \"$d/toolchain\"; tar -x -C \"$d/toolchain\"; sh \"$d/toolchain/toolchain.sh\" 9>&-; printf \"%s\\n%s\\n\" \"$1\" \"$2\" >\"$d/toolchain.applied.new\"; mv \"$d/toolchain.applied.new\" \"$d/toolchain.applied\"' sh",
+    ))
+    .arg(tree)
+    .arg(values)
 }

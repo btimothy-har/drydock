@@ -10,13 +10,13 @@ use drydock_core::process::Runner;
 use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 
 use super::ask::{confirm, confirm_name, type_name};
-use super::interrupt;
+use super::{interrupt, toolchain};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, StorageChoice};
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json", "purge", "standard"],
@@ -89,7 +89,10 @@ impl Order for Action {
     fn yes(&self) -> Yes<'_> {
         match self {
             Action::Destroy { name, .. } => Yes::Name(name.as_str()),
-            Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => Yes::Asked,
+            Action::New { .. }
+            | Action::AddApp { .. }
+            | Action::RemoveApp { .. }
+            | Action::Toolchain { .. } => Yes::Asked,
         }
     }
 
@@ -99,7 +102,12 @@ impl Order for Action {
 }
 
 pub fn parse(args: &[String]) -> Result<Request> {
-    let parsed = read(&OPTIONS, args.iter().cloned())?;
+    let toolchain::Lists {
+        rest,
+        profiles,
+        packages,
+    } = toolchain::lists(args)?;
+    let parsed = read(&OPTIONS, rest.into_iter())?;
     let [command, name] = parsed.positionals.as_slice() else {
         return Err(Error::usage(USAGE));
     };
@@ -122,9 +130,13 @@ pub fn parse(args: &[String]) -> Result<Request> {
             storage: storage
                 .map(|word| storage_choice(word, standard))
                 .transpose()?,
+            profiles,
+            packages,
         },
         "destroy"
             if !standard
+                && profiles.is_none()
+                && packages.is_none()
                 && ["region", "size", "storage"]
                     .iter()
                     .all(|option| !parsed.values.contains_key(*option)) =>

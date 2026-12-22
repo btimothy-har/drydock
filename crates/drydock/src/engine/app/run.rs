@@ -21,7 +21,7 @@ use crate::store::Write;
 use crate::tofu::Tofu;
 
 // The run's events, and how it ends.
-pub(super) struct Course<'r> {
+pub(in crate::engine) struct Course<'r> {
     out: &'r mut dyn FnMut(Event),
     stop: &'r dyn Fn() -> bool,
     ending: Ending,
@@ -30,7 +30,10 @@ pub(super) struct Course<'r> {
 }
 
 impl<'r> Course<'r> {
-    pub(super) fn new(out: &'r mut dyn FnMut(Event), stop: &'r dyn Fn() -> bool) -> Course<'r> {
+    pub(in crate::engine) fn new(
+        out: &'r mut dyn FnMut(Event),
+        stop: &'r dyn Fn() -> bool,
+    ) -> Course<'r> {
         Course {
             out,
             stop,
@@ -50,7 +53,7 @@ impl<'r> Course<'r> {
 
     // Asks `stop` at the top of a step; true while the run goes on, false once it failed or was
     // stopped. A stop heard while the last step ran is never asked, so it ends done.
-    pub(super) fn asked(&mut self) -> bool {
+    pub(in crate::engine) fn asked(&mut self) -> bool {
         if self.ending == Ending::Done && (self.stop)() {
             self.ending = Ending::Stopped;
         }
@@ -70,7 +73,7 @@ impl<'r> Course<'r> {
     }
 
     // One plan step of one piece of work; whether the run goes on.
-    pub(super) fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
+    pub(in crate::engine) fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
         self.start(at);
         match work() {
             Ok(()) => self.emit(Event::StepDone { step: at }),
@@ -110,7 +113,7 @@ impl<'r> Course<'r> {
         }
     }
 
-    pub(super) fn finish(&mut self) -> Ending {
+    pub(in crate::engine) fn finish(&mut self) -> Ending {
         self.emit(Event::Finished {
             ending: self.ending,
         });
@@ -120,7 +123,11 @@ impl<'r> Course<'r> {
 
 // A plan made again under the lock the run holds is run only when it is the plan shown and no
 // earlier run has left something to store first.
-pub(super) fn refuse_unless_shown(held: &Prepared, planned: &Plan, shown: &Plan) -> Result<()> {
+pub(in crate::engine) fn refuse_unless_shown(
+    held: &Prepared,
+    planned: &Plan,
+    shown: &Plan,
+) -> Result<()> {
     if held.left.is_none() && planned == shown {
         return Ok(());
     }

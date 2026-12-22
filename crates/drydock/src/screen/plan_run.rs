@@ -47,6 +47,7 @@ pub fn heading(action: &Action) -> String {
         Action::AddApp { server, app, .. } => format!("add \"{app}\" to \"{server}\""),
         Action::RemoveApp { app, server, .. } => format!("remove \"{app}\" from \"{server}\""),
         Action::Destroy { name, .. } => format!("destroy \"{name}\""),
+        Action::Toolchain { server, .. } => format!("toolchain \"{server}\""),
     };
     clipped(&words, HEADING_WIDTH)
 }

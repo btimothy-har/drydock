@@ -22,6 +22,9 @@ pub const SSH_KEY: &str = "ssh key: ";
 /// What the target of the step that stops the tunnel connector of a server is.
 pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
 
+/// What the target of the step that switches a server's toolchain starts with.
+pub const TOOLCHAIN: &str = "toolchain: ";
+
 /// The volume a person asked a new server to have: a new one of this size and kind, named
 /// `<server>-data`, or a free one drydock already holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +156,11 @@ impl Step {
         self.account == Account::Server
             && self.verb == Verb::Install
             && self.target == SERVER_INSTALL
+    }
+
+    /// The step of a new server's plan that switches its toolchain.
+    pub fn applies_the_toolchain(&self) -> bool {
+        self.account == Account::Server && self.target.starts_with(TOOLCHAIN)
     }
 
     /// The step that takes the server's machine out of Tailscale.

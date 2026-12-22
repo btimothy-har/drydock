@@ -889,6 +889,8 @@ fn new_server(storage: Option<StorageChoice>) -> Action {
         region: None,
         size: None,
         storage,
+        profiles: None,
+        packages: None,
     }
 }
 

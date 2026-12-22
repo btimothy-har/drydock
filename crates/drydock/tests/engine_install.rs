@@ -19,7 +19,7 @@ fn a_server_with_no_build_is_staged_and_built_once_its_first_setup_is_done() {
     assert_eq!(ran.ending, Ending::Done);
     assert_eq!(
         world.recorded("install-calls"),
-        "setup\nprobe\nstage\nbuild\n"
+        "setup\nprobe\nstage\nbuild\nmarker\ntoolchain\n"
     );
 }
 
@@ -32,7 +32,10 @@ fn a_server_that_holds_this_trees_build_is_only_asked() {
     let ran = world.go(&|| false);
 
     assert_eq!(ran.ending, Ending::Done);
-    assert_eq!(world.recorded("install-calls"), "setup\nprobe\n");
+    assert_eq!(
+        world.recorded("install-calls"),
+        "setup\nprobe\nmarker\ntoolchain\n"
+    );
 }
 
 // A build started before cloud-init has installed Nix would find none.
@@ -63,7 +66,7 @@ fn a_failed_build_fails_the_install_step_and_the_run_still_records_the_server() 
 
     assert_eq!(
         story(&ran.events),
-        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, failed 3, start 4, done 4, Failed"
+        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, failed 3, start 5, done 5, Failed"
     );
     let said = what_failed(&ran.events);
     assert!(said.starts_with("the build on the server failed"), "{said}");
@@ -91,6 +94,6 @@ fn a_run_again_after_a_failed_build_makes_no_machine_and_builds_again() {
     assert_eq!(world.applies(), 1);
     assert_eq!(
         world.recorded("install-calls"),
-        "setup\nprobe\nstage\nbuild\nsetup\nprobe\nstage\nbuild\n"
+        "setup\nprobe\nstage\nbuild\nsetup\nprobe\nstage\nbuild\nmarker\ntoolchain\n"
     );
 }

@@ -22,6 +22,8 @@ fn new_orchard(region: Option<&str>, storage: StorageChoice) -> Action {
         region: region.map(|r| VendorWord::try_from(r.to_owned()).unwrap()),
         size: None,
         storage: Some(storage),
+        profiles: None,
+        packages: None,
     }
 }
 
@@ -69,6 +71,8 @@ fn new_plum(storage: StorageChoice) -> Action {
         region: None,
         size: None,
         storage: Some(storage),
+        profiles: None,
+        packages: None,
     }
 }
 
@@ -136,6 +140,7 @@ fn a_new_volume_is_made_before_the_server_and_attached_and_mounted_after_its_ins
             ),
             row(Account::OnePassword, Verb::Record, "volume: orchard-data"),
             row(Account::Server, Verb::Mount, "volume: orchard-data"),
+            row(Account::Server, Verb::Install, "toolchain: base, private"),
             row(Account::OnePassword, Verb::Record, "server: orchard"),
         ]
     );
@@ -166,6 +171,7 @@ fn a_free_volume_given_by_name_is_read_at_vultr_first_and_not_made() {
             ),
             row(Account::OnePassword, Verb::Record, "volume: data"),
             row(Account::Server, Verb::Mount, "volume: data"),
+            row(Account::Server, Verb::Install, "toolchain: base, private"),
             row(Account::OnePassword, Verb::Record, "server: orchard"),
         ]
     );
@@ -260,6 +266,8 @@ fn a_volume_that_cannot_go_with_the_server_is_refused_before_anything_is_made() 
                 region: None,
                 size: None,
                 storage: Some(forty_gb()),
+                profiles: None,
+                packages: None,
             },
             "a-server-with-a-long-name-xyz-data, which is not a volume name",
         ),

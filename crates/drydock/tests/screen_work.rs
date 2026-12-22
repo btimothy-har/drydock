@@ -17,8 +17,7 @@ use drydock_core::error::Result;
 use engine_rig::{World, orchard, story};
 use screen_rig::CountingStore;
 
-const DONE: &str =
-    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
+const DONE: &str = "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
 
 fn planned(world: &World) -> Vec<Msg> {
     let mut sent = Vec::new();
@@ -131,7 +130,7 @@ fn a_stopped_run_is_still_followed_by_the_home_read_after_it() {
 
     let (events, ran) = run(&world, world.store(), &plan, Some(0));
 
-    assert_eq!(story(&events), "start 0, done 0, start 4, done 4, Stopped");
+    assert_eq!(story(&events), "start 0, done 0, start 5, done 5, Stopped");
     assert_eq!(ran.unwrap().servers.len(), 1);
 }
 
