@@ -20,7 +20,8 @@
 //! - `plan-renames-label`: the plan also sets back a label the console renamed;
 //! - `vultr-makes-size`: the size Vultr gives the volume at an apply that makes or changes it,
 //!   whatever was asked;
-//! - `volume-apply-fails`: an apply fails and leaves the state as it was.
+//! - `volume-apply-fails`: an apply fails and leaves the state as it was;
+//! - `refresh-fails`: a refresh fails and writes no copy.
 
 use std::collections::BTreeSet;
 
@@ -75,6 +76,10 @@ show)
     echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{$label\"attached_to_instance\":\"$on\",\"size_gb\":${size:-0}},\"after\":{$relabel\"attached_to_instance\":\"$to\",\"size_gb\":$ask}}}]}" ;;
 apply)
     if [ -n "$refresh" ]; then
+        if [ -e "$d/refresh-fails" ]; then
+            echo '{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Vultr did not answer"}}'
+            exit 1
+        fi
         [ -e "$d/attached-at-vultr" ] && on=$(cat "$d/attached-at-vultr")
         [ -e "$d/size-at-vultr" ] && size=$(cat "$d/size-at-vultr")
         # A refresh reads back only what the state holds, as OpenTofu's does.

@@ -349,6 +349,37 @@ fn a_volume_vultr_lists_free_or_no_longer_lists_is_destroyed_and_forgotten() {
     }
 }
 
+// The folder's state without the volume is the only evidence that the destroy's own apply
+// removed it: a refresh that fails, or a forget 1Password refuses, leaves it there for the rerun.
+#[test]
+fn a_destroy_after_its_own_delete_keeps_the_state_without_the_volume_until_1password_forgets_it() {
+    let cases = [
+        ("the refresh fails", "refresh-fails", None),
+        (
+            "1Password refuses to forget the volume",
+            "vultr-lost-it",
+            Some("1Password is unreachable"),
+        ),
+    ];
+    for (case, knob, refuses) in cases {
+        let world = with_orchard();
+        data_lost_in_the_folder_alone(&world);
+        let state = world.work.join("volumes/data/terraform.tfstate");
+        let left = std::fs::read(&state).unwrap();
+        let world = match refuses {
+            Some(said) => world.refusing_writes(said),
+            None => world,
+        };
+        world.set(knob, "");
+
+        let ran = world.volume(&destroy_data()).unwrap();
+
+        assert_eq!(ran.ending, Ending::Failed, "{case}");
+        assert_eq!(std::fs::read(&state).ok(), Some(left), "{case}");
+        assert!(world.data_row().is_some(), "{case}");
+    }
+}
+
 #[test]
 fn a_folder_state_that_lost_the_volume_is_not_stored_outside_a_destroy() {
     let world = with_orchard();
