@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Proves recipe/ and recipe-volume/ without an account: validates, tests with mocked providers, and checks
-# the cloud-init template. Needs tofu, cloud-init and jq on PATH and the public
+# Proves recipe/server/ and recipe/volume/ without an account: validates, tests with mocked
+# providers, and checks the cloud-init template. Needs tofu, cloud-init and jq on PATH and the public
 # plugin registry; creates nothing and calls no provider API.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,28 +12,30 @@ young=$(mktemp)
 rendered=$(mktemp)
 scratch=$(mktemp -d)
 trap 'rm -rf "$young" "$rendered" "$scratch"' EXIT
-jq --arg today "$(date -u +%F)" '.[0].released = $today' pins.json >"$young"
+jq --arg today "$(date -u +%F)" '.[0].released = $today' server/pins.json >"$young"
 if ./check-pins.sh "$young" 2>/dev/null; then
   echo "check-pins.sh accepted a pin released today" >&2
   exit 1
 fi
 # ...and a provider that versions.tf uses without a pin.
-jq 'map(select(.name != "vultr"))' pins.json >"$young"
+jq 'map(select(.name != "vultr"))' server/pins.json >"$young"
 if ./check-pins.sh "$young" 2>/dev/null; then
   echo "check-pins.sh accepted a provider with no pin" >&2
   exit 1
 fi
-# ...whatever form its source takes (a hyphen, a registry host): the script reads versions.tf
+# ...whatever form its source takes (a hyphen, a registry host): the script reads server/versions.tf
 # beside itself, so run a copy next to a versions.tf that adds such a provider.
-cp check-pins.sh pins.json "$scratch/"
-{ cat versions.tf; echo 'source = "registry.opentofu.org/hashicorp/google-beta"'; } >"$scratch/versions.tf"
+mkdir "$scratch/server"
+cp check-pins.sh "$scratch/"
+cp server/pins.json "$scratch/server/"
+{ cat server/versions.tf; echo 'source = "registry.opentofu.org/hashicorp/google-beta"'; } >"$scratch/server/versions.tf"
 if "$scratch/check-pins.sh" 2>/dev/null; then
   echo "check-pins.sh missed a provider with a registry host and a hyphen in its source" >&2
   exit 1
 fi
 
 # The volume's description is held to the same pins: its own, refused when young or missing.
-volume=../recipe-volume
+volume=$PWD/volume
 ./check-pins.sh "$volume/pins.json" "$volume/versions.tf"
 jq --arg today "$(date -u +%F)" '.[0].released = $today' "$volume/pins.json" >"$young"
 if ./check-pins.sh "$young" "$volume/versions.tf" 2>/dev/null; then
@@ -46,6 +48,7 @@ if ./check-pins.sh "$young" "$volume/versions.tf" 2>/dev/null; then
   exit 1
 fi
 
+cd server
 tofu init -backend=false -input=false
 tofu validate
 tofu test

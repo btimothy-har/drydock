@@ -1,5 +1,5 @@
-//! Embeds what the binary carries: the OpenTofu recipes of a server (`../../recipe`) and of a
-//! volume (`../../recipe-volume`), each the top-level files that tofu reads: the configuration,
+//! Embeds what the binary carries: the OpenTofu recipes of a server (`../../recipe/server`) and of
+//! a volume (`../../recipe/volume`), each the top-level files that tofu reads: the configuration,
 //! its templates, `pins.json` and the provider lock; their tests, their checks and their notes
 //! stay in the repository. And the server's tree (`../../server`
 //! with its links followed, as `tree_walk` selects it).
@@ -23,8 +23,8 @@ fn is_recipe_file(name: &str) -> bool {
 }
 
 fn main() {
-    embed_recipe("recipe", "FILES", "recipe_files.rs");
-    embed_recipe("recipe-volume", "VOLUME_FILES", "volume_files.rs");
+    embed_recipe("recipe/server", "FILES", "recipe_files.rs");
+    embed_recipe("recipe/volume", "VOLUME_FILES", "volume_files.rs");
     embed_server_tree();
     embed_release();
 }
@@ -59,7 +59,7 @@ fn embed_recipe(folder: &str, constant: &str, out: &str) {
     println!("cargo:rerun-if-changed={}", recipe.display());
 
     let mut names: Vec<String> = fs::read_dir(&recipe)
-        .expect("the recipe folders are two folders above the crate")
+        .expect("the recipe folders are in `recipe/`, two folders above the crate")
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|name| is_recipe_file(name))
         .collect();

@@ -1,7 +1,7 @@
 name: Container
 
 # Builds what a server is built from, the way a server builds it (the tree the Mac stages, with
-# Nix installed from the release pinned in recipe/pins.json), then runs the server program's
+# Nix installed from the release pinned in recipe/server/pins.json), then runs the server program's
 # privileged steps as root in a clean Ubuntu container. A Nix install and a Rust build make it
 # take about ten minutes, so it runs only when what it proves changes.
 on:
@@ -10,13 +10,13 @@ on:
     paths:
       - crates/**
       - server/**
-      - recipe/pins.json
+      - recipe/server/pins.json
       - .github/workflows/container.yml
   pull_request:
     paths:
       - crates/**
       - server/**
-      - recipe/pins.json
+      - recipe/server/pins.json
       - .github/workflows/container.yml
   workflow_dispatch:
 
@@ -38,8 +38,8 @@ jobs:
       # against the hash pinned beside the one cloud-init uses.
       - name: Install Nix
         run: |
-          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/pins.json)
-          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/pins.json)
+          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/server/pins.json)
+          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/server/pins.json)
           curl -fsSL -o /tmp/nix-install "https://releases.nixos.org/nix/nix-$version/install"
           echo "$sha256  /tmp/nix-install" | sha256sum -c -
           sh /tmp/nix-install --daemon --yes
