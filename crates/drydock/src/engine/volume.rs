@@ -261,7 +261,7 @@ impl<'a> Engine<'a> {
             }
             let step = first + n;
             emit(Event::StepStarted { step });
-            let more = n + 1 < rows.len();
+            let more = rows[n + 1..].iter().any(|r| !r.mounts_a_volume());
             if let Err(e) = self.volume_step(lock, &mut held, action, s, step, more, emit) {
                 emit(Event::StepFailed {
                     step,
@@ -298,8 +298,8 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let target = server.and_then(|server| snapshot.servers.remove(server));
-        let row = snapshot.volumes.remove(name);
         // Another volume on the target's instance, as its item or a killed run's leftover says.
+        let row = snapshot.volumes.remove(name);
         let target_holds = match target
             .as_ref()
             .and_then(|row| row.state.as_ref()?.output("instance_id"))
@@ -432,7 +432,7 @@ impl<'a> Engine<'a> {
                 );
                 (
                     format!("Attach volume {name} to {server}"),
-                    vec![attach, record_row()],
+                    vec![attach, record_row(), Step::mount(name)],
                 )
             }
             VolumeAction::Grow { size_gb, .. } => {
@@ -506,8 +506,33 @@ impl<'a> Engine<'a> {
                 }
                 Ok(())
             }
+            (Account::Server, _) => self.mount_attached(held, action, step, emit),
             _ => self.change_volume(lock, held, action, step, emit),
         }
+    }
+
+    // The server's apply that mounts the volume the attach put on it. The volume stays attached
+    // when the server cannot do it, and the same command again finds it so and runs only this.
+    fn mount_attached(
+        &self,
+        held: &Held,
+        action: &VolumeAction,
+        step: usize,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<()> {
+        let VolumeAction::Attach { name, server } = action else {
+            return Err(Error::failure("only an attach mounts a volume"));
+        };
+        let instance = self.target_instance(held, server)?;
+        let mut notes = Vec::new();
+        let mounted = self.mount_volume(server, instance, &mut notes);
+        Self::told(step, &mut notes, emit);
+        mounted.map_err(|e| {
+            Error::failure(format!(
+                "{}: volume {name} stays attached to {server}: run the same command again to mount it",
+                e.message
+            ))
+        })
     }
 
     // The Vultr row: the volume made, attached, grown or removed by its own stack.

@@ -106,6 +106,7 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
                     "volume: data (attach to orchard)",
                 ),
                 (Account::OnePassword, Verb::Record, "volume: data"),
+                (Account::Server, Verb::Mount, "volume: data"),
             ],
             data_on_orchard(40),
             vec![
@@ -208,6 +209,7 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
                     "volume: data (attach to orchard)",
                 ),
                 (Account::OnePassword, Verb::Record, "volume: data"),
+                (Account::Server, Verb::Mount, "volume: data"),
             ],
             data_on_orchard(45),
             vec![
@@ -230,6 +232,7 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
                     "volume: data (attach to orchard)",
                 ),
                 (Account::OnePassword, Verb::Record, "volume: data"),
+                (Account::Server, Verb::Mount, "volume: data"),
             ],
             data_on_orchard(40),
             vec!["init", "apply -refresh-only"],
@@ -246,6 +249,7 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
                     "volume: data (attach to orchard)",
                 ),
                 (Account::OnePassword, Verb::Record, "volume: data"),
+                (Account::Server, Verb::Mount, "volume: data"),
             ],
             data_on_orchard(40),
             vec![
@@ -399,6 +403,7 @@ fn a_run_killed_between_vultr_and_1password_is_finished_by_the_next_run() {
                     "volume: data (attach to orchard)",
                 ),
                 (Account::OnePassword, Verb::Record, "volume: data"),
+                (Account::Server, Verb::Mount, "volume: data"),
             ],
             Some(data_on_orchard(40)),
             2,
