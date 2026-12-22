@@ -48,8 +48,8 @@ for lock in server/flake.lock toolchain/flake.lock; do
 done
 for lock in "${locks[@]}"; do
   jq --argjson nixpkgs "$nixpkgs" --argjson home_manager "$home_manager" '
-    .nodes.nixpkgs.locked |= (. // error("no nixpkgs input") | . + $nixpkgs)
-    | .nodes["home-manager"].locked |= (. // error("no home-manager input") | . + $home_manager)' \
+    reduce ({nixpkgs: $nixpkgs, "home-manager": $home_manager} | to_entries[]) as $input (.;
+      if .nodes[$input.key] then .nodes[$input.key].locked += $input.value else error("no \($input.key) input") end)' \
     "$lock" >"$lock.new" || {
     rm -f "${locks[@]/%/.new}"
     fail "cannot update $lock"

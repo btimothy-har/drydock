@@ -12,7 +12,7 @@ cat >"$dir/gh" <<'EOF'
 #!/usr/bin/env bash
 case $2 in
 *NixOS/nixpkgs*) cat "$(dirname "$0")/nixpkgs.json" ;;
-*home-manager*) cat "$(dirname "$0")/home-manager.json" ;;
+*home-manager*until=*) cat "$(dirname "$0")/home-manager.json" ;;
 esac
 EOF
 cat >"$dir/nix" <<'EOF'
@@ -52,7 +52,6 @@ setup() { # with-toolchain|server-only
 }
 run() { (cd "$dir/root" && GH="$dir/gh" NIX="$dir/nix" dev/update-flake-lock.sh 2>&1); }
 lock_state() { cat "$dir/root"/*/flake.lock; }
-
 failures=0
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -70,6 +69,7 @@ for lock in server toolchain; do
   fi
 done
 cmp -s "$dir/root/server/flake.lock" "$dir/root/toolchain/flake.lock" || fail "both locks are the same file"
+[ "$(ls "$dir/root/server")" = flake.lock ] || fail "no temporary file is left after an update"
 
 setup server-only
 run || fail "a missing toolchain lock is no error"
@@ -105,6 +105,8 @@ bad_case "a revision that is not a hash" nixpkgs.json "[{\"timestamp\":\"$(days_
 bad_case "no Home Manager commit" home-manager.json '[]'
 bad_case "a Home Manager commit under 5 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 2)\"}}}]"
 bad_case "a prefetch of another revision" prefetch-home-manager.json "{\"locked\":{\"rev\":\"$(rev 9)\"}}"
-bad_case "a lock with no home-manager input" root/toolchain/flake.lock "$(jq 'del(.nodes["home-manager"])' "$repo/server/flake.lock")"
+for input in nixpkgs home-manager; do
+  bad_case "a lock with no $input input" root/toolchain/flake.lock "$(jq --arg i "$input" 'del(.nodes[$i])' "$repo/server/flake.lock")"
+done
 
 exit $((failures > 0))
