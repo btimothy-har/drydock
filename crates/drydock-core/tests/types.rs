@@ -189,7 +189,7 @@ fn a_volume_has_a_server_style_name_a_virtio_serial_and_one_of_two_kinds() {
         ("", false),
     ];
     let serials = [
-        ("sgp-5a603325fbc646", true),
+        ("sgp-0123456789abcd", true),
         ("A_b-1", true),
         ("a b", false),
     ];
