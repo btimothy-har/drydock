@@ -153,7 +153,7 @@ impl Settings {
     }
 }
 
-fn pretty(value: &impl Serialize) -> String {
+pub(crate) fn pretty(value: &impl Serialize) -> String {
     let mut json = serde_json::to_string_pretty(value).expect("these types serialise");
     json.push('\n');
     json
