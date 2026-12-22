@@ -1,6 +1,6 @@
-//! The OpenTofu recipes the binary carries: the files of `recipe/` (a server's) and of
-//! `recipe-volume/` (a volume's), embedded when it is built, and the name that tells one version
-//! of them from another.
+//! The OpenTofu recipes the binary carries: the files of `recipe/server/` (a server's) and
+//! of `recipe/volume/` (a volume's), embedded when it is built, and the name that tells one
+//! version of them from another.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::sha256::sha256_hex;

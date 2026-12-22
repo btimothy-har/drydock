@@ -41,10 +41,15 @@ type Embedded = &'static [(&'static str, &'static [u8])];
 #[test]
 fn each_embedded_recipe_is_the_recipe_files_of_its_folder_byte_for_byte_and_nothing_else() {
     let rows: [(&str, &str, Embedded, &[&str]); 2] = [
-        ("the server's", "recipe", recipe::files(), &RECIPE_FILES),
+        (
+            "the server's",
+            "recipe/server",
+            recipe::files(),
+            &RECIPE_FILES,
+        ),
         (
             "the volume's",
-            "recipe-volume",
+            "recipe/volume",
             recipe::volume_files(),
             &VOLUME_RECIPE_FILES,
         ),
