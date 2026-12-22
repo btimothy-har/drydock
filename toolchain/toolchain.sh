@@ -41,9 +41,11 @@ if [ -d "$nix_profiles" ]; then
     [ "${link##*/}" = "${current##*/}" ] || "$nix_store" -qR "$link" >>"$work/held" || true
   done <"$work/old"
   # Home Manager expires a generation by its link's own time. The one current until this switch
-  # may be the person's only way back, so it stays for 30 days from now.
-  if [ -n "$current" ] && [ -L "$nix_profiles/${current##*/}" ]; then
-    touch -h "$nix_profiles/${current##*/}"
+  # may be the person's only way back, so it stays for 30 days from now. Like the queries, this
+  # only keeps more: its failure never stops the switch.
+  if [ -L "$nix_profiles/${current##*/}" ]; then
+    touch -h "$nix_profiles/${current##*/}" ||
+      echo "toolchain.sh: warning: the generation current until now may be removed in less than $days days" >&2
   fi
 fi
 

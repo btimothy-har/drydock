@@ -12,14 +12,18 @@ mkdir -p "$dir/bin" "$dir/nix"
 # its arguments, one per [ ], to calls, and what it reads from standard input, one per <;
 # FAKE_<STEP> sets the exit status of a step, FAKE_QUERY_FAILS names the link whose closure query
 # fails, and the closures and dead paths come from files the case writes. The switch writes the
-# nix that Home Manager's own calls find on PATH, and the NIX_CONFIG they get, to switch-env.
+# nix that Home Manager's own calls find on PATH, and the NIX_CONFIG they get, to switch-env; the
+# expiry writes the links of the account's own folder it would remove, older than 30 days, to expired.
 cat >"$dir/nix/nix" <<'EOF'
 #!/bin/sh
 d=${0%/*}/..
 { printf '%s' "$0"; printf ' [%s]' "$@"; case "$*" in *--stdin*) printf ' <%s' $(cat) ;; esac; echo; } >>"$d/calls"
 case "$*" in
   *" -- switch "*) echo "$(command -v nix)|$NIX_CONFIG" >"$d/switch-env"; exit "${FAKE_SWITCH:-0}" ;;
-  *" -- expire-generations "*) exit "${FAKE_EXPIRE:-0}" ;;
+  *" -- expire-generations "*)
+    p=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles
+    [ ! -d "$p" ] || find "$p" -name 'home-manager-*-link' -mmin +43200 -exec basename {} \; | sort >"$d/expired"
+    exit "${FAKE_EXPIRE:-0}" ;;
   *" store delete "*) exit "${FAKE_DELETE:-0}" ;;
 esac
 EOF
@@ -56,7 +60,7 @@ delete() { printf '%s' "$dir/nix/nix $nix_flags [store] [delete] [--stdin]"; pri
 
 # A fresh home with no profile folder, nothing dead, and every step succeeding.
 fresh() {
-  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/switch-env"
+  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/switch-env" "$dir/expired"
   mkdir -p "$home" "$dir/closures"
   : >"$dir/dead"
   unset FAKE_SWITCH FAKE_EXPIRE FAKE_DELETE FAKE_DEAD FAKE_QUERY_FAILS xdg nixstate
@@ -156,13 +160,27 @@ for row in xdg nixstate; do
 done
 
 # The generation current until the switch is kept for 30 days from it, however long it was
-# current: its link gets the switch's time, which Home Manager's expiry goes by.
-fresh
-generations "/nix/store/a" "/nix/store/b"
-age 50 "$nix_profiles/home-manager-3-link"
-run
-[ -n "$(find "$nix_profiles/home-manager-3-link" -mmin -60)" ] ||
-  fail "the generation current until the switch has the switch's time: $(ls -l "$nix_profiles/home-manager-3-link")"
+# current: its link gets the switch's time before Home Manager's expiry, which goes by it, and
+# the older generations keep theirs. A failed touch only warns: the switch goes on.
+for row in touched failed; do
+  fresh
+  generations "/nix/store/a" "/nix/store/b"
+  age 50 "$nix_profiles/home-manager-3-link"
+  [ "$row" = touched ] || printf '#!/bin/sh\nexit 1\n' >"$dir/bin/touch"
+  [ "$row" = touched ] || chmod +x "$dir/bin/touch"
+  run
+  rm -f "$dir/bin/touch"
+  [ "$code" = 0 ] || fail "$row: exits 0, not $code: $output"
+  case $row in
+    touched)
+      [ "$(cat "$dir/expired")" = "$(printf 'home-manager-1-link\nhome-manager-2-link')" ] ||
+        fail "the expiry finds only the older generations old: $(cat "$dir/expired")" ;;
+    failed)
+      [ "$output" = "toolchain.sh: warning: the generation current until now may be removed in less than 30 days" ] ||
+        fail "a failed touch warns: $output"
+      expect_calls "a failed touch" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead" ;;
+  esac
+done
 
 # A failed closure query, or no current link, only means less is removed.
 fresh
