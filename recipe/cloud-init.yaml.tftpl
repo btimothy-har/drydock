@@ -82,14 +82,8 @@ runcmd:
   - tailscale up --auth-key=file:/run/drydock-tailscale-authkey --hostname=${server_name}
   - rm -f /run/drydock-tailscale-authkey
   # 9. The firewall, only once the server is on the tailnet: a failed join then leaves it
-  # reachable on the private network instead of sealed off. Then tailscaled is restarted: its
-  # connection to the control server was opened before the rules, so their default drop takes
-  # the server's packets (the rules never saw that connection start) and tailscaled does not
-  # redial it (tailscale issue 12021): a server stayed offline in the tailnet for over twelve
-  # minutes, until tailscaled was restarted by hand. The new connection starts under the rules.
-  # Nothing after this step needs the tailnet.
+  # reachable on the private network instead of sealed off.
   - systemctl enable --now nftables
-  - systemctl restart tailscaled
   # 10. Nix, from its pinned installer release, checked against its hash.
   - curl -fsSL -o /tmp/nix-install https://releases.nixos.org/nix/nix-${nix_version}/install
   - echo "${nix_installer_sha256}  /tmp/nix-install" | sha256sum -c -
