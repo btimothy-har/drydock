@@ -24,7 +24,7 @@ If `base` finds `~/.config/op/plugins.sh`, every shell loads it. `op plugin init
 |---|---|
 | `name` | your name, as git shows it |
 | `email` | your email |
-| `signing key` | optional: the public half of an SSH key kept in 1Password, such as `ssh-ed25519 AAAA…` |
+| `signing key` | optional, used on a Mac only: the public half of an SSH key kept in 1Password, one line such as `ssh-ed25519 AAAA…`. A mistyped key stops only the Mac's `identity` |
 
 If the item doesn't exist yet, the plan has one row, `1Password create item: personal`. Answer `y` and drydock makes the item empty and stops, without touching any server:
 
@@ -65,9 +65,10 @@ If `server new` fails at the toolchain, the server is still made: run `drydock t
 
 Before the first run:
 
-1. Install Nix, from [nixos.org](https://nixos.org/download/).
-2. For `private`, install the [Tailscale app](https://tailscale.com/download/mac) and sign in.
-3. For signing with `identity`, keep your SSH key in 1Password as an SSH key item.
+1. Install [Nix](https://nixos.org/download/). drydock runs it from `/nix/var/nix/profiles/default/bin/nix`; if yours is elsewhere, set `DRYDOCK_NIX` to its absolute path.
+2. For `private`, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings. `DRYDOCK_TAILSCALE` names another `tailscale`.
+3. For signing with `identity`, import your SSH key into 1Password as an SSH Key item.
+4. If a shell file of yours holds a token or key in plain text, move it into a 1Password item and use it through `op`: a shell plugin, `op run` or an Environment.
 
 Then run:
 
@@ -75,18 +76,22 @@ Then run:
 drydock toolchain --mac --profile identity --profile development --profile desk
 ```
 
-The first run with `identity` makes the item `personal` and stops. Fill in `name`, `email` and `signing key` (the public half of your key), as in [your details](#your-details-in-1password), and run the same command again.
+Without Nix, drydock stops before it reads anything and says where to get it. The first run with `identity` makes the item `personal` and stops. Fill in `name`, `email` and `signing key` (the public half of your key, one line starting `ssh-`), as in [your details](#your-details-in-1password), and run the same command again.
 
-drydock checks that Nix is installed, and Tailscale too when you ask for `private`, and tells you where to get what is missing. It shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address each time it runs.
+drydock shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address for every plan and never stores it.
+
+If drydock is stopped during a switch, the switch keeps running. Until it ends, the next run says so and asks you to run the same command again when it ends.
 
 Your Mac's lists are kept in the item `mac`, which drydock makes the first time. With no profile given then, the Mac gets `base` only. One `mac` item serves every Mac you use, so on a new Mac you install the prerequisites and drydock, and run `drydock toolchain --mac`.
 
-`mac` holds `profiles` and `packages` in its section `machine`, as on a server. For `private`, it may also hold, in its section `private`:
+`mac` holds `profiles` and `packages` in its section `machine`, as on a server. For `private`, you can add fields to its section `private`:
 
 | Field | Value |
 |---|---|
-| `port` | the port the ssh server listens on; `2222` if empty |
-| `forwards` | the places an ssh login may forward to, as `host:port` or `host:*`, separated by commas; none if empty |
+| `port` | the port the ssh server listens on; `2222` without it |
+| `forwards` | the places an ssh login may forward to, as `host:port` or `host:*` with a literal host, separated by commas; none without it |
+
+drydock never makes these fields, and removes one left empty the next time it writes the item.
 
 ## Old versions
 
