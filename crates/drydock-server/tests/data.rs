@@ -9,7 +9,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use common::world::{World, uid};
+use common::world::{World, uid, user_step};
 use serde_json::json;
 
 const NOT_MOUNTED: &str = "exit 1\n";
@@ -95,7 +95,7 @@ fn each_wanted_folder_is_made_handed_over_or_left_as_its_owner_says() {
     let first_sub_id = 2_737_357_312;
     let last_sub_id = first_sub_id + 65_535;
     // (row, owner and mode before or none, step, owner and mode after)
-    let rows: [Row; 6] = [
+    let rows: [Row; 7] = [
         ("absent", None, "created", format!("{alpha} {alpha} 700")),
         (
             "its own uid, 0755",
@@ -104,10 +104,16 @@ fn each_wanted_folder_is_made_handed_over_or_left_as_its_owner_says() {
             format!("{alpha} {alpha} 755"),
         ),
         (
-            "a sub-id of its range",
-            Some((first_sub_id + 999, "750")),
+            "the first sub-id of its range",
+            Some((first_sub_id, "750")),
             "unchanged",
-            format!("{} {} 750", first_sub_id + 999, first_sub_id + 999),
+            format!("{first_sub_id} {first_sub_id} 750"),
+        ),
+        (
+            "one before its range",
+            Some((first_sub_id - 1, "700")),
+            "changed",
+            format!("{alpha} {alpha} 700"),
         ),
         (
             "the last sub-id",
@@ -181,7 +187,7 @@ fn a_folder_of_no_wanted_app_is_closed_to_root_and_kept_with_its_files() {
 #[test]
 fn data_itself_is_brought_to_root_0755_without_a_step() {
     let world = host(&[]);
-    own(&world, &world.paths.data_dir(), 1000, 1000, "777");
+    own(&world, &world.paths.data_dir(), 0, 1000, "755");
 
     let steps = world.apply("data").unwrap();
 
@@ -218,14 +224,18 @@ fn a_wanted_path_that_is_not_a_directory_is_refused_before_any_change() {
 #[test]
 fn a_plan_changes_nothing_and_a_second_apply_reports_only_unchanged() {
     let world = host(&["alpha", "hearth"]);
-    own(&world, &world.paths.data_dir(), 1000, 1000, "777");
+    // Set-group-id bits, which GNU chmod keeps on a directory for a mode of four digits.
+    own(&world, &world.paths.data_dir(), 0, 0, "2755");
     fs::create_dir(data(&world, "alpha")).unwrap();
     own(&world, &data(&world, "alpha"), 1000, 1000, "777");
     fs::create_dir(data(&world, "old")).unwrap();
-    let before = (world.snapshot(), owner_of(&world, &data(&world, "alpha")));
+    own(&world, &data(&world, "old"), 1000, 1000, "2775");
+    let before = world.snapshot();
+    world.clear_calls();
 
     let planned = world.plan("data").unwrap();
-    let after_plan = (world.snapshot(), owner_of(&world, &data(&world, "alpha")));
+    let planned_calls = changing_calls(&world);
+    let after_plan = world.snapshot();
     let applied = world.apply("data").unwrap();
     world.clear_calls();
     let again = world.apply("data").unwrap();
@@ -237,6 +247,7 @@ fn a_plan_changes_nothing_and_a_second_apply_reports_only_unchanged() {
         closed_note("old"),
     ];
     assert_eq!(planned, first);
+    assert!(planned_calls.is_empty());
     assert_eq!(after_plan, before);
     assert_eq!(applied, first);
     assert_eq!(
@@ -247,6 +258,47 @@ fn a_plan_changes_nothing_and_a_second_apply_reports_only_unchanged() {
         ]
     );
     assert!(changing_calls(&world).is_empty());
+    assert_eq!(owner_of(&world, &world.paths.data_dir()), "0 0 755");
+    assert_eq!(owner_of(&world, &data(&world, "old")), "0 0 700");
+}
+
+#[test]
+fn a_hand_over_cut_short_is_finished_by_the_next_apply() {
+    let world = host(&["alpha"]);
+    let folder = data(&world, "alpha");
+    fs::create_dir(&folder).unwrap();
+    own(&world, &folder, 1000, 1000, "777");
+    world.fail("chmod");
+    world.apply("data").unwrap_err();
+    fs::remove_file(world.standins.dir.join("fail-chmod")).unwrap();
+    world.clear_calls();
+
+    let steps = world.apply("data").unwrap();
+
+    let alpha = uid("alpha");
+    let path = folder.display();
+    assert_eq!(steps, [folder_step("alpha", "changed")]);
+    assert_eq!(
+        changing_calls(&world),
+        [
+            format!("chmod [00700] [--] [{path}]"),
+            format!("chown [-h] [{alpha}:{alpha}] [--] [{path}]"),
+        ]
+    );
+    assert_eq!(owner_of(&world, &folder), format!("{alpha} {alpha} 700"));
+}
+
+#[test]
+fn in_one_run_an_account_is_made_before_its_folder_and_a_refused_linger_is_noted_once() {
+    let world = host(&["alpha"]);
+    world.fail("loginctl-enable-linger");
+
+    let shown = world.apply_in_one_run(&["users", "data"]).unwrap();
+
+    let at = |line: &str| shown.iter().position(|s| s == line).unwrap();
+    assert!(at(&user_step("alpha", "created")) < at(&folder_step("alpha", "created")));
+    let note = "could not enable linger for app-alpha";
+    assert_eq!(shown.iter().filter(|s| *s == note).count(), 1);
 }
 
 #[test]
