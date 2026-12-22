@@ -2,14 +2,61 @@
 
 drydock is a Rust tool for running a personal cloud: it deploys new virtual machines and the apps on them. It was built for my personal stack, but anyone is welcome to use or fork drydock.
 
-## Layout
+- **Private by default.** A VM is not exposed to the internet; it is reachable only inside a tailnet.
+- **One account per app.** Each app runs under its own user account on the VM.
+- **Public only when you choose.** Public access to an app goes through a Cloudflare Tunnel.
+- **Nothing in git.** All secrets and server configuration are kept in 1Password.
 
-- `crates/drydock/`: the program you run on your Mac
-- `crates/drydock-core/`: code shared with the server program
-- `crates/drydock-server/`: the program that runs on a server
-- `recipe/`: what creates a server: OpenTofu and cloud-init
-- `server/`: what a server is built from: its small Nix setup and units
-- `dev/`: the repository's own checks and their tests
+## Stack
+
+| | |
+|---|---|
+| Vultr | virtual machines and block storage |
+| Tailscale | private network |
+| Cloudflare Tunnels | public access to an app |
+| 1Password | secrets, server configuration and infrastructure state |
+| OpenTofu | infrastructure as code |
+| Nix | replicable base server configuration |
+| Podman | containerisation |
+
+## Requirements
+
+- OpenTofu 1.8 or newer
+- the 1Password app and its command-line client
+- ssh (with ssh-agent, ssh-add and ssh-keygen) and curl
+- Rust 1.89 or newer, only to build from source
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/btimothy-har/drydock/main/install.sh | sh
+```
+
+On a Mac with Apple silicon, this checks the download, installs `drydock` to `~/.local/bin/drydock`, and updates it when you run it again.
+
+### From source
+
+```sh
+git clone https://github.com/btimothy-har/drydock
+cd drydock
+cargo build --release --manifest-path crates/drydock/Cargo.toml
+```
+
+Any Mac can build it: put `crates/drydock/target/release/drydock` on your `PATH`, and servers then build their own program, which takes several minutes.
+
+## Quick start
+
+- Have a 1Password vault named `drydock` and accounts at Vultr and Tailscale (and at Cloudflare, for public apps).
+- Run `drydock`. The first time, it asks for your keys.
+- Make servers and add apps from its screen. Its keys are shown at the bottom.
+- Everything can also be scripted from the command line.
+
+More in [docs/setup.md](docs/setup.md).
+
+## Documentation
+
+- [Setup](docs/setup.md): what each account needs, and the first start
+- [Commands](docs/commands.md): every command and flag, including storage
 
 ## Licence
 

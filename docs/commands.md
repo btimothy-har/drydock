@@ -1,0 +1,136 @@
+# Commands
+
+Every command shows its plan, then asks before it changes anything. Answer `y`, or pass `--yes`. A destroy asks you to type a name instead.
+
+| Flag | What it does |
+|---|---|
+| `--dry-run` | shows the plan and stops |
+| `--yes` | answers the question for you. With no terminal and no `--yes`, nothing happens |
+| `--json` | prints the plan, then one JSON line per event. It never asks, so add `--yes` to change anything |
+
+You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version` and `drydock storage list` work without it.
+
+If a run stops or fails, run the same command again. It carries on where it left off. A plain command ends with `finished: done`, `failed` or `stopped`. If drydock can't reach a server, it says `No response from <server>. Check it is online, then run again`.
+
+## server new
+
+Makes a server.
+
+```sh
+drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]]
+drydock server new test1 --region sgp --size vc2-1c-2gb
+```
+
+It creates the machine at Vultr, on your private network only, waits for it to join your tailnet, installs drydock's server program on it and records the server in 1Password. Region and size default to the ones in your `settings` item. When it's done, log in with `ssh admin@test1`.
+
+If it fails after the machine exists, run the same command again. It won't make a second machine: it waits for the server to join, logs in and installs.
+
+The install depends on how you got drydock. An installed release has the server download a program, checked against a hash built into drydock. A build from a clone has the server build the program, which takes several minutes on a small server. See [setup](setup.md#the-server-program).
+
+`--storage` gives the server a volume:
+
+```sh
+drydock server new test1 --storage 50            # a new 50 GB volume, called test1-data
+drydock server new test1 --storage 50 --standard # the same, of the standard kind
+drydock server new test1 --storage data          # the free volume called data
+```
+
+A new volume is made in your default region (the one in your `settings` item), so the server has to be in that region too. drydock attaches the volume once the server is installed, and the server mounts it at `/data`. It stops without changing anything if no volume has that name, if the volume is in another region than the server, or if you ask for a size and kind that don't match a volume that already exists. A server holds one volume. More in [storage](#storage).
+
+## server destroy
+
+Removes a server.
+
+```sh
+drydock server destroy <name> [--purge]
+```
+
+It takes down the server's apps (their Services and Cloudflare entries), removes the machine from Vultr and Tailscale, and deletes the apps' login keys and the server's item in 1Password. You type the server's name to confirm.
+
+A volume on the server is unmounted first and then kept. It stays in your account, free, and `drydock storage attach` can put it on another server. With `--purge` the volume is deleted too, and drydock asks you to type the volume's name as well. `--yes` doesn't answer that question, so it needs a terminal.
+
+It stops without changing anything if the server has a public app and Cloudflare isn't set up, doesn't answer or refuses the token. If drydock can't tell which Tailscale machine is the server's, it leaves it and tells you to remove it in Tailscale's console.
+
+## app add
+
+Adds an app to a server.
+
+```sh
+drydock app add <server> <app> [--port <port>] [--private] [--public <domain>]
+drydock app add test1 web --private
+drydock app add test1 blog --public example.com
+```
+
+Give `--private`, `--public` or both. `--private` makes the address `<app>.<your tailnet>`, served over https and reachable only on your tailnet. `--public example.com` makes `<app>.example.com` through a Cloudflare Tunnel. The domain must be one your Cloudflare token can see. Without `--port`, drydock picks a free port on the server, from 10000 to 19999.
+
+It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. To deploy, log in with `ssh app-<app>@<server>` and the key in the item `login key <server> <app>`.
+
+If your tailnet's policy doesn't approve the host automatically, approve it in Tailscale. The plan says so, and the wait fails until you do. Then run the same command again. If the name still doesn't answer after five minutes, drydock tells you the likely cause: the host isn't approved, or your policy has no grant from your Mac to the apps' tag.
+
+It stops without changing anything if:
+
+- another server's app has the name
+- a Service or DNS record with that name already exists in your accounts and drydock didn't make it
+- OpenTofu's plan would change more than the addresses
+- you gave `--public` and Cloudflare isn't set up, doesn't answer or refuses the token, or the host isn't `<app>.<one of your token's domains>`
+
+## app remove
+
+Takes an app down.
+
+```sh
+drydock app remove <server> <app> [--purge]
+```
+
+It removes the app's Service, Cloudflare route and DNS record, and the tunnel if this was the last public app, then takes the app off the server. The app's account, home and login key stay, so adding the app again brings it back.
+
+`--purge` deletes the account, the home and the login key too. On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
+
+It stops without changing anything if OpenTofu's plan would also change the machine, if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (run the add or the remove for that app again first).
+
+## storage
+
+Gives a server a disk for its apps' data that stays when the server is destroyed. The volume is mounted at `/data`, and each app gets a folder there, `/data/<app>`, owned by the app's account and closed to every other account. What a volume is, and its kinds, are in [Vultr's block storage documentation](https://docs.vultr.com/products/storage/block-storage).
+
+```sh
+drydock storage new <name> <GB> [--standard]
+drydock storage attach <name> <server>
+drydock storage grow <name> <GB>
+drydock storage destroy <name>
+drydock storage list
+```
+
+`new`, `attach`, `grow` and `destroy` take `--dry-run`, `--yes` and `--json`. To give a server a volume as you make it, use [`server new --storage`](#server-new).
+
+- **`new`** makes the volume at Vultr. It's `performance` unless you pass `--standard`. `drydock storage new data 50` makes a 50 GB volume called `data`. A name is lowercase letters, digits and dashes, starting with a letter, up to 32 characters.
+- **`attach`** puts the volume on a server and mounts it at `/data`. If the disk is empty, drydock formats it first. If it holds data, drydock mounts it as it is, and never formats over data.
+- **`grow`** makes the volume bigger. If it's attached, the server's filesystem grows in the same run.
+- **`destroy`** deletes the volume and its data. It asks you to type the volume's name, and `--yes` doesn't answer that. It stops if the volume is still on a server.
+- **`list`** shows each volume and the server it's on, read from 1Password only. It takes no flags:
+
+  ```
+  data      50 GB  performance  test1
+  spare    100 GB  standard     free
+  ```
+
+Limits:
+
+- A volume is on one server at a time, and a server holds one volume. There is no detach: destroying the server frees the volume.
+- A volume and its server must be in the same region. A new volume is made in your default region.
+- A volume only grows, by at least 5 GB at a time, and its kind can't change.
+
+### What is kept and what is deleted
+
+| You run | The volume | `/data/<app>` |
+|---|---|---|
+| `app remove` | stays | stays |
+| `app remove --purge` | stays | deleted |
+| `server destroy` | stays, free | stays on the volume |
+| `server destroy --purge` | deleted | deleted with it |
+| `storage destroy` | deleted | deleted with it |
+
+A destroyed server's volume stays in your account, free. Put it on another server with `storage attach`, or `server new --storage <name>`.
+
+`server destroy --purge` and `storage destroy` ask you to type the volume's name. `--yes` doesn't answer that, so they need a terminal.
+
+`app remove --purge` deletes `/data/<app>` only if `/data` is mounted from that volume's disk. If it isn't, the purge fails and says so. Fix that and run the purge again.
