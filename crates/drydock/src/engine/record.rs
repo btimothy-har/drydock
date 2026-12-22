@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
+use std::fmt::Display;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{ServerName, VendorWord};
+use drydock_core::types::VendorWord;
 
 use super::Action;
 use crate::model::{ServerFile, Settings};
-use crate::store::ServerRow;
-use crate::workdir::{ASIDE, ServerDir};
+use crate::store::Row;
+use crate::workdir::{ASIDE, Dir};
 
 // What a killed run left in the server's folder: a state newer than the one the store holds.
 // `repairs` is set when the store's own copy of its state did not match what its row says, so the
@@ -70,8 +71,9 @@ pub(super) fn record_of(
     Ok(known.clone())
 }
 
-// A file of the server's folder that cannot be read: the folder is named and the way on told.
-pub(super) fn unreadable(dir: &ServerDir, e: Error) -> Error {
+// A file of the server's or volume's folder that cannot be read: the folder is named and the way
+// on told.
+pub(super) fn unreadable<N, R>(dir: &Dir<N, R>, e: Error) -> Error {
     Error::failure(format!(
         "{}: {}; {ASIDE}",
         dir.folder().display(),
@@ -79,16 +81,16 @@ pub(super) fn unreadable(dir: &ServerDir, e: Error) -> Error {
     ))
 }
 
-// Reads the state in the server's folder and the one in the store's row, both before anything is
-// touched, and settles which is the newer: none is left, or the folder's is a leftover of a killed
-// run that the first step stores. A stale state in the folder is replaced by the row's, and
-// the row's is put in an empty folder for OpenTofu to read. With no row, a folder state that
-// lists no resources is what a destroy ended when it was killed between the store's forget and
-// the folder's end: there is nothing in it to store, and it is emptied.
-pub(super) fn settle(
-    dir: &ServerDir,
-    name: &ServerName,
-    row: Option<&ServerRow>,
+// Reads the state in the server's or volume's folder and the one in the store's row, both before
+// anything is touched, and settles which is the newer: none is left, or the folder's is a leftover
+// of a killed run that the first step stores. A stale state in the folder is replaced by the
+// row's, and the row's is put in an empty folder for OpenTofu to read. With no row, a folder state
+// that lists no resources is what a destroy ended when it was killed between the store's forget
+// and the folder's end: there is nothing in it to store, and it is emptied.
+pub(super) fn settle<N: Display, R>(
+    dir: &Dir<N, R>,
+    name: &N,
+    row: Option<&Row<R>>,
 ) -> Result<Option<Left>> {
     let folder = dir.folder().display();
     let found = dir.state().map_err(|e| unreadable(dir, e))?;

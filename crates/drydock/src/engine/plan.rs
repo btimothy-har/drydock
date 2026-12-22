@@ -30,6 +30,9 @@ pub enum StorageChoice {
     Existing(VolumeName),
 }
 
+/// What the target of a step about a block-storage volume starts with.
+pub const VOLUME: &str = "volume: ";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
@@ -69,11 +72,20 @@ impl Step {
         } else {
             "servers"
         };
+        Step::recorded_left(format!("{noun}: {}", names.join(", ")), repairs)
+    }
+
+    /// The same for a volume, before the rest of a volume's plan.
+    pub fn volume_left_behind(volume: &VolumeName, repairs: bool) -> Step {
+        Step::recorded_left(format!("{VOLUME}{volume}"), repairs)
+    }
+
+    fn recorded_left(what: String, repairs: bool) -> Step {
         let more = if repairs { REPAIRS } else { "" };
         Step {
             account: Account::OnePassword,
             verb: Verb::Record,
-            target: format!("{noun}: {} {LEFT_BEHIND}{more})", names.join(", ")),
+            target: format!("{what} {LEFT_BEHIND}{more})"),
             undo: None,
             footnote: None,
         }
@@ -81,6 +93,12 @@ impl Step {
 
     pub fn is_left_behind(&self) -> bool {
         self.account == Account::OnePassword && self.target.contains(LEFT_BEHIND)
+    }
+
+    /// A step about a volume, which its own stack does: never the server's apply, never the
+    /// remover of an app's login key.
+    pub fn is_volume(&self) -> bool {
+        self.target.starts_with(VOLUME)
     }
 
     /// The login that learns the server's host key, not the one that checks it against the record.
@@ -168,7 +186,7 @@ pub enum Account {
 impl Account {
     /// The words of the left column: the account as its owner writes it, the server's own name
     /// for what happens on the server.
-    pub fn place(self, server: &ServerName) -> String {
+    pub fn place(self, server: &dyn fmt::Display) -> String {
         match self {
             Account::Vultr => "Vultr".to_owned(),
             Account::Tailscale => "Tailscale".to_owned(),

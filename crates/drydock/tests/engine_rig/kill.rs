@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use drydock::engine::Engine;
 use drydock::model::Settings;
 use drydock::op::OpClient;
-use drydock::store::{OnePasswordStore, Snapshot, Store, Want, Write};
+use drydock::store::{OnePasswordStore, Snapshot, Store, VolumeWrite, Want, Write};
 use drydock::workdir::Workdir;
 use drydock_core::error::{Error, Result};
-use drydock_core::types::ServerName;
+use drydock_core::types::{ServerName, VolumeName};
 
 use super::vault::VAULT_OP;
 use super::{World, operator_item, orchard};
@@ -36,10 +36,20 @@ esac
 exec "$d/op-real" "$@"
 "#;
 
-// Writes fail with the words of the knob file while it exists; the rest is the inner store's.
+// Writes and a volume's forget fail with the words of the knob file while it exists; the rest is
+// the inner store's.
 struct Refusing {
     inner: Box<dyn Store>,
     knob: PathBuf,
+}
+
+impl Refusing {
+    fn refused(&self) -> Result<()> {
+        match fs::read_to_string(&self.knob) {
+            Ok(said) => Err(Error::failure(said)),
+            Err(_) => Ok(()),
+        }
+    }
 }
 
 impl Store for Refusing {
@@ -48,10 +58,8 @@ impl Store for Refusing {
     }
 
     fn write(&self, write: Write) -> Result<()> {
-        match fs::read_to_string(&self.knob) {
-            Ok(said) => Err(Error::failure(said)),
-            Err(_) => self.inner.write(write),
-        }
+        self.refused()?;
+        self.inner.write(write)
     }
 
     fn save_settings(&self, settings: &Settings) -> Result<()> {
@@ -62,11 +70,13 @@ impl Store for Refusing {
         self.inner.forget(server)
     }
 
-    fn write_volume(&self, write: drydock::store::VolumeWrite) -> Result<()> {
+    fn write_volume(&self, write: VolumeWrite) -> Result<()> {
+        self.refused()?;
         self.inner.write_volume(write)
     }
 
-    fn forget_volume(&self, volume: &drydock_core::types::VolumeName) -> Result<()> {
+    fn forget_volume(&self, volume: &VolumeName) -> Result<()> {
+        self.refused()?;
         self.inner.forget_volume(volume)
     }
 }

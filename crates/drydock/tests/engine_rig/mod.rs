@@ -19,7 +19,8 @@
 //!   when none);
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zones-<page>`, `zone-<domain>` and `record-<host>`;
-//! - `zones-asked`: what `curl` writes, one line per ask of the list of zones.
+//! - `zones-asked`: what `curl` writes, one line per ask of the list of zones;
+//! - the knobs of a volume's stack, in `volume`.
 #![allow(dead_code)]
 
 pub mod destroy;
@@ -27,6 +28,7 @@ mod kill;
 pub mod outputs;
 #[path = "../common/vault.rs"]
 mod vault;
+pub mod volume;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +63,7 @@ use vault::VAULT_OP;
 // file of each call but `init` in `tofu-state`.
 const TOFU: &str = r#"#!/bin/sh
 d=${0%/*}
+grep -q attached_to variables.tf 2>/dev/null && exec "$d/tofu-volume" "$@"
 echo "$*" >>"$d/tofu-args"
 env >>"$d/tofu-env"
 pwd -P >>"$d/tofu-cwd"
@@ -369,6 +372,7 @@ impl World {
             ("DRYDOCK_SSH_ADD", &script("ssh-add", SSH_ADD)),
             ("DRYDOCK_CURL", &script("curl", CURL)),
         ]);
+        script("tofu-volume", volume::TOFU_VOLUME);
         let work = dir.join("work");
         let world = World {
             workdir: Workdir::new(&work),

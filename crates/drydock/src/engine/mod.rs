@@ -11,6 +11,7 @@ mod join;
 mod record;
 mod service;
 mod storage;
+mod volume;
 
 pub mod event;
 pub mod plan;
@@ -40,6 +41,7 @@ use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
 use record::{Left, record_of, settle, unreadable};
 pub use service::Service;
+pub use volume::VolumeAction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -364,6 +366,7 @@ impl<'a> Engine<'a> {
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
             let by_the_apply = match s.account {
+                _ if s.is_volume() => false,
                 Account::Vultr | Account::Cloudflare => true,
                 Account::Tailscale => s.verb == Verb::Remove && !s.removes_the_machine(),
                 _ => false,
@@ -484,6 +487,24 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
+        // A destroy of a server that holds a volume is refused until it releases the volume first.
+        let instance = row
+            .as_ref()
+            .and_then(|row| row.state.as_ref())
+            .and_then(|state| state.output("instance_id"));
+        if let (Action::Destroy { .. }, Some(instance)) = (action, instance)
+            && let Some(volume) = snapshot.volumes.iter().find_map(|(volume, held)| {
+                held.record
+                    .instance
+                    .as_ref()
+                    .is_some_and(|i| i.as_str() == instance)
+                    .then_some(volume)
+            })
+        {
+            return Err(Error::failure(format!(
+                "{name} holds volume {volume}: drydock does not destroy a server that holds a volume yet"
+            )));
+        }
         let volumes = snapshot
             .volumes
             .into_iter()
