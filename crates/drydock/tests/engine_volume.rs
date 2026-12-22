@@ -94,6 +94,7 @@ fn each_volume_action_does_its_rows_and_leaves_its_record_in_1password() {
                 (Account::OnePassword, Verb::Record, "volume: data"),
             ],
             Some(free_data(40)),
+            vec!["init", "plan", "apply"],
         ),
         (
             "attach",
@@ -107,6 +108,13 @@ fn each_volume_action_does_its_rows_and_leaves_its_record_in_1password() {
                 (Account::OnePassword, Verb::Record, "volume: data"),
             ],
             Some(data_on_orchard(40)),
+            vec![
+                "init",
+                "apply -refresh-only",
+                "plan -var=attached_to=inst-orchard",
+                "show",
+                "apply",
+            ],
         ),
         (
             "grow",
@@ -120,20 +128,38 @@ fn each_volume_action_does_its_rows_and_leaves_its_record_in_1password() {
                 (Account::OnePassword, Verb::Record, "volume: data"),
             ],
             Some(data_on_orchard(80)),
+            vec!["init", "apply -refresh-only", "plan", "apply"],
         ),
         (
             "grow to the same size",
             grow_data(80),
             vec![],
             Some(data_on_orchard(80)),
+            vec![],
+        ),
+        (
+            "grow by exactly 5 GB",
+            grow_data(85),
+            vec![
+                (
+                    Account::Vultr,
+                    Verb::Change,
+                    "volume: data (80 GB to 85 GB)",
+                ),
+                (Account::OnePassword, Verb::Record, "volume: data"),
+            ],
+            Some(data_on_orchard(85)),
+            vec!["init", "apply -refresh-only", "plan", "apply"],
         ),
     ];
-    for (case, action, expected, record) in cases {
+    for (case, action, expected, record, calls) in cases {
+        let before = world.volume_calls().len();
         let ran = world.volume(&action).unwrap();
 
         assert_eq!(rows(&ran), expected, "{case}");
         assert_eq!(ran.ending, Ending::Done, "{case}");
         assert_eq!(world.data_row().map(|r| r.record), record, "{case}");
+        assert_eq!(world.volume_calls()[before..], calls, "{case}");
     }
 }
 
@@ -141,6 +167,7 @@ fn each_volume_action_does_its_rows_and_leaves_its_record_in_1password() {
 fn a_free_volume_is_destroyed_at_vultr_and_forgotten() {
     let world = with_orchard();
     world.volume(&new_data(40)).unwrap();
+    let before = world.volume_calls().len();
 
     let ran = world.volume(&destroy_data()).unwrap();
 
@@ -158,6 +185,16 @@ fn a_free_volume_is_destroyed_at_vultr_and_forgotten() {
     assert_eq!(ran.ending, Ending::Done);
     assert!(world.data_row().is_none());
     assert!(!world.work.join("volumes/data").exists());
+    assert_eq!(
+        world.volume_calls()[before..],
+        [
+            "init",
+            "apply -refresh-only",
+            "plan -destroy",
+            "show",
+            "apply"
+        ]
+    );
 }
 
 #[test]
@@ -173,65 +210,151 @@ fn an_attach_vultr_already_made_to_the_server_is_recorded_without_an_apply() {
     assert_eq!(world.data_row().unwrap().record, data_on_orchard(40));
 }
 
+// The worlds the refusals start from: orchard made on `inst-orchard`, and `data` as named.
+fn no_volume(_: &World) {}
+
+fn data_free(world: &World) {
+    world.volume(&new_data(40)).unwrap();
+}
+
+fn data_on_orchard_now(world: &World) {
+    data_free(world);
+    world.volume(&attach_data_to("orchard")).unwrap();
+}
+
+fn data_made_in_ewr(world: &World) {
+    let mut settings = support::settings();
+    settings.defaults.region = "ewr".to_owned().try_into().unwrap();
+    world.store().save_settings(&settings).unwrap();
+    data_free(world);
+}
+
 #[test]
 fn an_action_that_would_lose_data_or_go_where_it_was_not_asked_is_refused_before_any_apply() {
     let cases = [
         (
             "attach of a volume Vultr lists on another instance",
-            false,
+            data_free as fn(&World),
             Some(("attached-at-vultr", "inst-grove")),
             attach_data_to("orchard"),
             "volume data is attached to instance inst-grove: it is freed when that server is destroyed",
         ),
         (
             "destroy of an attached volume",
-            true,
+            data_on_orchard_now,
             None,
             destroy_data(),
             "volume data is attached to orchard: destroy that server first",
         ),
         (
+            "destroy of a volume Vultr lists on an instance 1Password does not know",
+            data_free,
+            Some(("attached-at-vultr", "inst-grove")),
+            destroy_data(),
+            "volume data is attached to instance inst-grove: destroy that server first",
+        ),
+        (
             "grow by less than 5 GB",
-            false,
+            data_free,
             None,
             grow_data(44),
             "volume data is 40 GB: a grow is at least 5 GB more (Vultr's rule), so 45 GB or more",
         ),
         (
-            "plan that replaces the volume",
-            false,
+            "grow whose plan replaces the volume",
+            data_free,
             Some(("plan-action", "replace")),
             grow_data(80),
             "the plan would replace volume data and lose its data: drydock never does that",
         ),
         (
-            "plan that makes a volume outside storage new",
-            false,
+            "grow whose plan makes a volume",
+            data_free,
             Some(("plan-action", "create")),
             grow_data(80),
             "the plan would make a new volume data: only storage new makes one",
         ),
         (
+            "attach whose plan makes a volume",
+            data_free,
+            Some(("plan-action", "create")),
+            attach_data_to("orchard"),
+            "the plan would make a new volume data: only storage new makes one",
+        ),
+        (
+            "destroy whose plan makes a volume",
+            data_free,
+            Some(("plan-action", "create")),
+            destroy_data(),
+            "the plan would make a new volume data: only storage new makes one",
+        ),
+        (
             "attach whose own plan finds the volume attached since the refresh",
-            false,
+            data_free,
             Some(("attached-since-refresh", "inst-grove")),
             attach_data_to("orchard"),
             "volume data changed at Vultr since it was read: its plan does more than attach it to orchard; nothing was applied: run this again",
         ),
         (
             "destroy whose own plan finds the volume attached since the refresh",
-            false,
+            data_free,
             Some(("attached-since-refresh", "inst-grove")),
             destroy_data(),
             "volume data is attached at Vultr since it was read: nothing was removed; destroy that server first",
         ),
+        (
+            "new of a volume 1Password holds",
+            data_free,
+            None,
+            new_data(40),
+            "volume data already exists: storage list shows it",
+        ),
+        (
+            "grow of a volume 1Password does not hold",
+            no_volume,
+            None,
+            grow_data(80),
+            "1Password holds no volume named data",
+        ),
+        (
+            "attach of a volume 1Password does not hold",
+            no_volume,
+            None,
+            attach_data_to("orchard"),
+            "1Password holds no volume named data",
+        ),
+        (
+            "destroy of a volume 1Password does not hold",
+            no_volume,
+            None,
+            destroy_data(),
+            "1Password holds no volume named data",
+        ),
+        (
+            "attach to a server drydock did not make",
+            data_free,
+            None,
+            attach_data_to("grove"),
+            "grove has no machine in 1Password: storage attach puts a volume on a server drydock made",
+        ),
+        (
+            "attach to a server of another region",
+            data_made_in_ewr,
+            None,
+            attach_data_to("orchard"),
+            "volume data is in ewr and orchard in sgp: a volume attaches only to a server of its own region",
+        ),
+        (
+            "grow of a volume Vultr no longer lists",
+            data_free,
+            Some(("vultr-lost-it", "")),
+            grow_data(80),
+            "Vultr no longer lists the volume data (vol-1)",
+        ),
     ];
-    for (case, attached, knob, action, sentence) in cases {
+    for (case, setup, knob, action, sentence) in cases {
         let world = with_orchard();
-        world.volume(&new_data(40)).unwrap();
-        if attached {
-            world.volume(&attach_data_to("orchard")).unwrap();
-        }
+        setup(&world);
         let applies = world.volume_applies();
         if let Some((knob, text)) = knob {
             world.set(knob, text);
@@ -240,6 +363,28 @@ fn an_action_that_would_lose_data_or_go_where_it_was_not_asked_is_refused_before
         assert_eq!(refusal(&world, &action), sentence, "{case}");
         assert_eq!(world.volume_applies(), applies, "{case}");
     }
+}
+
+#[test]
+fn a_folder_state_that_lost_the_volume_is_not_stored_outside_a_destroy() {
+    let world = with_orchard();
+    data_free(&world);
+    let world = world.refusing_writes("1Password is unreachable");
+    world.volume(&destroy_data()).unwrap();
+    world.mend();
+    let calls = world.volume_calls().len();
+
+    let refused = world.volume(&grow_data(80)).err().map(|e| e.message);
+
+    assert_eq!(
+        refused,
+        Some(format!(
+            "{} holds a state of volume data without the volume, though 1Password's has it: it is not stored; move the folder aside, then run this again",
+            world.work.join("volumes/data").display()
+        ))
+    );
+    assert_eq!(world.volume_calls().len(), calls);
+    assert_eq!(world.data_row().unwrap().record, free_data(40));
 }
 
 #[test]

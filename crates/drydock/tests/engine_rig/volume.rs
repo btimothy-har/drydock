@@ -148,4 +148,23 @@ impl World {
             .filter(|l| l.starts_with("apply -json"))
             .count()
     }
+
+    /// Each call of the volume's stack so far: its command, with `-refresh-only`, `-destroy` and
+    /// a `-var=attached_to=` it was given, in order.
+    pub fn volume_calls(&self) -> Vec<String> {
+        self.recorded("volume-calls")
+            .lines()
+            .map(|line| {
+                let words: Vec<&str> = line.split(' ').collect();
+                let marks = words[1..].iter().filter(|w| {
+                    ["-refresh-only", "-destroy"].contains(w) || w.starts_with("-var=attached_to=")
+                });
+                std::iter::once(&words[0])
+                    .chain(marks)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
 }
