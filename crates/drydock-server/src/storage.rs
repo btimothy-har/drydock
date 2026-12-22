@@ -3,7 +3,9 @@
 //! which unmounts it cleanly before its server is destroyed.
 //!
 //! `mkfs.ext4` here is the only command of the product that can erase data. It runs only on a
-//! disk that `look` read as `Disk::Empty`, after every check of the run has passed.
+//! disk that `look` read as `Disk::Empty`, after every check of the run has passed: no
+//! signature, and zeros at both ends unless the format this server started on it just before
+//! was cut short.
 
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
@@ -27,7 +29,8 @@ const HALF_MADE: &str =
     "if nothing was ever written to this volume, storage destroy then storage new";
 
 /// The journal's name for a format of this volume's disk, open from just before `mkfs.ext4`
-/// until it has ended.
+/// until it has ended. Only the next apply may finish it: an apply that does not format the disk
+/// again, or a `mkfs.ext4` that fails, ends it.
 fn format_step(storage: &RequestStorage) -> String {
     format!("storage-format {}", storage.serial)
 }
@@ -82,7 +85,7 @@ fn mounted_source(paths: &Paths, runner: &Runner) -> Result<Option<String>> {
     let out = runner.run(cmd)?;
     match out.status {
         0 => Ok(Some(first_line(&out.stdout))),
-        1 => Ok(None),
+        1 if out.stderr.is_empty() => Ok(None),
         _ => Err(Error::failure(format!(
             "storage: findmnt failed: {}",
             first_line(&out.stderr)
@@ -100,16 +103,13 @@ fn unreadable(program: &str, out: &Output) -> String {
 /// Which end of the disk holds a byte that is not zero, if one does.
 fn data_at_an_end(disk: &Path) -> io::Result<Option<&'static str>> {
     let mut file = File::open(disk)?;
-    if file.metadata()?.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::IsADirectory,
-            "is a directory",
-        ));
-    }
     // A block device's metadata has no length; seeking to its end gives it.
     let size = file.seek(SeekFrom::End(0))?;
-    let mut buf = vec![0; size.min(MIB) as usize];
-    for (end, offset) in [("first", 0), ("last", size - buf.len() as u64)] {
+    if size < 2 * MIB {
+        return Err(io::Error::other("smaller than 2 MiB"));
+    }
+    let mut buf = vec![0; MIB as usize];
+    for (end, offset) in [("first", 0), ("last", size - MIB)] {
         file.read_exact_at(&mut buf, offset)?;
         if buf.iter().any(|&b| b != 0) {
             return Ok(Some(end));
@@ -140,11 +140,8 @@ fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
             .args(["--no-act", "--noheadings", "--output", "TYPE"])
             .arg(disk),
     )?;
-    if wipefs.status != 0 {
-        return Err(refuse(format!(
-            "an unreadable disk (wipefs exit {})",
-            wipefs.status
-        )));
+    if wipefs.status != 0 || !wipefs.stderr.is_empty() {
+        return Err(refuse(unreadable("wipefs", &wipefs)));
     }
     let blkid_text = String::from_utf8_lossy(&blkid.stdout);
     let field = |key: &str| {
@@ -153,10 +150,14 @@ fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
             .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
             .map(str::to_owned)
     };
+    // Each line wipefs prints is a signature, one with no type too.
     let mut signatures: Vec<String> = Vec::new();
     let listed = String::from_utf8_lossy(&wipefs.stdout)
         .lines()
-        .map(|line| line.trim().to_owned())
+        .map(|line| match line.trim() {
+            "" => "(no type)".to_owned(),
+            found => found.to_owned(),
+        })
         .collect::<Vec<_>>();
     for found in listed
         .into_iter()
@@ -280,22 +281,34 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
         without_volume(ctx, report);
         return Ok(());
     };
-    let seen = look(ctx, storage)?;
+    let journal = Journal::new(ctx.paths.journal());
+    let step = format_step(storage);
+    let looked = look(ctx, storage);
+    if !matches!(
+        looked,
+        Ok(Seen {
+            disk: Disk::Empty,
+            ..
+        })
+    ) && journal.open_steps()?.contains(&step)
+    {
+        journal.done(&step)?;
+    }
+    let seen = looked?;
     let disk = ctx.paths.disk(&storage.serial);
     let seen = match seen.disk {
         Disk::Empty => {
             // Never -F, which overrides mke2fs's own refusals (a mounted disk among them).
             // Without a terminal mke2fs does not look for an existing filesystem: `look` is
-            // the guard. The journal keeps the format open until it ends, so a run cut during
-            // it is finished by the next, whatever the half-made disk shows then.
-            let journal = Journal::new(ctx.paths.journal());
-            let step = format_step(storage);
+            // the guard. The journal keeps the format open while it runs, so a run cut during
+            // it is finished by the next if the disk still shows no signature.
             journal.start(&step)?;
             let mkfs = Cmd::new(Program::MkfsExt4)
                 .args(["-E", "nodiscard"])
                 .arg(&disk);
-            run_ok(ctx.runner, mkfs, "mkfs.ext4")?;
+            let made = run_ok(ctx.runner, mkfs, "mkfs.ext4");
             journal.done(&step)?;
+            made?;
             report.step("storage-format", Did::Created);
             Seen {
                 disk: probe(ctx.runner, &disk, false)?,
