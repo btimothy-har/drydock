@@ -26,7 +26,7 @@ If `base` finds `~/.config/op/plugins.sh`, every shell loads it. `op plugin init
 | `email` | your email |
 | `signing key` | optional, used on a Mac only: the public half of an SSH key kept in 1Password, one line such as `ssh-ed25519 AAAA…`. A mistyped key stops only the Mac's `identity` |
 
-If the item doesn't exist yet, the plan has one row, `1Password create item: personal`. Answer `y` and drydock makes the item empty and stops, without touching any server:
+If the item doesn't exist yet, the plan has one row, `1Password create item: personal (empty: fill in name and email in its section git)`. Answer `y` and drydock makes the item empty and stops, without touching any server:
 
 > fill in "name" and "email" in the section "git" of the item "personal", then run the same command again
 
@@ -38,7 +38,7 @@ Everything a toolchain holds is readable by every account on its machine. On a s
 
 ## A server
 
-Give a new server its profiles when you make it:
+Every new server gets a toolchain with `base` and `private`. Give it more profiles when you make it:
 
 ```sh
 drydock server new test1 --profile development --profile desk --package sqlite
@@ -60,6 +60,8 @@ drydock toolchain test1 --profile development
 The toolchain goes on the `admin` account only, without sudo. It doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
 
 If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. Run again, `server new` refuses lists other than the ones it recorded and tells you to use `drydock toolchain`.
+
+On drydock's screen, `t` on a server runs `drydock toolchain` for it with its recorded lists. A server made from the screen gets `base` and `private` only: add profiles with the command, or in 1Password and then press `t`.
 
 ## Your Mac
 
@@ -95,4 +97,4 @@ drydock never makes these fields, and removes one left empty the next time it wr
 
 ## Old versions
 
-Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the run still succeeds, with a warning.
+Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the switch still counts as done.
