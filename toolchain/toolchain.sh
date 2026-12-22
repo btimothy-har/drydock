@@ -2,8 +2,8 @@
 # Switches the toolchain of the account running it to what this tree describes, then removes
 # its generations older than 30 days and the store paths only they held.
 # Reads HOME, USER (Home Manager needs it), PATH (for the base system's tools) and, when set,
-# XDG_STATE_HOME, which moves the folder of the account's Nix profiles. DRYDOCK_NIX, an absolute
-# path, says where nix is, for a test.
+# XDG_STATE_HOME, which moves the folder of the account's Nix profiles, and NIX_STATE_DIR, which
+# moves Nix's own. DRYDOCK_NIX, an absolute path, says where nix is, for a test.
 set -eu
 
 case "$(uname -sm)" in
@@ -17,6 +17,8 @@ tree=$(cd "$(dirname "$0")" && pwd)
 nix=${DRYDOCK_NIX:-/nix/var/nix/profiles/default/bin/nix}
 nix_store=$(dirname "$nix")/nix-store
 nix_profiles=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles
+# Where Home Manager looks next: the per-user folder of an older Nix setup.
+[ -d "$nix_profiles" ] || nix_profiles=${NIX_STATE_DIR:-/nix/var/nix}/profiles/per-user/$USER
 days=30
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -38,6 +40,13 @@ if [ -d "$nix_profiles" ]; then
   while IFS= read -r link; do
     [ "${link##*/}" = "${current##*/}" ] || "$nix_store" -qR "$link" >>"$work/held" || true
   done <"$work/old"
+  # Home Manager expires a generation by its link's own time. The one current until this switch
+  # may be the person's only way back, so it stays for 30 days from now. Like the queries, this
+  # only keeps more: its failure never stops the switch.
+  if [ -L "$nix_profiles/${current##*/}" ]; then
+    touch -h "$nix_profiles/${current##*/}" ||
+      echo "toolchain.sh: warning: the generation current until now may be removed in less than $days days" >&2
+  fi
 fi
 
 hm switch --no-update-lock-file --flake "path:$tree#toolchain@$system" -b backup
