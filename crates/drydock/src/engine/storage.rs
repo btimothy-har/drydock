@@ -23,32 +23,30 @@ impl Engine<'_> {
         instance: &str,
         notes: &mut Vec<String>,
     ) -> Result<()> {
-        let (volume, mounted) = self.apply_with_volume(name, instance, notes)?;
-        if mounted {
-            return Ok(());
-        }
-        Err(Error::failure(format!(
-            "{name} did not say volume {volume} is mounted: its answer has no storage-mount step"
-        )))
+        self.apply_with_volume(name, instance, notes, "storage-mount", "mounted")
     }
 
-    /// The server's apply after the volume of the machine `instance` was made larger.
+    /// The server's apply after the volume of the machine `instance` was made larger: it is an
+    /// error unless the server's answer shows the filesystem grown or found as large.
     pub fn grow_volume(
         &self,
         name: &ServerName,
         instance: &str,
         notes: &mut Vec<String>,
     ) -> Result<()> {
-        self.apply_with_volume(name, instance, notes).map(drop)
+        self.apply_with_volume(name, instance, notes, "storage-grow", "grown")
     }
 
-    // The volume's name, and whether the server's answer lists its mount.
+    // The server's apply with the volume of `instance`, which fails unless its answer lists
+    // the step `done`.
     fn apply_with_volume(
         &self,
         name: &ServerName,
         instance: &str,
         notes: &mut Vec<String>,
-    ) -> Result<(VolumeName, bool)> {
+        done: &str,
+        said: &str,
+    ) -> Result<()> {
         let mut snapshot = self.store.load(&Want::default())?;
         let settings = snapshot
             .settings
@@ -81,10 +79,11 @@ impl Engine<'_> {
         if let Some(failure) = outcome.failed {
             return Err(Error::failure(failure.message));
         }
-        let mounted = outcome
-            .steps
-            .iter()
-            .any(|done| done.step.as_str() == "storage-mount");
-        Ok((volume, mounted))
+        if outcome.steps.iter().any(|s| s.step.as_str() == done) {
+            return Ok(());
+        }
+        Err(Error::failure(format!(
+            "{name} did not say volume {volume} is {said}: its answer has no {done} step"
+        )))
     }
 }
