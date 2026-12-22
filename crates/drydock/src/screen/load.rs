@@ -66,6 +66,7 @@ impl Home {
         Home {
             vault: vault.to_owned(),
             servers,
+            volumes: Vec::new(),
             note: None,
             defaults: snapshot
                 .settings

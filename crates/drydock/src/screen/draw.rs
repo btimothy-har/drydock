@@ -1,6 +1,7 @@
 //! What each page looks like: rows of text at fixed places in an 80 by 24 area. Row 0 is the
 //! header, row 22 a rule, row 23 the key bar; a page fills what lies between.
 
+use drydock_core::types::VolumeKind;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -13,7 +14,7 @@ use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
 
 use super::form::{CLOUDFLARE, Form, HINTS, LABELS, MASKED};
-use super::{Agent, Home, Page, Screen, Selected, Unlock, draw_plan_run, draw_server};
+use super::{Agent, Home, Page, Screen, Selected, Unlock, VolumeRow, draw_plan_run, draw_server};
 
 const WIDTH: u16 = 80;
 const HEIGHT: u16 = 24;
@@ -322,15 +323,30 @@ fn vault_header(home: &Home) -> String {
 
 fn home_rows(home: &Home, marked: Option<&Selected>) -> Vec<String> {
     let mut rows = vec![rule()];
-    rows.extend(server_rows(home, marked, TABLE_ROWS));
-    if let Some(note) = &home.note {
-        rows.push(String::new());
-        rows.extend(
-            wrapped(&broken(note, TEXT_WIDTH), TEXT_WIDTH)
+    let volumes = volume_rows(&home.volumes);
+    let mut note = Vec::new();
+    if let Some(text) = &home.note {
+        note.push(String::new());
+        note.extend(
+            wrapped(&broken(text, TEXT_WIDTH), TEXT_WIDTH)
                 .iter()
                 .map(|row| format!("  {row}")),
         );
     }
+    // The volumes and the note come out of the servers' room, so that neither is cut off the
+    // page; with no volume the table has all its rows, as it always had.
+    let taken = if volumes.is_empty() {
+        0
+    } else {
+        volumes.len() + note.len()
+    };
+    rows.extend(server_rows(
+        home,
+        marked,
+        TABLE_ROWS.saturating_sub(taken).max(3),
+    ));
+    rows.extend(volumes);
+    rows.extend(note);
     rows
 }
 
@@ -344,8 +360,59 @@ fn table_row(name: &str, address: &str, port: &str, state: &str) -> String {
     )
 }
 
-// The table rows that fit between Home's head row and the rule.
+// The rows that fit between Home's head row and the rule, shared by the servers table and the
+// volumes table under it.
 const TABLE_ROWS: usize = 19;
+
+// The volumes shown before a row says how many more there are.
+const VOLUMES_SHOWN: usize = 4;
+
+// A volume's kind in the only words it is shown in.
+pub(super) fn kind_word(kind: VolumeKind) -> &'static str {
+    match kind {
+        VolumeKind::Performance => "performance",
+        VolumeKind::Standard => "standard",
+    }
+}
+
+fn volume_row(name: &str, size: &str, kind: &str, server: &str) -> String {
+    format!(
+        "  {}{}{}{}",
+        cell(name, 18),
+        cell(size, 10),
+        cell(kind, 13),
+        clipped(server, 37)
+    )
+}
+
+// A blank row, the head, a row for each of the first VOLUMES_SHOWN volumes and a row counting the
+// rest; none of them when there is no volume.
+fn volume_rows(volumes: &[VolumeRow]) -> Vec<String> {
+    if volumes.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![
+        String::new(),
+        volume_row("VOLUME", "SIZE", "KIND", "SERVER"),
+    ];
+    for volume in volumes.iter().take(VOLUMES_SHOWN) {
+        let server = volume.server.as_deref().unwrap_or("free");
+        let size = format!("{} GB", volume.size_gb);
+        rows.push(volume_row(
+            &volume.name,
+            &size,
+            kind_word(volume.kind),
+            server,
+        ));
+    }
+    if volumes.len() > VOLUMES_SHOWN {
+        rows.push(format!(
+            "  … {} more volumes",
+            volumes.len() - VOLUMES_SHOWN
+        ));
+    }
+    rows
+}
 
 // The row with `> ` in its two leading columns.
 fn arrowed(row: String) -> String {
