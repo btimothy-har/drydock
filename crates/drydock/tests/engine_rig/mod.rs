@@ -130,14 +130,16 @@ else
 fi
 # The install: it asks the first setup's status, then the probe answers the staged name once a
 # build followed the stage, and the build fails with what `build-fails` holds. The toolchain
-# switch keeps its tar in `toolchain-tar` and its marker in `marker`, and fails with what
-# `toolchain-fails` holds. Each call is a line of `install-calls`.
+# switch keeps its tar in `toolchain-tar` and its marker in `marker`, fails with what
+# `toolchain-fails` holds, and else says what `toolchain-says` holds on standard error. Each call
+# is a line of `install-calls`.
 last=; for a in "$@"; do last=$a; done
 case $last in
 *"toolchain.sh"*)
     echo toolchain >>"$d/install-calls"
     cat >"$d/toolchain-tar"
     [ -e "$d/toolchain-fails" ] && { cat "$d/toolchain-fails" >&2; exit 1; }
+    [ -e "$d/toolchain-says" ] && cat "$d/toolchain-says" >&2
     set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker"; exit 0 ;;
 *"toolchain.applied"*)
     echo marker >>"$d/install-calls"

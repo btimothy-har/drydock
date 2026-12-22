@@ -253,6 +253,26 @@ fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
 }
 
 #[test]
+fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
+    let warned = "toolchain.sh: warning: removing old generations failed; the switch is done";
+    let kept = "toolchain.sh: warning: the generation current until now may be removed in less than 30 days";
+    let said = format!("Starting Home Manager activation\n{kept}\nActivating home\n{warned}\n");
+    let cases: [(&str, &str, Vec<&str>); 2] = [
+        ("a switch that warns", &said, vec![kept, warned]),
+        ("a quiet switch", "", vec![]),
+    ];
+    for (case, says, told) in cases {
+        let apps = Apps::new();
+        apps.ssh_call_says("toolchain", says);
+
+        let went = apps.add(&toolchain(Some(&["desk"]), None));
+
+        assert_eq!(went.ended.unwrap(), Ending::Done, "{case}");
+        assert_eq!(notes(&went.events), told, "{case}");
+    }
+}
+
+#[test]
 fn a_run_ends_at_a_stop_or_a_failed_record_and_switches_nothing_after_it() {
     for (case, stop, fault, ending, recorded) in [
         ("a stop before the record", 0, false, Ending::Stopped, false),
@@ -609,4 +629,29 @@ fn a_new_whose_toolchain_fails_keeps_the_server_and_says_how_to_finish_it() {
     assert!(world.row().unwrap().record.host_key.is_some());
     let world = world.ready_to_destroy();
     assert!(world.engine().plan(&destroy_orchard()).is_ok());
+}
+
+#[test]
+fn a_new_whose_toolchain_ends_well_shows_its_warnings_and_nothing_else_it_said() {
+    let warned = "toolchain.sh: warning: removing old generations failed; the switch is done";
+    let said = format!("Starting Home Manager activation\n{warned}\n");
+    let log_in = "to log in, run ssh admin@orchard";
+    for (case, says, told) in [
+        (
+            "a switch that warns",
+            Some(said.as_str()),
+            vec![warned, log_in],
+        ),
+        ("a quiet switch", None, vec![log_in]),
+    ] {
+        let world = World::in_memory();
+        if let Some(says) = says {
+            world.set("toolchain-says", says);
+        }
+
+        let ran = world.go(&|| false);
+
+        assert_eq!(ran.ending, Ending::Done, "{case}");
+        assert_eq!(notes(&ran.events), told, "{case}");
+    }
 }

@@ -24,6 +24,7 @@ use super::toolchain::{FILL_IN, Machine, Private, Wanted, row, switch_row, uniqu
 use crate::model::MacFile;
 use crate::remote::said_failed;
 use crate::store::Want;
+use crate::toolchain_tree;
 
 const TREE: &str = "toolchain";
 const MARKER: &str = "toolchain.applied";
@@ -153,11 +154,15 @@ impl Engine<'_> {
                     if !c.asked() {
                         break;
                     }
+                    let mut warnings = Vec::new();
                     let went = c.step(at, || match step.verb {
                         Verb::Record => self.store.write_mac(record),
                         Verb::Check => Ok(()),
-                        _ => self.switch_mac(wanted),
+                        _ => self.switch_mac(wanted).map(|said| warnings = said),
                     });
+                    for message in warnings {
+                        c.emit(Event::Note { message });
+                    }
                     if !went && step.verb != Verb::Record && !record.packages.is_empty() {
                         c.emit(Event::Note {
                             message: format!(
@@ -289,8 +294,9 @@ impl Engine<'_> {
 
     // The marker goes before the tree is written and comes back only once `toolchain.sh` ended
     // well, so a switch that failed or was cut is never taken for done. The switch is detached:
-    // a killed drydock leaves it running, and a later plan or run refuses until it ends.
-    fn switch_mac(&self, wanted: &Wanted) -> Result<()> {
+    // a killed drydock leaves it running, and a later plan or run refuses until it ends. Gives
+    // the warnings of a switch that ended well.
+    fn switch_mac(&self, wanted: &Wanted) -> Result<Vec<String>> {
         let root = self.workdir.root();
         let (tree, marker) = (root.join(TREE), root.join(MARKER));
         remove_optional(&marker)?;
@@ -313,6 +319,7 @@ impl Engine<'_> {
         if out.status != 0 {
             return Err(said_failed("the toolchain switch failed", out.status, &out));
         }
-        write_atomic(&marker, wanted.marker().as_bytes(), 0o600, 0o700)
+        write_atomic(&marker, wanted.marker().as_bytes(), 0o600, 0o700)?;
+        Ok(toolchain_tree::warnings(&out.stderr))
     }
 }

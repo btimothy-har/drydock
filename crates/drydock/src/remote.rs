@@ -22,6 +22,7 @@ use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256}
 
 use crate::server_tree;
 use crate::ssh::Login;
+use crate::toolchain_tree;
 
 /// Starts the message of a call in which `ssh` failed or the program exited non-zero.
 pub const UNREACHABLE: &str = "server unreachable";
@@ -123,12 +124,18 @@ impl<'a> Remote<'a> {
     }
 
     /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds
-    /// `tree` and `values`.
-    pub fn apply_toolchain(&self, tar: Vec<u8>, tree: &CommitSha, values: &Sha256) -> Result<()> {
+    /// `tree` and `values`. Gives the warnings of a switch that ended well.
+    pub fn apply_toolchain(
+        &self,
+        tar: Vec<u8>,
+        tree: &CommitSha,
+        values: &Sha256,
+    ) -> Result<Vec<String>> {
         let out = self
             .login
             .run_stdin_bytes(&toolchain_cmd(tree, values), tar)?;
-        self.step(&out, "the toolchain switch on the server failed")
+        self.step(&out, "the toolchain switch on the server failed")?;
+        Ok(toolchain_tree::warnings(&out.stderr))
     }
 
     /// Stages and builds the server code, unless the server holds this tree's build.

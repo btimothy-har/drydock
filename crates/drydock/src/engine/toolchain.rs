@@ -226,11 +226,11 @@ impl<'a> Engine<'a> {
 
     /// The toolchain of a new server, over a login that trusts the host key the check before it
     /// recorded. Nothing is sent when the server holds a toolchain a switch left.
-    pub(super) fn switch_new_server(&self, p: &Prepared, name: &ServerName) -> Result<()> {
+    pub(super) fn switch_new_server(&self, p: &Prepared, name: &ServerName) -> Result<Vec<String>> {
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
         if !remote.toolchain_marker()?.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let wanted = server_wanted(&p.record, p.personal.as_ref())?;
         remote
@@ -287,6 +287,7 @@ impl<'a> Engine<'a> {
             if !c.asked() {
                 break;
             }
+            let mut warnings = Vec::new();
             let went = c.step(at, || match step.verb {
                 Verb::Record => self.store.write(Write {
                     server: server.clone(),
@@ -294,10 +295,13 @@ impl<'a> Engine<'a> {
                     state: None,
                 }),
                 Verb::Check => Ok(()),
-                _ => {
-                    Remote::new(&login).apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
-                }
+                _ => Remote::new(&login)
+                    .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
+                    .map(|said| warnings = said),
             });
+            for message in warnings {
+                c.emit(Event::Note { message });
+            }
             if !went && step.verb != Verb::Record && !record.packages.is_empty() {
                 c.emit(Event::Note {
                     message: format!(
