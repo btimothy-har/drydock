@@ -16,7 +16,7 @@ mod address;
 mod key;
 mod remove;
 mod rows;
-mod run;
+pub(super) mod run;
 
 use std::collections::BTreeSet;
 
@@ -97,7 +97,7 @@ impl<'a> Job<'a> {
                 app,
                 change: Change::Remove { purge: *purge },
             }),
-            Action::New { .. } | Action::Destroy { .. } => {
+            Action::New { .. } | Action::Destroy { .. } | Action::Toolchain { .. } => {
                 unreachable!("only the app actions come here")
             }
         }

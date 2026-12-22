@@ -1,8 +1,9 @@
 //! The order of one action: the lock of the work folder, what the store holds and, for a server
 //! action, what a killed run left in the server's folder (settled before anything is touched),
 //! then the steps, then the record, which also runs after a step failed. An app action takes the
-//! lock and reads the store and the server's login only (see `app`). `plan` changes nothing in the
-//! store or the accounts; `run` reads again and refuses a plan that is not the one shown.
+//! lock and reads the store and the server's login only (see `app`), and so does a toolchain
+//! action (see `toolchain`). `plan` changes nothing in the store or the accounts; `run` reads
+//! again and refuses a plan that is not the one shown.
 
 mod app;
 mod destroy;
@@ -13,6 +14,7 @@ mod record;
 mod server_volume;
 mod service;
 mod storage;
+mod toolchain;
 mod volume;
 
 pub mod event;
@@ -24,10 +26,12 @@ use std::time::Duration;
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
 use drydock_core::request::RequestStorage;
-use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
+use drydock_core::types::{
+    AppName, Hostname, Package, Port, Profile, ServerName, ServiceName, VendorWord,
+};
 
 use crate::cloudflare::{self, Credential, Zones};
-use crate::model::{App, ServerFile, Settings};
+use crate::model::{App, Personal, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
@@ -79,6 +83,13 @@ pub enum Action {
     },
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
+    /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
+    /// given, replace the record's.
+    Toolchain {
+        server: ServerName,
+        profiles: Option<Vec<Profile>>,
+        packages: Option<Vec<Package>>,
+    },
 }
 
 impl Action {
@@ -86,7 +97,9 @@ impl Action {
     pub fn name(&self) -> &ServerName {
         match self {
             Action::New { name, .. } | Action::Destroy { name, .. } => name,
-            Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => server,
+            Action::AddApp { server, .. }
+            | Action::RemoveApp { server, .. }
+            | Action::Toolchain { server, .. } => server,
         }
     }
 
@@ -140,6 +153,8 @@ struct Prepared<'l> {
     volume: Option<ServerVolume>,
     // The volume a new server is given.
     chosen: Option<Chosen>,
+    // The item `personal`, which the profile `identity` reads.
+    personal: Option<Personal>,
 }
 
 impl Prepared<'_> {
@@ -242,11 +257,14 @@ impl<'a> Engine<'a> {
         tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
-        let mut plan = if action.is_app() {
-            self.plan_app(&lock, &p, action)?
-        } else {
-            let tofu = self.tofu(&lock, &p, action)?;
-            self.build(&lock, &p, &tofu, action, false)?.0
+        let mut plan = match (action, toolchain::personal_plan(&p, action)) {
+            _ if action.is_app() => self.plan_app(&lock, &p, action)?,
+            (_, Some(personal)) => personal,
+            (Action::Toolchain { .. }, None) => self.toolchain_plan(&p, action)?.0,
+            _ => {
+                let tofu = self.tofu(&lock, &p, action)?;
+                self.build(&lock, &p, &tofu, action, false)?.0
+            }
         };
         if let Some(left) = &p.left {
             plan.steps.insert(
@@ -329,10 +347,13 @@ impl<'a> Engine<'a> {
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
-        if action.is_app() {
-            self.run_app(action, shown, emit, stop)
-        } else {
-            self.run_steps(action, shown, emit, stop)
+        match action {
+            _ if action.is_app() => self.run_app(action, shown, emit, stop),
+            _ if shown.steps.first().is_some_and(Step::makes_personal) => {
+                self.run_personal(action, shown, emit, stop)
+            }
+            Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
+            _ => self.run_steps(action, shown, emit, stop),
         }
     }
 
@@ -597,6 +618,7 @@ impl<'a> Engine<'a> {
             run_token: None,
             volume,
             chosen,
+            personal: snapshot.personal,
         })
     }
 

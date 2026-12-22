@@ -5,6 +5,7 @@ pub mod app;
 pub mod ask;
 pub mod interrupt;
 pub mod server;
+pub mod toolchain;
 pub mod volume;
 
 use std::fmt::Display;
@@ -46,6 +47,10 @@ pub const COMMANDS: &[Command] = &[
         run: storage_command,
     },
     Command {
+        name: "toolchain",
+        run: toolchain_command,
+    },
+    Command {
         name: "--version",
         run: version,
     },
@@ -62,6 +67,10 @@ fn server_command(args: &[String]) -> Result<()> {
 
 fn app_command(args: &[String]) -> Result<()> {
     run_plain(app::parse(args)?)
+}
+
+fn toolchain_command(args: &[String]) -> Result<()> {
+    run_plain(toolchain::parse(args)?)
 }
 
 fn storage_command(args: &[String]) -> Result<()> {

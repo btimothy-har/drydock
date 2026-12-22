@@ -1,5 +1,6 @@
 //! `server new` and `server destroy` as the plain command drives the engine: what it accepts,
-//! what it prints and what it asks. Stand-ins for `tofu`, `ssh` and `curl`; the store is in memory.
+//! what it prints and what it asks, and the words `drydock toolchain` accepts. Stand-ins for
+//! `tofu`, `ssh` and `curl`; the store is in memory.
 
 mod common;
 mod engine_rig;
@@ -9,11 +10,12 @@ use std::io::Cursor;
 
 use common::runner_of;
 use drydock::commands::server::{self, Request};
+use drydock::commands::toolchain;
 use drydock::engine::Action;
 use drydock::engine::event::Event;
 use drydock::engine::plan::{Account, Plan, Step, StorageChoice, Verb};
 use drydock_core::error::Error;
-use drydock_core::types::{ServerName, VolumeKind, VolumeName};
+use drydock_core::types::{Package, Profile, ServerName, VolumeKind, VolumeName};
 use engine_rig::destroy::destroy_orchard;
 use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
@@ -36,10 +38,13 @@ fn words(line: &str) -> Vec<String> {
 // What `server new` or `server destroy` printed and returned for `line`, answered `input` on a
 // terminal (none: no terminal).
 fn run(world: &World, line: &str, input: Option<&str>) -> (String, Result<(), Error>) {
-    let request = server::parse(&words(line)).unwrap();
+    drive(world, &server::parse(&words(line)).unwrap(), input)
+}
+
+fn drive(world: &World, request: &Request, input: Option<&str>) -> (String, Result<(), Error>) {
     let mut out = Vec::new();
     let done = server::drive(
-        &request,
+        request,
         &runner_of(&[]),
         &world.engine(),
         input.is_some(),
@@ -179,6 +184,59 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
 }
 
 #[test]
+fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
+    let usage = "usage: drydock toolchain <server> [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
+    let toolchain_of = |profiles, packages| Action::Toolchain {
+        server: orchard_name(),
+        profiles,
+        packages,
+    };
+    let rows = [
+        (
+            "orchard --dry-run",
+            Ok((toolchain_of(None, None), (true, false, false))),
+        ),
+        (
+            "orchard --package jq --yes --json",
+            Ok((
+                toolchain_of(
+                    None,
+                    Some(vec![Package::try_from("jq".to_owned()).unwrap()]),
+                ),
+                (false, true, true),
+            )),
+        ),
+        (
+            "orchard --profile desk",
+            Ok((
+                toolchain_of(Some(vec![Profile::Desk]), None),
+                (false, false, false),
+            )),
+        ),
+        ("", Err(usage)),
+        ("orchard extra", Err(usage)),
+        ("orchard -- --profile desk", Err(usage)),
+        ("orchard --region sgp", Err("unknown option --region")),
+        ("orchard --profile", Err("--profile needs a value")),
+        (
+            "orchard --profile web",
+            Err("profile \"web\" must be one of base, identity, development, desk, private"),
+        ),
+    ];
+    for (line, wanted) in rows {
+        let wanted = wanted
+            .map(|(action, (dry_run, yes, json))| Request {
+                action,
+                dry_run,
+                yes,
+                json,
+            })
+            .map_err(Error::usage);
+        assert_eq!(toolchain::parse(&words(line)), wanted, "{line}");
+    }
+}
+
+#[test]
 fn a_dry_run_prints_the_plan_as_lines_or_as_one_json_line_and_changes_nothing() {
     let world = World::in_memory();
 
@@ -190,6 +248,31 @@ fn a_dry_run_prints_the_plan_as_lines_or_as_one_json_line_and_changes_nothing() 
     assert_eq!(json, format!("{}\n", serde_json::to_string(&plan).unwrap()));
     assert_eq!(world.applies(), 0);
     assert!(world.row().is_none());
+}
+
+#[test]
+fn a_toolchain_dry_run_prints_its_plan_and_switches_nothing() {
+    let world = World::in_memory();
+    world.go(&|| false);
+    let switches = || {
+        (world.recorded("install-calls").lines())
+            .filter(|call| *call == "toolchain")
+            .count()
+    };
+    let before = switches();
+
+    let (text, done) = drive(
+        &world,
+        &toolchain::parse(&words("orchard --dry-run")).unwrap(),
+        None,
+    );
+
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        text,
+        "Toolchain of server orchard\n1. orchard install toolchain: base, private\n"
+    );
+    assert_eq!(switches(), before);
 }
 
 #[test]
