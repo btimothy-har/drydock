@@ -260,9 +260,11 @@ impl<'a> Engine<'a> {
         tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
+        let personal = toolchain::personal_plan(&p, action);
         let mut plan = match action {
             _ if action.is_app() => self.plan_app(&lock, &p, action)?,
-            Action::Toolchain { server, .. } => self.plan_toolchain(&p, server)?,
+            _ if personal.is_some() => personal.unwrap_or_default(),
+            Action::Toolchain { server, .. } => self.toolchain_plan(&p, server)?.0,
             _ => {
                 let tofu = self.tofu(&lock, &p, action)?;
                 self.build(&lock, &p, &tofu, action, false)?.0
@@ -351,6 +353,9 @@ impl<'a> Engine<'a> {
     ) -> Result<Ending> {
         match action {
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
+            _ if shown.steps.first().is_some_and(Step::makes_personal) => {
+                self.run_personal(action, shown, emit, stop)
+            }
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
             _ => self.run_steps(action, shown, emit, stop),
         }
@@ -395,6 +400,7 @@ impl<'a> Engine<'a> {
         // The rows of a volume's group after its first, which the group ran.
         let mut through = 0;
         let mut installed = false;
+        let mut mounted = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
@@ -509,9 +515,10 @@ impl<'a> Engine<'a> {
                 break;
             }
             installed |= s.installs_the_server();
+            mounted |= s.mounts_a_volume();
             emit(Event::StepDone { step });
         }
-        if installed && ending != Ending::Done {
+        if installed && !mounted && ending != Ending::Done {
             notes.extend(p.chosen.as_ref().map(Chosen::unfinished));
         }
         notes.extend(self.volume_note(&p, action));

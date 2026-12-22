@@ -172,11 +172,18 @@ pub fn toolchain_marker_cmd() -> RemoteCmd {
     )
 }
 
+/// The marker a switch of `tree` with `values` leaves once it ended well, as
+/// `toolchain_marker_cmd` prints it.
+pub fn toolchain_marker(tree: &CommitSha, values: &Sha256) -> String {
+    format!("{}\n{}\n", tree.as_str(), values.as_str())
+}
+
 /// The remote text that unpacks the tar on standard input as the account's toolchain tree and
 /// runs its `toolchain.sh`, as the login's own account, under a lock of that account; exits
-/// `EXIT_LOCK_BUSY` at once when another switch holds it. The marker goes before the switch and
-/// is written, `tree` and `values` on two lines, only once the switch ended well, so a switch
-/// that failed or was cut is never taken for done. The lock stays out of what the switch starts.
+/// `EXIT_LOCK_BUSY` at once when another switch holds it. The marker is removed before the
+/// switch and written again, `tree` and `values` on two lines, only once the switch ended well,
+/// so a switch that failed or was cut is never taken for done. The lock stays out of what the
+/// switch starts.
 pub fn toolchain_cmd(tree: &CommitSha, values: &Sha256) -> RemoteCmd {
     RemoteCmd::literal(concat!(
         "sh -c 'set -e; d=\"$HOME/.local/state/drydock\"; mkdir -p \"$d\"; exec 9>>\"$d/toolchain.lock\"; flock -n -E ",

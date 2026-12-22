@@ -42,7 +42,7 @@ impl<'r> Course<'r> {
         }
     }
 
-    pub(super) fn emit(&mut self, event: Event) {
+    pub(in crate::engine) fn emit(&mut self, event: Event) {
         (self.out)(event);
     }
 

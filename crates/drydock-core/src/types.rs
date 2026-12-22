@@ -366,6 +366,8 @@ string_type!(
 );
 
 /// One self-contained piece of a machine's toolchain.
+// Read through `TryFrom<String>` rather than serde's own words, so a refused profile quotes its
+// text as the other values do, which is how a 1Password item's field is found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Profile {
@@ -404,9 +406,8 @@ impl TryFrom<String> for Profile {
             .into_iter()
             .find(|profile| profile.as_str() == value)
             .ok_or_else(|| {
-                format!(
-                    "profile {value:?} must be one of base, identity, development, desk, private"
-                )
+                let all: Vec<&str> = Profile::ALL.into_iter().map(Profile::as_str).collect();
+                format!("profile {value:?} must be one of {}", all.join(", "))
             })
     }
 }

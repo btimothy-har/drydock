@@ -303,6 +303,8 @@ fn a_sha256_and_a_release_version_accept_only_their_own_characters() {
 #[test]
 fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
     let check = |result: Result<(), String>| result.err();
+    let long = "a".repeat(101);
+    let long_refused = format!("package {long:?} must be nixpkgs attribute names joined by dots");
     let cases = [
         (
             "a profile",
@@ -340,9 +342,29 @@ fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
             Some(r#"package "a..b" must be nixpkgs attribute names joined by dots"#),
         ),
         (
+            "a package starting with a digit",
+            check(Package::try_from("7zz".to_owned()).map(drop)),
+            Some(r#"package "7zz" must be nixpkgs attribute names joined by dots"#),
+        ),
+        (
+            "a package over 100 characters",
+            check(Package::try_from(long.clone()).map(drop)),
+            Some(long_refused.as_str()),
+        ),
+        (
             "an email without @",
             check(Email::try_from("test1.example.com".to_owned()).map(drop)),
             Some(r#"email "test1.example.com" must be one @ with text on both sides and no space"#),
+        ),
+        (
+            "an email with two @",
+            check(Email::try_from("a@b@c".to_owned()).map(drop)),
+            Some(r#"email "a@b@c" must be one @ with text on both sides and no space"#),
+        ),
+        (
+            "an email with a space",
+            check(Email::try_from("a b@c".to_owned()).map(drop)),
+            Some(r#"email "a b@c" must be one @ with text on both sides and no space"#),
         ),
         (
             "a name with a newline",

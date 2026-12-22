@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::VendorWord;
+use drydock_core::types::{Package, Profile, VendorWord};
 
 use super::Action;
-use super::toolchain::{applied, chosen, unique, words};
+use super::toolchain::{applied, kept_profiles, unique, words};
 use crate::model::{ServerFile, Settings};
 use crate::store::Row;
 use crate::workdir::{ASIDE, Dir};
@@ -54,12 +54,7 @@ pub(super) fn record_of(
                 profiles, packages, ..
             } = action
             {
-                if let Some(given) = profiles {
-                    record.profiles = chosen(given);
-                }
-                if let Some(given) = packages {
-                    record.packages = unique(given);
-                }
+                given_lists(&mut record, profiles.as_deref(), packages.as_deref());
             }
             return Ok(record);
         }
@@ -77,7 +72,7 @@ pub(super) fn record_of(
             host_key: None,
             device_id: None,
             volume: None,
-            profiles: profiles.as_deref().map(chosen).unwrap_or_default(),
+            profiles: profiles.as_deref().map(kept_profiles).unwrap_or_default(),
             packages: packages.as_deref().map(unique).unwrap_or_default(),
             apps: BTreeMap::new(),
         });
@@ -91,6 +86,13 @@ pub(super) fn record_of(
             known.region, known.size
         )));
     }
+    // A server whose login never recorded its host key has had no switch: it takes the lists
+    // this new gives.
+    if known.host_key.is_none() {
+        let mut record = known.clone();
+        given_lists(&mut record, profiles.as_deref(), packages.as_deref());
+        return Ok(record);
+    }
     // The toolchain of a made server is changed by `drydock toolchain`, never by a new.
     let made_with = |kind: &str, list: String| {
         Err(Error::failure(format!(
@@ -99,14 +101,14 @@ pub(super) fn record_of(
     };
     if profiles
         .as_deref()
-        .is_some_and(|given| chosen(given) != known.profiles)
+        .is_some_and(|given| kept_profiles(given) != kept_profiles(&known.profiles))
     {
         let list = applied(known);
         return made_with("profiles", words(list.iter().map(|p| p.as_str())));
     }
     if packages
         .as_deref()
-        .is_some_and(|given| unique(given) != known.packages)
+        .is_some_and(|given| unique(given) != unique(&known.packages))
     {
         let list = words(known.packages.iter().map(|p| p.as_str()));
         return made_with(
@@ -119,6 +121,20 @@ pub(super) fn record_of(
         );
     }
     Ok(known.clone())
+}
+
+// The lists a person gave in place of the record's; one not given keeps the record's.
+fn given_lists(
+    record: &mut ServerFile,
+    profiles: Option<&[Profile]>,
+    packages: Option<&[Package]>,
+) {
+    if let Some(given) = profiles {
+        record.profiles = kept_profiles(given);
+    }
+    if let Some(given) = packages {
+        record.packages = unique(given);
+    }
 }
 
 // A file of the server's or volume's folder that cannot be read: the folder is named and the way

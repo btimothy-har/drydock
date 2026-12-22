@@ -7,10 +7,10 @@ mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, Fault, row, stop_from};
+use app_rig::{Apps, Fault, notes, row, stop_from};
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
-use drydock::engine::plan::{Account, Step, Verb};
+use drydock::engine::plan::{Account, PERSONAL, Step, Verb};
 use drydock::toolchain_tree;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{Package, Profile};
@@ -144,6 +144,50 @@ fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values(
 }
 
 #[test]
+fn a_run_keeps_a_list_it_is_not_given_and_replaces_one_it_is() {
+    type Lists<'l> = Option<&'l [&'l str]>;
+    type Case<'l> = (
+        &'l str,
+        Lists<'l>,
+        Lists<'l>,
+        (&'l [&'l str], &'l [&'l str]),
+    );
+    let cases: [Case; 5] = [
+        ("neither given", None, None, (&["desk"], &["jq"])),
+        (
+            "profiles given",
+            Some(&["development"]),
+            None,
+            (&["development"], &["jq"]),
+        ),
+        (
+            "packages given",
+            None,
+            Some(&["ripgrep"]),
+            (&["desk"], &["ripgrep"]),
+        ),
+        ("only base given", Some(&["base"]), None, (&[], &["jq"])),
+        (
+            "every server's and a repeat given",
+            Some(&["desk", "base", "private", "desk"]),
+            None,
+            (&["desk"], &["jq"]),
+        ),
+    ];
+    for (case, given, extra, (kept, kept_packages)) in cases {
+        let apps = Apps::new();
+        apps.add(&toolchain(Some(&["desk"]), Some(&["jq"])));
+
+        let went = apps.add(&toolchain(given, extra));
+
+        assert_eq!(went.ending(), Ending::Done, "{case}");
+        let record = apps.record();
+        assert_eq!(record.profiles, profiles(kept), "{case}");
+        assert_eq!(record.packages, packages(kept_packages), "{case}");
+    }
+}
+
+#[test]
 fn a_run_of_an_unchanged_toolchain_sends_the_server_nothing() {
     let apps = Apps::new();
     apps.add(&toolchain(None, None));
@@ -230,7 +274,10 @@ fn a_run_whose_marker_changed_since_its_plan_is_refused_and_sends_nothing() {
 
     let ran = engine.run(&action, &plan, &mut |_| (), &|| false);
 
-    assert!(ran.is_err());
+    assert_eq!(
+        ran.unwrap_err().message,
+        "the plan changed since it was shown; nothing was done: open it again"
+    );
     assert!(!apps.calls().iter().any(|c| c == "ssh toolchain"));
 }
 
@@ -252,30 +299,52 @@ fn a_marker_the_server_fails_to_give_fails_the_plan() {
 }
 
 #[test]
-fn identity_without_a_name_and_an_email_ends_the_plan_before_the_server_is_asked() {
-    let stop = |made: &str| {
-        format!(
-            r#"the profile identity needs "name" and "email" in the item "personal"{made}: fill them in and run again"#
-        )
+fn identity_without_an_item_personal_plans_only_making_it_empty_and_touches_no_server() {
+    let fill_in = r#"fill in "name" and "email" in the section "git" of the item "personal""#;
+    let made = || {
+        let world = World::in_memory();
+        world.go(&|| false);
+        world
     };
-    let apps = Apps::new();
-    let identity = toolchain(Some(&["identity"]), None);
+    type Case = (&'static str, fn() -> World, Action);
+    let cases: [Case; 2] = [
+        (
+            "a new server",
+            World::in_memory,
+            new_with(Some(&["identity"]), None),
+        ),
+        (
+            "a made server's toolchain",
+            made,
+            toolchain(Some(&["identity"]), None),
+        ),
+    ];
+    for (case, world, action) in cases {
+        let world = world();
+        let calls = world.recorded("install-calls");
+        let first = world.engine().plan(&action).unwrap();
 
-    let (first, first_calls) = apps.plan(&identity);
-    let (again, again_calls) = apps.plan(&identity);
+        let ran = world.go_with(&action, &|| false);
 
-    assert_eq!(first.unwrap_err().message, stop(" (made empty now)"));
-    assert_eq!(again.unwrap_err().message, stop(""));
-    assert_eq!(
-        apps.world
-            .vault_titles()
-            .iter()
-            .filter(|t| *t == "personal")
-            .count(),
-        1
-    );
-    let asked = [first_calls, again_calls].concat();
-    assert!(!asked.iter().any(|c| c.starts_with("ssh")), "{asked:?}");
+        assert_eq!(ran.plan, first, "{case}: a plan writes nothing");
+        assert_eq!(
+            ran.plan.steps,
+            [row(Account::OnePassword, Verb::Create, PERSONAL, None)],
+            "{case}"
+        );
+        assert_eq!(ran.ending, Ending::Done, "{case}");
+        assert_eq!(
+            notes(&ran.events),
+            [format!("{fill_in}, then run the same command again")],
+            "{case}"
+        );
+        assert_eq!(world.recorded("install-calls"), calls, "{case}");
+        assert_eq!(
+            world.engine().plan(&action).unwrap_err().message,
+            format!("the profile identity needs its name and email: {fill_in} and run again"),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -342,26 +411,55 @@ fn a_new_run_again_on_a_server_that_holds_its_toolchain_sends_no_tar() {
 }
 
 #[test]
-fn a_new_with_other_lists_than_a_made_servers_is_refused() {
+fn a_new_on_a_made_server_is_refused_only_when_its_lists_differ() {
     for (case, action, said) in [
         (
             "profiles",
             new_with(Some(&["desk"]), None),
-            "orchard is already made with profiles base, private: change them with drydock toolchain orchard",
+            Some(
+                "orchard is already made with profiles base, private: change them with drydock toolchain orchard",
+            ),
         ),
         (
             "packages",
             new_with(None, Some(&["jq"])),
-            "orchard is already made with packages none: change them with drydock toolchain orchard",
+            Some(
+                "orchard is already made with packages none: change them with drydock toolchain orchard",
+            ),
+        ),
+        (
+            "every server's profiles",
+            new_with(Some(&["base", "private"]), Some(&[])),
+            None,
         ),
     ] {
         let world = World::in_memory();
         world.go(&|| false);
 
-        let refused = world.engine().plan(&action).unwrap_err();
+        let planned = world.engine().plan(&action);
 
-        assert_eq!(refused.message, said, "{case}");
+        assert_eq!(
+            planned.err().map(|e| e.message),
+            said.map(str::to_owned),
+            "{case}"
+        );
     }
+}
+
+#[test]
+fn a_new_run_again_before_the_server_was_reached_takes_the_lists_it_is_given() {
+    let world = World::in_memory();
+    world.go_asking_during(1);
+    assert!(world.row().is_some_and(|r| r.record.host_key.is_none()));
+
+    let ran = world.go_with(&new_with(Some(&["desk"]), Some(&["jq"])), &|| false);
+
+    assert_eq!(ran.ending, Ending::Done);
+    let record = world.row().unwrap().record;
+    assert_eq!(
+        (record.profiles, record.packages),
+        (profiles(&["desk"]), packages(&["jq"]))
+    );
 }
 
 #[test]

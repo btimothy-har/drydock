@@ -2,16 +2,20 @@
 //! the login every server action uses: the tree this program carries goes on standard input with
 //! the values of the server's record in place of its `machine/values.json`, and the switch leaves
 //! a marker that names both. A plan reads the marker and says whether the switch would install,
-//! change or leave the toolchain; a run writes the record's lists first, then switches.
+//! change or leave the toolchain; a run writes the record's lists first, then switches. When the
+//! profile `identity` finds no item `personal`, the plan only makes it empty, for the person to
+//! fill in.
 
 use drydock_core::error::{Error, Result};
+use drydock_core::paths::ADMIN_USER;
+use drydock_core::process::toolchain_marker;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{CommitSha, Email, Package, PersonName, Profile, ServerName, Sha256};
 use serde::Serialize;
 
 use super::app::run::{Course, refuse_unless_shown};
 use super::event::{Ending, Event};
-use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
+use super::plan::{Account, PERSONAL, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
 use crate::model::{Personal, ServerFile};
 use crate::remote::Remote;
@@ -22,9 +26,12 @@ use crate::toolchain_tree;
 
 const VALUES: &str = "machine/values.json";
 
+// Where the person writes what the profile `identity` reads.
+const FILL_IN: &str = r#"fill in "name" and "email" in the section "git" of the item "personal""#;
+
 /// The profiles a server's record keeps of those a person gave: `base` and `private` are every
 /// server's and never kept, nor is a profile given twice.
-pub(super) fn chosen(given: &[Profile]) -> Vec<Profile> {
+pub(super) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
     unique(given)
         .into_iter()
         .filter(|p| !matches!(p, Profile::Base | Profile::Private))
@@ -54,7 +61,7 @@ pub(super) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
 
 // What the toolchain is switched to: the profiles, the tar of the tree with its values, and the
 // names the marker holds once the switch ended well.
-struct Wanted {
+pub(super) struct Wanted {
     profiles: Vec<Profile>,
     tar: Vec<u8>,
     tree: CommitSha,
@@ -63,7 +70,7 @@ struct Wanted {
 
 impl Wanted {
     fn marker(&self) -> String {
-        format!("{}\n{}\n", self.tree.as_str(), self.values.as_str())
+        toolchain_marker(&self.tree, &self.values)
     }
 
     fn target(&self) -> String {
@@ -79,7 +86,7 @@ impl Wanted {
 struct Values<'a> {
     version: u32,
     user: &'static str,
-    home: &'static str,
+    home: String,
     profiles: &'a [Profile],
     packages: &'a [Package],
     identity: Option<Identity<'a>>,
@@ -110,6 +117,18 @@ fn row(account: Account, verb: Verb, target: String) -> Step {
     }
 }
 
+/// The plan of a new server or a toolchain whose profile `identity` finds no item `personal`:
+/// its one row makes the item empty, so a plan, a dry run's too, writes nothing.
+pub(super) fn personal_plan(p: &Prepared, action: &Action) -> Option<Plan> {
+    let needs = matches!(action, Action::New { .. } | Action::Toolchain { .. })
+        && p.personal.is_none()
+        && applied(&p.record).contains(&Profile::Identity);
+    needs.then(|| Plan {
+        title: format!("Item personal for server {}", action.name()),
+        steps: vec![row(Account::OnePassword, Verb::Create, PERSONAL.to_owned())],
+    })
+}
+
 impl<'a> Engine<'a> {
     /// The toolchain row of a new server's plan; its run reads the marker then.
     pub(super) fn toolchain_row(&self, p: &Prepared) -> Result<Step> {
@@ -136,8 +155,25 @@ impl<'a> Engine<'a> {
             })
     }
 
-    pub(super) fn plan_toolchain(&self, p: &Prepared, server: &ServerName) -> Result<Plan> {
-        self.toolchain_plan(p, server).map(|(plan, _, _)| plan)
+    /// Makes the empty item `personal`, and tells the person what to fill in.
+    pub(super) fn run_personal(
+        &self,
+        action: &Action,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        emit(Event::Preparing);
+        let lock = self.workdir.lock()?;
+        let p = self.prepare(&lock, action)?;
+        refuse_unless_shown(&p, &personal_plan(&p, action).unwrap_or_default(), shown)?;
+        let mut c = Course::new(emit, stop);
+        if c.asked() && c.step(0, || self.store.make_personal()) {
+            c.emit(Event::Note {
+                message: format!("{FILL_IN}, then run the same command again"),
+            });
+        }
+        Ok(c.finish())
     }
 
     /// The record's lists are written first, so a switch that fails or is stopped leaves them
@@ -178,8 +214,8 @@ impl<'a> Engine<'a> {
         Ok(c.finish())
     }
 
-    // The plan, with the login its run goes over and what the switch is given.
-    fn toolchain_plan(
+    /// The plan, with the login its run goes over and what the switch is given.
+    pub(super) fn toolchain_plan(
         &self,
         p: &Prepared,
         server: &ServerName,
@@ -215,8 +251,8 @@ impl<'a> Engine<'a> {
         Ok((Plan { title, steps }, login, wanted))
     }
 
-    // The profile `identity` needs the person's name and email. When the item `personal` is
-    // missing, it is made empty for the person to fill in, before the plan stops.
+    // The profile `identity` needs the person's name and email, which the item `personal` holds
+    // once the person filled it in.
     fn wanted(&self, record: &ServerFile, personal: Option<&Personal>) -> Result<Wanted> {
         let profiles = applied(record);
         let identity = match personal.map(|p| (&p.name, &p.email)) {
@@ -226,22 +262,16 @@ impl<'a> Engine<'a> {
                 email,
                 signing_key: (),
             }),
-            found => {
-                let made = if found.is_none() {
-                    self.store.make_personal()?;
-                    " (made empty now)"
-                } else {
-                    ""
-                };
+            _ => {
                 return Err(Error::failure(format!(
-                    r#"the profile identity needs "name" and "email" in the item "personal"{made}: fill them in and run again"#
+                    "the profile identity needs its name and email: {FILL_IN} and run again"
                 )));
             }
         };
         let values = serde_json::to_vec(&Values {
             version: 1,
-            user: "admin",
-            home: "/home/admin",
+            user: ADMIN_USER,
+            home: format!("/home/{ADMIN_USER}"),
             profiles: &profiles,
             packages: &record.packages,
             identity,

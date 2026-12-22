@@ -508,18 +508,26 @@ fn a_run_stopped_after_the_install_leaves_a_free_volume_and_runs_again_to_the_sa
 }
 
 #[test]
-fn a_run_that_ends_before_the_volume_is_mounted_says_how_to_finish_it() {
+fn a_run_that_ends_before_the_volume_is_mounted_and_only_that_says_it_is_not_mounted() {
+    let unmounted =
+        "orchard is made and volume data is not mounted on it: run the same command again";
     let cases = [
-        ("stopped before the attach", None),
+        ("stopped before the attach", None, true),
         (
             "a server that does not say it mounted",
             Some((
                 "server-says",
                 r#"{"version":1,"steps":[],"notes":[],"failed":null}"#,
             )),
+            true,
+        ),
+        (
+            "a toolchain switch that fails after the mount",
+            Some(("toolchain-fails", "error: builder failed\n")),
+            false,
         ),
     ];
-    for (case, knob) in cases {
+    for (case, knob, says) in cases {
         let world = world_making_inst_orchard();
         world.volume(&new_data(40)).unwrap();
         if let Some((name, text)) = knob {
@@ -533,8 +541,9 @@ fn a_run_that_ends_before_the_volume_is_mounted_says_how_to_finish_it() {
         };
 
         assert_ne!(ran.ending, Ending::Done, "{case}");
-        assert!(
-            said(&ran.events).contains("run the same command again"),
+        assert_eq!(
+            said(&ran.events).contains(unmounted),
+            says,
             "{case}: {}",
             said(&ran.events)
         );
