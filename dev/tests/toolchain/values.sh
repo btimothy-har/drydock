@@ -6,7 +6,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 dir=$(mktemp -d)
-trap 'chmod -R u+w "$dir"; rm -rf "$dir"' EXIT
+trap 'rm -rf "$dir"' EXIT
 cp -R "$repo/toolchain" "$dir/tree"
 
 failures=0
@@ -34,7 +34,6 @@ refused() { # name system message
     fail "$1 on $2 is refused for another reason: $(tail -5 "$dir/err")"
   fi
 }
-packages() { cfg "$1" config.home.packages 'map (p: p.pname or p.name)'; }
 # git's own reading of the config file the configuration writes.
 git_config() { # system key
   cfg "$1" 'config.xdg.configFile."git/config".text' >"$dir/gitconfig"
@@ -54,6 +53,14 @@ values '{}'
 for s in x86_64-linux aarch64-linux aarch64-darwin; do
   drv "$s" >/dev/null || fail "the default values evaluate on $s: $(tail -5 "$dir/err")"
 done
+# Pure: an evaluation that may read the environment, given another one, gives the same result.
+pure=$(drv aarch64-darwin)
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+impure=$(HOME="$dir/elsewhere" USER=other XDG_CONFIG_HOME="$dir/elsewhere" XDG_STATE_HOME="$dir/elsewhere" \
+  XDG_CACHE_HOME="$cache" nix --extra-experimental-features 'nix-command flakes' eval \
+  --impure --no-update-lock-file --raw "path:$dir/tree#homeConfigurations.\"toolchain@aarch64-darwin\".activationPackage.drvPath") ||
+  fail "the default evaluates with --impure"
+[ "$pure" = "$impure" ] || fail "the environment changes the configuration"
 values '{"user":"test1","home":"/home/test1"}'
 for s in x86_64-linux aarch64-linux aarch64-darwin; do
   [ "$(cfg "$s" config.home.username)" = test1 ] || fail "the account is user on $s"
@@ -85,6 +92,7 @@ identity without an email|x86_64-linux|{"profiles":["base","identity"],"identity
 a later values version|x86_64-linux|{"version":2}|values.json version 2: only 1 is known
 private on 0.0.0.0|aarch64-darwin|{"profiles":["private"],"private":{"address":"0.0.0.0"}}|private.address must be one specific IP address
 private on ::|aarch64-darwin|{"profiles":["private"],"private":{"address":"::"}}|private.address must be one specific IP address
+private on ::0|aarch64-darwin|{"profiles":["private"],"private":{"address":"::0"}}|private.address must be one specific IP address
 private on 0|aarch64-darwin|{"profiles":["private"],"private":{"address":"0"}}|private.address must be one specific IP address
 private on no address|aarch64-darwin|{"profiles":["private"],"private":{"address":""}}|private.address must be one specific IP address
 private on *|aarch64-darwin|{"profiles":["private"],"private":{"address":"*"}}|private.address must be one specific IP address
@@ -92,11 +100,13 @@ private on a host name|aarch64-darwin|{"profiles":["private"],"private":{"addres
 a forward to any|aarch64-darwin|{"profiles":["private"],"private":{"address":"192.0.2.1","forwards":["any"]}}|private.forwards entries must be host:port or host:*
 a forward to a * host|aarch64-darwin|{"profiles":["private"],"private":{"address":"192.0.2.1","forwards":["*:22"]}}|private.forwards entries must be host:port or host:*
 a forward with a space|aarch64-darwin|{"profiles":["private"],"private":{"address":"192.0.2.1","forwards":["host :22"]}}|private.forwards entries must be host:port or host:*
+a port that is text|aarch64-darwin|{"profiles":["private"],"private":{"address":"192.0.2.1","port":"2222\nListenAddress 0.0.0.0"}}|private.port must be a whole number from 1 to 65535
+a port out of range|aarch64-darwin|{"profiles":["private"],"private":{"address":"192.0.2.1","port":65536}}|private.port must be a whole number from 1 to 65535
 EOF
 
 # Packages: a named one is added, and base comes with any list of profiles.
 values '{"profiles":["development"],"packages":["hello"]}'
-case " $(packages x86_64-linux | jq -r 'join(" ")') " in
+case " $(cfg x86_64-linux config.home.packages 'map (p: p.pname or p.name)' | jq -r 'join(" ")') " in
   *" hello "*" git "* | *" git "*" hello "*) ;;
   *) fail "a named package and base's git are in the packages" ;;
 esac
@@ -114,19 +124,25 @@ case $(git_config aarch64-darwin gpg.ssh.program) in
 esac
 [ "$(cfg aarch64-darwin 'config.xdg.configFile."git/allowed_signers".text')" = 'test1@example.test namespaces="git" ssh-ed25519 AAAAexample' ] ||
   fail "the allowed signers name the email and the key"
+[ "$(git_config aarch64-darwin gpg.ssh.allowedSignersFile)" = /home/check/.config/git/allowed_signers ] ||
+  fail "git reads the allowed signers"
 [ "$(git_config x86_64-linux user.name),$(git_config x86_64-linux user.email)" = "Test One,test1@example.test" ] ||
   fail "Linux's git names the author"
 [ -z "$(git_config x86_64-linux user.signingkey)$(git_config x86_64-linux commit.gpgsign)" ] ||
   fail "Linux has no signing key and signs no commit"
+values '{"profiles":["base","identity"],"identity":{"name":"Test One","email":"test1@example.test","signing_key":null}}'
+[ "$(git_config aarch64-darwin user.name),$(git_config aarch64-darwin user.email)" = "Test One,test1@example.test" ] ||
+  fail "a Mac with no key names the author: $(tail -5 "$dir/err")"
+[ -z "$(git_config aarch64-darwin user.signingkey)$(git_config aarch64-darwin commit.gpgsign)" ] ||
+  fail "a Mac with no key signs no commit"
 
 # private: the Mac's sshd, with its defaults and with forwards.
 values "$mac_private"
 config=$(sshd) || fail "private on the Mac evaluates: $(tail -5 "$dir/err")"
-for line in "ListenAddress 192.0.2.1" "Port 2222" "PasswordAuthentication no" "AllowAgentForwarding no" \
-  "AllowTcpForwarding no" "/usr/sbin/sshd -D -e -f CONFIG"; do
+for line in "ListenAddress 192.0.2.1" "Port 2222" "HostKey /home/check/.local/state/drydock/sshd/ssh_host_ed25519_key" \
+  "PasswordAuthentication no" "AllowAgentForwarding no" "AllowTcpForwarding no" "/usr/sbin/sshd -D -e -f CONFIG"; do
   grep -qxF "$line" <<<"$config" || fail "the Mac's sshd has '$line': $config"
 done
-grep -q '^HostKey /nix/store' <<<"$config" && fail "the host key is outside the store"
 values '{"profiles":["base","private"],"private":{"address":"192.0.2.1","forwards":["127.0.0.1:8080","127.0.0.1:*"]}}'
 config=$(sshd) || fail "private with forwards evaluates: $(tail -5 "$dir/err")"
 grep -qxF "AllowTcpForwarding local" <<<"$config" || fail "forwards allow local forwarding: $config"

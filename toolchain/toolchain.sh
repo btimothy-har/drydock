@@ -1,7 +1,9 @@
 #!/bin/sh
 # Switches the toolchain of the account running it to what this tree describes, then removes
-# its generations older than 30 days and the store paths only they held. Needs HOME and PATH;
-# DRYDOCK_NIX says where nix is, for a test.
+# its generations older than 30 days and the store paths only they held.
+# Reads HOME, USER (Home Manager needs it), PATH (for the base system's tools) and, when set,
+# XDG_STATE_HOME, which moves the folder of the account's Nix profiles. DRYDOCK_NIX, an absolute
+# path, says where nix is, for a test.
 set -eu
 
 case "$(uname -sm)" in
@@ -14,9 +16,14 @@ esac
 tree=$(cd "$(dirname "$0")" && pwd)
 nix=${DRYDOCK_NIX:-/nix/var/nix/profiles/default/bin/nix}
 nix_store=$(dirname "$nix")/nix-store
-profiles=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles
+nix_profiles=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles
+days=30
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Home Manager runs nix, nix-build and nix-env by name, and on a Mac whose Nix has flakes off.
+PATH=$(dirname "$nix"):$PATH
+NIX_CONFIG="extra-experimental-features = nix-command flakes"
+export PATH NIX_CONFIG
 
 nix() { "$nix" --extra-experimental-features 'nix-command flakes' "$@"; }
 # The tree is read-only here and its lock is complete: a stale lock must fail, not be written.
@@ -25,28 +32,28 @@ hm() { nix run --no-update-lock-file "path:$tree#home-manager" -- "$@"; }
 # The closures of the old generations, taken before the switch adds one and the expiry removes
 # their links. A failed query only means less is removed.
 : >"$work/held"
-if [ -d "$profiles" ]; then
-  current=$(readlink "$profiles/home-manager" || true)
-  find "$profiles" -maxdepth 1 -name 'home-manager-*-link' -mmin +43200 | sort >"$work/old"
+if [ -d "$nix_profiles" ]; then
+  current=$(readlink "$nix_profiles/home-manager" || true)
+  find "$nix_profiles" -maxdepth 1 -name 'home-manager-*-link' -mmin +$((days * 1440)) | sort >"$work/old"
   while IFS= read -r link; do
     [ "${link##*/}" = "${current##*/}" ] || "$nix_store" -qR "$link" >>"$work/held" || true
   done <"$work/old"
 fi
 
-hm switch --no-update-lock-file --flake "path:$tree#toolchain@$system" -b backup || exit $?
+hm switch --no-update-lock-file --flake "path:$tree#toolchain@$system" -b backup
 
-# Deletes only what an old generation held and the store reports dead, so a path still in use
-# is never named. `set -e` does not hold inside a function called from `if`, hence the returns.
+# Names only what an old generation held and the store reported dead. A path that became live
+# since makes `nix store delete` refuse the whole call, so it stays one call, without
+# --ignore-liveness. `set -e` does not hold inside a function called from `if`, hence the returns.
 clean_up() {
-  hm expire-generations "-30 days" || return 1
+  hm expire-generations "-$days days" || return 1
   [ -s "$work/held" ] || return 0
   "$nix_store" --gc --print-dead >"$work/dead" || return 1
   sort -u "$work/held" >"$work/held.sorted" || return 1
   sort -u "$work/dead" >"$work/dead.sorted" || return 1
   comm -12 "$work/held.sorted" "$work/dead.sorted" >"$work/remove" || return 1
   [ -s "$work/remove" ] || return 0
-  # shellcheck disable=SC2046 # store paths have no spaces, and they go to one call
-  nix store delete $(cat "$work/remove") || return 1
+  nix store delete --stdin <"$work/remove" || return 1
 }
 if ! clean_up; then
   echo "toolchain.sh: warning: removing old generations failed; the switch is done" >&2

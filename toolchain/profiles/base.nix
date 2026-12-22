@@ -3,7 +3,6 @@
   config,
   lib,
   pkgs,
-  values,
   isDarwin,
   ...
 }:
@@ -15,9 +14,6 @@ let
   # macOS's path_helper and Homebrew's shellenv put their folders first; this puts Nix back
   # in front, with Homebrew still on PATH after it.
   nixFirst = ''export PATH="${config.home.profileDirectory}/bin:$HOME/.local/bin:$PATH"'';
-  package =
-    name:
-    lib.attrByPath (lib.splitString "." name) (throw ''package "${name}" is not in nixpkgs'') pkgs;
 in
 {
   home.packages =
@@ -35,8 +31,7 @@ in
       neovim
       tldr
     ])
-    ++ lib.optionals isDarwin [ pkgs.opentofu ]
-    ++ map package values.packages;
+    ++ lib.optionals isDarwin [ pkgs.opentofu ];
 
   programs.git = {
     enable = true;
@@ -75,8 +70,9 @@ in
       ))
     ];
   };
-  # `zsh -c` and login shells never reach .zshrc, so they put the Nix profile first here. A PATH
-  # that already holds it is left alone, so a venv or a dev shell still comes first.
+  # `zsh -c` never reaches .zshrc, so .zshenv puts the Nix profile first; a PATH that already
+  # holds it is left alone, so a venv or a dev shell still comes first. A login shell's
+  # /etc/zprofile (path_helper) then reorders PATH, so .zprofile puts it first again.
   programs.zsh.envExtra = lib.mkIf isDarwin ''
     typeset -U path
     [[ ":$PATH:" == *":${config.home.profileDirectory}/bin:"* ]] || ${nixFirst}

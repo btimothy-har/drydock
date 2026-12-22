@@ -10,8 +10,10 @@
     };
   };
 
-  # Pure: every value comes from machine/values.json, which drydock writes over the default
-  # before it runs toolchain.sh.
+  # Pure: every value comes from machine/values.json, which whoever runs toolchain.sh writes over
+  # the default. Version 1 holds: version, user, home, profiles (names of files in profiles/),
+  # packages (nixpkgs attribute paths), identity ({name, email, signing_key or null} or null) and
+  # private ({address, port (2222 if left out), forwards ([] if left out)} or null).
   outputs =
     { nixpkgs, home-manager, ... }:
     let
@@ -21,20 +23,17 @@
         "aarch64-darwin"
       ];
       values = builtins.fromJSON (builtins.readFile ./machine/values.json);
-      known = [
-        "base"
-        "identity"
-        "development"
-        "private"
-      ];
       profile =
         name:
-        if builtins.elem name known then ./profiles/${name}.nix else throw ''unknown profile "${name}"'';
+        if builtins.readDir ./profiles ? "${name}.nix" then
+          ./profiles/${name}.nix
+        else
+          throw ''unknown profile "${name}"'';
       profiles =
         if values.version != 1 then
           throw "values.json version ${toString values.version}: only 1 is known"
         else
-          nixpkgs.lib.unique ([ "base" ] ++ values.profiles);
+          [ "base" ] ++ values.profiles;
     in
     {
       packages = nixpkgs.lib.genAttrs systems (s: {

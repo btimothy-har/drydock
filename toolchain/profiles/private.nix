@@ -55,7 +55,7 @@ let
     AllowStreamLocalForwarding no
     StrictModes yes
     LogLevel VERBOSE
-    SetEnv PATH=${home}/.local/bin:${config.home.profileDirectory}/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    SetEnv PATH=${config.home.profileDirectory}/bin:${home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
   '';
 in
 if !isDarwin then
@@ -64,6 +64,8 @@ else if !isIp || isWildcard then
   throw "private.address must be one specific IP address, not ${builtins.toJSON address}"
 else if !builtins.all isForward forwards then
   throw "private.forwards entries must be host:port or host:*, not ${builtins.toJSON forwards}"
+else if !(builtins.isInt port && port > 0 && port < 65536) then
+  throw "private.port must be a whole number from 1 to 65535, not ${builtins.toJSON port}"
 else
   {
     xdg.configFile."drydock/sshd_config".text = sshdText;
