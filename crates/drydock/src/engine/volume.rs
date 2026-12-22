@@ -150,17 +150,33 @@ fn attached(values: &Value) -> &str {
     values["attached_to_instance"].as_str().unwrap_or("")
 }
 
+fn size_gb(values: &Value) -> Option<u64> {
+    values["size_gb"].as_u64()
+}
+
 // The attach's own plan, once `read_plan` found it an update: the volume goes from free to
-// `instance` and nothing else changes. Vultr's console may have attached it since the refresh,
-// and the provider would then move it off that machine.
+// `instance`, and nothing that moves or loses data changes. Vultr's console may have attached it
+// since the refresh, and the provider would then move it off that machine. A label renamed in the
+// console is no risk, and is not looked at.
 fn attaches_only(change: &PlannedChange, instance: &str) -> bool {
     attached(&change.before).is_empty()
         && attached(&change.after) == instance
-        && change.before.as_object().is_some_and(|before| {
-            before.iter().all(|(key, value)| {
-                key == "attached_to_instance" || change.after.get(key).is_none_or(|a| a == value)
-            })
+        && ["size_gb", "region", "block_type"].iter().all(|key| {
+            change
+                .after
+                .get(key)
+                .is_none_or(|a| Some(a) == change.before.get(key))
         })
+}
+
+// The grow's own plan, once `read_plan` found it an update: the volume grows to `size_gb`, by at
+// least Vultr's least growth, and stays where it is. A grow in the console since the refresh would
+// otherwise send a shrink.
+fn grows_only(change: &PlannedChange, to: u32) -> bool {
+    attached(&change.before) == attached(&change.after)
+        && size_gb(&change.after) == Some(u64::from(to))
+        && size_gb(&change.before)
+            .is_some_and(|from| from + u64::from(LEAST_GROWTH_GB) <= u64::from(to))
 }
 
 impl<'a> Engine<'a> {
@@ -283,14 +299,14 @@ impl<'a> Engine<'a> {
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let target = server.and_then(|server| snapshot.servers.remove(server));
         let row = snapshot.volumes.remove(name);
-        let target_holds = target
+        // Another volume on the target's instance, as its item or a killed run's leftover says.
+        let target_holds = match target
             .as_ref()
             .and_then(|row| row.state.as_ref()?.output("instance_id"))
-            .and_then(|instance| {
-                snapshot.volumes.iter().find_map(|(other, held)| {
-                    (held.record.instance.as_ref()?.as_str() == instance).then(|| other.clone())
-                })
-            });
+        {
+            Some(instance) => self.volume_on(lock, &snapshot.volumes, instance)?,
+            None => None,
+        };
         let mut dir = self.workdir.volume(lock, name, row.as_ref())?;
         dir.claim(self.item.vault_id()?)?;
         if tofu::still_running(&dir.state_path()) {
@@ -420,18 +436,13 @@ impl<'a> Engine<'a> {
                 )
             }
             VolumeAction::Grow { size_gb, .. } => {
-                let from = known()?.size_gb;
-                let what = format!("{name} ({from} GB to {size_gb} GB)");
-                let rows = if *size_gb == from {
-                    Vec::new()
-                } else if *size_gb < from + LEAST_GROWTH_GB {
-                    return Err(too_little(name, from));
-                } else {
-                    vec![
-                        step(Account::Vultr, Verb::Change, what.clone()),
-                        record_row(),
-                    ]
-                };
+                // Whether the grow is enough, or already done, is decided on Vultr's size after
+                // the refresh: the record's may be stale.
+                let what = format!("{name} ({} GB to {size_gb} GB)", known()?.size_gb);
+                let rows = vec![
+                    step(Account::Vultr, Verb::Change, what.clone()),
+                    record_row(),
+                ];
                 (format!("Grow volume {what}"), rows)
             }
             VolumeAction::Destroy { .. } => {
@@ -587,25 +598,43 @@ impl<'a> Engine<'a> {
                 };
                 let tofu = tofu_of(held, &volume_of(name, &grown, None))?;
                 tofu.plan_to_apply(Mode::Apply)?;
-                read_plan(action, tofu.planned_change(VOLUME_TYPE)?)?;
+                let change = read_plan(action, tofu.planned_change(VOLUME_TYPE)?)?;
+                if !grows_only(&change, *size_gb) {
+                    return Err(Error::failure(format!(
+                        "volume {name} changed at Vultr since it was read: its plan does more than grow it to {size_gb} GB; nothing was applied: run this again"
+                    )));
+                }
                 self.apply_recorded(&tofu, held, grown, step, emit)
             }
             VolumeAction::Destroy { .. } => {
                 let record = held.record.clone().expect("a destroy has a record");
-                // The folder's state lost the volume: Vultr is asked anew from 1Password's.
-                if held.removed {
+                // The folder's state lost the volume, by this destroy's own apply: Vultr is asked
+                // anew from 1Password's state. The leftover is the evidence of that apply, so it
+                // is put back unless Vultr still lists the volume.
+                let leftover = if held.removed {
                     let stored = held.stored.as_ref().ok_or_else(|| {
                         Error::failure(format!("1Password holds no state of volume {name}"))
                     })?;
+                    let leftover = held.dir().state()?;
                     held.dir().put_state(stored)?;
-                }
+                    leftover
+                } else {
+                    None
+                };
                 let tofu = tofu_of(held, &volume_of(name, &record, None))?;
                 let refreshed = self.refresh_volume(&tofu, held, &mut said);
                 Self::told(step, &mut said, emit);
-                // Vultr no longer lists it: only 1Password's item is left to remove.
-                let Some(state) = refreshed? else {
+                if let Some(leftover) = &leftover
+                    && !matches!(refreshed, Ok(Some(_)))
+                {
+                    held.dir().put_state(leftover)?;
+                }
+                let refreshed = refreshed?;
+                // Only after its own delete is a volume Vultr no longer lists forgotten.
+                if refreshed.is_none() && held.removed {
                     return Ok(());
-                };
+                }
+                let state = listed(held, name, refreshed)?;
                 if let Some(instance) = state.output("attached_to") {
                     return Err(Error::failure(format!(
                         "volume {name} is attached to {}: destroy that server first",

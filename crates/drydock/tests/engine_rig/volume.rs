@@ -15,6 +15,11 @@
 //!   attached it after the refresh;
 //! - `plan-attaches-to`: the instance the plan attaches the volume to instead of the one asked;
 //! - `plan-changes-size`: the plan also changes the volume's size;
+//! - `size-since-refresh`: the size the plan finds the volume at, when the console grew it after
+//!   the refresh;
+//! - `plan-renames-label`: the plan also sets back a label the console renamed;
+//! - `vultr-makes-size`: the size Vultr gives the volume at an apply that makes or changes it,
+//!   whatever was asked;
 //! - `volume-apply-fails`: an apply fails and leaves the state as it was.
 
 use std::collections::BTreeSet;
@@ -22,6 +27,7 @@ use std::collections::BTreeSet;
 use drydock::engine::VolumeAction;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::Plan;
+use drydock::model::VolumeFile;
 use drydock::store::{StateFile, VolumeRow, Want, Write};
 use drydock_core::error::Error;
 use drydock_core::types::{ServerName, VolumeKind, VolumeName};
@@ -60,11 +66,13 @@ show)
     read -r act ask region kind size on to <"$last"
     [ "$on" = - ] && on=; [ "$to" = - ] && to=
     [ -e "$d/attached-since-refresh" ] && on=$(cat "$d/attached-since-refresh")
+    [ -e "$d/size-since-refresh" ] && size=$(cat "$d/size-since-refresh")
     [ "$act" = delete ] || [ -n "$to" ] || to=$on
     [ -e "$d/plan-attaches-to" ] && to=$(cat "$d/plan-attaches-to")
     [ -e "$d/plan-changes-size" ] && ask=$((${size:-0}+40))
+    label= relabel=; [ -e "$d/plan-renames-label" ] && label='"label":"renamed",' relabel='"label":"data",'
     actions="\"$act\""; [ "$act" = replace ] && actions='"delete","create"'
-    echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{\"attached_to_instance\":\"$on\",\"size_gb\":${size:-0}},\"after\":{\"attached_to_instance\":\"$to\",\"size_gb\":$ask}}}]}" ;;
+    echo "{\"resource_changes\":[{\"type\":\"vultr_block_storage\",\"change\":{\"actions\":[$actions],\"before\":{$label\"attached_to_instance\":\"$on\",\"size_gb\":${size:-0}},\"after\":{$relabel\"attached_to_instance\":\"$to\",\"size_gb\":$ask}}}]}" ;;
 apply)
     if [ -n "$refresh" ]; then
         [ -e "$d/attached-at-vultr" ] && on=$(cat "$d/attached-at-vultr")
@@ -79,6 +87,7 @@ apply)
         fi
         read -r act ask region kind _ _ to <"$last"
         [ "$to" = - ] && to=
+        [ -e "$d/vultr-makes-size" ] && ask=$(cat "$d/vultr-makes-size")
         [ -s "$state" ] && cp "$state" "$state.backup"
         if [ "$act" = delete ]; then write "$state" gone; touch "$d/vultr-lost-it"
         else write "$state" "${to:-$on}" "$ask"; rm -f "$d/vultr-lost-it"; fi
@@ -197,4 +206,140 @@ impl World {
             })
             .collect()
     }
+}
+
+// The volume `data` as `storage new data <size_gb>` makes it: free, in the default region.
+pub fn free_data(size_gb: u32) -> VolumeFile {
+    VolumeFile {
+        region: "sgp".to_owned().try_into().unwrap(),
+        size_gb,
+        kind: VolumeKind::Performance,
+        mount_id: "sgp-0123456789abcd".to_owned().try_into().unwrap(),
+        instance: None,
+        server: None,
+    }
+}
+
+pub fn data_on_orchard(size_gb: u32) -> VolumeFile {
+    VolumeFile {
+        instance: Some("inst-orchard".to_owned().try_into().unwrap()),
+        server: Some(orchard_name()),
+        ..free_data(size_gb)
+    }
+}
+
+// `data` on an instance no server of drydock's has, as Vultr's console leaves it.
+pub fn data_on_grove(size_gb: u32) -> VolumeFile {
+    VolumeFile {
+        instance: Some("inst-grove".to_owned().try_into().unwrap()),
+        ..free_data(size_gb)
+    }
+}
+
+// The worlds a test starts from, orchard made on `inst-orchard` in each.
+pub fn no_volume(_: &World) {}
+
+pub fn data_free(world: &World) {
+    world.volume(&new_data(40)).unwrap();
+}
+
+pub fn data_attached(world: &World) {
+    data_free(world);
+    world.volume(&attach_data_to("orchard")).unwrap();
+}
+
+// `data` recorded on `instance` with no server's name: grown after the console attached it.
+pub fn data_moved_to(world: &World, instance: &str) {
+    data_free(world);
+    world.set("attached-at-vultr", instance);
+    world.volume(&grow_data(45)).unwrap();
+    world.unset("attached-at-vultr");
+}
+
+pub fn data_moved_to_grove(world: &World) {
+    data_moved_to(world, "inst-grove");
+}
+
+// `data` free, and a volume `logs` on orchard.
+pub fn data_free_and_logs_on_orchard(world: &World) {
+    let logs = VolumeName::try_from("logs".to_owned()).unwrap();
+    world
+        .volume(&VolumeAction::New {
+            name: logs.clone(),
+            size_gb: 10,
+            kind: VolumeKind::Performance,
+        })
+        .unwrap();
+    world
+        .volume(&VolumeAction::Attach {
+            name: logs,
+            server: orchard_name(),
+        })
+        .unwrap();
+    data_free(world);
+}
+
+// `data` free in 1Password, and gone from the newer state a run left in the folder.
+pub fn data_lost_in_the_folder_alone(world: &World) {
+    data_free(world);
+    let row = world.data_row().unwrap();
+    let lineage = row.state.unwrap().lineage().to_owned();
+    let folder = world.work.join("volumes/data");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("terraform.tfstate"),
+        format!(
+            r#"{{"serial":{},"lineage":"{lineage}","resources":[]}}"#,
+            row.state_serial + 1
+        ),
+    )
+    .unwrap();
+}
+
+// `volume`, free in 1Password, attached to orchard in the newer state a run killed before its
+// store left in the folder.
+pub fn attached_in_the_folder_alone(world: &World, volume: &str) {
+    let volume = VolumeName::try_from(volume.to_owned()).unwrap();
+    let want = Want {
+        states: BTreeSet::new(),
+        volume_states: BTreeSet::from([volume.clone()]),
+    };
+    let row = world
+        .store()
+        .load(&want)
+        .unwrap()
+        .volumes
+        .remove(&volume)
+        .unwrap();
+    let state = String::from_utf8(row.state.unwrap().bytes().to_vec())
+        .unwrap()
+        .replace(
+            &format!("\"serial\":{}", row.state_serial),
+            &format!("\"serial\":{}", row.state_serial + 1),
+        )
+        .replace(
+            "\"attached_to\":{\"value\":\"\"}",
+            "\"attached_to\":{\"value\":\"inst-orchard\"}",
+        );
+    let folder = world.work.join("volumes").join(volume.as_str());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("terraform.tfstate"), state).unwrap();
+}
+
+pub fn data_attached_in_the_folder_alone(world: &World) {
+    data_free(world);
+    attached_in_the_folder_alone(world, "data");
+}
+
+// `data` free, and a volume `logs` that a killed attach left on orchard in its folder alone.
+pub fn data_free_and_logs_on_orchard_in_the_folder_alone(world: &World) {
+    world
+        .volume(&VolumeAction::New {
+            name: VolumeName::try_from("logs".to_owned()).unwrap(),
+            size_gb: 10,
+            kind: VolumeKind::Performance,
+        })
+        .unwrap();
+    attached_in_the_folder_alone(world, "logs");
+    data_free(world);
 }

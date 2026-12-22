@@ -120,21 +120,36 @@ fn a_volume_folder_holding_exactly_the_state_its_row_holds_goes_when_dropped_and
 }
 
 #[test]
-fn a_refreshed_copy_that_still_holds_the_volume_replaces_the_state_and_goes() {
-    let scratch = PrivateDir::new("drydock-volume-test").unwrap();
-    let workdir = Workdir::new(scratch.path("state"));
-    let lock = workdir.lock().unwrap();
-    let folder = workdir.volume(&lock, &pgdata(), None).unwrap();
-    folder.put_state(&volume_state(3, "abc")).unwrap();
-    let copy = folder.state_path().with_extension("refreshed");
-    fs::write(&copy, volume_state(4, "abc").bytes()).unwrap();
+fn a_refreshed_copy_that_still_holds_the_volume_replaces_an_older_state_and_goes() {
+    let mut same_serial = volume_state(3, "abc").bytes().to_vec();
+    same_serial.insert(same_serial.len() - 1, b' ');
+    let newer = volume_state(4, "abc").bytes().to_vec();
+    // A copy of the folder state's serial changed nothing OpenTofu counts: the folder's is kept,
+    // so no two different states of one serial are ever left.
+    let rows = [
+        ("a newer serial", newer.clone(), newer),
+        (
+            "the same serial",
+            same_serial,
+            volume_state(3, "abc").bytes().to_vec(),
+        ),
+    ];
+    for (case, copied, kept) in rows {
+        let scratch = PrivateDir::new("drydock-volume-test").unwrap();
+        let workdir = Workdir::new(scratch.path("state"));
+        let lock = workdir.lock().unwrap();
+        let folder = workdir.volume(&lock, &pgdata(), None).unwrap();
+        folder.put_state(&volume_state(3, "abc")).unwrap();
+        let copy = folder.state_path().with_extension("refreshed");
+        fs::write(&copy, copied).unwrap();
 
-    let taken = folder.take_refreshed(&copy).unwrap().unwrap();
+        let taken = folder.take_refreshed(&copy).unwrap().unwrap();
 
-    assert_eq!(taken.bytes(), volume_state(4, "abc").bytes());
-    assert_eq!(folder.state().unwrap().unwrap().bytes(), taken.bytes());
-    assert!(!copy.exists());
-    assert_eq!(mode(&folder.state_path()), 0o600);
+        assert_eq!(taken.bytes(), kept, "{case}");
+        assert_eq!(folder.state().unwrap().unwrap().bytes(), kept, "{case}");
+        assert!(!copy.exists(), "{case}");
+        assert_eq!(mode(&folder.state_path()), 0o600, "{case}");
+    }
 }
 
 #[test]
