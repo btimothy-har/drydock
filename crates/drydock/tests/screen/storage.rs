@@ -9,6 +9,7 @@ use super::*;
 fn volume(name: &str, size_gb: u32, kind: VolumeKind, server: Option<&str>) -> VolumeRow {
     VolumeRow {
         name: name.to_owned(),
+        region: "sgp".to_owned(),
         size_gb,
         kind,
         server: server.map(str::to_owned),
