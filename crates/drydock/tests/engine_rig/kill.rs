@@ -61,6 +61,14 @@ impl Store for Refusing {
     fn forget(&self, server: &ServerName) -> Result<()> {
         self.inner.forget(server)
     }
+
+    fn write_volume(&self, write: drydock::store::VolumeWrite) -> Result<()> {
+        self.inner.write_volume(write)
+    }
+
+    fn forget_volume(&self, volume: &drydock_core::types::VolumeName) -> Result<()> {
+        self.inner.forget_volume(volume)
+    }
 }
 
 // The run in a process of its own; leaving scope ends it and the `op` it is stuck in, however

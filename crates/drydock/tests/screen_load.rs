@@ -43,6 +43,7 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
                 (named(name), row)
             })
             .collect(),
+        volumes: Default::default(),
     }
 }
 

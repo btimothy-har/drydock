@@ -473,6 +473,7 @@ impl World {
     pub fn row(&self) -> Option<ServerRow> {
         let want = Want {
             states: BTreeSet::from([orchard_name()]),
+            volume_states: BTreeSet::new(),
         };
         self.store
             .load(&want)

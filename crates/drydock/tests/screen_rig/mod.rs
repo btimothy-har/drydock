@@ -196,4 +196,12 @@ impl Store for CountingStore<'_> {
         self.calls.borrow_mut().push("forget");
         self.inner.forget(server)
     }
+
+    fn write_volume(&self, write: drydock::store::VolumeWrite) -> Result<()> {
+        self.inner.write_volume(write)
+    }
+
+    fn forget_volume(&self, volume: &drydock_core::types::VolumeName) -> Result<()> {
+        self.inner.forget_volume(volume)
+    }
 }

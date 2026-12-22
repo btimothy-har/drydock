@@ -473,6 +473,7 @@ impl<'a> Engine<'a> {
         let name = action.name();
         let mut snapshot = self.store.load(&Want {
             states: BTreeSet::from([name.clone()]),
+            volume_states: BTreeSet::new(),
         })?;
         let settings = snapshot
             .settings

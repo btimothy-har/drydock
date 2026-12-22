@@ -8,7 +8,7 @@ use drydock_core::sha256::sha256_hex;
 include!(concat!(env!("OUT_DIR"), "/recipe_files.rs"));
 include!(concat!(env!("OUT_DIR"), "/volume_files.rs"));
 
-/// The recipe files by name, in name order.
+/// The files of the server's recipe by name, in name order.
 pub fn files() -> &'static [(&'static str, &'static [u8])] {
     FILES
 }
