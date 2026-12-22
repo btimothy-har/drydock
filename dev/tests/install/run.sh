@@ -14,7 +14,11 @@ cat >"$dir/stubs/curl" <<'EOF'
 d=${0%/*}/..
 for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
 echo "$a" >>"$d/curl.urls"
-cp "$d/release/${a##*/}" "$out" 2>/dev/null || exit 22
+# The list of releases is printed; a file is copied to where -o says.
+case $a in
+  *releases\?per_page=1) cat "$d/list.json" 2>/dev/null || exit 22 ;;
+  *) cp "$d/release/${a##*/}" "$out" 2>/dev/null || exit 22 ;;
+esac
 EOF
 cat >"$dir/stubs/uname" <<'EOF'
 #!/bin/sh
@@ -22,6 +26,7 @@ case $1 in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_CPU" ;; esac
 EOF
 chmod +x "$dir/stubs/curl" "$dir/stubs/uname"
 
+printf '[{"tag_name": "v0.1.0", "prerelease": true, "assets": []}]\n' >"$dir/list.json"
 printf 'the new program\n' >"$dir/release/drydock-aarch64-macos"
 sum=$(shasum -a 256 "$dir/release/drydock-aarch64-macos" | cut -d' ' -f1)
 printf '%s  drydock-aarch64-macos\n%s  drydock-server-x86_64-linux\n' "$sum" "$(printf '0%.0s' $(seq 64))" >"$dir/release/SHA256SUMS"
@@ -49,9 +54,9 @@ run Darwin arm64 no
 [ "$code" = 0 ] || fail "a good download: exit $code: $output"
 [ "$(<"$home/.local/bin/drydock")" = "the new program" ] || fail "a good download is installed"
 [ -x "$home/.local/bin/drydock" ] || fail "the installed program is executable"
-[ "$(wc -l <"$dir/curl.urls")" -eq 2 ] || fail "two downloads, the program and its sums"
-case $(<"$dir/curl.urls") in *"/releases/latest/download/drydock-aarch64-macos"*) ;; *) fail "it asks for the newest release's Mac program" ;; esac
-case $output in *"Installed drydock to $home/.local/bin/drydock"*) ;; *) fail "it says where it installed: $output" ;; esac
+[ "$(wc -l <"$dir/curl.urls")" -eq 3 ] || fail "three requests, the release list, the program and its sums"
+case $(<"$dir/curl.urls") in *"/releases/download/v0.1.0/drydock-aarch64-macos"*) ;; *) fail "it asks for the newest release's Mac program by its version: $(<"$dir/curl.urls")" ;; esac
+case $output in *"Installed drydock v0.1.0 to $home/.local/bin/drydock"*) ;; *) fail "it says what and where it installed: $output" ;; esac
 case $output in *"is not on your PATH"*) ;; *) fail "it says when the folder is not on PATH: $output" ;; esac
 [ "$(find "$home/.local/bin" | wc -l)" -eq 2 ] || fail "nothing but the program is left in the folder"
 
@@ -105,4 +110,19 @@ for machine in "Darwin x86_64" "Linux x86_64" "Linux aarch64"; do
   [ ! -e "$home/.local" ] || fail "$machine installs nothing"
 done
 
+# No release found, or a tag of the wrong form, stops with a plain line and installs nothing.
+for row in "empty list|[]|no release of drydock was found" \
+  "wrong tag|[{\"tag_name\": \"latest\"}]|unexpected form" \
+  "tag of two numbers|[{\"tag_name\": \"v1.2\"}]|unexpected form" \
+  "tag with a suffix|[{\"tag_name\": \"v1.2.3-rc1\"}]|unexpected form" \
+  "tag with a prefix|[{\"tag_name\": \"release-v1.2.3\"}]|unexpected form" \
+  "failed call||could not ask GitHub"; do
+  IFS='|' read -r name list want <<<"$row"
+  if [ -n "$list" ]; then printf '%s\n' "$list" >"$dir/list.json"; else rm "$dir/list.json"; fi
+  fresh
+  run Darwin arm64 no
+  [ "$code" = 1 ] || fail "$name exits 1, not $code"
+  case $output in "drydock install: "*"$want"*) ;; *) fail "$name: $output" ;; esac
+  [ ! -e "$home/.local" ] || fail "$name installs nothing"
+done
 exit $((failures > 0))
