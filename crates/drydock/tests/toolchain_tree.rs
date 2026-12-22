@@ -4,12 +4,13 @@
 mod support;
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use drydock::server_tree::{File, name_of};
-use drydock::toolchain_tree::files;
+use drydock::toolchain_tree::{files, name, tar};
 use drydock::tree_walk::walk;
 use drydock_core::sha256::sha256_hex;
 use support::Scratch;
@@ -44,6 +45,30 @@ fn name_at(root: &Path) -> String {
 }
 
 #[test]
+fn the_tar_unpacks_to_the_toolchain_folder_under_the_name_the_program_gives_it() {
+    let scratch = Scratch::new();
+    let out = scratch.path("out");
+    fs::create_dir(&out).unwrap();
+    let mut child = Command::new("tar")
+        .args(["-x", "-p", "-C"])
+        .arg(&out)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&tar().unwrap())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let folder = name_at(&repository().join("toolchain"));
+    assert_eq!(name_at(&out), folder, "the unpacked tar");
+    assert_eq!(name().to_string(), folder, "the program's name");
+}
+
+#[test]
 fn the_toolchain_tree_this_program_carries_is_every_file_git_tracks_in_the_toolchain_folder() {
     let listed = Command::new("git")
         .arg("-C")
@@ -63,7 +88,11 @@ fn the_toolchain_tree_this_program_carries_is_every_file_git_tracks_in_the_toolc
                 0o644
             };
             let bytes = fs::read(repository().join(path)).unwrap();
-            (path["toolchain/".len()..].to_owned(), mode, sha256_hex(&bytes))
+            (
+                path["toolchain/".len()..].to_owned(),
+                mode,
+                sha256_hex(&bytes),
+            )
         })
         .collect();
 
