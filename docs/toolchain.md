@@ -26,11 +26,11 @@ If `base` finds `~/.config/op/plugins.sh`, every shell loads it. `op plugin init
 | `email` | your email |
 | `signing key` | optional: the public half of an SSH key kept in 1Password, such as `ssh-ed25519 AAAA…` |
 
-The first time you ask for `identity`, drydock makes the item empty and stops:
+If the item doesn't exist yet, the plan has one row, `1Password create item: personal`. Answer `y` and drydock makes the item empty and stops, without touching any server:
 
-> the profile identity needs "name" and "email" in the item "personal" (made empty now): fill them in and run again
+> fill in "name" and "email" in the section "git" of the item "personal", then run the same command again
 
-Fill in the fields and run the same command again.
+Fill in the fields and run the same command again. Until both are filled in, the plan stops with the same request.
 
 Your Mac signs commits through the 1Password app, so the private key never leaves 1Password. Servers don't sign.
 
@@ -51,7 +51,7 @@ drydock toolchain <server> [--profile <profile>]... [--package <name>]... [--dry
 drydock toolchain test1 --profile development
 ```
 
-- Give each profile and each package its own flag. A list you give replaces the one recorded; a list you leave out stays as it is.
+- Give each profile and each package its own flag. A list you give replaces the one recorded; a list you leave out stays as it is. To remove every extra package, empty the `packages` field in 1Password.
 - `base` and `private` are always on a server, so you don't need to give them.
 - The lists are kept in the server's item, in its section `machine`, in the fields `profiles` and `packages`, as names separated by commas, such as `development, desk`. You can edit them there, then run `drydock toolchain <server>`.
 - The plan says what changes: `install` the first time, `change` with the old and new versions, or `check … (unchanged)`, when nothing on the server changes.
@@ -59,7 +59,7 @@ drydock toolchain test1 --profile development
 
 The toolchain goes on the `admin` account only, without sudo. It doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
 
-If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. On a server that already exists, `server new` refuses a different list and tells you to use `drydock toolchain`.
+If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. Run again, `server new` refuses lists other than the ones it recorded and tells you to use `drydock toolchain`.
 
 ## Your Mac
 
