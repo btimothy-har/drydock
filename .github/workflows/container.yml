@@ -88,12 +88,9 @@ jobs:
       # scenario's program has to be in /nix/store, and the units run it from there.
       - name: Build the server as a static musl program and put it in the store
         run: |
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --locked --target x86_64-unknown-linux-musl \
-            --manifest-path crates/drydock-server/Cargo.toml --target-dir /tmp/musl
+          dev/build-server.sh x86_64 /tmp/server
           mkdir -p /tmp/musl-tool/bin
-          cp /tmp/musl/x86_64-unknown-linux-musl/release/drydock-server /tmp/musl-tool/bin/
-          file /tmp/musl-tool/bin/drydock-server | grep -Eq "statically linked|static-pie linked"
+          cp "/tmp/server/$(dev/build-server.sh --asset x86_64)" /tmp/musl-tool/bin/drydock-server
           nix store add --name drydock-server /tmp/musl-tool >/tmp/musl-store-path
       - name: Run the scenario with the musl program
         run: crates/drydock-server/tests/container/run.sh "$(cat /tmp/musl-store-path)/bin/drydock-server" /tmp/openssh
@@ -103,7 +100,7 @@ jobs:
       - name: The fetch script installs the checked program and refuses another
         run: |
           mkdir -p /tmp/release/v1.2.3 /tmp/fetch-stubs /tmp/stage /tmp/stage-bad
-          cp /tmp/musl-tool/bin/drydock-server /tmp/release/v1.2.3/drydock-server-x86_64-linux
+          cp "/tmp/server/$(dev/build-server.sh --asset x86_64)" /tmp/release/v1.2.3/
           cat >/tmp/fetch-stubs/curl <<'EOF'
           #!/bin/sh
           for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
