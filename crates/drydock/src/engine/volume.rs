@@ -279,7 +279,7 @@ impl<'a> Engine<'a> {
             }
             let step = first + n;
             emit(Event::StepStarted { step });
-            let more = rows[n + 1..].iter().any(|r| !r.mounts_a_volume());
+            let more = rows[n + 1..].iter().any(|r| r.account != Account::Server);
             if let Err(e) = self.volume_step(lock, &mut held, action, s, step, more, emit) {
                 emit(Event::StepFailed {
                     step,
@@ -458,10 +458,15 @@ impl<'a> Engine<'a> {
                 // Whether the grow is enough, or already done, is decided on Vultr's size after
                 // the refresh: the record's may be stale.
                 let what = format!("{name} ({} GB to {size_gb} GB)", known()?.size_gb);
-                let rows = vec![
+                let mut rows = vec![
                     step(Account::Vultr, Verb::Change, what.clone()),
                     record_row(),
                 ];
+                // Only a volume on a server's machine has a filesystem to grow there; whether
+                // it still is, is decided after the refresh.
+                if known()?.instance.is_some() {
+                    rows.push(Step::grow(name));
+                }
                 (format!("Grow volume {what}"), rows)
             }
             VolumeAction::Destroy { .. } => {
@@ -532,7 +537,8 @@ impl<'a> Engine<'a> {
                 }
                 Ok(())
             }
-            (Account::Server, _) => self.mount_attached(held, action, step, emit),
+            (Account::Server, Verb::Mount) => self.mount_attached(held, action, step, emit),
+            (Account::Server, _) => self.grow_attached(held, action, step, emit),
             _ => self.change_volume(lock, held, action, step, emit),
         }
     }
@@ -559,6 +565,47 @@ impl<'a> Engine<'a> {
                 e.message
             ))
         })
+    }
+
+    // The server's apply that grows the filesystem of the volume a grow made larger, when the
+    // refresh found the volume on a server's machine. The volume stays grown when the server
+    // cannot do it, and the same command again, which finds the size already made, runs this.
+    fn grow_attached(
+        &self,
+        held: &Held,
+        action: &VolumeAction,
+        step: usize,
+        emit: &mut dyn FnMut(Event),
+    ) -> Result<()> {
+        let VolumeAction::Grow { name, .. } = action else {
+            return Err(Error::failure("only a grow grows a filesystem"));
+        };
+        let record = held.record.as_ref().expect("a grow has a record");
+        let mut notes = Vec::new();
+        let grown = match (&record.instance, &record.server) {
+            (None, _) => {
+                notes.push(format!(
+                    "volume {name} is free at Vultr: the server has nothing to grow"
+                ));
+                Ok(())
+            }
+            (Some(instance), None) => {
+                notes.push(format!(
+                    "volume {name} is on instance {instance}, which no server of drydock's holds: no server was told to grow its filesystem"
+                ));
+                Ok(())
+            }
+            (Some(instance), Some(server)) => self
+                .grow_volume(server, instance.as_str(), &mut notes)
+                .map_err(|e| {
+                    Error::failure(format!(
+                        "{}: volume {name} is grown: run the same command again to grow its filesystem",
+                        e.message
+                    ))
+                }),
+        };
+        Self::told(step, &mut notes, emit);
+        grown
     }
 
     // The Vultr row: the volume made, attached, grown or removed by its own stack.
