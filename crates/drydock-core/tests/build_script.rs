@@ -437,7 +437,7 @@ fn while_the_lock_is_held_a_stage_a_build_and_an_apply_are_refused_and_the_unloc
         (probe_cmd().as_str().to_owned(), Some(0)),
         (state_cmd().as_str().to_owned(), Some(0)),
         (stop_tunnel_cmd().as_str().to_owned(), Some(0)),
-        (purge_cmd(&app).as_str().to_owned(), Some(0)),
+        (purge_cmd(&app, None).as_str().to_owned(), Some(0)),
         (set_hash_cmd(&hash).as_str().to_owned(), Some(0)),
     ];
     let input = archive(&server);

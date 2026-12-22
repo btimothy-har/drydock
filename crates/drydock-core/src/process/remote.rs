@@ -1,7 +1,9 @@
 //! The text `ssh` runs on the server, and the fixed commands the Mac sends.
 
 use crate::paths::{build_script, fetch_script, locked, stage_script};
-use crate::types::{AppName, CloudflareHash, CommitSha, ReleaseVersion, ServerRelease, Sha256};
+use crate::types::{
+    AppName, CloudflareHash, CommitSha, DiskSerial, ReleaseVersion, ServerRelease, Sha256,
+};
 
 mod sealed {
     pub trait Sealed {}
@@ -26,7 +28,14 @@ macro_rules! remote_args {
     )*};
 }
 
-remote_args!(CommitSha, AppName, CloudflareHash, ReleaseVersion, Sha256);
+remote_args!(
+    CommitSha,
+    AppName,
+    CloudflareHash,
+    DiskSerial,
+    ReleaseVersion,
+    Sha256
+);
 
 /// The text `ssh` runs on the server: fixed text and `RemoteArg`s only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +153,13 @@ pub fn stop_tunnel_cmd() -> RemoteCmd {
     RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server stop-tunnel")
 }
 
-/// The remote text that deletes a retired app's account and home.
-pub fn purge_cmd(app: &AppName) -> RemoteCmd {
-    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server purge").arg(app)
+/// The remote text that deletes a retired app's account and home and, given the serial of the
+/// volume's disk, its folder on that volume.
+pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
+    let cmd =
+        RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server purge").arg(app);
+    match serial {
+        Some(serial) => cmd.arg(serial),
+        None => cmd,
+    }
 }

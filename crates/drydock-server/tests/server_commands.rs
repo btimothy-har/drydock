@@ -85,10 +85,11 @@ fn put_private_writes_one_line_of_standard_input_as_a_private_file() {
 fn a_command_with_the_wrong_arguments_is_a_usage_error_and_changes_nothing() {
     let world = retired_hearth();
     let before = world.snapshot();
-    let rows: [&[&str]; 10] = [
+    let rows: [&[&str]; 11] = [
         &["purge"],
         &["purge", "Hearth"],
-        &["purge", "hearth", "alpha"],
+        &["purge", "hearth", "not/a/serial"],
+        &["purge", "hearth", "S1", "alpha"],
         &["set-hash"],
         &["set-hash", HASH, HASH],
         &["set-hash", "sha256:nothex"],

@@ -98,7 +98,8 @@ impl Engine<'_> {
         if job.purge() {
             let mut said = String::new();
             let went_on = c.step(at, || {
-                said = remote.purge(job.app)?;
+                let serial = held.storage.as_ref().map(|s| &s.serial);
+                said = remote.purge(job.app, serial)?;
                 Ok(())
             });
             if !said.is_empty() {

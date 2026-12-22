@@ -28,7 +28,7 @@ use drydock_core::paths::Paths;
 use drydock_core::process::{Cmd, Program, Runner, Secret};
 use drydock_core::request::{Request, RequestApp, WireToken};
 use drydock_core::state::{PrivateRoute, State};
-use drydock_core::types::{AppName, ServiceName, StageDir};
+use drydock_core::types::{AppName, DiskSerial, ServiceName, StageDir};
 use journal::Journal;
 
 pub use accounts::app_uid;
@@ -102,7 +102,7 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|check|refresh <app>";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|check|refresh <app>";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -243,8 +243,21 @@ pub fn run_phases(
             }
         }
         "purge" => {
-            let app = AppName::try_from(one_argument(rest)?).map_err(Error::usage)?;
-            admin::purge(paths, runner, &app, out)?;
+            let spec = Spec {
+                flags: &[],
+                valued: &[],
+                positionals: 1..=2,
+            };
+            let mut words = cli::parse(&spec, rest.iter().cloned())?
+                .positionals
+                .into_iter();
+            let app = AppName::try_from(words.next().unwrap_or_default()).map_err(Error::usage)?;
+            let serial = words
+                .next()
+                .map(DiskSerial::try_from)
+                .transpose()
+                .map_err(Error::usage)?;
+            admin::purge(paths, runner, &app, serial.as_ref(), out)?;
             Ok(0)
         }
         "set-hash" => {
