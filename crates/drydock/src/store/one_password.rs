@@ -206,8 +206,9 @@ impl OnePasswordStore {
         Ok(created)
     }
 
-    // Removes the item `title` when the last load saw it: an item of that title that drydock did not
-    // make is not in `known`, so it is left alone.
+    // Removes the item `title` when the last load saw it as drydock's own: an item of that title
+    // that the load did not see as such (untagged, or not listed) is not in `known`, so it is left
+    // alone.
     fn remove(&self, title: &str) -> Result<()> {
         let mut guard = self.known();
         let known = guard
@@ -485,22 +486,17 @@ impl Store for OnePasswordStore {
                 known.settings = Some(settings_of(&item)?);
                 continue;
             }
-            let (section, state_row) = if item.title.starts_with(VOLUME_PREFIX) {
-                (VOLUME, true)
-            } else {
-                (MACHINE, false)
-            };
-            let marks = |item: &Item| -> Result<(u64, String, u32)> {
-                let serial = mark(item, section, SERIAL)?
-                    .parse()
-                    .map_err(|_| unreadable(&item.title, "its state serial is not a number"))?;
-                Ok((serial, mark(item, section, LINEAGE)?.clone(), item.version))
-            };
-            let (state_serial, state_lineage, version) = marks(&item)?;
+            let volume = item.title.starts_with(VOLUME_PREFIX);
+            let section = if volume { VOLUME } else { MACHINE };
+            let state_serial: u64 = mark(&item, section, SERIAL)?
+                .parse()
+                .map_err(|_| unreadable(&item.title, "its state serial is not a number"))?;
+            let state_lineage = mark(&item, section, LINEAGE)?.clone();
+            let version = item.version;
             if let Some(own) = known.items.get_mut(&item.title) {
                 own.marks = Some((state_serial, state_lineage.clone()));
             }
-            if state_row {
+            if volume {
                 let name = item.title.strip_prefix(VOLUME_PREFIX).unwrap_or_default();
                 let name = VolumeName::try_from(name.to_owned())
                     .map_err(|e| unreadable(&item.title, e))?;

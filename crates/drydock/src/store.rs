@@ -1,7 +1,7 @@
 //! Where drydock keeps what it knows between runs: the settings, one row per server and one per
-//! volume. The
-//! engine reads and writes only through `Store`; the 1Password store and the in-memory one are
-//! its two implementations.
+//! volume.
+//! The engine reads and writes only through `Store`; the 1Password store and the in-memory one
+//! are its two implementations.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

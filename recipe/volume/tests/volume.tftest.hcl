@@ -1,4 +1,5 @@
-# What a plan would create for a volume, with the provider mocked: nothing here reaches an account.
+# What a plan or an apply would do for a volume, with the provider mocked: nothing here reaches an
+# account.
 
 mock_provider "vultr" {}
 
@@ -69,8 +70,9 @@ run "a_label_that_is_not_a_volume_name_is_refused" {
 }
 
 # Region and kind force a new volume, and a refresh reads them back from Vultr: a volume that was
-# made must never plan to be replaced because the variables or the read say otherwise.
-run "a_volume_that_exists_is_not_replaced_by_another_region_or_kind" {
+# made must never plan to be replaced because the variables say otherwise: this run makes the
+# volume, the next one plans with other variables.
+run "a_volume_is_made" {
   command = apply
 }
 
