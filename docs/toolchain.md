@@ -97,4 +97,4 @@ drydock never makes these fields, and removes one left empty the next time it wr
 
 ## Old versions
 
-Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the switch still counts as done.
+Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used. It never touches another account's files. If the removal fails, the switch still counts as done, and drydock shows the warning as a note of the run.
