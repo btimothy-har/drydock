@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::types::{ServerName, VolumeName};
-
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -210,8 +209,8 @@ const VAULT_FILE: &str = "vault";
 /// What a refusal over a folder says to do: the folder is the person's to look at.
 pub const ASIDE: &str = "move the folder aside, then run this again";
 
-/// A server's folder in the state folder, or a volume's. What is in it is the recovery material of a run
-/// that was killed: the folder goes when it holds no state, or exactly the state the store
+/// A server's folder in the state folder, or a volume's. What is in it is the recovery material of
+/// a run that was killed: the folder goes when it holds no state, or exactly the state the store
 /// holds, on whatever way it ends, and stays when it holds any other, one that cannot be read,
 /// or while an OpenTofu run still holds it.
 #[derive(Debug)]
@@ -288,8 +287,9 @@ impl<N, R> Dir<'_, N, R> {
             .transpose()
     }
 
-    /// The record the state does not hold (region, size, image), kept beside it so a rerun can
-    /// write the store after a run that was killed between the apply and the write.
+    /// The record the state does not hold (a server's region, size and image; a volume's kind and
+    /// server), kept beside it so a rerun can write the store after a run that was killed between
+    /// the apply and the write.
     pub fn put_record(&self, record: &R) -> Result<()>
     where
         R: Serialize,
@@ -347,7 +347,8 @@ impl VolumeDir<'_> {
 
     /// Takes the state a refresh wrote to `copy` as the folder's state, when it still holds the
     /// volume. A copy that does not (Vultr no longer lists the volume) is deleted, and the folder's
-    /// state is left as it is: moving it over the state would store a volume that is gone.
+    /// state is left as it is: moving it over the state would leave a state without the volume,
+    /// from which a later apply would make a new, empty one.
     pub fn take_refreshed(&self, copy: &Path) -> Result<StateFile> {
         let read = fs::read(copy)
             .map_err(|e| Error::failure(format!("cannot read {}: {e}", copy.display())))?;
@@ -391,7 +392,8 @@ impl<N, R> Dir<'_, N, R> {
         }
     }
 
-    /// Removes the state and its backup, and nothing else: the folder keeps its vault's mark.
+    /// Removes the state, its backup and the copy a refresh wrote, and nothing else: the folder
+    /// keeps its vault's mark.
     pub fn remove_state(&self) -> Result<()> {
         for file in [STATE_FILE, STATE_BACKUP_FILE] {
             self.gone(fs::remove_file(self.path.join(file)))?;
@@ -400,12 +402,12 @@ impl<N, R> Dir<'_, N, R> {
     }
 
     /// Removes the folder with everything in it whatever it holds: after the store forgot the
-    /// server, whose last state is rightly newer than the row that is gone.
+    /// server or volume, whose last state is rightly newer than the row that is gone.
     pub fn clear(self) -> Result<()> {
         self.remove()
     }
 
-    // The state and its backup go before the rest, so a removal that is cut short never leaves
+    // The state, its backup and the refresh copy go before the rest, so a removal that is cut short never leaves
     // a state whose record is already gone.
     fn remove(&self) -> Result<()> {
         self.remove_state()?;

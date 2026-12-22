@@ -86,6 +86,40 @@ fn a_volume_folder_goes_when_the_store_holds_its_state_and_stays_when_it_holds_a
 }
 
 #[test]
+fn a_volume_folder_holding_exactly_the_state_its_row_holds_goes_when_dropped_and_another_stays() {
+    let scratch = PrivateDir::new("drydock-volume-test").unwrap();
+    let workdir = Workdir::new(scratch.path("state"));
+    let lock = workdir.lock().unwrap();
+    let rows = [
+        ("the state of the row", 3, false),
+        ("a newer state", 4, true),
+    ];
+    for (case, serial, stays) in rows {
+        let store = loaded_store();
+        store.write_volume(a_write(volume_state(3, "abc"))).unwrap();
+        let held = store
+            .load(&Want {
+                volume_states: [pgdata()].into(),
+                ..Want::default()
+            })
+            .unwrap();
+        {
+            let folder = workdir
+                .volume(&lock, &pgdata(), Some(&held.volumes[&pgdata()]))
+                .unwrap();
+            folder.put_state(&volume_state(serial, "abc")).unwrap();
+        }
+
+        assert_eq!(
+            scratch.path("state/volumes/pgdata").exists(),
+            stays,
+            "{case}"
+        );
+        fs::remove_dir_all(scratch.path("state/volumes")).ok();
+    }
+}
+
+#[test]
 fn a_refreshed_copy_that_still_holds_the_volume_replaces_the_state_and_goes() {
     let scratch = PrivateDir::new("drydock-volume-test").unwrap();
     let workdir = Workdir::new(scratch.path("state"));

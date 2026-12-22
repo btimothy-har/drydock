@@ -431,6 +431,7 @@ fn an_edit_deletes_only_the_fields_drydock_wrote_and_leaves_what_an_owner_added(
             "notes.owner[text]=keep",
             "machine.notes[text]=keep too",
             "volume.region[text]=a section of another kind",
+            "settings.tailnet[text]=keep three",
         ],
     );
     let later = OnePasswordStore::new(rig.fake.child());
@@ -450,7 +451,12 @@ fn an_edit_deletes_only_the_fields_drydock_wrote_and_leaves_what_an_owner_added(
     let argv = rig.argv(edited);
     assert!(argv.contains(&"app lantern.port[delete]".to_owned()));
     assert!(!argv.iter().any(|a| a.contains("notes")), "{argv:?}");
-    assert!(!argv.iter().any(|a| a.contains("volume.")), "{argv:?}");
+    assert!(
+        !argv
+            .iter()
+            .any(|a| a.contains("volume.") || a.contains("settings.")),
+        "{argv:?}"
+    );
 }
 
 #[test]
@@ -559,6 +565,26 @@ fn a_write_whose_state_reads_back_other_than_written_fails_naming_the_server() {
     assert_eq!(
         failed.to_string(),
         "1Password does not hold the state that was written for server orchard: its item reads back another"
+    );
+}
+
+#[test]
+fn a_volume_write_whose_state_reads_back_other_than_written_fails_naming_the_volume() {
+    let rig = rig();
+    fs::write(rig.fake.path().parent().unwrap().join("corrupt-state"), "").unwrap();
+
+    let failed = rig
+        .store
+        .write_volume(VolumeWrite {
+            volume: pgdata(),
+            record: volume(),
+            state: Some(volume_state(5, "abc")),
+        })
+        .unwrap_err();
+
+    assert_eq!(
+        failed.to_string(),
+        "1Password does not hold the state that was written for volume pgdata: its item reads back another"
     );
 }
 
@@ -738,7 +764,6 @@ fn a_store_opened_on_a_vault_lists_the_volumes_in_it_with_their_fields_and_insta
 
     let row = &held.volumes[&pgdata()];
     assert_eq!(row.record, volume());
-    assert_eq!(row.record.instance.as_ref().unwrap().as_str(), "i-9f2");
     assert_eq!((row.state_serial, row.state_lineage.as_str()), (5, "abc"));
     assert!(held.servers.is_empty());
 }
@@ -825,6 +850,7 @@ fn an_edit_of_a_volume_deletes_its_own_fields_and_leaves_what_an_owner_added_eve
             "notes.owner[text]=keep",
             "machine.region[text]=keep too",
             "app lantern.port[text]=keep three",
+            "settings.tailnet[text]=keep four",
         ],
     );
     let later = OnePasswordStore::new(rig.fake.child());
@@ -849,9 +875,10 @@ fn an_edit_of_a_volume_deletes_its_own_fields_and_leaves_what_an_owner_added_eve
         "{argv:?}"
     );
     assert!(
-        !argv
-            .iter()
-            .any(|a| a.contains("notes") || a.starts_with("machine.") || a.starts_with("app ")),
+        !argv.iter().any(|a| a.contains("notes")
+            || a.starts_with("machine.")
+            || a.starts_with("app ")
+            || a.starts_with("settings.")),
         "{argv:?}"
     );
 }

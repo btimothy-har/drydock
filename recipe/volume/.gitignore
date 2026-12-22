@@ -1,6 +1,7 @@
 .terraform/
-# Your own values: the volume's name, region, size, kind and server.
+# Your own values: the volume's name, region, size, kind and the instance it is attached to.
 *.tfvars
-# State and plan files are plain: they stay in the state folder, never committed.
+# State and plan files are plain: they stay in the state folder and are deleted once the state
+# is stored in 1Password, never committed.
 *.tfstate*
 *.tfplan

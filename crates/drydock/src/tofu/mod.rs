@@ -422,8 +422,9 @@ impl<'a> Tofu<'a> {
     /// it, and the state is left as it was: the caller looks at the copy and moves it over the
     /// state, or discards it, whichever the finding calls for. A copy that has lost an object the
     /// state holds (the vendor no longer lists it) must be discarded, never moved over the state:
-    /// `VolumeDir::take_refreshed` is that rule for a volume. The copy is returned. It is written like an apply's state, so the run is detached like one,
-    /// and what `tofu` said is added to `lines`.
+    /// `VolumeDir::take_refreshed` is that rule for a volume. The copy is returned. It is written
+    /// like an apply's state, so the run is detached like one, and what `tofu` said is added to
+    /// `lines`.
     pub fn refresh(&self, lines: &mut Vec<String>) -> Result<PathBuf> {
         let copy = refreshed_copy(&self.state);
         // One an earlier run left is not this run's finding.
