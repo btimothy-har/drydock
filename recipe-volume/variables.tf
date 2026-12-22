@@ -3,8 +3,8 @@ variable "label" {
   type        = string
 
   validation {
-    condition     = can(regex("^[a-z0-9-]{1,32}$", var.label))
-    error_message = "The volume name must be lowercase letters, digits and dashes, at most 32 characters."
+    condition     = can(regex("^[a-z][a-z0-9-]{0,31}$", var.label))
+    error_message = "The volume name must be lowercase letters, digits and dashes, starting with a letter, at most 32 characters (the record's rule)."
   }
 }
 

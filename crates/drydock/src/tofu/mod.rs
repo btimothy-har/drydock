@@ -416,9 +416,10 @@ impl<'a> Tofu<'a> {
     /// Reads every object of the description from its vendor, changing nothing at the vendor:
     /// OpenTofu's `apply -refresh-only`. What it found is written to a copy of the state, beside
     /// it, and the state is left as it was: the caller looks at the copy and moves it over the
-    /// state, or discards it, whichever the finding calls for. The copy is returned. It is
-    /// written like an apply's state, so the run is detached like one, and what `tofu` said is
-    /// added to `lines`.
+    /// state, or discards it, whichever the finding calls for. A copy that has lost an object the
+    /// state holds (the vendor no longer lists it) is discarded, never moved over the state. The
+    /// copy is returned. It is written like an apply's state, so the run is detached like one,
+    /// and what `tofu` said is added to `lines`.
     pub fn refresh(&self, lines: &mut Vec<String>) -> Result<PathBuf> {
         let copy = self.state.with_extension(REFRESHED);
         // One an earlier run left is not this run's finding.

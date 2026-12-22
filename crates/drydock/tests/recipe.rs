@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use drydock::private::PrivateDir;
 use drydock::recipe::{self, RecipeHash};
@@ -105,55 +105,43 @@ fn the_hash_of_a_recipe_changes_with_any_name_or_byte_and_with_where_a_file_ends
 }
 
 #[test]
-fn the_recipe_is_unpacked_private_into_the_folder_of_its_hash_and_unpacking_again_restores_it() {
-    let scratch = PrivateDir::new("drydock-recipe-test").unwrap();
-    let workdir = Workdir::new(scratch.path("state"));
+fn each_recipe_is_unpacked_private_into_the_folder_of_its_hash_and_unpacking_again_restores_it() {
+    type Unpack = fn(&Workdir, &drydock::workdir::Lock) -> drydock_core::error::Result<PathBuf>;
+    let rows: [(&str, Unpack, Embedded); 2] = [
+        ("the server's", Workdir::unpack_recipe, recipe::files()),
+        (
+            "the volume's",
+            Workdir::unpack_volume_recipe,
+            recipe::volume_files(),
+        ),
+    ];
 
-    let lock = workdir.lock().unwrap();
+    for (case, unpack, files) in rows {
+        let scratch = PrivateDir::new("drydock-recipe-test").unwrap();
+        let workdir = Workdir::new(scratch.path("state"));
+        let lock = workdir.lock().unwrap();
 
-    let folder = workdir.unpack_recipe(&lock).unwrap();
-    fs::write(folder.join("main.tf"), "changed by hand").unwrap();
-    let again = workdir.unpack_recipe(&lock).unwrap();
+        let folder = unpack(&workdir, &lock).unwrap();
+        fs::write(folder.join("main.tf"), "changed by hand").unwrap();
+        let again = unpack(&workdir, &lock).unwrap();
 
-    assert_eq!(
-        folder,
-        scratch.path(&format!(
-            "state/recipe/{}",
-            RecipeHash::of(recipe::files()).as_str()
-        ))
-    );
-    assert_eq!(again, folder);
-    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&folder), 0o700);
-    assert_eq!(mode(folder.parent().unwrap()), 0o700);
-    for (name, bytes) in recipe::files() {
-        assert_eq!(&fs::read(folder.join(name)).unwrap(), bytes, "{name}");
-        assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
-    }
-}
-
-#[test]
-fn the_volume_recipe_is_unpacked_private_into_the_folder_of_its_own_hash_beside_the_servers() {
-    let scratch = PrivateDir::new("drydock-recipe-test").unwrap();
-    let workdir = Workdir::new(scratch.path("state"));
-    let lock = workdir.lock().unwrap();
-
-    let server = workdir.unpack_recipe(&lock).unwrap();
-    let volume = workdir.unpack_volume_recipe(&lock).unwrap();
-
-    assert_eq!(
-        volume,
-        scratch.path(&format!(
-            "state/recipe/{}",
-            RecipeHash::of(recipe::volume_files()).as_str()
-        ))
-    );
-    assert_ne!(volume, server);
-    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&volume), 0o700);
-    for (name, bytes) in recipe::volume_files() {
-        assert_eq!(&fs::read(volume.join(name)).unwrap(), bytes, "{name}");
-        assert_eq!(mode(&volume.join(name)), 0o600, "{name}");
+        assert_eq!(
+            folder,
+            scratch.path(&format!("state/recipe/{}", RecipeHash::of(files).as_str())),
+            "{case}"
+        );
+        assert_eq!(again, folder, "{case}");
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&folder), 0o700, "{case}");
+        assert_eq!(mode(folder.parent().unwrap()), 0o700, "{case}");
+        for (name, bytes) in files {
+            assert_eq!(
+                &fs::read(folder.join(name)).unwrap(),
+                bytes,
+                "{case} {name}"
+            );
+            assert_eq!(mode(&folder.join(name)), 0o600, "{case} {name}");
+        }
     }
 }
 

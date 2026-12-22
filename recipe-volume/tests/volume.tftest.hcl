@@ -57,3 +57,33 @@ run "a_kind_other_than_performance_or_standard_is_refused" {
 
   expect_failures = [var.kind]
 }
+
+run "a_label_that_is_not_a_volume_name_is_refused" {
+  command = plan
+
+  variables {
+    label = "9data"
+  }
+
+  expect_failures = [var.label]
+}
+
+# Region and kind force a new volume, and a refresh reads them back from Vultr: a volume that was
+# made must never plan to be replaced because the variables or the read say otherwise.
+run "a_volume_that_exists_is_not_replaced_by_another_region_or_kind" {
+  command = apply
+}
+
+run "the_region_and_block_type_of_a_volume_that_exists_are_kept" {
+  command = plan
+
+  variables {
+    region = "other-region"
+    kind   = "standard"
+  }
+
+  assert {
+    condition     = vultr_block_storage.volume.region == "example-region" && vultr_block_storage.volume.block_type == "high_perf"
+    error_message = "a volume's region and block type must be kept as made"
+  }
+}

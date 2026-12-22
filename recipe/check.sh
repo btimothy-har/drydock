@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves recipe/ without an account: validates, tests with mocked providers, and checks
+# Proves recipe/ and recipe-volume/ without an account: validates, tests with mocked providers, and checks
 # the cloud-init template. Needs tofu, cloud-init and jq on PATH and the public
 # plugin registry; creates nothing and calls no provider API.
 set -euo pipefail
@@ -65,7 +65,8 @@ fi
   tofu init -backend=false -input=false
   tofu validate
   tofu test
-  if [ "$(tofu graph | grep -o '"\[root\] [a-z_0-9]*\.[a-z_0-9]*' | sed 's/^"\[root\] //' | grep -Ev '^(local|output|var|data|provider)\.' | LC_ALL=C sort -u)" != "vultr_block_storage.volume" ]; then
+  managed=$(tofu graph | grep -o '"\[root\] [a-z_0-9]*\.[a-z_0-9]*' | sed 's/^"\[root\] //' | grep -Ev '^(local|output|var|data|provider)\.' | LC_ALL=C sort -u || true)
+  if [ "$managed" != "vultr_block_storage.volume" ]; then
     echo "the volume's managed resources differ from the one expected" >&2
     exit 1
   fi

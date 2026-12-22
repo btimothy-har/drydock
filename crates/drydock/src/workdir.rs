@@ -1,7 +1,8 @@
 //! Where drydock keeps what it needs on this machine while it works: one folder per user, the
-//! lock that keeps two drydocks apart, the unpacked recipe and, for the length of one action, a
-//! server's plain OpenTofu state. Both the recipe and a server's folder are handed out only
-//! against the lock, so nothing is unpacked or touched while another drydock works.
+//! lock that keeps two drydocks apart, the unpacked recipes (a server's and a volume's) and, for
+//! the length of one action, a server's plain OpenTofu state. Both the recipes and a server's
+//! folder are handed out only against the lock, so nothing is unpacked or touched while another
+//! drydock works.
 
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, Permissions, TryLockError};
