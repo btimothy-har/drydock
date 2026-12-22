@@ -84,6 +84,9 @@ pub enum Cloudflare {
 pub struct ServerRow {
     pub name: String,
     pub address: String,
+    /// The profiles the server's record asks its toolchain to have (`base`, `private`, then the
+    /// record's), as Home says them.
+    pub profiles: String,
     pub state: String,
     pub apps: Vec<AppRow>,
 }
@@ -388,6 +391,18 @@ impl Screen {
                 self.page = Page::New(NewServer::new(self.home.defaults.clone(), free));
                 Step::Stay
             }
+            (Page::Home, Some('t')) => match self.selected() {
+                Some(Selected::Server(server)) => {
+                    let action = Action::Toolchain {
+                        server,
+                        profiles: None,
+                        packages: None,
+                    };
+                    self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                    Step::PlanServer(action)
+                }
+                _ => Step::Stay,
+            },
             (Page::Home, Some('D')) => match self.selected() {
                 Some(Selected::Server(name)) => {
                     let action = Action::Destroy { name, purge: false };

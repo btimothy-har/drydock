@@ -1,33 +1,39 @@
 //! The order of one action: the lock of the work folder, what the store holds and, for a server
 //! action, what a killed run left in the server's folder (settled before anything is touched),
 //! then the steps, then the record, which also runs after a step failed. An app action takes the
-//! lock and reads the store and the server's login only (see `app`). `plan` changes nothing in the
-//! store or the accounts; `run` reads again and refuses a plan that is not the one shown.
+//! lock and reads the store and the server's login only (see `app`), and so does a toolchain
+//! action (see `toolchain`). `plan` changes nothing in the store or the accounts; `run` reads
+//! again and refuses a plan that is not the one shown.
 
 mod app;
 mod destroy;
 mod install;
 mod join;
+mod mac;
 mod new_volume;
 mod record;
 mod server_volume;
 mod service;
 mod storage;
+pub(crate) mod toolchain;
 mod volume;
 
 pub mod event;
 pub mod plan;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
 use drydock_core::request::RequestStorage;
-use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
+use drydock_core::types::{
+    AppName, Hostname, Package, Port, Profile, ServerName, ServiceName, VendorWord,
+};
 
 use crate::cloudflare::{self, Credential, Zones};
-use crate::model::{App, ServerFile, Settings};
+use crate::model::{App, Personal, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
@@ -40,6 +46,7 @@ use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
+pub use mac::Mac;
 use new_volume::{Chosen, chosen_volume};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
 use record::{Left, record_of, settle, unreadable};
@@ -50,12 +57,15 @@ pub use volume::VolumeAction;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// `region` and `size` are what a person asked for. `None` takes the server's row, or the
-    /// settings' default for a new server; a value that differs from a row is refused.
+    /// settings' default for a new server; a value that differs from a row is refused. So are
+    /// `profiles` and `packages`, the server's toolchain.
     New {
         name: ServerName,
         region: Option<VendorWord>,
         size: Option<VendorWord>,
         storage: Option<plan::StorageChoice>,
+        profiles: Option<Vec<Profile>>,
+        packages: Option<Vec<Package>>,
     },
     /// An app on a server drydock already made. `port` `None` takes the entry's port, or a free
     /// one (`free_port`); `private` and `public` are the names a person gave. An entry already in
@@ -79,6 +89,13 @@ pub enum Action {
     },
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
+    /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
+    /// given, replace the record's.
+    Toolchain {
+        server: ServerName,
+        profiles: Option<Vec<Profile>>,
+        packages: Option<Vec<Package>>,
+    },
 }
 
 impl Action {
@@ -86,7 +103,9 @@ impl Action {
     pub fn name(&self) -> &ServerName {
         match self {
             Action::New { name, .. } | Action::Destroy { name, .. } => name,
-            Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => server,
+            Action::AddApp { server, .. }
+            | Action::RemoveApp { server, .. }
+            | Action::Toolchain { server, .. } => server,
         }
     }
 
@@ -118,6 +137,9 @@ pub struct Engine<'a> {
     pub service_pause: Duration,
     /// The pause between the reads of Vultr while a destroyed server's volume is freed.
     pub volume_pause: Duration,
+    /// 1Password's signing helper, which git signs with on a Mac whose `personal` has a signing
+    /// key; a test's stand-in.
+    pub signing_helper: PathBuf,
     // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
 }
@@ -140,6 +162,8 @@ struct Prepared<'l> {
     volume: Option<ServerVolume>,
     // The volume a new server is given.
     chosen: Option<Chosen>,
+    // The item `personal`, which the profile `identity` reads.
+    personal: Option<Personal>,
 }
 
 impl Prepared<'_> {
@@ -213,6 +237,7 @@ impl<'a> Engine<'a> {
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
             volume_pause: Duration::from_secs(5),
+            signing_helper: PathBuf::from(mac::SIGNING_HELPER),
             service_check: None,
         }
     }
@@ -242,11 +267,14 @@ impl<'a> Engine<'a> {
         tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
-        let mut plan = if action.is_app() {
-            self.plan_app(&lock, &p, action)?
-        } else {
-            let tofu = self.tofu(&lock, &p, action)?;
-            self.build(&lock, &p, &tofu, action, false)?.0
+        let mut plan = match (action, toolchain::personal_plan(&p, action)) {
+            _ if action.is_app() => self.plan_app(&lock, &p, action)?,
+            (_, Some(personal)) => personal,
+            (Action::Toolchain { .. }, None) => self.toolchain_plan(&p, action)?.0,
+            _ => {
+                let tofu = self.tofu(&lock, &p, action)?;
+                self.build(&lock, &p, &tofu, action, false)?.0
+            }
         };
         if let Some(left) = &p.left {
             plan.steps.insert(
@@ -329,10 +357,13 @@ impl<'a> Engine<'a> {
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
-        if action.is_app() {
-            self.run_app(action, shown, emit, stop)
-        } else {
-            self.run_steps(action, shown, emit, stop)
+        match action {
+            _ if action.is_app() => self.run_app(action, shown, emit, stop),
+            _ if shown.steps.first().is_some_and(Step::makes_personal) => {
+                self.run_personal(action, shown, emit, stop)
+            }
+            Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
+            _ => self.run_steps(action, shown, emit, stop),
         }
     }
 
@@ -375,6 +406,7 @@ impl<'a> Engine<'a> {
         // The rows of a volume's group after its first, which the group ran.
         let mut through = 0;
         let mut installed = false;
+        let mut mounted = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
@@ -477,6 +509,7 @@ impl<'a> Engine<'a> {
                 }
                 Account::OnePassword => self.remove_login_key(name, s),
                 Account::Server if s.installs_the_server() => self.install_server(&p, name),
+                Account::Server if s.applies_the_toolchain() => self.switch_new_server(&p, name),
                 _ => self.log_in_and_record(&mut p, name),
             };
             if let Err(e) = done {
@@ -488,9 +521,10 @@ impl<'a> Engine<'a> {
                 break;
             }
             installed |= s.installs_the_server();
+            mounted |= s.mounts_a_volume();
             emit(Event::StepDone { step });
         }
-        if installed && ending != Ending::Done {
+        if installed && !mounted && ending != Ending::Done {
             notes.extend(p.chosen.as_ref().map(Chosen::unfinished));
         }
         notes.extend(self.volume_note(&p, action));
@@ -523,7 +557,7 @@ impl<'a> Engine<'a> {
         let name = action.name();
         let mut snapshot = self.store.load(&Want {
             states: BTreeSet::from([name.clone()]),
-            volume_states: BTreeSet::new(),
+            ..Want::default()
         })?;
         let settings = snapshot
             .settings
@@ -597,6 +631,7 @@ impl<'a> Engine<'a> {
             run_token: None,
             volume,
             chosen,
+            personal: snapshot.personal,
         })
     }
 
@@ -771,6 +806,9 @@ impl<'a> Engine<'a> {
         }
         steps.extend(attached);
         steps.extend(volume.last);
+        if !destroy {
+            steps.push(self.toolchain_row(p, name, known)?);
+        }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
             Account::OnePassword,

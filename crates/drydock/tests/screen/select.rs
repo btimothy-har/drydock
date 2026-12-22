@@ -18,6 +18,7 @@ fn home_of(servers: Servers) -> Home {
     let row = |name: &str, apps: &[&str]| ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
+        profiles: "base, private".to_owned(),
         state: "ok".to_owned(),
         apps: apps
             .iter()
@@ -123,18 +124,21 @@ fn nothing_is_selected_with_no_servers_or_off_home() {
 }
 
 // The rows of HARBOR_AND_ORCHARD as drawn when the mark is not on them.
-const ROWS: [&str; 4] = [
+const ROWS: [&str; 6] = [
     "  harbor            sgp 2 GB                                         ok",
+    "                    profiles: base, private",
     "   ├ lantern        public   x.example.test               18080      ok",
     "   └ tally          public   x.example.test               18080      ok",
     "  orchard           sgp 2 GB                                         ok",
+    "                    profiles: base, private",
 ];
 
 #[test]
 fn the_marked_row_begins_with_an_arrow_in_the_two_columns_every_other_row_leaves_blank() {
-    for at in 0..ROWS.len() {
+    // The rows the mark stops on, one Down after another: a profiles line is never marked.
+    for (downs, at) in [0, 2, 3, 4].into_iter().enumerate() {
         let mut screen = screen_of(HARBOR_AND_ORCHARD);
-        for _ in 0..at {
+        for _ in 0..downs {
             screen.key(key(KeyCode::Down));
         }
         let expected: Vec<String> = ROWS
@@ -152,9 +156,9 @@ fn the_marked_row_begins_with_an_arrow_in_the_two_columns_every_other_row_leaves
         let shown = rows(&screen, 80, 24);
 
         assert_eq!(
-            (&shown[2], &shown[3..7]),
+            (&shown[2], &shown[3..9]),
             (&HEAD.to_owned(), &expected[..]),
-            "{at}"
+            "{downs}"
         );
     }
 }
@@ -287,17 +291,17 @@ fn a_reload_replaces_the_home_shown_and_changes_nothing_on_the_unlock_page() {
 
 #[test]
 fn the_list_scrolls_so_the_marked_row_is_drawn_and_the_closing_line_counts_the_rest() {
-    // Three servers of seven apps each: 24 lines, 18 of them drawn.
+    // Three servers of seven apps each: 27 lines with their profiles lines, 18 of them drawn.
     let apps: &[&str] = &["a1", "a2", "a3", "a4", "a5", "a6", "a7"];
     let servers: Servers = &[("s1", apps), ("s2", apps), ("s3", apps)];
     // (downs, the first line drawn, the last, the position of the arrow among those drawn, where the
     // rows not drawn are)
     let table = [
-        (0, "s1", "├ a1", 0, ""),
-        (10, "s1", "├ a1", 10, ""),
-        (17, "s1", "├ a1", 17, ""),
-        (18, "├ a1", "├ a2", 17, " (1 above, 5 below)"),
-        (23, "├ a6", "└ a7", 17, " (6 above, 0 below)"),
+        (0, "s1", "└ a7", 0, ""),
+        (10, "s1", "└ a7", 12, ""),
+        (15, "s1", "└ a7", 17, ""),
+        (17, "├ a2", "├ a1", 17, " (3 above, 6 below)"),
+        (23, "s2", "└ a7", 17, " (9 above, 0 below)"),
     ];
 
     for (downs, first, last, arrow, whereabouts) in table {
@@ -321,7 +325,7 @@ fn the_list_scrolls_so_the_marked_row_is_drawn_and_the_closing_line_counts_the_r
                 first.to_owned(),
                 last.to_owned(),
                 Some(arrow),
-                format!("  … 6 more rows{whereabouts}").as_str()
+                format!("  … 9 more rows{whereabouts}").as_str()
             ),
             "{downs} downs"
         );

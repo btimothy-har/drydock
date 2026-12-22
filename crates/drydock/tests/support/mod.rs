@@ -59,6 +59,32 @@ pub fn volume_state(serial: u64, lineage: &str) -> StateFile {
     StateFile::parse(text.into_bytes()).unwrap()
 }
 
+/// The `op` call an owner makes to fill in the item `personal` with `fields`.
+pub fn personal_by_hand<'a>(fields: &[&'a str]) -> Vec<&'a str> {
+    by_hand("personal", fields)
+}
+
+/// The `op` call an owner makes to make the item `mac` with `fields`.
+pub fn mac_by_hand<'a>(fields: &[&'a str]) -> Vec<&'a str> {
+    by_hand("mac", fields)
+}
+
+fn by_hand<'a>(title: &'a str, fields: &[&'a str]) -> Vec<&'a str> {
+    let create = [
+        "item",
+        "create",
+        "--category",
+        "Secure Note",
+        "--title",
+        title,
+        "--vault",
+        "drydock",
+        "--tags",
+        "drydock",
+    ];
+    [&create[..], fields].concat()
+}
+
 /// A folder of the test's own, removed when it goes out of scope.
 pub struct Scratch(pub PathBuf);
 

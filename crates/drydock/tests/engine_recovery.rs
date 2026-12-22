@@ -12,21 +12,21 @@ use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Verb};
 use drydock::store::Write;
 use engine_rig::{
-    EDIT_MARKS, ONE_CHANGE, World, made, orchard, orchard_name, state_text, story, what_failed,
+    EDIT_MARKS, NEW_DONE as DONE, ONE_CHANGE, World, made, orchard, orchard_name, state_text,
+    story, what_failed,
 };
 
 const LEFT_BEHIND: &str = "server: orchard (left by an earlier run)";
-const DONE: &str =
-    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
 const KILLED_RUN: &str = "the_run_that_the_kill_test_starts";
 
 fn rows(plan: &Plan) -> Vec<(Account, Verb)> {
     plan.steps.iter().map(|s| (s.account, s.verb)).collect()
 }
 
-const NO_MACHINE_CHANGE: [(Account, Verb); 4] = [
+const NO_MACHINE_CHANGE: [(Account, Verb); 5] = [
     (Account::Tailscale, Verb::Wait),
     (Account::Server, Verb::Check),
+    (Account::Server, Verb::Install),
     (Account::Server, Verb::Install),
     (Account::OnePassword, Verb::Record),
 ];
@@ -47,6 +47,7 @@ fn a_folder_left_before_the_apply_with_no_state_is_planned_afresh_and_removed() 
             (Account::Vultr, Verb::Create),
             (Account::Tailscale, Verb::Wait),
             (Account::Server, Verb::Check),
+            (Account::Server, Verb::Install),
             (Account::Server, Verb::Install),
             (Account::OnePassword, Verb::Record),
         ]
@@ -224,6 +225,7 @@ fn a_state_with_no_resources_and_no_row_is_emptied_and_the_plan_is_a_fresh_serve
             (Account::Tailscale, Verb::Wait),
             (Account::Server, Verb::Check),
             (Account::Server, Verb::Install),
+            (Account::Server, Verb::Install),
             (Account::OnePassword, Verb::Record),
         ]
     );
@@ -370,7 +372,7 @@ fn the_rerun_after_a_write_the_store_refused_goes_on_to_the_changes_opentofu_sti
     assert_eq!(ran.plan.steps[0].target, LEFT_BEHIND);
     assert_eq!(
         story(&ran.events),
-        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done"
+        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, start 6, done 6, Done"
     );
     assert_eq!(world.row().unwrap().state_serial, 2);
 }

@@ -22,6 +22,12 @@ pub const SSH_KEY: &str = "ssh key: ";
 /// What the target of the step that stops the tunnel connector of a server is.
 pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
 
+/// What the target of the step that switches a server's toolchain starts with.
+pub const TOOLCHAIN: &str = "toolchain: ";
+
+/// The target of the step that makes the empty item `personal` the profile `identity` reads.
+pub const PERSONAL: &str = "item: personal (empty: fill in name and email in its section git)";
+
 /// The volume a person asked a new server to have: a new one of this size and kind, named
 /// `<server>-data`, or a free one drydock already holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +161,16 @@ impl Step {
             && self.target == SERVER_INSTALL
     }
 
+    /// The step of a new server's plan that switches its toolchain.
+    pub fn applies_the_toolchain(&self) -> bool {
+        self.account == Account::Server && self.target.starts_with(TOOLCHAIN)
+    }
+
+    /// The one step of a plan that makes the empty item `personal`.
+    pub fn makes_personal(&self) -> bool {
+        self.account == Account::OnePassword && self.target == PERSONAL
+    }
+
     /// The step that takes the server's machine out of Tailscale.
     pub fn removes_the_machine(&self) -> bool {
         self.account == Account::Tailscale
@@ -214,7 +230,7 @@ impl Step {
 }
 
 /// Where a step acts: the left column of a plan screen. `Server` is the server the action is
-/// about, which the screens and the plain command name in its place.
+/// about, which the screens and the plain command name in its place; `Mac` is this Mac.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Account {
@@ -224,6 +240,7 @@ pub enum Account {
     #[serde(rename = "1password")]
     OnePassword,
     Server,
+    Mac,
     Check,
 }
 
@@ -237,6 +254,7 @@ impl Account {
             Account::Cloudflare => "Cloudflare".to_owned(),
             Account::OnePassword => "1Password".to_owned(),
             Account::Server => server.to_string(),
+            Account::Mac => "this Mac".to_owned(),
             Account::Check => "check".to_owned(),
         }
     }

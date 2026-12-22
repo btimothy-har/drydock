@@ -238,6 +238,8 @@ impl NewServer {
                     region,
                     size,
                     storage,
+                    profiles: None,
+                    packages: None,
                 })
             });
         match made {

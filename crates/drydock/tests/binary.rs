@@ -6,7 +6,7 @@ mod engine_rig;
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -107,6 +107,7 @@ impl Rig {
         command
             .args(line.split_whitespace())
             .env_remove("DRYDOCK_VAULT")
+            .env("HOME", &self.dir)
             .env("XDG_STATE_HOME", self.dir.join("state"));
         for (var, file) in [
             ("DRYDOCK_OP", "op"),
@@ -115,6 +116,8 @@ impl Rig {
             ("DRYDOCK_SSH_AGENT", "ssh-agent"),
             ("DRYDOCK_SSH_ADD", "ssh-add"),
             ("DRYDOCK_CURL", "curl"),
+            ("DRYDOCK_NIX", "nix"),
+            ("DRYDOCK_ID", "id"),
         ] {
             command.env(var, self.dir.join(file));
         }
@@ -154,6 +157,10 @@ fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
         ("cloudflare", "drydock: unknown command \"cloudflare\"\n"),
         ("server new", "drydock: usage: drydock server new <name>"),
         ("app", "drydock: usage: drydock app add <server> <app>"),
+        (
+            "toolchain",
+            "drydock: usage: drydock toolchain (<server> | --mac)",
+        ),
         (
             "server new orchard --nope",
             "drydock: unknown option --nope\n",
@@ -203,7 +210,7 @@ fn a_dry_run_prints_the_plan_and_reads_the_vault_in_two_calls_and_the_operator_i
     assert_eq!(code, Some(0), "{err}");
     assert!(
         out.ends_with(
-            "5. 1Password record server: orchard\nUndo: drydock server destroy orchard\n"
+            "6. 1Password record server: orchard\nUndo: drydock server destroy orchard\n"
         ),
         "{out}"
     );
@@ -273,6 +280,20 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
     let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (run drydock with no arguments to do it)\n";
     assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
     assert_eq!(rig.world.vault_titles(), ["settings"]);
+}
+
+#[test]
+fn a_mac_toolchain_plan_reads_no_operator_item() {
+    let rig = Rig::new();
+    fs::remove_file(rig.dir.join("item.operator")).unwrap();
+    let uid = fs::metadata(&rig.dir).unwrap().uid();
+    rig.script("nix", "#!/bin/sh\n");
+    rig.script("id", &format!("#!/bin/sh\necho {uid}\n"));
+
+    let (out, err, code) = rig.drydock("toolchain --mac --dry-run");
+
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("Toolchain of this Mac\n"), "{out}");
 }
 
 #[test]

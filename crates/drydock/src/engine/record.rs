@@ -5,6 +5,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::types::VendorWord;
 
 use super::Action;
+use super::toolchain::{applied, given_lists, kept_profiles, unique, words};
 use crate::model::{ServerFile, Settings};
 use crate::store::Row;
 use crate::workdir::{ASIDE, Dir};
@@ -24,16 +25,23 @@ pub(super) fn record_of(
     settings: &Settings,
     action: &Action,
 ) -> Result<ServerFile> {
-    let (name, region, size) = match action {
+    let (name, region, size, profiles, packages) = match action {
         Action::New {
-            name, region, size, ..
-        } => (name, region, size),
+            name,
+            region,
+            size,
+            profiles,
+            packages,
+            ..
+        } => (name, region, size, profiles, packages),
         Action::Destroy { name, .. } => {
             return known
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
         }
-        Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => {
+        Action::AddApp { server, .. }
+        | Action::RemoveApp { server, .. }
+        | Action::Toolchain { server, .. } => {
             return known
                 .filter(|record| record.host_key.is_some())
                 .cloned()
@@ -57,6 +65,8 @@ pub(super) fn record_of(
             host_key: None,
             device_id: None,
             volume: None,
+            profiles: profiles.as_deref().map(kept_profiles).unwrap_or_default(),
+            packages: packages.as_deref().map(unique).unwrap_or_default(),
             apps: BTreeMap::new(),
         });
     };
@@ -68,6 +78,40 @@ pub(super) fn record_of(
             "{name} is already made in region {}, size {}; its region and size cannot be changed",
             known.region, known.size
         )));
+    }
+    // A server whose login never recorded its host key has had no switch: it takes the lists
+    // this new gives.
+    if known.host_key.is_none() {
+        let mut record = known.clone();
+        given_lists(&mut record, profiles.as_deref(), packages.as_deref());
+        return Ok(record);
+    }
+    // The toolchain of a made server is changed by `drydock toolchain`, never by a new.
+    let made_with = |kind: &str, list: String| {
+        Err(Error::failure(format!(
+            "{name} is already made with {kind} {list}: change them with drydock toolchain {name}"
+        )))
+    };
+    if profiles
+        .as_deref()
+        .is_some_and(|given| kept_profiles(given) != kept_profiles(&known.profiles))
+    {
+        let list = applied(known);
+        return made_with("profiles", words(list.iter().map(|p| p.as_str())));
+    }
+    if packages
+        .as_deref()
+        .is_some_and(|given| unique(given) != unique(&known.packages))
+    {
+        let list = words(known.packages.iter().map(|p| p.as_str()));
+        return made_with(
+            "packages",
+            if list.is_empty() {
+                "none".to_owned()
+            } else {
+                list
+            },
+        );
     }
     Ok(known.clone())
 }

@@ -52,6 +52,7 @@ fn home_lists_a_held_and_a_free_volume_under_the_servers_with_size_kind_and_serv
             &rule,
             HEAD,
             "> orchard           sgp 2 GB                                         machine ok",
+            "                    profiles: base, private",
             "   └ tally          private  tally.example-tailnet.ts.net 18080      ok",
             "",
             "  VOLUME            SIZE      KIND         SERVER",
@@ -133,9 +134,9 @@ fn servers_past_the_room_the_volumes_leave_and_volumes_past_the_fourth_are_count
 
     assert_eq!(
         shown[13],
-        "  srv10             sgp 2 GB                                         ok"
+        "  srv05             sgp 2 GB                                         ok"
     );
-    assert_eq!(shown[14], "  … 3 more rows");
+    assert_eq!(shown[14], "  … 17 more rows");
     assert_eq!(shown[15], "");
     assert_eq!(
         shown[16],
@@ -889,6 +890,8 @@ fn new_server(storage: Option<StorageChoice>) -> Action {
         region: None,
         size: None,
         storage,
+        profiles: None,
+        packages: None,
     }
 }
 

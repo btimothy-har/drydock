@@ -11,7 +11,7 @@ use drydock_core::process::Secret;
 use drydock_core::types::{ServerName, VolumeName};
 use serde::Deserialize;
 
-use crate::model::{ServerFile, Settings, VolumeFile};
+use crate::model::{MacFile, Personal, ServerFile, Settings, VolumeFile};
 
 mod memory;
 mod one_password;
@@ -93,6 +93,14 @@ pub trait Store {
 
     /// `forget` for a volume's row.
     fn forget_volume(&self, volume: &VolumeName) -> Result<()>;
+
+    /// Makes the empty item `personal` when the store holds none, for the person to fill in.
+    /// Like `write`, only after a load.
+    fn make_personal(&self) -> Result<()>;
+
+    /// Makes the item `mac` hold `record`, made when the store holds none. Like `write`, only
+    /// after a load.
+    fn write_mac(&self, record: &MacFile) -> Result<()>;
 }
 
 /// The servers and volumes whose state file `load` fetches. The engine wants the state of the
@@ -101,6 +109,8 @@ pub trait Store {
 pub struct Want {
     pub states: BTreeSet<ServerName>,
     pub volume_states: BTreeSet<VolumeName>,
+    /// Only the items `personal` and `mac`, which this Mac's toolchain reads: no server's.
+    pub mac_only: bool,
 }
 
 #[derive(Debug)]
@@ -109,6 +119,10 @@ pub struct Snapshot {
     pub settings: Option<Settings>,
     pub servers: BTreeMap<ServerName, ServerRow>,
     pub volumes: BTreeMap<VolumeName, VolumeRow>,
+    /// The item `personal`; `None` when the store holds none.
+    pub personal: Option<Personal>,
+    /// The item `mac`; `None` when the store holds none.
+    pub mac: Option<MacFile>,
 }
 
 pub type ServerRow = Row<ServerFile>;

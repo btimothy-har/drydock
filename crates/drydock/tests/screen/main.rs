@@ -18,6 +18,7 @@ mod prepare_row;
 mod scrolling;
 mod select;
 mod storage;
+mod toolchain;
 mod unlock;
 mod views;
 

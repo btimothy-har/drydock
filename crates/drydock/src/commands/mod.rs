@@ -5,6 +5,7 @@ pub mod app;
 pub mod ask;
 pub mod interrupt;
 pub mod server;
+pub mod toolchain;
 pub mod volume;
 
 use std::fmt::Display;
@@ -14,7 +15,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner};
 
 use crate::engine::Engine;
-use crate::op::OpClient;
+use crate::op::{Item, OpClient};
 use crate::operator;
 use crate::remote::plain;
 use crate::store::OnePasswordStore;
@@ -46,6 +47,10 @@ pub const COMMANDS: &[Command] = &[
         run: storage_command,
     },
     Command {
+        name: "toolchain",
+        run: toolchain_command,
+    },
+    Command {
         name: "--version",
         run: version,
     },
@@ -62,6 +67,13 @@ fn server_command(args: &[String]) -> Result<()> {
 
 fn app_command(args: &[String]) -> Result<()> {
     run_plain(app::parse(args)?)
+}
+
+fn toolchain_command(args: &[String]) -> Result<()> {
+    match toolchain::parse(args, |name| std::env::var_os(name))? {
+        toolchain::Toolchain::Server(request) => run_plain(request),
+        toolchain::Toolchain::Mac(request) => run_plain(request),
+    }
 }
 
 fn storage_command(args: &[String]) -> Result<()> {
@@ -108,7 +120,11 @@ fn plan_and_run<A: server::Order>(
     runner: &Runner,
     cancel: &Cancel,
 ) -> Result<()> {
-    let item = operator::read_item(op)?;
+    let item = if request.action.reads_the_operator_item() {
+        operator::read_item(op)?
+    } else {
+        Item::default()
+    };
     let store = OnePasswordStore::new(
         OpClient::from_environment()
             .with_cancel(cancel)

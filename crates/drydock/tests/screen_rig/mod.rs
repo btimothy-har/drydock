@@ -206,4 +206,14 @@ impl Store for CountingStore<'_> {
         self.calls.borrow_mut().push("forget_volume");
         self.inner.forget_volume(volume)
     }
+
+    fn make_personal(&self) -> Result<()> {
+        self.calls.borrow_mut().push("make_personal");
+        self.inner.make_personal()
+    }
+
+    fn write_mac(&self, record: &drydock::model::MacFile) -> Result<()> {
+        self.calls.borrow_mut().push("write_mac");
+        self.inner.write_mac(record)
+    }
 }

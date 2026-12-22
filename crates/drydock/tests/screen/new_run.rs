@@ -365,6 +365,7 @@ pub(super) fn with_orchard() -> Home {
         servers: vec![ServerRow {
             name: "orchard".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
+            profiles: "base, private".to_owned(),
             state: "not checked".to_owned(),
             apps: Vec::new(),
         }],
@@ -378,7 +379,8 @@ pub(super) fn with_orchard() -> Home {
 fn home_with_orchard() -> String {
     let rule = rule();
     let server = format!("> {:<18}{:<49}not checked", "orchard", "sgp vc2-1c-2gb");
-    page(&[HEADER, &rule, HEAD, &server], BAR_WITH_ROWS)
+    let profiles = format!("{:20}profiles: base, private", "");
+    page(&[HEADER, &rule, HEAD, &server, &profiles], BAR_WITH_ROWS)
 }
 
 // The run page after Ctrl-c if `stop`, then `events` and the store read back.

@@ -140,6 +140,7 @@ fn a_made_item_leads_to_the_home_the_creation_read_from_the_store() {
         servers: vec![ServerRow {
             name: "orchard-01".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
+            profiles: "base, private".to_owned(),
             state: "not checked".to_owned(),
             apps: Vec::new(),
         }],

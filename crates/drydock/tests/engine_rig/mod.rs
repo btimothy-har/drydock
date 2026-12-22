@@ -29,7 +29,7 @@ pub mod destroy;
 mod kill;
 pub mod outputs;
 #[path = "../common/vault.rs"]
-mod vault;
+pub mod vault;
 pub mod volume;
 
 use std::cell::Cell;
@@ -129,10 +129,19 @@ else
     echo "$host ssh-ed25519 $shows" >"$known"
 fi
 # The install: it asks the first setup's status, then the probe answers the staged name once a
-# build followed the stage, and the build fails with what `build-fails` holds. Each call is a
-# line of `install-calls`.
+# build followed the stage, and the build fails with what `build-fails` holds. The toolchain
+# switch keeps its tar in `toolchain-tar` and its marker in `marker`, and fails with what
+# `toolchain-fails` holds. Each call is a line of `install-calls`.
 last=; for a in "$@"; do last=$a; done
 case $last in
+*"toolchain.sh"*)
+    echo toolchain >>"$d/install-calls"
+    cat >"$d/toolchain-tar"
+    [ -e "$d/toolchain-fails" ] && { cat "$d/toolchain-fails" >&2; exit 1; }
+    set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker"; exit 0 ;;
+*"toolchain.applied"*)
+    echo marker >>"$d/install-calls"
+    cat "$d/marker" 2>/dev/null; exit 0 ;;
 *"cloud-init status"*)
     echo setup >>"$d/install-calls"
     cat "$d/setup-says" 2>/dev/null || echo "status: done"
@@ -250,6 +259,8 @@ pub fn orchard_in(region: Option<&str>, size: Option<&str>) -> Action {
         region: region.map(word),
         size: size.map(word),
         storage: None,
+        profiles: None,
+        packages: None,
     }
 }
 
@@ -272,6 +283,9 @@ pub fn made(world: World) -> (World, ServerFile, String) {
     let lineage = row.state.unwrap().lineage().to_owned();
     (world, row.record, lineage)
 }
+
+/// The story of a new server's run that does each of its six steps.
+pub const NEW_DONE: &str = "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
 
 /// The steps and the ending as one line, "start 0, done 0, …, Done"; the preparing, the output
 /// and the notes are left out.
@@ -305,7 +319,7 @@ pub fn what_failed(events: &[Event]) -> String {
 // the admin key, built through a canned `op` that is gone before the world's own stand-ins
 // exist: one test holds one set at a time. The item never changes, and the two runs of `op`
 // it takes cost about 80 ms, so a test binary builds each once.
-fn operator_item(vault_id: &str) -> Arc<Item> {
+pub fn operator_item(vault_id: &str) -> Arc<Item> {
     static ITEMS: Mutex<BTreeMap<String, Arc<Item>>> = Mutex::new(BTreeMap::new());
     let mut items = ITEMS.lock().unwrap_or_else(|e| e.into_inner());
     let item = items
@@ -503,7 +517,7 @@ impl World {
     pub fn row(&self) -> Option<ServerRow> {
         let want = Want {
             states: BTreeSet::from([orchard_name()]),
-            volume_states: BTreeSet::new(),
+            ..Want::default()
         };
         self.store
             .load(&want)

@@ -325,6 +325,155 @@ pub enum VolumeKind {
     Performance,
     Standard,
 }
+
+// A nixpkgs attribute path: names of letters, digits, `_`, `'` and `-`, not starting with a
+// digit, dash or quote, joined by dots.
+fn package(s: &str) -> bool {
+    s.len() <= 100
+        && s.split('.').all(|name| {
+            name.bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'\'' | b'-'))
+        })
+}
+
+fn email(s: &str) -> bool {
+    s.split_once('@').is_some_and(|(user, domain)| {
+        !user.is_empty() && !domain.is_empty() && !domain.contains('@')
+    }) && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+string_type!(
+    Package,
+    "package",
+    "must be nixpkgs attribute names joined by dots",
+    package
+);
+string_type!(
+    Email,
+    "email",
+    "must be one @ with text on both sides and no space",
+    email
+);
+string_type!(
+    PersonName,
+    "name",
+    "must not be empty or hold a control character",
+    plain_text
+);
+
+fn signing_key(s: &str) -> bool {
+    s.starts_with("ssh-") && plain_text(s)
+}
+
+string_type!(
+    SigningKey,
+    "signing key",
+    "must be an SSH public key, starting ssh-, with no control character",
+    signing_key
+);
+
+// A literal host and a port or `*`, as sshd's PermitOpen takes them; the port in digits only, as
+// the profile `private` checks it (a `+` that Rust's parse takes would fail the switch).
+fn forward(s: &str) -> bool {
+    s.rsplit_once(':').is_some_and(|(host, port)| {
+        !host.is_empty()
+            && !host
+                .chars()
+                .any(|c| c == '*' || c.is_whitespace() || c.is_control())
+            && (port == "*"
+                || (port.bytes().all(|b| b.is_ascii_digit())
+                    && port.parse::<u16>().is_ok_and(|p| p > 0)))
+    })
+}
+
+string_type!(
+    Forward,
+    "forward",
+    "must be host:port or host:*, with a literal host",
+    forward
+);
+
+/// The port of the Mac's own sshd. Kept as text in 1Password, so a refused one is quoted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "u16")]
+pub struct SshPort(u16);
+
+impl TryFrom<String> for SshPort {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        match value.parse::<u16>() {
+            Ok(port) if port > 0 => Ok(SshPort(port)),
+            _ => Err(format!(
+                "port {value:?} must be a whole number from 1 to 65535"
+            )),
+        }
+    }
+}
+
+impl From<SshPort> for u16 {
+    fn from(port: SshPort) -> u16 {
+        port.0
+    }
+}
+
+/// One self-contained piece of a machine's toolchain.
+// Read through `TryFrom<String>` rather than serde's own words, so a refused profile quotes its
+// text as the other values do, which is how a 1Password item's field is found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Profile {
+    Base,
+    Identity,
+    Development,
+    Desk,
+    Private,
+}
+
+impl Profile {
+    const ALL: [Profile; 5] = [
+        Profile::Base,
+        Profile::Identity,
+        Profile::Development,
+        Profile::Desk,
+        Profile::Private,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Profile::Base => "base",
+            Profile::Identity => "identity",
+            Profile::Development => "development",
+            Profile::Desk => "desk",
+            Profile::Private => "private",
+        }
+    }
+}
+
+impl TryFrom<String> for Profile {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        Profile::ALL
+            .into_iter()
+            .find(|profile| profile.as_str() == value)
+            .ok_or_else(|| {
+                let all: Vec<&str> = Profile::ALL.into_iter().map(Profile::as_str).collect();
+                format!("profile {value:?} must be one of {}", all.join(", "))
+            })
+    }
+}
+
+impl From<Profile> for String {
+    fn from(profile: Profile) -> String {
+        profile.as_str().to_owned()
+    }
+}
+
 string_type!(NonEmpty, "value", "must not be empty", non_empty);
 
 /// A port an app listens on, inside the range the record's rules fix.

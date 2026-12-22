@@ -13,7 +13,7 @@ use std::process::Command;
 use common::{FakeOp, NO_WAIT, runner_of};
 use drydock::op::OpClient;
 use drydock::store::{OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::{Package, Profile, ServerName, VolumeName};
 use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
@@ -482,6 +482,37 @@ fn two_items_of_one_title_are_refused_not_guessed_between() {
 }
 
 #[test]
+fn a_record_keeps_its_profiles_and_packages_as_comma_separated_fields_a_person_can_edit() {
+    let rig = rig();
+    let mut record = server();
+    record.profiles = vec![Profile::Development, Profile::Desk];
+    record.packages = vec![Package::try_from("python3Packages.black".to_owned()).unwrap()];
+    let made = rig.calls() + 1;
+
+    write(&rig, record, Some(state(STATE)));
+    by_hand(
+        &rig,
+        &[
+            "item",
+            "edit",
+            "server orchard",
+            "--vault",
+            "drydock",
+            "machine.profiles[text]=desk,development,",
+        ],
+    );
+
+    let argv = rig.argv(made);
+    assert!(argv.contains(&"machine.profiles[text]=development, desk".to_owned()));
+    assert!(argv.contains(&"machine.packages[text]=python3Packages.black".to_owned()));
+    let held = rig.store.load(&Want::default()).unwrap();
+    assert_eq!(
+        held.servers[&orchard()].record.profiles,
+        [Profile::Desk, Profile::Development]
+    );
+}
+
+#[test]
 fn an_item_changed_by_hand_into_one_that_cannot_be_read_is_refused_by_name() {
     for (change, why) in [
         (
@@ -489,6 +520,14 @@ fn an_item_changed_by_hand_into_one_that_cannot_be_read_is_refused_by_name() {
             "its state serial is not a number",
         ),
         ("machine.state lineage[delete]", "it has no state lineage"),
+        (
+            "machine.profiles[text]=desk, bogus",
+            "the field profiles of machine is not valid",
+        ),
+        (
+            "machine.packages[text]=jq, two words",
+            "the field packages of machine is not valid",
+        ),
     ] {
         let rig = rig();
         write(&rig, server(), Some(state(STATE)));
@@ -780,6 +819,7 @@ fn the_states_of_a_server_and_a_volume_wanted_together_come_back_each_to_its_own
         .load(&Want {
             states: [orchard()].into(),
             volume_states: [pgdata()].into(),
+            ..Want::default()
         })
         .unwrap();
 

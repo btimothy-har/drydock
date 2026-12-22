@@ -3,8 +3,8 @@
 use drydock_core::paths::Paths;
 use drydock_core::state::State;
 use drydock_core::types::{
-    AdminUser, DiskSerial, HostAddress, ReleaseVersion, Sha256, StageDir, VolumeKind, VolumeName,
-    WorkspaceLabel,
+    AdminUser, DiskSerial, Email, Forward, HostAddress, Package, PersonName, Profile,
+    ReleaseVersion, Sha256, SigningKey, SshPort, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
 };
 use serde_json::{Value, json};
 
@@ -297,5 +297,132 @@ fn a_sha256_and_a_release_version_accept_only_their_own_characters() {
             format!("release version {bad:?} must match [0-9A-Za-z.+-]{{1,64}}"),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
+    let check = |result: Result<(), String>| result.err();
+    let long = "a".repeat(101);
+    let long_refused = format!("package {long:?} must be nixpkgs attribute names joined by dots");
+    let cases = [
+        (
+            "an unknown profile",
+            check(Profile::try_from("Desk".to_owned()).map(drop)),
+            Some(r#"profile "Desk" must be one of base, identity, development, desk, private"#),
+        ),
+        (
+            "a package with a space",
+            check(Package::try_from("two words".to_owned()).map(drop)),
+            Some(r#"package "two words" must be nixpkgs attribute names joined by dots"#),
+        ),
+        (
+            "a package with an empty part",
+            check(Package::try_from("a..b".to_owned()).map(drop)),
+            Some(r#"package "a..b" must be nixpkgs attribute names joined by dots"#),
+        ),
+        (
+            "a package starting with a digit",
+            check(Package::try_from("7zz".to_owned()).map(drop)),
+            Some(r#"package "7zz" must be nixpkgs attribute names joined by dots"#),
+        ),
+        (
+            "a package over 100 characters",
+            check(Package::try_from(long.clone()).map(drop)),
+            Some(long_refused.as_str()),
+        ),
+        (
+            "an email without @",
+            check(Email::try_from("test1.example.com".to_owned()).map(drop)),
+            Some(r#"email "test1.example.com" must be one @ with text on both sides and no space"#),
+        ),
+        (
+            "an email with two @",
+            check(Email::try_from("a@b@c".to_owned()).map(drop)),
+            Some(r#"email "a@b@c" must be one @ with text on both sides and no space"#),
+        ),
+        (
+            "an email with a space",
+            check(Email::try_from("a b@c".to_owned()).map(drop)),
+            Some(r#"email "a b@c" must be one @ with text on both sides and no space"#),
+        ),
+        (
+            "a name with a newline",
+            check(PersonName::try_from("Test\nOne".to_owned()).map(drop)),
+            Some(r#"name "Test\nOne" must not be empty or hold a control character"#),
+        ),
+        (
+            "a signing key that is no SSH public key",
+            check(SigningKey::try_from("AAAAC3Nza test1".to_owned()).map(drop)),
+            Some(
+                r#"signing key "AAAAC3Nza test1" must be an SSH public key, starting ssh-, with no control character"#,
+            ),
+        ),
+        (
+            "a signing key with a newline",
+            check(SigningKey::try_from("ssh-ed25519 AAAA\nx".to_owned()).map(drop)),
+            Some(
+                r#"signing key "ssh-ed25519 AAAA\nx" must be an SSH public key, starting ssh-, with no control character"#,
+            ),
+        ),
+        (
+            "a forward without a port",
+            check(Forward::try_from("localhost".to_owned()).map(drop)),
+            Some(r#"forward "localhost" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward without a host",
+            check(Forward::try_from(":8080".to_owned()).map(drop)),
+            Some(r#"forward ":8080" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward whose host has a space",
+            check(Forward::try_from("a b:80".to_owned()).map(drop)),
+            Some(r#"forward "a b:80" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward whose host has a control character",
+            check(Forward::try_from("a\u{7f}b:80".to_owned()).map(drop)),
+            Some(r#"forward "a\u{7f}b:80" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward whose port has a sign",
+            check(Forward::try_from("localhost:+80".to_owned()).map(drop)),
+            Some(r#"forward "localhost:+80" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward to any host",
+            check(Forward::try_from("*:8080".to_owned()).map(drop)),
+            Some(r#"forward "*:8080" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward to port 0",
+            check(Forward::try_from("localhost:0".to_owned()).map(drop)),
+            Some(r#"forward "localhost:0" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward to any port of one host",
+            check(Forward::try_from("localhost:*".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "a forward to one port",
+            check(Forward::try_from("127.0.0.1:5432".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "an sshd port over 65535",
+            check(SshPort::try_from("70000".to_owned()).map(drop)),
+            Some(r#"port "70000" must be a whole number from 1 to 65535"#),
+        ),
+        (
+            "an sshd port of 0",
+            check(SshPort::try_from("0".to_owned()).map(drop)),
+            Some(r#"port "0" must be a whole number from 1 to 65535"#),
+        ),
+    ];
+
+    for (case, refused, expected) in cases {
+        assert_eq!(refused.as_deref(), expected, "{case}");
     }
 }

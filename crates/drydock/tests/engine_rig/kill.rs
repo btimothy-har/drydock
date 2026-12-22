@@ -84,6 +84,16 @@ impl Store for Refusing {
         self.refused()?;
         self.inner.forget_volume(volume)
     }
+
+    fn make_personal(&self) -> Result<()> {
+        self.refused()?;
+        self.inner.make_personal()
+    }
+
+    fn write_mac(&self, record: &drydock::model::MacFile) -> Result<()> {
+        self.refused()?;
+        self.inner.write_mac(record)
+    }
 }
 
 // The run in a process of its own; leaving scope ends it and the `op` it is stuck in, however

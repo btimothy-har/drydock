@@ -11,7 +11,9 @@
 //!   an apply alone, `server-fails` the step an apply says failed, `purge-says` what a purge
 //!   prints;
 //! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
-//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`, `stop`);
+//!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`, `stop`, `marker`,
+//!   `toolchain`);
+//! - `marker`: the toolchain marker the server holds, which a switch that ends well writes;
 //! - `fail-op-<kind>`: the number of `op` calls of the kind (`list`, `get`, `create`, `edit`,
 //!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
 #![allow(dead_code)]
@@ -99,6 +101,8 @@ const SSH: &str = r#"#!/bin/sh
 d=${0%/*}
 for a; do case $a in -oIdentityAgent=*) agent=${a#-oIdentityAgent=} ;; esac; last=$a; done
 case $last in
+  *"toolchain.sh"*) kind=toolchain ;;
+  *"toolchain.applied"*) kind=marker ;;
   *"cat /var/lib/drydock/stage/COMMIT"*) kind=probe ;;
   *"tar -x"*) kind=stage ;;
   *"build --cores"*) kind=build ;;
@@ -140,6 +144,8 @@ plan|apply)
     else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
 purge) [ "$user" = retired ] && echo purged >"$d/user"; cat "$d/purge-says" 2>/dev/null ;;
 stop) echo "tunnel stopped" ;;
+marker) cat "$d/marker" 2>/dev/null ;;
+toolchain) set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker" ;;
 esac
 exit 0
 "#;

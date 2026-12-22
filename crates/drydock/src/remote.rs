@@ -15,10 +15,10 @@ use drydock_core::error::{Error, Result};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, plan_cmd, probe_cmd, purge_cmd,
-    stage_cmd, stop_tunnel_cmd, storage_release_cmd,
+    stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd, toolchain_marker_cmd,
 };
 use drydock_core::request::{Outcome, Request};
-use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease};
+use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256};
 
 use crate::server_tree;
 use crate::ssh::Login;
@@ -115,6 +115,22 @@ impl<'a> Remote<'a> {
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
+    /// The toolchain marker of the login's account: empty when no switch has ended well there.
+    pub fn toolchain_marker(&self) -> Result<String> {
+        let out = self.login.run(&toolchain_marker_cmd())?;
+        self.step(&out, "the toolchain marker could not be read")?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds
+    /// `tree` and `values`.
+    pub fn apply_toolchain(&self, tar: Vec<u8>, tree: &CommitSha, values: &Sha256) -> Result<()> {
+        let out = self
+            .login
+            .run_stdin_bytes(&toolchain_cmd(tree, values), tar)?;
+        self.step(&out, "the toolchain switch on the server failed")
+    }
+
     /// Stages and builds the server code, unless the server holds this tree's build.
     pub fn install_if_missing(&self) -> Result<()> {
         let name = server_tree::name();
@@ -204,16 +220,21 @@ impl<'a> Remote<'a> {
 }
 
 // What a call failed at and the last lines it said: the sudo or the build message a person acts
-// on. A call that found the server's lock taken says so, in words of its own. Only
-// standard error is shown, never standard output (the program's document may be
-// partial). That no token is in it holds because `drydock-server` takes tokens on standard input
-// and prints none; a change that makes it echo the request must change this.
+// on. A call that found the server's lock taken says so, in words of its own. That no token is
+// in what it said holds because `drydock-server` takes tokens on standard input and prints none;
+// a change that makes it echo the request must change this.
 fn failed(what: &str, status: i32, out: &Output) -> Error {
     if status == EXIT_LOCK_BUSY {
         return Error::failure(
             "another run on the server is still working: run the same command again when it ends",
         );
     }
+    said_failed(what, status, out)
+}
+
+/// What a program failed at and the last lines of its standard error. Only standard error is
+/// shown, never standard output (a program's document may be partial).
+pub(crate) fn said_failed(what: &str, status: i32, out: &Output) -> Error {
     let said = String::from_utf8_lossy(&out.stderr);
     let lines: Vec<&str> = said.lines().collect();
     let tail = plain(
