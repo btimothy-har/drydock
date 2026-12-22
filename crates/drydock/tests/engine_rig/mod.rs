@@ -13,6 +13,8 @@
 //! - `apply-settles`: a successful apply leaves nothing more for the plan to find;
 //! - `logs-tofu`: `tofu apply` and `tofu output` are also lines of `calls`, among the `op` and `ssh` ones;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
+//! - `server-says`: what the server's program answers an apply with (a mounted volume when none),
+//!   `server-offline`: the server does not answer it; each request is a line of `server-requests`;
 //! - `staged` and `built`: the tree name the server holds and, once `built` exists, its build,
 //!   which the install's probe answers; `build-fails`: the install's build fails with the
 //!   standard error it holds; `setup-says`: what the first setup's status says (`status: done`
@@ -142,6 +144,11 @@ case $last in
     echo build >>"$d/install-calls"
     [ -e "$d/build-fails" ] && { cat "$d/build-fails" >&2; exit 1; }
     : >"$d/built"; exit 0 ;;
+*"drydock-server apply"*)
+    cat >>"$d/server-requests"; echo >>"$d/server-requests"
+    [ -e "$d/server-offline" ] && exit 255
+    cat "$d/server-says" 2>/dev/null || echo '{"version":1,"steps":[{"step":"storage-mount","did":"created"}],"notes":[],"failed":null}'
+    exit 0 ;;
 esac
 # The server's stop of the tunnel connector: how many applies had run when it was called, and,
 # when asked, a stop that fails or that does not answer.
