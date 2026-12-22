@@ -57,6 +57,7 @@ pub fn step(account: Account, verb: Verb, target: &str) -> Step {
         verb,
         target: target.to_owned(),
         undo: None,
+        server: None,
         footnote: None,
     }
 }

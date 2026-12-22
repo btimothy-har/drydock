@@ -395,6 +395,7 @@ impl<'a> Engine<'a> {
             verb,
             target: format!("{VOLUME}{what}"),
             undo: None,
+            server: None,
             footnote: None,
         };
         let record_row = || step(Account::OnePassword, Verb::Record, name.to_string());
@@ -451,7 +452,7 @@ impl<'a> Engine<'a> {
                 );
                 (
                     format!("Attach volume {name} to {server}"),
-                    vec![attach, record_row(), Step::mount(name)],
+                    vec![attach, record_row(), Step::mount(name).on(server)],
                 )
             }
             VolumeAction::Grow { size_gb, .. } => {
@@ -464,8 +465,8 @@ impl<'a> Engine<'a> {
                 ];
                 // Only a volume on a server's machine has a filesystem to grow there; whether
                 // it still is, is decided after the refresh.
-                if known()?.instance.is_some() {
-                    rows.push(Step::grow(name));
+                if let (Some(_), Some(server)) = (&known()?.instance, &known()?.server) {
+                    rows.push(Step::grow(name).on(server));
                 }
                 (format!("Grow volume {what}"), rows)
             }

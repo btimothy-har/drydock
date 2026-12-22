@@ -707,6 +707,7 @@ impl<'a> Engine<'a> {
             verb,
             target,
             undo,
+            server: None,
             footnote: None,
         };
         let volume = self.volume_rows(lock, p, action, held && changes.machine_made)?;
@@ -734,6 +735,7 @@ impl<'a> Engine<'a> {
             // the old device.
             let target = server_counts(name, own);
             steps.push(Step {
+                server: None,
                 footnote: (held && changes.machine_made)
                     .then(|| format!("{name} is offline until the new machine joins")),
                 ..step(Account::Vultr, verb, target, undo)

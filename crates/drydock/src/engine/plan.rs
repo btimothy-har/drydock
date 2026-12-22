@@ -53,6 +53,10 @@ pub struct Step {
     /// JSON when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footnote: Option<String>,
+    /// The server a row on a server is about when the plan's subject is not that server: a
+    /// volume's plan names it here. `None` for every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerName>,
 }
 
 // What a step that records what a killed run left says after the servers it names.
@@ -62,6 +66,23 @@ const LEFT_BEHIND: &str = "(left by an earlier run";
 const REPAIRS: &str = "; replaces a damaged copy";
 
 impl Step {
+    /// The words of the row's left column: the server's own name for a row about it, else what
+    /// `Account::place` says of the plan's `subject`.
+    pub fn place(&self, subject: &dyn fmt::Display) -> String {
+        match &self.server {
+            Some(server) => server.to_string(),
+            None => self.account.place(subject),
+        }
+    }
+
+    /// This row as the one of `server`.
+    pub fn on(self, server: &ServerName) -> Step {
+        Step {
+            server: Some(server.clone()),
+            ..self
+        }
+    }
+
     /// The first step of a plan made after a killed run left newer states of these servers
     /// than the recorded ones. `repairs` says that the item 1Password holds is not usable as it
     /// is, and the state that was left is stored in its place.
@@ -87,6 +108,7 @@ impl Step {
             verb: Verb::Record,
             target: format!("{what} {LEFT_BEHIND}{more})"),
             undo: None,
+            server: None,
             footnote: None,
         }
     }
@@ -108,6 +130,7 @@ impl Step {
             verb: Verb::Release,
             target: format!("{VOLUME}{volume}"),
             undo: None,
+            server: None,
             footnote: None,
         }
     }
@@ -162,6 +185,7 @@ impl Step {
             verb: Verb::Mount,
             target: format!("volume: {volume}"),
             undo: None,
+            server: None,
             footnote: Some("formats it first when it shows no data at all".to_owned()),
         }
     }
@@ -177,6 +201,7 @@ impl Step {
             verb: Verb::Change,
             target: format!("volume: {volume}"),
             undo: None,
+            server: None,
             footnote: None,
         }
     }

@@ -14,6 +14,7 @@ fn step(account: Account, verb: Verb, target: &str, undo: Option<&str>) -> Step 
         verb,
         target: target.to_owned(),
         undo: undo.map(str::to_owned),
+        server: None,
         footnote: None,
     }
 }
