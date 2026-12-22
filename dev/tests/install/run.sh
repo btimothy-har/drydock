@@ -115,6 +115,7 @@ for row in "empty list|[]|no release of drydock was found" \
   "wrong tag|[{\"tag_name\": \"latest\"}]|unexpected form" \
   "tag of two numbers|[{\"tag_name\": \"v1.2\"}]|unexpected form" \
   "tag with a suffix|[{\"tag_name\": \"v1.2.3-rc1\"}]|unexpected form" \
+  "tag with a prefix|[{\"tag_name\": \"release-v1.2.3\"}]|unexpected form" \
   "failed call||could not ask GitHub"; do
   IFS='|' read -r name list want <<<"$row"
   if [ -n "$list" ]; then printf '%s\n' "$list" >"$dir/list.json"; else rm "$dir/list.json"; fi

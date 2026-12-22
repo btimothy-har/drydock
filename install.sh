@@ -19,7 +19,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
 fi
 
 json=$(curl -fsSL --proto '=https' --tlsv1.2 "$releases") ||
-  die "could not ask GitHub for the newest release of drydock: build it from a clone of the repository"
+  die "could not ask GitHub for the newest release of drydock (it may be limiting requests: try again later, or build it from a clone of the repository)"
 tag=$(printf '%s' "$json" | grep -o '"tag_name" *: *"[^"]*"' | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')
 [ -n "$tag" ] || die "no release of drydock was found: build it from a clone of the repository"
 printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "the newest release has a tag of an unexpected form: nothing was installed"
