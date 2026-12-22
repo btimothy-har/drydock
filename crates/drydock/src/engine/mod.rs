@@ -9,6 +9,7 @@ mod destroy;
 mod install;
 mod join;
 mod record;
+mod server_volume;
 mod service;
 mod storage;
 mod volume;
@@ -40,6 +41,7 @@ use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refu
 use event::{Ending, Event};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
 use record::{Left, record_of, settle, unreadable};
+use server_volume::ServerVolume;
 pub use service::Service;
 pub use volume::VolumeAction;
 
@@ -112,6 +114,8 @@ pub struct Engine<'a> {
     /// How long an add waits for its Service to answer, the pause between looks, and the look.
     pub service_window: Duration,
     pub service_pause: Duration,
+    /// The pause between the reads of Vultr while a destroyed server's volume is freed.
+    pub volume_pause: Duration,
     // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
 }
@@ -131,6 +135,7 @@ struct Prepared<'l> {
     // The token that runs the tunnel an add's apply made, read from OpenTofu's state before the
     // state is stored and the folder with it goes.
     run_token: Option<Secret>,
+    volume: Option<ServerVolume>,
 }
 
 impl Prepared<'_> {
@@ -203,6 +208,7 @@ impl<'a> Engine<'a> {
             connector_window: Duration::from_secs(45),
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
+            volume_pause: Duration::from_secs(5),
             service_check: None,
         }
     }
@@ -236,7 +242,7 @@ impl<'a> Engine<'a> {
             self.plan_app(&lock, &p, action)?
         } else {
             let tofu = self.tofu(&lock, &p, action)?;
-            self.build(&p, &tofu, action, false)?.0
+            self.build(&lock, &p, &tofu, action, false)?.0
         };
         if let Some(left) = &p.left {
             plan.steps.insert(
@@ -362,9 +368,14 @@ impl<'a> Engine<'a> {
         // OpenTofu's one apply does what every row it shows says; the rows after the first
         // have nothing left to do.
         let mut applied = false;
+        // The rows of a volume's group after its first, which the group ran.
+        let mut through = 0;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
+            if step < through {
+                continue;
+            }
             let by_the_apply = match s.account {
                 _ if s.is_volume() => false,
                 Account::Vultr | Account::Cloudflare => true,
@@ -375,6 +386,18 @@ impl<'a> Engine<'a> {
                 emit(Event::StepStarted { step });
                 emit(Event::StepDone { step });
                 continue;
+            }
+            // A volume group asks for a stop before each of its rows, and says what it left.
+            if s.is_volume() && s.account != Account::Server {
+                let rows = &shown.steps[step..record];
+                let (end, n) =
+                    self.volume_group(&lock, &p, action, rows, step, &mut notes, emit, stop);
+                through = step + n;
+                if end == Ending::Done {
+                    continue;
+                }
+                ending = end;
+                break;
             }
             // Asked at the top, so a stop that came while the last step ran leaves nothing to stop.
             if stop() {
@@ -400,12 +423,17 @@ impl<'a> Engine<'a> {
                     ready
                         .and_then(|()| self.apply(&mut p, &tofu, action, renewed, step, emit))
                         .map_err(|e| {
-                            if destroy && any_public(&p.record.apps) {
+                            let e = if destroy && any_public(&p.record.apps) {
                                 explain_the_refusal(&tofu, name, &p.record.apps, e)
                             } else {
                                 e
-                            }
+                            };
+                            self.after_release(&p, e)
                         })
+                }
+                Account::Server if s.verb == Verb::Release => {
+                    notes.extend(self.release_volume(&p, name));
+                    Ok(())
                 }
                 Account::Server if s.stops_the_connector() => {
                     notes.extend(self.stop_connector(&p, name));
@@ -451,7 +479,6 @@ impl<'a> Engine<'a> {
             }
             emit(Event::StepDone { step });
         }
-
         let destroyed = destroy && ending == Ending::Done;
         if finish_record(p, record, emit, |dir| {
             if destroyed {
@@ -487,23 +514,6 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
-        // A destroy of a server that holds a volume is refused until it releases the volume first.
-        let instance = row
-            .as_ref()
-            .and_then(|row| row.state.as_ref())
-            .and_then(|state| state.output("instance_id"));
-        if let (Action::Destroy { .. }, Some(instance)) = (action, instance)
-            && let Some(volume) = self.volume_on(lock, &snapshot.volumes, instance)?
-        {
-            return Err(Error::failure(format!(
-                "{name} holds volume {volume}: drydock does not destroy a server that holds a volume yet"
-            )));
-        }
-        let volumes = snapshot
-            .volumes
-            .into_iter()
-            .map(|(volume, row)| (volume, row.record))
-            .collect();
         let others = snapshot
             .servers
             .into_iter()
@@ -533,12 +543,24 @@ impl<'a> Engine<'a> {
                 dir.folder().display()
             )));
         }
-        let record = record_of(known.as_ref(), &settings, action)?;
+        let mut record = record_of(known.as_ref(), &settings, action)?;
+        let state = dir.state().map_err(|e| unreadable(&dir, e))?;
+        let volume = match action {
+            Action::Destroy { .. } => {
+                self.held_volume(lock, &snapshot.volumes, state.as_ref(), &mut record)?
+            }
+            _ => None,
+        };
+        let volumes = snapshot
+            .volumes
+            .into_iter()
+            .map(|(volume, row)| (volume, row.record))
+            .collect();
         // The volume the server holds, read before the first write ends the folder; only an
         // app action sends it.
         let storage = match action.is_app() {
             true => storage_of(
-                dir.state()?.as_ref().and_then(|s| s.output("instance_id")),
+                state.as_ref().and_then(|s| s.output("instance_id")),
                 &volumes,
             ),
             false => None,
@@ -552,6 +574,7 @@ impl<'a> Engine<'a> {
             others,
             storage,
             run_token: None,
+            volume,
         })
     }
 
@@ -610,7 +633,7 @@ impl<'a> Engine<'a> {
         shown: &Plan,
     ) -> Result<(Tofu<'a>, bool)> {
         let tofu = self.tofu(lock, p, action)?;
-        let (plan, renewed) = self.build(p, &tofu, action, true)?;
+        let (plan, renewed) = self.build(lock, p, &tofu, action, true)?;
         if p.left.is_some() || &plan != shown {
             return Err(Error::failure(
                 "the plan changed since it was shown: run the same command again",
@@ -621,6 +644,7 @@ impl<'a> Engine<'a> {
 
     fn build(
         &self,
+        lock: &Lock,
         p: &Prepared,
         tofu: &Tofu,
         action: &Action,
@@ -663,7 +687,8 @@ impl<'a> Engine<'a> {
             undo,
             footnote: None,
         };
-        let mut steps = Vec::new();
+        let (release, freed) = self.volume_rows(lock, p, action)?;
+        let mut steps: Vec<Step> = release.into_iter().collect();
         let known = p.record.host_key.is_some() && !changes.machine_made;
         let machine;
         let own: &Summary = if destroy {
@@ -717,6 +742,7 @@ impl<'a> Engine<'a> {
                 None,
             ));
         }
+        steps.extend(freed);
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
             Account::OnePassword,

@@ -61,8 +61,9 @@ use vault::VAULT_OP;
 // the state's own, the same lineage) at the file `-state=` names, and keeps the old one beside it
 // as OpenTofu does. Without `-state=` it uses `terraform.tfstate` in its own folder, as OpenTofu
 // does. `apply-rewrites` has it write the state again under the serial it was given, with more in
-// it. Every call leaves what it was given: `tofu-args`, `tofu-env`, `tofu-cwd`, and the state
-// file of each call but `init` in `tofu-state`.
+// it; `destroy-empties` has the apply of a destroy's plan leave a state without the machine.
+// Every call leaves what it was given: `tofu-args`, `tofu-env`, `tofu-cwd`, and the state file
+// of each call but `init` in `tofu-state`.
 const TOFU: &str = r#"#!/bin/sh
 d=${0%/*}
 grep -q attached_to variables.tf 2>/dev/null && exec "$d/tofu-volume" "$@"
@@ -90,7 +91,9 @@ apply)
         lineage=$(sed -n 's/.*"lineage": *"\([^"]*\)".*/\1/p' "$state" 2>/dev/null); lineage=${lineage:-line-$$-$n}
         [ -s "$state" ] && cp "$state" "$state.backup"
         [ -e "$d/apply-rewrites" ] && { n=$((n-1)); extra=',"rewritten":true'; }
-        printf '{"serial":%s,"lineage":"%s","resources":[{"mode":"managed","type":"vultr_instance","name":"server","instances":[{}]}]%s}' "$n" "$lineage" "$extra" >"$state"
+        res='[{"mode":"managed","type":"vultr_instance","name":"server","instances":[{}]}]'
+        [ -e "$d/destroy-empties" ] && grep -q -- -destroy "$last" && res='[]'
+        printf '{"serial":%s,"lineage":"%s","resources":%s%s}' "$n" "$lineage" "$res" "$extra" >"$state"
     fi
     if [ -e "$d/apply-fails" ]; then
         echo "{\"type\":\"diagnostic\",\"diagnostic\":{\"severity\":\"error\",\"summary\":\"$(cat "$d/apply-fails")\"}}"
@@ -156,6 +159,14 @@ case "$*" in *stop-tunnel*)
     echo "$(grep -c '^apply ' "$d/tofu-args" 2>/dev/null || true)" >>"$d/stops-after-applies"
     [ -e "$d/stop-fails" ] && { echo "sudo: a password is required" >&2; exit 1; }
     [ -e "$d/stop-hangs" ] && exec sleep 30 ;;
+esac
+# The release of the volume, a line of `calls`; `release-fails` makes it say /data is busy and
+# `release-hangs` makes it not answer.
+case "$*" in *storage-release*)
+    echo "ssh storage-release" >>"$d/calls"
+    [ -e "$d/release-hangs" ] && exec sleep 30
+    [ -e "$d/release-fails" ] && { echo "storage: /data is in use: postgres" >&2; exit 1; }
+    echo "storage: unmounted"; exit 0 ;;
 esac
 exit 0
 "#;
@@ -423,6 +434,7 @@ impl World {
         let mut engine = Engine::new(&self.runner, &*self.store, &self.workdir, &self.item);
         engine.join_window = Duration::ZERO;
         engine.join_pause = Duration::ZERO;
+        engine.volume_pause = Duration::ZERO;
         engine
     }
 

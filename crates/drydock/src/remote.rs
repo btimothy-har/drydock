@@ -15,7 +15,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, plan_cmd, probe_cmd, purge_cmd,
-    stage_cmd, stop_tunnel_cmd,
+    stage_cmd, stop_tunnel_cmd, storage_release_cmd,
 };
 use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{AppName, CommitSha, ServerRelease};
@@ -95,6 +95,22 @@ impl<'a> Remote<'a> {
     pub fn stop_tunnel_held(&self, time: Duration) -> Result<String> {
         let out = self.login.run_within(&stop_tunnel_cmd(), time)?;
         self.step(&out, "the tunnel could not be stopped on the server")?;
+        Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// Stops the apps' sessions and unmounts the volume with the code the server holds. A server
+    /// that `ssh` cannot reach, or that does not answer within `time`, is "the server did not
+    /// answer"; a release that fails says what the server said. Safe to repeat.
+    pub fn release_storage_held(&self, time: Duration) -> Result<String> {
+        let no_answer = || Error::failure("the server did not answer");
+        let out = self
+            .login
+            .run_within(&storage_release_cmd(), time)
+            .map_err(|_| no_answer())?;
+        if out.status == SSH_FAILED {
+            return Err(no_answer());
+        }
+        self.step(&out, "the release on the server failed")?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 

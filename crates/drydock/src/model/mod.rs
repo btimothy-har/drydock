@@ -59,8 +59,20 @@ pub struct ServerFile {
     /// that machine has answered a login, and cleared when the machine is made again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<NonEmpty>,
+    /// The volume a destroy saw on the machine, written before the machine row: a rerun after the
+    /// machine went, or after an apply cut once the outputs were gone, binds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<SeenVolume>,
     #[serde(deserialize_with = "apps")]
     pub apps: BTreeMap<AppName, App>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeenVolume {
+    pub name: VolumeName,
+    /// The instance the volume was on.
+    pub instance: NonEmpty,
 }
 
 /// One volume's record, kept under its name in the store: what Home, the plans and the request

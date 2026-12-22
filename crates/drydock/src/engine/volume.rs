@@ -25,6 +25,10 @@ use crate::workdir::{ASIDE, Lock, VolumeDir};
 /// Vultr grows a volume by at least this much, and never shrinks one.
 const LEAST_GROWTH_GB: u32 = 5;
 
+/// How often a server's destroy reads Vultr for its volume to be free (Vultr frees it a few
+/// seconds after the machine goes), `volume_pause` apart.
+const FREE_TRIES: u32 = 12;
+
 const HELD: &str = "the folder is held until the step that ends it";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +48,8 @@ pub enum VolumeAction {
     Grow { name: VolumeName, size_gb: u32 },
     /// Removes a free volume and all data on it.
     Destroy { name: VolumeName },
+    /// Waits for Vultr to show the volume free after its server's machine went, and records it.
+    Free { name: VolumeName },
 }
 
 impl VolumeAction {
@@ -52,7 +58,8 @@ impl VolumeAction {
             VolumeAction::New { name, .. }
             | VolumeAction::Attach { name, .. }
             | VolumeAction::Grow { name, .. }
-            | VolumeAction::Destroy { name } => name,
+            | VolumeAction::Destroy { name }
+            | VolumeAction::Free { name } => name,
         }
     }
 }
@@ -71,6 +78,8 @@ struct Held<'l> {
     // A destroy killed after Vultr removed the volume and before 1Password forgot it: the folder's
     // state no longer holds the volume. Its run asks Vultr anew from `stored` before it forgets.
     removed: bool,
+    // A wait found that Vultr no longer lists the volume: its record is not written.
+    lost: bool,
     // The state 1Password holds for the volume.
     stored: Option<StateFile>,
     // The row of the server an attach is for.
@@ -180,14 +189,15 @@ fn grows_only(change: &PlannedChange, to: u32) -> bool {
 }
 
 impl<'a> Engine<'a> {
-    /// The volume on `instance`: one whose item records it there, or whose folder holds a state
-    /// newer than its item's (a run killed before it stored) that Vultr attached there.
-    pub(super) fn volume_on(
+    /// The volumes on `instance`: each one whose item records it there, or whose folder holds a
+    /// state newer than its item's (a run killed before it stored) that Vultr attached there.
+    pub(super) fn volumes_on(
         &self,
         lock: &Lock,
         volumes: &BTreeMap<VolumeName, VolumeRow>,
         instance: &str,
-    ) -> Result<Option<VolumeName>> {
+    ) -> Result<Vec<VolumeName>> {
+        let mut on = Vec::new();
         for (name, row) in volumes {
             let recorded = row.record.instance.as_ref().map(|i| i.as_str());
             let dir = self.workdir.volume(lock, name, Some(row))?;
@@ -198,10 +208,10 @@ impl<'a> Engine<'a> {
                 .as_ref()
                 .map_or(recorded, |state| state.output("attached_to"));
             if seen == Some(instance) {
-                return Ok(Some(name.clone()));
+                on.push(name.clone());
             }
         }
-        Ok(None)
+        Ok(on)
     }
 
     /// What the volume's action would do, read from 1Password and the volume's folder alone:
@@ -223,7 +233,7 @@ impl<'a> Engine<'a> {
     ) -> Result<Ending> {
         emit(Event::Preparing);
         let lock = self.workdir.lock()?;
-        let ending = self.volume_steps(&lock, action, &shown.steps, 0, emit, stop)?;
+        let (ending, _) = self.volume_steps(&lock, action, &shown.steps, 0, emit, stop)?;
         emit(Event::Finished { ending });
         Ok(ending)
     }
@@ -235,9 +245,10 @@ impl<'a> Engine<'a> {
     }
 
     /// Runs `rows`, the steps of the volume's plan, under a lock the caller holds; the first is
-    /// step `first` of the caller's plan, and every event is numbered so. An `Err` means the
-    /// rows are not the plan's now, or nothing could start; a failed step is told as
-    /// `StepFailed` and ends it `Failed`.
+    /// step `first` of the caller's plan, and every event is numbered so. Says how they ended,
+    /// and whether a wait found that Vultr no longer lists the volume. An `Err` means the rows
+    /// are not the plan's now, or nothing could start; a failed step is told as `StepFailed` and
+    /// ends it `Failed`.
     pub(super) fn volume_steps(
         &self,
         lock: &Lock,
@@ -246,7 +257,7 @@ impl<'a> Engine<'a> {
         first: usize,
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
-    ) -> Result<Ending> {
+    ) -> Result<(Ending, bool)> {
         let mut held = self.prepare_volume(lock, action)?;
         if self.volume_plan(&held, action)?.steps != rows {
             return Err(Error::failure(
@@ -279,7 +290,7 @@ impl<'a> Engine<'a> {
             emit(Event::Note { message: e.message });
             ending = Ending::Failed;
         }
-        Ok(ending)
+        Ok((ending, held.lost))
     }
 
     // Reads 1Password and the volume's folder, and settles what is in the folder, as a server's
@@ -304,7 +315,7 @@ impl<'a> Engine<'a> {
             .as_ref()
             .and_then(|row| row.state.as_ref()?.output("instance_id"))
         {
-            Some(instance) => self.volume_on(lock, &snapshot.volumes, instance)?,
+            Some(instance) => self.volumes_on(lock, &snapshot.volumes, instance)?.pop(),
             None => None,
         };
         let mut dir = self.workdir.volume(lock, name, row.as_ref())?;
@@ -363,6 +374,7 @@ impl<'a> Engine<'a> {
             record,
             left,
             removed,
+            lost: false,
             stored: row.and_then(|r| r.state),
             target,
             target_holds,
@@ -455,6 +467,11 @@ impl<'a> Engine<'a> {
                 ];
                 (format!("Remove volume {what}"), rows)
             }
+            VolumeAction::Free { .. } => {
+                known()?;
+                let wait = step(Account::Vultr, Verb::Wait, format!("{name} to be free"));
+                (format!("Free volume {name}"), vec![wait, record_row()])
+            }
         };
         let mut steps: Vec<Step> = held
             .left
@@ -495,6 +512,8 @@ impl<'a> Engine<'a> {
                 self.store.forget_volume(name)?;
                 held.dir.take().expect(HELD).clear()
             }
+            // A volume Vultr no longer lists keeps its item as it was.
+            (Account::OnePassword, _) if held.lost => Ok(()),
             (Account::OnePassword, _) => {
                 let stored = self.store_volume(held, action)?;
                 // The rest of the plan works on the state now stored, in the folder again.
@@ -674,6 +693,29 @@ impl<'a> Engine<'a> {
                     )));
                 }
                 self.apply_volume(&tofu, step, emit)
+            }
+            // A give-up leaves the item as it was, attached: the next flow reads Vultr again. A
+            // volume Vultr no longer lists ends the wait: the server's destroy goes on.
+            VolumeAction::Free { .. } => {
+                let record = held.record.clone().expect("a wait has a record");
+                let tofu = tofu_of(held, &volume_of(name, &record, None))?;
+                for tried in 1..=FREE_TRIES {
+                    let state = self.refresh_volume(&tofu, held, &mut said);
+                    Self::told(step, &mut said, emit);
+                    let Some(state) = state? else {
+                        held.lost = true;
+                        return Ok(());
+                    };
+                    if state.output("attached_to").is_none() {
+                        return Ok(());
+                    }
+                    if tried < FREE_TRIES {
+                        std::thread::sleep(self.volume_pause);
+                    }
+                }
+                Err(Error::failure(format!(
+                    "Vultr still shows volume {name} attached after {FREE_TRIES} tries: it stays recorded as attached, and the next flow reads Vultr again"
+                )))
             }
         }
     }

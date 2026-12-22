@@ -98,9 +98,10 @@ impl Order for VolumeAction {
     fn yes(&self) -> Yes<'_> {
         match self {
             VolumeAction::Destroy { name } => Yes::NameTyped(name.as_str()),
-            VolumeAction::New { .. } | VolumeAction::Attach { .. } | VolumeAction::Grow { .. } => {
-                Yes::Asked
-            }
+            VolumeAction::New { .. }
+            | VolumeAction::Attach { .. }
+            | VolumeAction::Grow { .. }
+            | VolumeAction::Free { .. } => Yes::Asked,
         }
     }
 }
