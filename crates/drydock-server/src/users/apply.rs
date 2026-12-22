@@ -194,7 +194,6 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                 app,
                 uid,
                 entry,
-                set_ranges: ranges,
             } => {
                 let name = user(app.as_str());
                 match verb {
@@ -218,9 +217,7 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                     Verb::Adopt | Verb::Restore => reopen(ctx, report, &name)?,
                     Verb::Update => {}
                 }
-                if *ranges {
-                    set_ranges(ctx, &seen, &name, *uid)?;
-                }
+                set_ranges(ctx, &seen, &name, *uid)?;
                 state.apps.insert(
                     app.clone(),
                     StateApp {

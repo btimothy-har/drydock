@@ -13,7 +13,8 @@ use drydock_core::types::{AppName, Uid};
 /// The highest id an app may have; the lowest is `APP_UID_BASE`.
 pub const APP_UID_MAX: u32 = 59999;
 
-/// The first sub-id of the app with the lowest uid; each app has the block after the one before.
+/// The first sub-id of uid `APP_UID_BASE`: uid n has the block of `SUB_ID_COUNT` ids that
+/// starts `(n - APP_UID_BASE) * SUB_ID_COUNT` above it.
 const SUB_ID_BASE: u32 = 200_000_000;
 const SUB_ID_COUNT: u32 = 65_536;
 
@@ -45,13 +46,15 @@ pub fn app_uid(app: &AppName) -> Uid {
 
 /// The sub-ids of the app with this uid, first and last, as `usermod` takes them: one block
 /// per uid, so no two apps share one.
-pub fn sub_range(uid: Uid) -> (u32, u32) {
-    let first = SUB_ID_BASE + (u32::from(uid) - APP_UID_BASE) * SUB_ID_COUNT;
-    (first, first + (SUB_ID_COUNT - 1))
+pub fn sub_range(uid: Uid) -> (u64, u64) {
+    let first =
+        u64::from(SUB_ID_BASE) + u64::from(u32::from(uid) - APP_UID_BASE) * u64::from(SUB_ID_COUNT);
+    (first, first + u64::from(SUB_ID_COUNT - 1))
 }
 
-/// Names and their numbers, from a file in the form of the password or group file.
-pub struct Accounts(Vec<(String, u32)>);
+/// Names, their numbers and, in the password file, their primary group, from a file in the
+/// form of the password or group file.
+pub struct Accounts(Vec<(String, u32, Option<u32>)>);
 
 impl Accounts {
     pub fn load(path: &Path) -> Result<Accounts> {
@@ -62,23 +65,35 @@ impl Accounts {
             .filter_map(|line| {
                 let mut fields = line.split(':');
                 let name = fields.next()?;
-                let uid = fields.nth(1)?.parse().ok()?;
-                Some((name.to_owned(), uid))
+                let id = fields.nth(1)?.parse().ok()?;
+                let gid = fields.next().and_then(|g| g.parse().ok());
+                Some((name.to_owned(), id, gid))
             })
             .collect();
         Ok(Accounts(accounts))
     }
 
     pub fn uid_of(&self, name: &str) -> Option<u32> {
-        self.0.iter().find(|(n, _)| n == name).map(|(_, uid)| *uid)
+        self.0
+            .iter()
+            .find(|(n, ..)| n == name)
+            .map(|(_, id, _)| *id)
+    }
+
+    /// The primary group of an account of the password file.
+    pub fn gid_of(&self, name: &str) -> Option<u32> {
+        self.0
+            .iter()
+            .find(|(n, ..)| n == name)
+            .and_then(|(.., gid)| *gid)
     }
 
     /// A name other than `except` with this number.
-    pub fn holder_of(&self, uid: u32, except: &str) -> Option<&str> {
+    pub fn holder_of(&self, id: u32, except: &str) -> Option<&str> {
         self.0
             .iter()
-            .find(|(n, u)| *u == uid && n != except)
-            .map(|(n, _)| n.as_str())
+            .find(|(n, i, _)| *i == id && n != except)
+            .map(|(n, ..)| n.as_str())
     }
 
     /// What follows `app-` in the name of each app account, in name order.
@@ -86,7 +101,7 @@ impl Accounts {
         let mut names: Vec<&str> = self
             .0
             .iter()
-            .filter_map(|(name, _)| name.strip_prefix(APP_USER_PREFIX))
+            .filter_map(|(name, ..)| name.strip_prefix(APP_USER_PREFIX))
             .collect();
         names.sort_unstable();
         names
@@ -94,8 +109,8 @@ impl Accounts {
 }
 
 /// The ranges of `/etc/subuid` or `/etc/subgid`: owner, first and last id. A missing file has
-/// none.
-pub struct SubIds(Vec<(String, u32, u32)>);
+/// none. Read as wide as shadow reads them, so a range past 2^32 still counts as an overlap.
+pub struct SubIds(Vec<(String, u64, u64)>);
 
 impl SubIds {
     pub fn load(path: &Path) -> Result<SubIds> {
@@ -105,8 +120,8 @@ impl SubIds {
             .filter_map(|line| {
                 let mut fields = line.split(':');
                 let owner = fields.next()?;
-                let first: u32 = fields.next()?.parse().ok()?;
-                let count: u32 = fields.next()?.parse().ok()?;
+                let first: u64 = fields.next()?.parse().ok()?;
+                let count: u64 = fields.next()?.parse().ok()?;
                 let last = first.checked_add(count.checked_sub(1)?)?;
                 Some((owner.to_owned(), first, last))
             })
@@ -114,7 +129,7 @@ impl SubIds {
         Ok(SubIds(ranges))
     }
 
-    pub fn ranges_of(&self, owner: &str) -> Vec<(u32, u32)> {
+    pub fn ranges_of(&self, owner: &str) -> Vec<(u64, u64)> {
         self.0
             .iter()
             .filter(|(o, _, _)| o == owner)
@@ -125,7 +140,7 @@ impl SubIds {
     /// An owner other than those `ignore` names whose range shares an id with `first..=last`.
     pub fn overlapping(
         &self,
-        (first, last): (u32, u32),
+        (first, last): (u64, u64),
         ignore: impl Fn(&str) -> bool,
     ) -> Option<&str> {
         self.0

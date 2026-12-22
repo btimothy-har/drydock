@@ -44,8 +44,6 @@ pub(super) enum Change {
         app: AppName,
         uid: Uid,
         entry: Entry,
-        /// Whether the sub-id lines of the account must be made exactly the app's range.
-        set_ranges: bool,
     },
     Key(AppName),
     SecretsFolder(AppName),
@@ -182,7 +180,8 @@ fn private_for(
 
 /// Refuses what no change could make right, before the first change: an account or a record
 /// with another number than the app's name gives, a number someone else holds, and sub-ids
-/// someone else has.
+/// someone else has. The group's number is checked too: useradd gives the app's group the
+/// uid's number only when no group holds it.
 fn check_accounts(seen: &Observed, apps: &BTreeMap<AppName, StateApp>) -> Result<()> {
     let mut earlier: BTreeMap<Uid, &AppName> = BTreeMap::new();
     for app in seen.request.apps.keys() {
@@ -196,7 +195,12 @@ fn check_accounts(seen: &Observed, apps: &BTreeMap<AppName, StateApp>) -> Result
             .find(|x| *x != u32::from(n))
         {
             return Err(Error::failure(format!(
-                "{name} has uid {x}, expected {n} from its name"
+                "users: {name} has uid {x}, expected {n} from its name"
+            )));
+        }
+        if let Some(g) = seen.accounts.gid_of(&name).filter(|g| *g != u32::from(n)) {
+            return Err(Error::failure(format!(
+                "users: {name} has gid {g}, expected {n} from its name"
             )));
         }
         // A rerun after a crash between useradd and the state write finds the app's own
@@ -217,7 +221,7 @@ fn check_accounts(seen: &Observed, apps: &BTreeMap<AppName, StateApp>) -> Result
             .or_else(|| seen.groups.holder_of(n.into(), &name).map(str::to_owned));
         if let Some(holder) = holder {
             return Err(Error::failure(format!(
-                "{name} would have uid {n}, which {holder} has: rename app {app}"
+                "users: {name} would have uid {n}, which {holder} has: rename app {app}"
             )));
         }
         earlier.insert(n, app);
@@ -232,7 +236,7 @@ fn check_accounts(seen: &Observed, apps: &BTreeMap<AppName, StateApp>) -> Result
             if let Some(owner) = ids.overlapping(range, ours) {
                 let (first, last) = range;
                 return Err(Error::failure(format!(
-                    "{name}'s sub-ids {first}-{last} overlap those of {owner} in {file}"
+                    "users: {name}'s sub-ids {first}-{last} overlap those of {owner} in {file}"
                 )));
             }
         }
@@ -278,7 +282,7 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
         let name = user(app.as_str());
         let uid = app_uid(app);
         let range = vec![sub_range(uid)];
-        let set_ranges =
+        let ranges_due =
             seen.subuids.ranges_of(&name) != range || seen.subgids.ranges_of(&name) != range;
         let verb = match (seen.accounts.uid_of(&name), recorded) {
             (None, _) => Some(Verb::Create),
@@ -286,7 +290,7 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
             (Some(_), Some(r)) if r.retired => Some(Verb::Restore),
             (Some(_), Some(r)) => {
                 let same = r.secrets_item == entry.secrets_item && r.private == entry.private;
-                (!same || set_ranges).then_some(Verb::Update)
+                (!same || ranges_due).then_some(Verb::Update)
             }
         };
         if let Some(verb) = verb {
@@ -295,7 +299,6 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
                 app: app.clone(),
                 uid,
                 entry,
-                set_ranges,
             });
         }
         if !seen.keys_current.contains(app) {
