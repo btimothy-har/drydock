@@ -90,8 +90,8 @@ cmp -s "$repo/server/flake.lock" "$dir/root/server/flake.lock" || fail "a lock a
 bad_case() { # description, then the file to break and its content
   local description=$1 file=$2 content=$3 code=0 before
   setup with-toolchain
-  before=$(lock_state)
   printf '%s\n' "$content" >"$dir/$file"
+  before=$(lock_state)
   run >/dev/null || code=$?
   if [ "$code" = 0 ] || [ "$(lock_state)" != "$before" ] || [ "$(ls "$dir/root/server")" != flake.lock ]; then
     fail "$description: exit $code, locks changed or temporary files left"
@@ -100,10 +100,11 @@ bad_case() { # description, then the file to break and its content
 bad_case "no push of the channel" nixpkgs.json '[]'
 bad_case "a channel answer that is not JSON" nixpkgs.json 'rate limited'
 bad_case "only pushes under 5 days old" nixpkgs.json "[{\"timestamp\":\"$(days_ago 1)\",\"after\":\"$(rev 1)\"}]"
-bad_case "a push with no valid date" nixpkgs.json "[{\"timestamp\":\"yesterday\",\"after\":\"$(rev 1)\"}]"
+bad_case "a push with a malformed date" nixpkgs.json "[{\"timestamp\":\"0\",\"after\":\"$(rev 1)\"}]"
 bad_case "a revision that is not a hash" nixpkgs.json "[{\"timestamp\":\"$(days_ago 6)\",\"after\":\"main\"}]"
 bad_case "no Home Manager commit" home-manager.json '[]'
 bad_case "a Home Manager commit under 5 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 2)\"}}}]"
 bad_case "a prefetch of another revision" prefetch-home-manager.json "{\"locked\":{\"rev\":\"$(rev 9)\"}}"
+bad_case "a lock with no home-manager input" root/toolchain/flake.lock "$(jq 'del(.nodes["home-manager"])' "$repo/server/flake.lock")"
 
 exit $((failures > 0))
