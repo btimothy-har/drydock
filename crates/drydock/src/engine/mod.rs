@@ -428,13 +428,14 @@ impl<'a> Engine<'a> {
                             } else {
                                 e
                             };
-                            self.after_release(&p, e)
+                            self.after_release(&p, action, e)
                         })
                 }
                 Account::Server if s.verb == Verb::Release => {
                     notes.extend(self.release_volume(&p, name));
                     Ok(())
                 }
+                Account::Server if s.mounts_a_volume() => self.mount_held(name, &mut notes),
                 Account::Server if s.stops_the_connector() => {
                     notes.extend(self.stop_connector(&p, name));
                     Ok(())
@@ -479,6 +480,7 @@ impl<'a> Engine<'a> {
             }
             emit(Event::StepDone { step });
         }
+        notes.extend(self.volume_note(&p, action));
         let destroyed = destroy && ending == Ending::Done;
         if finish_record(p, record, emit, |dir| {
             if destroyed {
@@ -545,12 +547,8 @@ impl<'a> Engine<'a> {
         }
         let mut record = record_of(known.as_ref(), &settings, action)?;
         let state = dir.state().map_err(|e| unreadable(&dir, e))?;
-        let volume = match action {
-            Action::Destroy { .. } => {
-                self.held_volume(lock, &snapshot.volumes, state.as_ref(), &mut record)?
-            }
-            _ => None,
-        };
+        let volume =
+            self.held_volume(lock, &snapshot.volumes, state.as_ref(), &mut record, action)?;
         let volumes = snapshot
             .volumes
             .into_iter()
@@ -687,8 +685,8 @@ impl<'a> Engine<'a> {
             undo,
             footnote: None,
         };
-        let (release, freed) = self.volume_rows(lock, p, action)?;
-        let mut steps: Vec<Step> = release.into_iter().collect();
+        let volume = self.volume_rows(lock, p, action, held && changes.machine_made)?;
+        let mut steps: Vec<Step> = volume.before;
         let known = p.record.host_key.is_some() && !changes.machine_made;
         let machine;
         let own: &Summary = if destroy {
@@ -715,6 +713,7 @@ impl<'a> Engine<'a> {
                 ..step(Account::Vultr, verb, target, undo)
             });
         }
+        steps.extend(volume.after_machine);
         if destroy {
             let machine = format!("{MACHINE}{name}");
             steps.push(step(Account::Tailscale, Verb::Remove, machine, None));
@@ -742,7 +741,7 @@ impl<'a> Engine<'a> {
                 None,
             ));
         }
-        steps.extend(freed);
+        steps.extend(volume.last);
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
             Account::OnePassword,
