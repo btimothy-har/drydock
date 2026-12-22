@@ -152,6 +152,29 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
             vec!["init", "plan", "apply"],
         ),
         (
+            "new standard",
+            no_volume,
+            None,
+            VolumeAction::New {
+                name: VolumeName::try_from("data".to_owned()).unwrap(),
+                size_gb: 40,
+                kind: VolumeKind::Standard,
+            },
+            vec![
+                (
+                    Account::Vultr,
+                    Verb::Create,
+                    "volume: data (40 GB, standard)",
+                ),
+                (Account::OnePassword, Verb::Record, "volume: data"),
+            ],
+            VolumeFile {
+                kind: VolumeKind::Standard,
+                ..free_data(40)
+            },
+            vec!["init", "plan", "apply"],
+        ),
+        (
             "attach",
             data_free,
             None,
