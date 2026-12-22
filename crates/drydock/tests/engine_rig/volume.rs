@@ -201,6 +201,7 @@ impl World {
         let want = Want {
             states: BTreeSet::new(),
             volume_states: BTreeSet::from([name.clone()]),
+            mac_only: false,
         };
         self.store().load(&want).unwrap().volumes.remove(name)
     }
@@ -328,6 +329,7 @@ pub fn attached_in_the_folder_alone(world: &World, volume: &str) {
     let want = Want {
         states: BTreeSet::new(),
         volume_states: BTreeSet::from([volume.clone()]),
+        mac_only: false,
     };
     let row = world
         .store()

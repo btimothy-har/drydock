@@ -819,6 +819,7 @@ fn the_states_of_a_server_and_a_volume_wanted_together_come_back_each_to_its_own
         .load(&Want {
             states: [orchard()].into(),
             volume_states: [pgdata()].into(),
+            mac_only: false,
         })
         .unwrap();
 

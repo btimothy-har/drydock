@@ -2,12 +2,12 @@
 //! is the item `mac`; the tree is written to drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
 //! well left. With the profile `private`, the Mac's own address is read from Tailscale at each
-//! plan and never stored.
+//! plan and never kept in 1Password.
 
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use drydock_core::error::{Error, Result};
@@ -31,6 +31,8 @@ const MARKER: &str = "toolchain.applied";
 // it runs.
 const OUT: &str = "toolchain.out";
 const ERR: &str = "toolchain.err";
+/// Where the 1Password app keeps the helper identity.nix has git sign commits with.
+pub(super) const SIGNING_HELPER: &str = "/Applications/1Password.app/Contents/MacOS/op-ssh-sign";
 
 /// `drydock toolchain --mac`: the lists given in place of the item's, and whose Mac it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +61,10 @@ impl Planned {
     }
 }
 
+fn runs(path: &Path) -> bool {
+    (path.metadata()).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 // The nix `toolchain.sh` runs: the one `DRYDOCK_NIX` names, else Nix's default profile's.
 fn require_nix(runner: &Runner) -> Result<()> {
     let set = runner.program(Program::Nix);
@@ -67,8 +73,7 @@ fn require_nix(runner: &Runner) -> Result<()> {
     } else {
         Path::new(&set)
     };
-    let runs = (nix.metadata()).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    if runs {
+    if runs(nix) {
         return Ok(());
     }
     Err(Error::failure(format!(
@@ -78,10 +83,30 @@ fn require_nix(runner: &Runner) -> Result<()> {
     )))
 }
 
+// The switch is the running account's: root's would leave files of root's in the person's home
+// and drydock's folder, which every later run trips on.
+fn require_own_account(runner: &Runner, home: &str) -> Result<()> {
+    let out = runner.run(Cmd::new(Program::Id).arg("-u"))?;
+    let uid: u32 = (String::from_utf8_lossy(&out.stdout).trim().parse())
+        .map_err(|_| Error::failure("id -u did not say which account runs drydock"))?;
+    if uid == 0 {
+        return Err(Error::failure(
+            "drydock toolchain --mac switches the toolchain of the account that runs it, never root's: run it as your own account, without sudo",
+        ));
+    }
+    if !fs::metadata(home).is_ok_and(|m| m.uid() == uid) {
+        return Err(Error::failure(format!(
+            "HOME ({home}) is not a folder of the account running drydock: run drydock toolchain --mac as the account whose home it is"
+        )));
+    }
+    Ok(())
+}
+
 impl Engine<'_> {
     /// What `drydock toolchain --mac` would do. It reads the store, the marker and, with the
     /// profile `private`, Tailscale; it writes nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
+        require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
         let _lock = self.workdir.lock()?;
         Ok(self.mac_plan(mac)?.plan().clone())
@@ -97,6 +122,7 @@ impl Engine<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
         emit(Event::Preparing);
+        require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
         let _lock = self.workdir.lock()?;
         let planned = self.mac_plan(mac)?;
@@ -154,7 +180,10 @@ impl Engine<'_> {
                 "a toolchain switch an earlier drydock started is still running on this Mac: run the same command again when it ends",
             ));
         }
-        let held = self.store.load(&Want::default())?;
+        let held = self.store.load(&Want {
+            mac_only: true,
+            ..Want::default()
+        })?;
         if let Some(MacFile {
             refused: Some(refused),
             ..
@@ -196,7 +225,16 @@ impl Engine<'_> {
             signs: true,
             private,
         };
+        let signs = profiles.contains(&Profile::Identity)
+            && (held.personal.as_ref()).is_some_and(|p| p.signing_key.is_some());
         let wanted = wanted(profiles, &record.packages, held.personal.as_ref(), &machine)?;
+        // A switch that turns signing on without the helper ends done, and every commit fails.
+        if signs && !runs(&self.signing_helper) {
+            return Err(Error::failure(format!(
+                r#"commits on this Mac are signed with the 1Password app's helper {}, which is not there: install the 1Password app (https://1password.com/downloads/mac) in /Applications, or remove "signing key" from the item "personal""#,
+                self.signing_helper.display()
+            )));
+        }
         let mut steps = Vec::new();
         if (held.mac.as_ref())
             .is_none_or(|h| (&h.profiles, &h.packages) != (&record.profiles, &record.packages))
@@ -239,10 +277,12 @@ impl Engine<'_> {
                     "Tailscale gave no address of this Mac: sign in to the Tailscale app, then run again",
                 )
             })?;
-        if address.is_unspecified() {
-            return Err(Error::failure(
-                "Tailscale gave 0.0.0.0, which is every address of this Mac: the profile private listens on this Mac's own address only",
-            ));
+        // Tailscale's own addresses are 100.64.0.0/10: anything else is not this Mac's private one.
+        let [first, second, ..] = address.octets();
+        if first != 100 || second & 0xc0 != 64 {
+            return Err(Error::failure(format!(
+                "Tailscale gave {address}, which is not one of Tailscale's addresses (100.64.0.0/10): the profile private listens on this Mac's Tailscale address only"
+            )));
         }
         Ok(address)
     }

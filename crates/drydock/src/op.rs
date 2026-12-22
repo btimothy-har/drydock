@@ -51,7 +51,9 @@ impl Default for Wait {
     }
 }
 
-/// The fields of a 1Password item that have a value, by label.
+/// The fields of a 1Password item that have a value, by label. The default holds none: the
+/// item of an action that reads no field, such as this Mac's toolchain.
+#[derive(Default)]
 pub struct Item {
     // The vault the item was read from, for the error that names its SSH Key item.
     vault: String,

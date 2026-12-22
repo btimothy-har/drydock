@@ -98,6 +98,10 @@ impl Order for Mac {
     fn yes(&self) -> Yes<'_> {
         Yes::Asked
     }
+
+    fn reads_the_operator_item(&self) -> bool {
+        false
+    }
 }
 
 /// A command line without each `--profile <profile>` and `--package <name>`, and what those

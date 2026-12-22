@@ -311,6 +311,7 @@ impl<'a> Engine<'a> {
         let mut snapshot = self.store.load(&Want {
             states: server.into_iter().cloned().collect(),
             volume_states: BTreeSet::from([name.clone()]),
+            ..Want::default()
         })?;
         let settings = snapshot
             .settings

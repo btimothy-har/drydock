@@ -6,7 +6,7 @@ mod engine_rig;
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -115,6 +115,8 @@ impl Rig {
             ("DRYDOCK_SSH_AGENT", "ssh-agent"),
             ("DRYDOCK_SSH_ADD", "ssh-add"),
             ("DRYDOCK_CURL", "curl"),
+            ("DRYDOCK_NIX", "nix"),
+            ("DRYDOCK_ID", "id"),
         ] {
             command.env(var, self.dir.join(file));
         }
@@ -277,6 +279,20 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
     let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (run drydock with no arguments to do it)\n";
     assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
     assert_eq!(rig.world.vault_titles(), ["settings"]);
+}
+
+#[test]
+fn a_mac_toolchain_plan_reads_no_operator_item() {
+    let rig = Rig::new();
+    fs::remove_file(rig.dir.join("item.operator")).unwrap();
+    let uid = fs::metadata(std::env::var("HOME").unwrap()).unwrap().uid();
+    rig.script("nix", "#!/bin/sh\n");
+    rig.script("id", &format!("#!/bin/sh\necho {uid}\n"));
+
+    let (out, err, code) = rig.drydock("toolchain --mac --dry-run");
+
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("Toolchain of this Mac\n"), "{out}");
 }
 
 #[test]

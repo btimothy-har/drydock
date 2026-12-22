@@ -22,6 +22,7 @@ pub mod event;
 pub mod plan;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
@@ -136,6 +137,9 @@ pub struct Engine<'a> {
     pub service_pause: Duration,
     /// The pause between the reads of Vultr while a destroyed server's volume is freed.
     pub volume_pause: Duration,
+    /// 1Password's signing helper, which git signs with on a Mac whose `personal` has a signing
+    /// key; a test's stand-in.
+    pub signing_helper: PathBuf,
     // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
 }
@@ -233,6 +237,7 @@ impl<'a> Engine<'a> {
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
             volume_pause: Duration::from_secs(5),
+            signing_helper: PathBuf::from(mac::SIGNING_HELPER),
             service_check: None,
         }
     }
@@ -552,7 +557,7 @@ impl<'a> Engine<'a> {
         let name = action.name();
         let mut snapshot = self.store.load(&Want {
             states: BTreeSet::from([name.clone()]),
-            volume_states: BTreeSet::new(),
+            ..Want::default()
         })?;
         let settings = snapshot
             .settings

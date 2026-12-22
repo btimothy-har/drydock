@@ -66,6 +66,11 @@ pub trait Order {
         let _ = plan;
         None
     }
+
+    /// Whether the engine needs the operator item: this Mac's toolchain reads no account's key.
+    fn reads_the_operator_item(&self) -> bool {
+        true
+    }
 }
 
 impl Order for Action {

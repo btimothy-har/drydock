@@ -15,7 +15,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner};
 
 use crate::engine::Engine;
-use crate::op::OpClient;
+use crate::op::{Item, OpClient};
 use crate::operator;
 use crate::remote::plain;
 use crate::store::OnePasswordStore;
@@ -120,7 +120,11 @@ fn plan_and_run<A: server::Order>(
     runner: &Runner,
     cancel: &Cancel,
 ) -> Result<()> {
-    let item = operator::read_item(op)?;
+    let item = if request.action.reads_the_operator_item() {
+        operator::read_item(op)?
+    } else {
+        Item::default()
+    };
     let store = OnePasswordStore::new(
         OpClient::from_environment()
             .with_cancel(cancel)
