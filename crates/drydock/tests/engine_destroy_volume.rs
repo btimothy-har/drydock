@@ -267,6 +267,16 @@ fn a_wait_that_finds_vultr_no_longer_lists_the_volume_ends_and_the_destroy_goes_
         let item = world.data_row().unwrap().record;
         assert_eq!(item.instance.unwrap().as_str(), "inst-orchard", "{case}");
         assert!(world.row().is_none(), "{case}");
+        let removals: Vec<usize> = (0..ran.plan.steps.len())
+            .filter(|&i| ran.plan.steps[i].deletes_a_volume().is_some())
+            .collect();
+        let shown_done = ran.events.iter().any(
+            |e| matches!(e, Event::StepDone { step } | Event::StepStarted { step } if removals.contains(step)),
+        );
+        assert!(
+            !shown_done,
+            "{case}: the item stays, so no removal row is done"
+        );
     }
 }
 
