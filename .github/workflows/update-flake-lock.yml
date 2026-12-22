@@ -1,0 +1,113 @@
+name: Update Nix pins
+
+# Once a week, moves the pinned Nix packages to the newest revisions at least 5 days old
+# (dev/update-flake-lock.sh) and keeps one draft pull request with the result. Only a schedule or a
+# person starts it, so nothing a fork sends can.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: update-flake-lock
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: automation/update-flake-lock
+
+jobs:
+  # Runs Nix and the script with a read-only token; the write token never meets them.
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only GitHub's own actions are allowed here, so Nix comes from its release, checked
+      # against the hash pinned in recipe/server/pins.json.
+      - name: Install Nix
+        run: |
+          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/server/pins.json)
+          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/server/pins.json)
+          curl -fsSL -o /tmp/nix-install "https://releases.nixos.org/nix/nix-$version/install"
+          echo "$sha256  /tmp/nix-install" | sha256sum -c -
+          sh /tmp/nix-install --daemon --yes
+          echo "experimental-features = nix-command flakes" | sudo tee -a /etc/nix/nix.conf
+          echo /nix/var/nix/profiles/default/bin >>"$GITHUB_PATH"
+      - run: dev/update-flake-lock.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: dev/check-flake-age.sh
+      - run: |
+          files=(server/flake.lock)
+          if [ -f toolchain/flake.lock ]; then files+=(toolchain/flake.lock); fi
+          tar -c -f /tmp/locks.tar "${files[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: locks
+          path: /tmp/locks.tar
+
+  # Puts the locks on a branch as a commit GitHub signs, opens the draft pull request when there
+  # is none, and starts the checks by hand: a pull request made with this workflow's own token
+  # starts none, but a dispatched run is allowed and reports on the branch's head commit.
+  propose:
+    needs: update
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEFAULT: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: locks
+          path: /tmp/locks
+      - name: Stop when nothing moved
+        id: changed
+        run: |
+          tar -x -f /tmp/locks/locks.tar
+          if git diff --quiet; then echo "changed=false" >>"$GITHUB_OUTPUT"; else echo "changed=true" >>"$GITHUB_OUTPUT"; fi
+      - name: Commit the locks to the branch
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          base=$(git rev-parse HEAD)
+          if gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$BRANCH" -f sha="$base" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$base" >/dev/null
+          fi
+          additions=$(for f in $(git diff --name-only); do
+            jq -n --arg path "$f" --arg contents "$(base64 -w0 "$f")" '{path: $path, contents: $contents}'
+          done | jq -s .)
+          jq -n --arg repo "$GH_REPO" --arg branch "$BRANCH" --arg head "$base" --argjson additions "$additions" '{
+            query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+            variables: {input: {
+              branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+              message: {headline: "Move the pinned Nix packages to revisions at least 5 days old"},
+              expectedHeadOid: $head,
+              fileChanges: {additions: $additions}}}}' | gh api graphql --input - >/dev/null
+      - name: Open the draft pull request and start the checks
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          if [ "$(gh pr list --head "$BRANCH" --state open --json number --jq length)" = 0 ]; then
+            gh pr create --draft --base "$DEFAULT" --head "$BRANCH" \
+              --title "Move the pinned Nix packages to revisions at least 5 days old" \
+              --body "Moves the Nix inputs of the server tree and the toolchain tree to the newest revisions at least 5 days old. Made by the weekly update workflow, which keeps this branch current while the pull request is open."
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run container.yml --ref "$BRANCH"
