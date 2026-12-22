@@ -58,6 +58,7 @@ impl Home {
                 .settings
                 .as_ref()
                 .map(|settings| settings.defaults.clone()),
+            tailnet: tailnet.cloned(),
             cloudflare: Cloudflare::NotSet,
         }
     }

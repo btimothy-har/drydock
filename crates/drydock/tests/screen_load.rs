@@ -95,18 +95,24 @@ fn home_lists_each_server_with_the_region_and_size_it_was_made_with_in_name_orde
 }
 
 #[test]
-fn home_names_the_vault_and_carries_the_defaults_of_the_settings_when_there_are_some() {
+fn home_names_the_vault_and_carries_the_defaults_and_the_tailnet_of_the_settings_when_there_are_some()
+ {
     let cases = [
-        ("with settings", true, Some(settings().defaults)),
-        ("without settings", false, None),
+        (
+            "with settings",
+            true,
+            Some(settings().defaults),
+            Some(settings().tailnet),
+        ),
+        ("without settings", false, None, None),
     ];
 
-    for (case, with_settings, defaults) in cases {
+    for (case, with_settings, defaults, tailnet) in cases {
         let home = Home::from_snapshot(&snapshot(with_settings, &[]), "ops");
 
         assert_eq!(
-            (home.vault.as_str(), home.note, home.defaults),
-            ("ops", None, defaults),
+            (home.vault.as_str(), home.note, home.defaults, home.tailnet),
+            ("ops", None, defaults, tailnet),
             "{case}"
         );
     }
