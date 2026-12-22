@@ -52,7 +52,7 @@ struct Seen {
 
 fn unit(uuid: &str) -> String {
     format!(
-        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail\n\n[Install]\nWantedBy=local-fs.target\n"
+        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
     )
 }
 
