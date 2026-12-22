@@ -10,10 +10,10 @@ use std::io::Cursor;
 
 use common::runner_of;
 use drydock::commands::server::{self, Request};
-use drydock::commands::toolchain;
-use drydock::engine::Action;
+use drydock::commands::toolchain::{self, Toolchain};
 use drydock::engine::event::Event;
 use drydock::engine::plan::{Account, Plan, Step, StorageChoice, Verb};
+use drydock::engine::{Action, Mac};
 use drydock_core::error::Error;
 use drydock_core::types::{Package, Profile, ServerName, VolumeKind, VolumeName};
 use engine_rig::destroy::destroy_orchard;
@@ -53,6 +53,13 @@ fn drive(world: &World, request: &Request, input: Option<&str>) -> (String, Resu
         &mut out,
     );
     (String::from_utf8(out).unwrap(), done)
+}
+
+fn server_request(toolchain: Toolchain) -> Request {
+    match toolchain {
+        Toolchain::Server(request) => request,
+        Toolchain::Mac(_) => panic!("a server's toolchain was asked"),
+    }
 }
 
 #[test]
@@ -202,35 +209,60 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
 
 #[test]
 fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
-    let usage = "usage: drydock toolchain <server> [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
-    let toolchain_of = |profiles, packages| Action::Toolchain {
-        server: orchard_name(),
-        profiles,
-        packages,
+    let usage = "usage: drydock toolchain (<server> | --mac) [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
+    let server_of = |profiles, packages, (dry_run, yes, json)| {
+        Toolchain::Server(Request {
+            action: Action::Toolchain {
+                server: orchard_name(),
+                profiles,
+                packages,
+            },
+            dry_run,
+            yes,
+            json,
+        })
+    };
+    let mac_of = |profiles, (dry_run, yes, json)| {
+        Toolchain::Mac(Request {
+            action: Mac {
+                profiles,
+                packages: None,
+                user: "test1".to_owned(),
+                home: "/home/test1".to_owned(),
+            },
+            dry_run,
+            yes,
+            json,
+        })
     };
     let rows = [
         (
             "orchard --dry-run",
-            Ok((toolchain_of(None, None), (true, false, false))),
+            Ok(server_of(None, None, (true, false, false))),
         ),
         (
             "orchard --package jq --yes --json",
-            Ok((
-                toolchain_of(
-                    None,
-                    Some(vec![Package::try_from("jq".to_owned()).unwrap()]),
-                ),
+            Ok(server_of(
+                None,
+                Some(vec![Package::try_from("jq".to_owned()).unwrap()]),
                 (false, true, true),
             )),
         ),
         (
             "orchard --profile desk",
-            Ok((
-                toolchain_of(Some(vec![Profile::Desk]), None),
+            Ok(server_of(
+                Some(vec![Profile::Desk]),
+                None,
                 (false, false, false),
             )),
         ),
+        (
+            "--mac --profile private --dry-run",
+            Ok(mac_of(Some(vec![Profile::Private]), (true, false, false))),
+        ),
+        ("--mac --yes", Ok(mac_of(None, (false, true, false)))),
         ("", Err(usage)),
+        ("--mac orchard", Err(usage)),
         ("orchard extra", Err(usage)),
         ("orchard -- --profile desk", Err(usage)),
         ("orchard --region sgp", Err("unknown option --region")),
@@ -240,16 +272,35 @@ fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
             Err("profile \"web\" must be one of base, identity, development, desk, private"),
         ),
     ];
+    let env = |name: &str| match name {
+        "USER" => Some("test1".into()),
+        "HOME" => Some("/home/test1".into()),
+        _ => None,
+    };
     for (line, wanted) in rows {
-        let wanted = wanted
-            .map(|(action, (dry_run, yes, json))| Request {
-                action,
-                dry_run,
-                yes,
-                json,
-            })
-            .map_err(Error::usage);
-        assert_eq!(toolchain::parse(&words(line)), wanted, "{line}");
+        let wanted = wanted.map_err(Error::usage);
+        assert_eq!(toolchain::parse(&words(line), env), wanted, "{line}");
+    }
+}
+
+#[test]
+fn the_mac_is_refused_when_the_environment_does_not_say_whose_it_is() {
+    let refused = "drydock cannot tell whose Mac this is: set USER, and HOME to an absolute path";
+    for (user, home) in [
+        (None, Some("/home/test1")),
+        (Some("test1"), Some("home/test1")),
+        (Some(""), Some("/home/test1")),
+        (Some("test1"), None),
+    ] {
+        let env = |name: &str| match name {
+            "USER" => user.map(Into::into),
+            "HOME" => home.map(Into::into),
+            _ => None,
+        };
+
+        let parsed = toolchain::parse(&words("--mac"), env);
+
+        assert_eq!(parsed, Err(Error::failure(refused)), "{user:?} {home:?}");
     }
 }
 
@@ -265,10 +316,15 @@ fn a_dry_run_prints_the_plan_as_lines_or_as_one_json_line_and_changes_nothing() 
     assert_eq!(json, format!("{}\n", serde_json::to_string(&plan).unwrap()));
     assert_eq!(world.applies(), 0);
     assert!(world.row().is_none());
+    let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let switch = (rows["steps"].as_array().unwrap().iter())
+        .find(|row| row["target"].as_str().unwrap().starts_with("toolchain"))
+        .unwrap();
+    assert_eq!(switch["account"], "server");
 }
 
 #[test]
-fn a_toolchain_dry_run_prints_its_plan_and_switches_nothing() {
+fn a_toolchain_dry_run_prints_its_plan_as_lines_or_json_and_switches_nothing() {
     let world = World::in_memory();
     world.go(&|| false);
     let switches = || {
@@ -277,11 +333,17 @@ fn a_toolchain_dry_run_prints_its_plan_and_switches_nothing() {
             .count()
     };
     let before = switches();
+    let dry_run = |line| {
+        drive(
+            &world,
+            &server_request(toolchain::parse(&words(line), |_| None).unwrap()),
+            None,
+        )
+    };
 
-    let (text, done) = drive(
-        &world,
-        &toolchain::parse(&words("orchard --dry-run")).unwrap(),
-        None,
+    let ((text, done), (json, _)) = (
+        dry_run("orchard --dry-run"),
+        dry_run("orchard --dry-run --json"),
     );
 
     assert_eq!(done, Ok(()));
@@ -289,6 +351,8 @@ fn a_toolchain_dry_run_prints_its_plan_and_switches_nothing() {
         text,
         "Toolchain of server orchard\n1. orchard check toolchain: base, private (unchanged)\n"
     );
+    let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(rows["steps"][0]["account"], "server");
     assert_eq!(switches(), before);
 }
 

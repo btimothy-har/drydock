@@ -43,7 +43,8 @@ pub enum Yes<'a> {
     NameTyped(&'a str),
 }
 
-/// What `drive` plans, asks about and runs: a server's or an app's action, or a volume's.
+/// What `drive` plans, asks about and runs: a server's or an app's action, a volume's, or this
+/// Mac's toolchain.
 pub trait Order {
     fn plan(&self, engine: &Engine) -> Result<Plan>;
 
@@ -55,7 +56,7 @@ pub trait Order {
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending>;
 
-    /// What the rows of the server's own part name in their left column.
+    /// What the rows of the machine's own part name in their left column.
     fn subject(&self) -> &dyn Display;
 
     fn yes(&self) -> Yes<'_>;
@@ -64,6 +65,11 @@ pub trait Order {
     fn also_typed<'p>(&self, plan: &'p Plan) -> Option<&'p str> {
         let _ = plan;
         None
+    }
+
+    /// Whether the engine needs the operator item: this Mac's toolchain reads no account's key.
+    fn reads_the_operator_item(&self) -> bool {
+        true
     }
 }
 

@@ -29,7 +29,7 @@ pub mod destroy;
 mod kill;
 pub mod outputs;
 #[path = "../common/vault.rs"]
-mod vault;
+pub mod vault;
 pub mod volume;
 
 use std::cell::Cell;
@@ -319,7 +319,7 @@ pub fn what_failed(events: &[Event]) -> String {
 // the admin key, built through a canned `op` that is gone before the world's own stand-ins
 // exist: one test holds one set at a time. The item never changes, and the two runs of `op`
 // it takes cost about 80 ms, so a test binary builds each once.
-fn operator_item(vault_id: &str) -> Arc<Item> {
+pub fn operator_item(vault_id: &str) -> Arc<Item> {
     static ITEMS: Mutex<BTreeMap<String, Arc<Item>>> = Mutex::new(BTreeMap::new());
     let mut items = ITEMS.lock().unwrap_or_else(|e| e.into_inner());
     let item = items
@@ -517,7 +517,7 @@ impl World {
     pub fn row(&self) -> Option<ServerRow> {
         let want = Want {
             states: BTreeSet::from([orchard_name()]),
-            volume_states: BTreeSet::new(),
+            ..Want::default()
         };
         self.store
             .load(&want)

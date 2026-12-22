@@ -220,16 +220,21 @@ impl<'a> Remote<'a> {
 }
 
 // What a call failed at and the last lines it said: the sudo or the build message a person acts
-// on. A call that found the server's lock taken says so, in words of its own. Only
-// standard error is shown, never standard output (the program's document may be
-// partial). That no token is in it holds because `drydock-server` takes tokens on standard input
-// and prints none; a change that makes it echo the request must change this.
+// on. A call that found the server's lock taken says so, in words of its own. That no token is
+// in what it said holds because `drydock-server` takes tokens on standard input and prints none;
+// a change that makes it echo the request must change this.
 fn failed(what: &str, status: i32, out: &Output) -> Error {
     if status == EXIT_LOCK_BUSY {
         return Error::failure(
             "another run on the server is still working: run the same command again when it ends",
         );
     }
+    said_failed(what, status, out)
+}
+
+/// What a program failed at and the last lines of its standard error. Only standard error is
+/// shown, never standard output (a program's document may be partial).
+pub(crate) fn said_failed(what: &str, status: i32, out: &Output) -> Error {
     let said = String::from_utf8_lossy(&out.stderr);
     let lines: Vec<&str> = said.lines().collect();
     let tail = plain(

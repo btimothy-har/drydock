@@ -42,4 +42,13 @@ key crates/drydock/tests/engine_app_run.rs BEGIN OPENSSH PRIVATE KEY
 
 # The dummy name and email of the item `personal` in the tests.
 email crates/drydock/tests/one_password_by_hand.rs test1@example.com
-email crates/drydock/tests/engine_toolchain.rs test1@example.com
+email crates/drydock/tests/engine_ test1@example.com
+
+# Tailscale's own range, which the Mac's private address must be in, and dummy addresses
+# inside and just outside it in the Mac's tests.
+address crates/drydock/src/engine/mac.rs 100.64.0.0
+address crates/drydock/tests/engine_mac.rs 100.64.0.0
+address crates/drydock/tests/engine_mac.rs 100.64.0.1
+address crates/drydock/tests/engine_mac.rs 100.63.255.255
+address crates/drydock/tests/engine_mac.rs 100.128.0.1
+address crates/drydock/tests/engine_mac.rs 10.64.0.1

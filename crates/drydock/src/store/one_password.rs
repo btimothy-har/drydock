@@ -546,7 +546,13 @@ fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
 
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
-        let listed: Vec<Value> = self.op.list_own_items()?.into_iter().filter(ours).collect();
+        let mac = [PERSONAL_TITLE, MAC_TITLE];
+        let listed: Vec<Value> = (self.op.list_own_items()?.into_iter())
+            .filter(|v| {
+                ours(v)
+                    && (!want.mac_only || mac.contains(&v["title"].as_str().unwrap_or_default()))
+            })
+            .collect();
         let items = if listed.is_empty() {
             Vec::new()
         } else {

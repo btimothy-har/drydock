@@ -109,6 +109,8 @@ pub trait Store {
 pub struct Want {
     pub states: BTreeSet<ServerName>,
     pub volume_states: BTreeSet<VolumeName>,
+    /// Only the items `personal` and `mac`, which this Mac's toolchain reads: no server's.
+    pub mac_only: bool,
 }
 
 #[derive(Debug)]

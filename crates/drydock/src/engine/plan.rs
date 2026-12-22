@@ -230,7 +230,7 @@ impl Step {
 }
 
 /// Where a step acts: the left column of a plan screen. `Server` is the server the action is
-/// about, which the screens and the plain command name in its place.
+/// about, which the screens and the plain command name in its place; `Mac` is this Mac.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Account {
@@ -240,6 +240,7 @@ pub enum Account {
     #[serde(rename = "1password")]
     OnePassword,
     Server,
+    Mac,
     Check,
 }
 
@@ -253,6 +254,7 @@ impl Account {
             Account::Cloudflare => "Cloudflare".to_owned(),
             Account::OnePassword => "1Password".to_owned(),
             Account::Server => server.to_string(),
+            Account::Mac => "this Mac".to_owned(),
             Account::Check => "check".to_owned(),
         }
     }

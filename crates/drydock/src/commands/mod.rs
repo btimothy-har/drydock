@@ -15,7 +15,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner};
 
 use crate::engine::Engine;
-use crate::op::OpClient;
+use crate::op::{Item, OpClient};
 use crate::operator;
 use crate::remote::plain;
 use crate::store::OnePasswordStore;
@@ -70,7 +70,10 @@ fn app_command(args: &[String]) -> Result<()> {
 }
 
 fn toolchain_command(args: &[String]) -> Result<()> {
-    run_plain(toolchain::parse(args)?)
+    match toolchain::parse(args, |name| std::env::var_os(name))? {
+        toolchain::Toolchain::Server(request) => run_plain(request),
+        toolchain::Toolchain::Mac(request) => run_plain(request),
+    }
 }
 
 fn storage_command(args: &[String]) -> Result<()> {
@@ -117,7 +120,11 @@ fn plan_and_run<A: server::Order>(
     runner: &Runner,
     cancel: &Cancel,
 ) -> Result<()> {
-    let item = operator::read_item(op)?;
+    let item = if request.action.reads_the_operator_item() {
+        operator::read_item(op)?
+    } else {
+        Item::default()
+    };
     let store = OnePasswordStore::new(
         OpClient::from_environment()
             .with_cancel(cancel)

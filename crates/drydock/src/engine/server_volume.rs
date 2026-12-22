@@ -386,7 +386,7 @@ impl Engine<'_> {
     fn stored_instance(&self, name: &ServerName) -> Result<Option<String>> {
         let mut snapshot = self.store.load(&Want {
             states: BTreeSet::from([name.clone()]),
-            volume_states: BTreeSet::new(),
+            ..Want::default()
         })?;
         let state = snapshot.servers.remove(name).and_then(|row| row.state);
         Ok(state.and_then(|s| s.output("instance_id").map(str::to_owned)))
