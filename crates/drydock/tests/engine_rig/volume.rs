@@ -17,8 +17,8 @@
 //! - `plan-changes-size`: the plan also changes the volume's size;
 //! - `size-since-refresh`: the size the plan finds the volume at, when the console grew it after
 //!   the refresh;
-//! - `plan-changes`: the plan also changes this attribute (`label`, `region`, `block_type`), as
-//!   when the console changed it after the refresh;
+//! - `plan-changes`: the plan also changes this attribute (`label`, `region`, `block_type`) from
+//!   what Vultr lists to drydock's value;
 //! - `vultr-makes-size`: the size Vultr gives the volume at an apply that makes or changes it,
 //!   whatever was asked;
 //! - `volume-apply-fails`: an apply fails and leaves the state as it was;
