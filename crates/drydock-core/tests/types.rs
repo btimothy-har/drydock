@@ -3,8 +3,8 @@
 use drydock_core::paths::Paths;
 use drydock_core::state::State;
 use drydock_core::types::{
-    AdminUser, DiskSerial, HostAddress, ReleaseVersion, Sha256, StageDir, VolumeKind, VolumeName,
-    WorkspaceLabel,
+    AdminUser, DiskSerial, Email, HostAddress, Package, PersonName, Profile, ReleaseVersion,
+    Sha256, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
 };
 use serde_json::{Value, json};
 
@@ -297,5 +297,61 @@ fn a_sha256_and_a_release_version_accept_only_their_own_characters() {
             format!("release version {bad:?} must match [0-9A-Za-z.+-]{{1,64}}"),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
+    let check = |result: Result<(), String>| result.err();
+    let cases = [
+        (
+            "a profile",
+            check(Profile::try_from("desk".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "a dotted package",
+            check(Package::try_from("python3Packages.black".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "an email",
+            check(Email::try_from("test1@example.com".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "a name",
+            check(PersonName::try_from("Test One".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "an unknown profile",
+            check(Profile::try_from("Desk".to_owned()).map(drop)),
+            Some(r#"profile "Desk" must be one of base, identity, development, desk, private"#),
+        ),
+        (
+            "a package with a space",
+            check(Package::try_from("two words".to_owned()).map(drop)),
+            Some(r#"package "two words" must be nixpkgs attribute names joined by dots"#),
+        ),
+        (
+            "a package with an empty part",
+            check(Package::try_from("a..b".to_owned()).map(drop)),
+            Some(r#"package "a..b" must be nixpkgs attribute names joined by dots"#),
+        ),
+        (
+            "an email without @",
+            check(Email::try_from("test1.example.com".to_owned()).map(drop)),
+            Some(r#"email "test1.example.com" must be one @ with text on both sides and no space"#),
+        ),
+        (
+            "a name with a newline",
+            check(PersonName::try_from("Test\nOne".to_owned()).map(drop)),
+            Some(r#"name "Test\nOne" must not be empty or hold a control character"#),
+        ),
+    ];
+
+    for (case, refused, expected) in cases {
+        assert_eq!(refused.as_deref(), expected, "{case}");
     }
 }

@@ -12,7 +12,7 @@ use super::{
     SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
     Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{ServerFile, Settings, VolumeFile};
+use crate::model::{Personal, ServerFile, Settings, VolumeFile};
 
 #[derive(Default)]
 pub struct MemoryStore {
@@ -25,6 +25,7 @@ struct Held {
     settings: Option<Settings>,
     servers: BTreeMap<ServerName, Row<ServerFile>>,
     volumes: BTreeMap<VolumeName, Row<VolumeFile>>,
+    personal: Option<Personal>,
 }
 
 struct Row<R> {
@@ -36,6 +37,12 @@ struct Row<R> {
 impl MemoryStore {
     pub fn new() -> MemoryStore {
         MemoryStore::default()
+    }
+
+    /// A store that already holds the item `personal`.
+    pub fn with_personal(self, personal: Personal) -> MemoryStore {
+        self.held().personal = Some(personal);
+        self
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -81,6 +88,7 @@ impl Store for MemoryStore {
             settings: held.settings.clone(),
             servers,
             volumes,
+            personal: held.personal.clone(),
         })
     }
 
@@ -185,6 +193,15 @@ impl Store for MemoryStore {
             return Err(Error::failure(LOAD_BEFORE_WRITING));
         }
         held.volumes.remove(volume);
+        Ok(())
+    }
+
+    fn make_personal(&self) -> Result<()> {
+        let mut held = self.held();
+        if !held.loaded {
+            return Err(Error::failure(LOAD_BEFORE_WRITING));
+        }
+        held.personal.get_or_insert_with(Personal::default);
         Ok(())
     }
 }

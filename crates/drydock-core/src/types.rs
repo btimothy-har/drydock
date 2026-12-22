@@ -325,6 +325,104 @@ pub enum VolumeKind {
     Performance,
     Standard,
 }
+
+// A nixpkgs attribute path: names of letters, digits, `_`, `'` and `-`, not starting with a
+// digit, dash or quote, joined by dots.
+fn package(s: &str) -> bool {
+    s.len() <= 100
+        && s.split('.').all(|name| {
+            name.bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'\'' | b'-'))
+        })
+}
+
+fn email(s: &str) -> bool {
+    s.split_once('@').is_some_and(|(user, domain)| {
+        !user.is_empty() && !domain.is_empty() && !domain.contains('@')
+    }) && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+string_type!(
+    Package,
+    "package",
+    "must be nixpkgs attribute names joined by dots",
+    package
+);
+string_type!(
+    Email,
+    "email",
+    "must be one @ with text on both sides and no space",
+    email
+);
+string_type!(
+    PersonName,
+    "name",
+    "must not be empty or hold a control character",
+    plain_text
+);
+
+/// One self-contained piece of a machine's toolchain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Profile {
+    Base,
+    Identity,
+    Development,
+    Desk,
+    Private,
+}
+
+impl Profile {
+    const ALL: [Profile; 5] = [
+        Profile::Base,
+        Profile::Identity,
+        Profile::Development,
+        Profile::Desk,
+        Profile::Private,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Profile::Base => "base",
+            Profile::Identity => "identity",
+            Profile::Development => "development",
+            Profile::Desk => "desk",
+            Profile::Private => "private",
+        }
+    }
+}
+
+impl TryFrom<String> for Profile {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        Profile::ALL
+            .into_iter()
+            .find(|profile| profile.as_str() == value)
+            .ok_or_else(|| {
+                format!(
+                    "profile {value:?} must be one of base, identity, development, desk, private"
+                )
+            })
+    }
+}
+
+impl From<Profile> for String {
+    fn from(profile: Profile) -> String {
+        profile.as_str().to_owned()
+    }
+}
+
+impl fmt::Display for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 string_type!(NonEmpty, "value", "must not be empty", non_empty);
 
 /// A port an app listens on, inside the range the record's rules fix.

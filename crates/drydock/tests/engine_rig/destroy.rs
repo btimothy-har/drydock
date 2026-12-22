@@ -101,6 +101,10 @@ impl Store for BeforeForget {
     fn forget_volume(&self, volume: &drydock_core::types::VolumeName) -> Result<()> {
         self.inner.forget_volume(volume)
     }
+
+    fn make_personal(&self) -> Result<()> {
+        self.inner.make_personal()
+    }
 }
 
 // The run in a process of its own; leaving scope ends it, however the test went.
