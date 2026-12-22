@@ -83,10 +83,12 @@ fn embed_recipe(folder: &str, constant: &str, out: &str) {
     .unwrap();
 }
 
-fn embed_server_tree() {
-    let server = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../server");
-    let entries = tree_walk::walk(&server, &tree_walk::LINKS)
-        .unwrap_or_else(|e| panic!("the server's tree, {}: {e}", server.display()));
+fn embed_tree(folder: &str, links: &[&str], out: &str) {
+    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../..")
+        .join(folder);
+    let entries = tree_walk::walk(&root, links)
+        .unwrap_or_else(|e| panic!("the {folder} tree, {}: {e}", root.display()));
 
     // A tree goes to a machine, readable by every account on it: a scratch file left in the
     // working copy, or a link that leaves it, must not ride along unseen. Sources with no git
