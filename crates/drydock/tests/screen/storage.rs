@@ -170,6 +170,22 @@ fn destroy_plan() -> Plan {
     }
 }
 
+// The same destroy with the purge: the removal of the volume at Vultr is a row of the plan.
+fn purge_plan_of(volume: &str) -> Plan {
+    let mut plan = destroy_plan();
+    plan.steps.push(plan_step(
+        Account::Vultr,
+        Verb::Remove,
+        &format!("volume: {volume} (40 GB, performance)"),
+        None,
+    ));
+    plan
+}
+
+fn purge_plan() -> Plan {
+    purge_plan_of("pgdata")
+}
+
 // `D` on the first server of `home`, and the engine's plan heard.
 fn destroy_review(home: Home) -> Screen {
     let mut screen = unlock();
@@ -179,20 +195,30 @@ fn destroy_review(home: Home) -> Screen {
     screen
 }
 
-fn destroy_page(note: &[&str], bar: &str) -> String {
+fn destroy_page(purged: bool, note: &[&str], bar: &str) -> String {
     let rule = rule();
-    let header = format!(
-        " drydock ─ destroy \"orchard\" ─ plan{}1 step",
-        " ".repeat(38)
-    );
+    let header = if purged {
+        format!(
+            " drydock ─ destroy \"orchard\" ─ plan{}2 steps",
+            " ".repeat(37)
+        )
+    } else {
+        format!(
+            " drydock ─ destroy \"orchard\" ─ plan{}1 step",
+            " ".repeat(38)
+        )
+    };
     let mut top = vec![
         header.as_str(),
         &rule,
         "  Remove server orchard (sgp, vc2-1c-2gb)",
         "",
         "  1.  Vultr      remove   server orchard (add 0, change 0, destroy 2)",
-        "",
     ];
+    if purged {
+        top.push("  2.  Vultr      remove   volume: pgdata (40 GB, performance)");
+    }
+    top.push("");
     top.extend(note);
     top.extend(["", "  Writes to 1Password: 0"]);
     page(&top, bar)
@@ -205,6 +231,7 @@ fn the_destroy_of_a_server_with_a_volume_says_the_volume_is_kept_and_offers_p() 
     assert_eq!(
         text(&screen),
         destroy_page(
+            false,
             &[
                 "  Kept: volume pgdata (40 GB, performance), now free. storage attach puts it",
                 "  on another server; storage destroy removes it.",
@@ -220,7 +247,7 @@ fn p_plans_the_destroy_again_with_the_purge_and_says_the_volume_is_deleted() {
 
     let step = screen.key(press('P'));
     let planning = text(&screen);
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
 
     let Step::PlanServer(action) = step else {
         panic!("{step:?}")
@@ -239,6 +266,7 @@ fn p_plans_the_destroy_again_with_the_purge_and_says_the_volume_is_deleted() {
     assert_eq!(
         text(&screen),
         destroy_page(
+            true,
             &[
                 "  Deleted: volume pgdata (40 GB, performance) and all data on it. This cannot",
                 "  be undone.",
@@ -250,9 +278,7 @@ fn p_plans_the_destroy_again_with_the_purge_and_says_the_volume_is_deleted() {
 
 #[test]
 fn p_again_plans_the_destroy_that_keeps_the_volume() {
-    let mut screen = destroy_review(home_with_a_volume());
-    screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    let mut screen = purging_review();
 
     let step = screen.key(press('P'));
 
@@ -304,7 +330,7 @@ fn the_help_page_of_a_destroy_with_a_volume_says_what_p_does_now() {
     let keeping_rows = rows(&screen, 80, 24);
     screen.key(press('x'));
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
     screen.key(press('?'));
     let purging = text(&screen);
     let purging_rows = rows(&screen, 80, 24);
@@ -356,10 +382,17 @@ fn r_after_a_failed_destroy_keeps_the_volume_note_and_p() {
             "Type orchard to remove it:",
         ),
     ] {
+        let plan = || {
+            if pressed_p {
+                purge_plan()
+            } else {
+                destroy_plan()
+            }
+        };
         let mut screen = destroy_review(home_with_a_volume());
         if pressed_p {
             screen.key(press('P'));
-            screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+            screen.on(Msg::ServerPlanned(Ok(plan())));
         }
         type_text(&mut screen, "orchard");
         screen.key(key(KeyCode::Enter));
@@ -379,7 +412,7 @@ fn r_after_a_failed_destroy_keeps_the_volume_note_and_p() {
         screen.on(Msg::Ran(Ok(home_with_a_volume())));
 
         screen.key(press('r'));
-        screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+        screen.on(Msg::ServerPlanned(Ok(plan())));
 
         let shown = text(&screen);
         assert!(shown.contains(note), "{case}: {shown}");
@@ -393,9 +426,10 @@ fn purging_review() -> Screen {
 }
 
 fn purging_review_of(home: Home) -> Screen {
+    let deleted = home.volumes[0].name.clone();
     let mut screen = destroy_review(home);
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan_of(&deleted))));
     screen
 }
 
@@ -459,7 +493,7 @@ fn p_at_the_volumes_name_plans_the_destroy_again_from_the_servers_name() {
     screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
     let keeping = bar(&screen);
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
 
     assert!(
         matches!(keep, Step::PlanServer(Action::Destroy { purge: false, .. })),
@@ -518,4 +552,90 @@ fn the_name_bars_keep_the_typed_name_in_view_whatever_the_names_are() {
         assert_eq!(at_server, asking_server);
         assert_eq!(at_volume, asking_volume);
     }
+}
+
+#[test]
+fn the_volume_asked_is_the_one_the_plan_deletes_whatever_home_lists() {
+    let mut screen = destroy_review(home_with_a_volume());
+    screen.key(press('P'));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan_of("other"))));
+    let shown = text(&screen);
+    entered(&mut screen, "orchard");
+    let asking = bar(&screen);
+
+    let wrong = entered(&mut screen, "pgdata");
+    let last = entered(&mut screen, "other");
+
+    assert_eq!(
+        asking,
+        "Type other to delete the volume and all data on it: _   Esc cancel"
+    );
+    assert!(is_stay(wrong));
+    assert!(matches!(last, Step::Run(..)), "{last:?}");
+    assert!(
+        shown.contains("  Deleted: volume other and all data on it. This cannot be undone."),
+        "{shown}"
+    );
+}
+
+#[test]
+fn r_after_a_failed_purge_asks_both_names_again_when_home_now_lists_the_volume_free() {
+    let mut screen = purging_review();
+    entered(&mut screen, "orchard");
+    entered(&mut screen, "pgdata");
+    for event in [
+        Event::StepStarted { step: 0 },
+        Event::StepDone { step: 0 },
+        Event::Finished {
+            ending: Ending::Failed,
+        },
+    ] {
+        screen.on(Msg::Progress(event));
+    }
+    let freed = Home {
+        volumes: vec![volume("pgdata", 40, Performance, None)],
+        ..home_with_a_volume()
+    };
+    screen.on(Msg::Ran(Ok(freed)));
+
+    screen.key(press('r'));
+    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    let at_server = bar(&screen);
+    let shown = text(&screen);
+    entered(&mut screen, "orchard");
+    let at_volume = bar(&screen);
+
+    assert_eq!(at_server, "Type orchard to remove it: _   Esc cancel");
+    assert!(
+        shown.contains("  Deleted: volume pgdata and all data on it. This cannot be undone."),
+        "{shown}"
+    );
+    assert_eq!(
+        at_volume,
+        "Type pgdata to delete the volume and all data on it: _   Esc cancel"
+    );
+}
+
+#[test]
+fn a_purge_whose_plan_deletes_no_volume_asks_only_the_servers_name() {
+    let mut screen = destroy_review(home_with_a_volume());
+    screen.key(press('P'));
+    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    let asking = bar(&screen);
+    let shown = text(&screen);
+
+    let step = entered(&mut screen, "orchard");
+
+    assert_eq!(
+        asking,
+        "Type the name, then Enter: _   P keep its volume   Esc cancel"
+    );
+    assert!(
+        shown.contains("  Kept: volume pgdata (40 GB, performance), now free."),
+        "{shown}"
+    );
+    assert!(
+        matches!(step, Step::Run(Action::Destroy { purge: true, .. }, _)),
+        "{step:?}"
+    );
 }

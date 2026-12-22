@@ -126,28 +126,20 @@ impl Review {
         self.shown.is_some() && self.volume.is_some()
     }
 
-    /// The volume a destroy deletes with its server, once `P` asked for it.
-    pub fn purges(&self) -> Option<&VolumeRow> {
-        match self.action {
-            Action::Destroy { purge: true, .. } => self.volume.as_ref(),
-            _ => None,
-        }
-    }
-
-    /// Whether the server's name was typed and the volume's is asked now.
-    pub fn asks_volume(&self) -> bool {
-        self.purges().is_some() && self.server_named
+    /// The volume the shown plan deletes with its server. The plan names it, so it is the one the
+    /// run deletes; a plan that keeps the volume, or whose volume went free in an earlier run,
+    /// has none.
+    pub fn deleted_volume(&self) -> Option<&str> {
+        let shown = self.shown.as_ref()?;
+        shown.plan.steps.iter().find_map(Step::deletes_a_volume)
     }
 
     /// What the typed name is for, in the words the bar asks it in, and in fewer words for a name
     /// too long for the first to leave room for what is typed.
     pub fn ask(&self) -> [String; 2] {
-        match self.purges() {
-            Some(volume) if self.asks_volume() => [
-                format!(
-                    "Type {} to delete the volume and all data on it:",
-                    volume.name
-                ),
+        match self.deleted_volume() {
+            Some(volume) if self.server_named => [
+                format!("Type {volume} to delete the volume and all data on it:"),
                 "Type the volume's name:".to_owned(),
             ],
             Some(_) => [
@@ -163,8 +155,8 @@ impl Review {
 
     // The name that is the yes now: the server's, or once that was typed on a purge, the volume's.
     fn expected(&self) -> &str {
-        match self.purges() {
-            Some(volume) if self.asks_volume() => &volume.name,
+        match self.deleted_volume() {
+            Some(volume) if self.server_named => volume,
             _ => self.action.name().as_str(),
         }
     }
@@ -185,7 +177,7 @@ impl Review {
             self.scrolled(code, letter);
             return None;
         }
-        let server_first = self.purges().is_some() && !self.asks_volume();
+        let server_first = self.deleted_volume().is_some() && !self.server_named;
         let name = self.expected().to_owned();
         let typed = self.typed.as_mut()?;
         typed.refused = false;

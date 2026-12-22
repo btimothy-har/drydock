@@ -8,9 +8,9 @@ use crate::engine::Action;
 use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
-use super::Page;
 use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, kind_word, right_aligned, rule, wrapped};
 use super::plan_run::{HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing};
+use super::{Page, VolumeRow};
 
 // The step rows: a number (on a run, after its mark), the place, the verb, then the target wrapped
 // under itself.
@@ -133,6 +133,19 @@ fn purge_key(review: &Review) -> &'static str {
     }
 }
 
+// A volume as the notes name it: with its size and kind when Home lists it, else its name alone.
+fn volume_words(name: &str, held: Option<&VolumeRow>) -> String {
+    match held.filter(|volume| volume.name == name) {
+        Some(volume) => format!(
+            "volume {} ({} GB, {})",
+            volume.name,
+            volume.size_gb,
+            kind_word(volume.kind)
+        ),
+        None => format!("volume {name}"),
+    }
+}
+
 pub fn review_body(review: &Review) -> Vec<String> {
     let mut rows = Vec::new();
     let Some(shown) = &review.shown else {
@@ -178,21 +191,21 @@ pub fn review_body(review: &Review) -> Vec<String> {
             format!("{kept}, so adding the app again brings it back.")
         }));
     }
-    if let (Some(volume), Action::Destroy { purge, .. }) = (&review.volume, &review.action) {
-        let held = format!(
-            "volume {} ({} GB, {})",
-            volume.name,
-            volume.size_gb,
-            kind_word(volume.kind)
-        );
+    let held = review.volume.as_ref();
+    let note = match (review.deleted_volume(), held) {
+        (Some(name), _) => Some(format!(
+            "Deleted: {} and all data on it. This cannot be undone.",
+            volume_words(name, held)
+        )),
+        (None, Some(volume)) => Some(format!(
+            "Kept: {}, now free. storage attach puts it on another server; storage destroy removes it.",
+            volume_words(&volume.name, held)
+        )),
+        (None, None) => None,
+    };
+    if let Some(note) = note {
         rows.push(String::new());
-        rows.extend(indented(&if *purge {
-            format!("Deleted: {held} and all data on it. This cannot be undone.")
-        } else {
-            format!(
-                "Kept: {held}, now free. storage attach puts it on another server; storage destroy removes it."
-            )
-        }));
+        rows.extend(indented(&note));
     }
     rows.push(String::new());
     rows.extend(foot_rows(&shown.plan));
@@ -488,7 +501,7 @@ pub fn help_rows(page: &Page) -> Vec<String> {
     ];
     let (keys, after): (Vec<(&str, &str)>, &str) = match page {
         Page::Review(review) if asks_name => {
-            let enter = if review.purges().is_some() {
+            let enter = if review.deleted_volume().is_some() {
                 "do the plan: the server's name, then the volume's name"
             } else {
                 "do the plan: the server's name"
