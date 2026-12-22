@@ -1,0 +1,409 @@
+//! The volume's disk: found by its serial, formatted only when it shows no data at all, mounted
+//! at `/data` by a unit of our own, and grown to the size of the disk; and `storage-release`,
+//! which unmounts it cleanly before its server is destroyed.
+//!
+//! `mkfs.ext4` here is the only command of the product that can erase data. It runs only on a
+//! disk that `look` read as `Disk::Empty`, after every check of the run has passed: no
+//! signature, a readable disk of at least 2 MiB, and zeros at both ends unless the format this
+//! server started on it was cut short. That format step stays open only until the next apply,
+//! whatever that apply asks for. What is left: a volume that leaves and comes back with no apply
+//! in between, or a root disk restored from a backup taken while a format ran, finds its step
+//! open, and data it holds with no signature is formatted again.
+
+use std::fs::{self, File};
+use std::io::{self, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+
+use super::accounts::Accounts;
+use super::journal::Journal;
+use super::{Ctx, Report, require_root, say};
+use drydock_core::error::{Error, Result};
+use drydock_core::files;
+use drydock_core::paths::{APP_USER_PREFIX, DISK_BY_ID, Paths};
+use drydock_core::process::{Cmd, Output, Program, Runner};
+use drydock_core::request::{Did, RequestStorage};
+
+const MIB: u64 = 1 << 20;
+const UNIT: &str = "data.mount";
+const REFUSED: &str = "drydock formats only a disk that shows no data at all and mounts only ext4";
+const UNRECORDED: &str = "storage: /data is mounted but no volume is recorded for this server";
+const HALF_MADE: &str =
+    "if nothing was ever written to this volume, storage destroy then storage new";
+
+/// The journal's name for a format of this volume's disk, open from just before `mkfs.ext4`
+/// until it has ended. Only the next apply may finish it: an apply that does not format the disk
+/// again, or a `mkfs.ext4` that fails, ends it.
+fn format_step(storage: &RequestStorage) -> String {
+    format!("storage-format {}", storage.serial)
+}
+
+enum Disk {
+    /// No signature, and zeros in the first and the last MiB; or no signature, after a format
+    /// of it that this server started did not end.
+    Empty,
+    /// One signature, ext4.
+    Ext4 { uuid: String },
+}
+
+/// What the checks found, before anything was changed.
+struct Seen {
+    disk: Disk,
+    /// `/data` is mounted from this disk.
+    mounted: bool,
+}
+
+fn unit(uuid: &str) -> String {
+    format!(
+        "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere=/data\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
+    )
+}
+
+fn first_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+/// Runs `cmd`, failing with `storage: <what> failed: <its first line of error>` unless it exits 0.
+fn run_ok(runner: &Runner, cmd: Cmd, what: &str) -> Result<Output> {
+    let out = runner.run(cmd)?;
+    if out.status != 0 {
+        return Err(Error::failure(format!(
+            "storage: {what} failed: {}",
+            first_line(&out.stderr)
+        )));
+    }
+    Ok(out)
+}
+
+/// The source mounted on `/data`, or `None` when nothing is.
+fn mounted_source(paths: &Paths, runner: &Runner) -> Result<Option<String>> {
+    let cmd = Cmd::new(Program::Findmnt)
+        .args(["-n", "-o", "SOURCE", "--mountpoint"])
+        .arg(paths.data_dir());
+    let out = runner.run(cmd)?;
+    match out.status {
+        0 => Ok(Some(first_line(&out.stdout))),
+        1 if out.stderr.is_empty() => Ok(None),
+        _ => Err(Error::failure(format!(
+            "storage: findmnt failed: {}",
+            first_line(&out.stderr)
+        ))),
+    }
+}
+
+fn unreadable(program: &str, out: &Output) -> String {
+    match first_line(&out.stderr) {
+        line if line.is_empty() => format!("an unreadable disk ({program} exit {})", out.status),
+        line => format!("an unreadable disk ({program} exit {}: {line})", out.status),
+    }
+}
+
+/// Which end of the disk holds a byte that is not zero, if one does.
+fn data_at_an_end(disk: &Path) -> io::Result<Option<&'static str>> {
+    let mut file = File::open(disk)?;
+    // A block device's metadata has no length; seeking to its end gives it.
+    let size = file.seek(SeekFrom::End(0))?;
+    if size < 2 * MIB {
+        return Err(io::Error::other("smaller than 2 MiB"));
+    }
+    let mut buf = vec![0; MIB as usize];
+    for (end, offset) in [("first", 0), ("last", size - MIB)] {
+        file.read_exact_at(&mut buf, offset)?;
+        if buf.iter().any(|&b| b != 0) {
+            return Ok(Some(end));
+        }
+    }
+    Ok(None)
+}
+
+fn refuse(what: impl std::fmt::Display) -> Error {
+    Error::failure(format!("storage: the disk has {what}: {REFUSED}"))
+}
+
+/// What the disk shows, or the refusal that names what it shows. Reads only. `format_open`: a
+/// format of this disk that this server started did not end, so data at an end of a disk
+/// showing no signature is that format's leftover and is made again.
+fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
+    let blkid = runner.run(
+        Cmd::new(Program::Blkid)
+            .args(["-p", "-o", "export"])
+            .arg(disk),
+    )?;
+    // 2 is "nothing found" and 8 "more than one signature", which blkid warns of on standard
+    // error and wipefs names below.
+    if ![0, 2, 8].contains(&blkid.status) || (blkid.status != 8 && !blkid.stderr.is_empty()) {
+        return Err(refuse(unreadable("blkid", &blkid)));
+    }
+    let wipefs = runner.run(
+        Cmd::new(Program::Wipefs)
+            .args(["--no-act", "--noheadings", "--output", "TYPE"])
+            .arg(disk),
+    )?;
+    if wipefs.status != 0 || !wipefs.stderr.is_empty() {
+        return Err(refuse(unreadable("wipefs", &wipefs)));
+    }
+    let blkid_text = String::from_utf8_lossy(&blkid.stdout);
+    let field = |key: &str| {
+        blkid_text
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .map(str::to_owned)
+    };
+    // Each line wipefs prints is a signature, one with no type too.
+    let mut signatures: Vec<String> = Vec::new();
+    let listed = String::from_utf8_lossy(&wipefs.stdout)
+        .lines()
+        .map(|line| match line.trim() {
+            "" => "(no type)".to_owned(),
+            found => found.to_owned(),
+        })
+        .collect::<Vec<_>>();
+    for found in listed
+        .into_iter()
+        .chain(field("TYPE"))
+        .chain(field("PTTYPE"))
+    {
+        if !found.is_empty() && !signatures.contains(&found) {
+            signatures.push(found);
+        }
+    }
+    match (signatures.as_slice(), blkid.status) {
+        ([], 2) => match data_at_an_end(disk) {
+            Ok(None) => Ok(Disk::Empty),
+            Ok(Some(_)) if format_open => Ok(Disk::Empty),
+            // What a format cut short leaves, which no other server can tell from data.
+            Ok(Some(end)) => Err(Error::failure(format!(
+                "storage: the disk has data in its {end} MiB and no signature: {REFUSED}; {HALF_MADE}"
+            ))),
+            Err(e) => Err(refuse(format!("an unreadable disk ({e})"))),
+        },
+        ([], _) => Err(refuse(unreadable("blkid", &blkid))),
+        ([one], 0) if one == "ext4" => field("UUID")
+            .map(|uuid| Disk::Ext4 { uuid })
+            .ok_or_else(|| refuse(unreadable("blkid", &blkid))),
+        ([one], _) => Err(refuse(format!("the signature {one}"))),
+        (many, _) => Err(refuse(format!("the signatures {}", many.join(", ")))),
+    }
+}
+
+/// Every check, before any change: the disk is there and is not the system's, `/data` is not
+/// another disk's, the disk shows nothing or one ext4, and an unmounted `/data` is empty.
+fn look(ctx: &Ctx, storage: &RequestStorage) -> Result<Seen> {
+    let disk = ctx.paths.disk(&storage.serial);
+    if !disk.exists() {
+        return Err(Error::failure(format!(
+            "storage: no disk {DISK_BY_ID}{}: the volume is not attached to this server or not visible yet",
+            storage.serial
+        )));
+    }
+    let lsblk = Cmd::new(Program::Lsblk)
+        .args(["-nr", "-o", "MOUNTPOINTS"])
+        .arg(&disk);
+    let mountpoints = run_ok(ctx.runner, lsblk, "lsblk")?.stdout;
+    // `-r` writes a device's second mount point after an escaped newline.
+    let holds_root = String::from_utf8_lossy(&mountpoints)
+        .lines()
+        .flat_map(|line| line.split("\\x0a"))
+        .any(|point| point == "/");
+    if holds_root {
+        return Err(Error::failure(format!(
+            "storage: the disk {} holds the root filesystem",
+            storage.serial
+        )));
+    }
+    let mounted = match mounted_source(ctx.paths, ctx.runner)? {
+        None => false,
+        Some(source) => match (fs::canonicalize(&source), fs::canonicalize(&disk)) {
+            (Ok(a), Ok(b)) if a == b => true,
+            _ => {
+                return Err(Error::failure(
+                    "storage: /data is mounted from another disk",
+                ));
+            }
+        },
+    };
+    let format_open = !mounted
+        && Journal::new(ctx.paths.journal())
+            .open_steps()?
+            .contains(&format_step(storage));
+    let disk = probe(ctx.runner, &disk, format_open)?;
+    let data = ctx.paths.data_dir();
+    let empty = match fs::symlink_metadata(&data) {
+        Err(_) => true,
+        Ok(meta) => meta.is_dir() && fs::read_dir(&data).is_ok_and(|mut d| d.next().is_none()),
+    };
+    if !mounted && !empty {
+        return Err(Error::failure(
+            "storage: /data on the root disk is not empty",
+        ));
+    }
+    Ok(Seen { disk, mounted })
+}
+
+/// With no volume, a unit of ours that is still there is named.
+fn without_volume(ctx: &Ctx, report: &mut Report) {
+    if ctx.paths.data_unit().exists() {
+        report.note(UNRECORDED);
+    }
+}
+
+fn mount_is_due(ctx: &Ctx, seen: &Seen) -> Result<bool> {
+    let Disk::Ext4 { uuid } = &seen.disk else {
+        return Ok(true);
+    };
+    let current = files::read_optional(&ctx.paths.data_unit())?;
+    Ok(!seen.mounted || current.as_deref() != Some(unit(uuid).as_str()))
+}
+
+/// The steps apply would take, but `storage-grow`: whether the filesystem is smaller than its
+/// disk is known only to `resize2fs`, which has no dry run.
+pub fn plan(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    let Some(storage) = &ctx.request.storage else {
+        without_volume(ctx, report);
+        return Ok(());
+    };
+    let seen = look(ctx, storage)?;
+    if matches!(seen.disk, Disk::Empty) {
+        report.step("storage-format", Did::Created);
+    }
+    let did = if mount_is_due(ctx, &seen)? {
+        Did::Created
+    } else {
+        Did::Unchanged
+    };
+    report.step("storage-mount", did);
+    Ok(())
+}
+
+pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    let journal = Journal::new(ctx.paths.journal());
+    let wanted = ctx.request.storage.as_ref().map(format_step);
+    // A format left open is finished only by the next apply, and only for its own volume.
+    for open in journal.open_steps()? {
+        if open.starts_with("storage-format ") && Some(&open) != wanted.as_ref() {
+            journal.done(&open)?;
+        }
+    }
+    let Some(storage) = &ctx.request.storage else {
+        without_volume(ctx, report);
+        return Ok(());
+    };
+    let step = format_step(storage);
+    let looked = look(ctx, storage);
+    if !matches!(
+        looked,
+        Ok(Seen {
+            disk: Disk::Empty,
+            ..
+        })
+    ) && journal.open_steps()?.contains(&step)
+    {
+        journal.done(&step)?;
+    }
+    let seen = looked?;
+    let disk = ctx.paths.disk(&storage.serial);
+    let seen = match seen.disk {
+        Disk::Empty => {
+            // Never -F, which overrides mke2fs's own refusals (a mounted disk among them).
+            // Without a terminal mke2fs does not look for an existing filesystem: `look` is
+            // the guard. The journal keeps the format open while it runs, so a run cut during
+            // it is finished by the next if the disk still shows no signature.
+            journal.start(&step)?;
+            let mkfs = Cmd::new(Program::MkfsExt4)
+                .args(["-E", "nodiscard"])
+                .arg(&disk);
+            let made = run_ok(ctx.runner, mkfs, "mkfs.ext4");
+            journal.done(&step)?;
+            made?;
+            report.step("storage-format", Did::Created);
+            Seen {
+                disk: probe(ctx.runner, &disk, false)?,
+                mounted: false,
+            }
+        }
+        ext4 => Seen { disk: ext4, ..seen },
+    };
+    let Disk::Ext4 { uuid } = &seen.disk else {
+        return Err(Error::failure(
+            "storage: mkfs.ext4 left no ext4 on the disk",
+        ));
+    };
+    if mount_is_due(ctx, &seen)? {
+        if !seen.mounted {
+            // Immutable while nothing is mounted on it, so nothing fills the root disk there.
+            let data = ctx.paths.data_dir();
+            fs::create_dir_all(&data)
+                .map_err(|e| Error::failure(format!("cannot make {}: {e}", data.display())))?;
+            run_ok(
+                ctx.runner,
+                Cmd::new(Program::Chattr).arg("+i").arg(&data),
+                "chattr",
+            )?;
+        }
+        files::write_atomic(&ctx.paths.data_unit(), unit(uuid).as_bytes(), 0o644, 0o755)?;
+        run_ok(
+            ctx.runner,
+            Cmd::new(Program::Systemctl).arg("daemon-reload"),
+            "systemctl daemon-reload",
+        )?;
+        let start = Cmd::new(Program::Systemctl).args(["enable", "--now", UNIT]);
+        let out = ctx.runner.run(start)?;
+        if out.status != 0 {
+            return Err(Error::failure(format!(
+                "storage: /data was not mounted: {}",
+                first_line(&out.stderr)
+            )));
+        }
+        report.step("storage-mount", Did::Created);
+    } else {
+        report.step("storage-mount", Did::Unchanged);
+    }
+    let out = run_ok(
+        ctx.runner,
+        Cmd::new(Program::Resize2fs).arg(&disk),
+        "resize2fs",
+    )?;
+    let said = [out.stdout, out.stderr].concat();
+    let nothing = String::from_utf8_lossy(&said).contains("Nothing to do");
+    report.step(
+        "storage-grow",
+        if nothing {
+            Did::Unchanged
+        } else {
+            Did::Changed
+        },
+    );
+    Ok(())
+}
+
+/// `drydock-server storage-release`: ends every app account's user manager (which waits for its
+/// containers to stop), syncs, and unmounts `/data`. Deletes nothing and removes no unit.
+pub fn release(paths: &Paths, runner: &Runner, out: &mut dyn Write) -> Result<()> {
+    require_root(runner, "storage-release")?;
+    if mounted_source(paths, runner)?.is_none() {
+        return say(out, "storage: already unmounted");
+    }
+    let accounts = Accounts::load(&paths.passwd())?;
+    for app in accounts.app_names() {
+        if let Some(uid) = accounts.uid_of(&format!("{APP_USER_PREFIX}{app}")) {
+            let service = format!("user@{uid}.service");
+            let stop = Cmd::new(Program::Systemctl).args(["stop", service.as_str()]);
+            run_ok(runner, stop, &format!("systemctl stop {service}"))?;
+        }
+    }
+    run_ok(runner, Cmd::new(Program::Sync), "sync")?;
+    let stop = runner.run(Cmd::new(Program::Systemctl).args(["stop", UNIT]))?;
+    if mounted_source(paths, runner)?.is_some() {
+        let why = match first_line(&stop.stderr) {
+            line if line.is_empty() => "it is still mounted".to_owned(),
+            line => line,
+        };
+        return Err(Error::failure(format!("storage: /data is in use: {why}")));
+    }
+    say(out, "storage: unmounted")
+}

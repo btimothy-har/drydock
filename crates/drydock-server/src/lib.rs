@@ -11,6 +11,7 @@ pub mod platform;
 mod report;
 pub mod secrets;
 pub mod services;
+mod storage;
 mod tools;
 pub mod tunnel;
 pub mod users;
@@ -68,9 +69,15 @@ pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
     }
 }
 
-/// In the order they run, after the platform: the services first, because removing one
-/// needs its name in the state before the users phase rewrites it.
+/// In the order they run, after the platform: the volume first, so that a refused disk stops
+/// the run before any account is changed; then the services, because removing one needs its
+/// name in the state before the users phase rewrites it.
 pub const PHASES: &[Phase] = &[
+    Phase {
+        name: "storage",
+        plan: storage::plan,
+        apply: storage::apply,
+    },
     Phase {
         name: "services",
         plan: services::plan,
@@ -88,7 +95,7 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> | set-hash <hash> | put-private <path> | stop-tunnel | secrets run|check|refresh <app>";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|check|refresh <app>";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -241,6 +248,11 @@ pub fn run_phases(
         "stop-tunnel" => {
             no_arguments(rest)?;
             tunnel::stop(paths, runner, out)?;
+            Ok(0)
+        }
+        "storage-release" => {
+            no_arguments(rest)?;
+            storage::release(paths, runner, out)?;
             Ok(0)
         }
         "put-private" => {

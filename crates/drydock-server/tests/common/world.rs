@@ -264,7 +264,7 @@ impl World {
         }
     }
 
-    fn standin(&self, name: &str, body: &str) {
+    pub fn standin(&self, name: &str, body: &str) {
         let prelude = PRELUDE
             .replace("@DIR@", self.standins.dir.to_str().unwrap())
             .replace("@ROOT@", self.root.to_str().unwrap());
