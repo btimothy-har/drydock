@@ -6,7 +6,7 @@
 set -eu
 
 # GitHub's "latest" release skips pre-releases, so the newest one is read from the list.
-releases=https://api.github.com/repos/btimothy-har/drydock/releases?per_page=1
+releases='https://api.github.com/repos/btimothy-har/drydock/releases?per_page=1'
 asset=drydock-aarch64-macos
 
 die() {
