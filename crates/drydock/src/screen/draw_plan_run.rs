@@ -8,9 +8,9 @@ use crate::engine::Action;
 use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
-use super::Page;
-use super::draw::{TEXT_WIDTH, broken, right_aligned, rule, wrapped};
+use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, kind_word, right_aligned, rule, wrapped};
 use super::plan_run::{HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing};
+use super::{Page, VolumeRow};
 
 // The step rows: a number (on a run, after its mark), the place, the verb, then the target wrapped
 // under itself.
@@ -92,20 +92,57 @@ pub fn review_bar(review: &Review) -> String {
     match (&review.shown, &review.typed) {
         (None, _) => "Ctrl-c quit".to_owned(),
         (Some(_), Some(typed)) if typed.refused => {
-            format!(
-                "That is not the name; type it again: {}_   Esc cancel",
-                typed.text
-            )
+            let ask = "That is not the name; type it again:".to_owned();
+            name_bar(&[ask.clone(), ask], &typed.text, purge_key(review))
         }
-        (Some(_), Some(typed)) => {
-            format!("Type the name, then Enter: {}_   Esc cancel", typed.text)
-        }
+        (Some(_), Some(typed)) => name_bar(&review.ask(), &typed.text, purge_key(review)),
         (Some(_), None) => match removal_words(&review.action) {
             Some((_, false)) => "y remove   P delete its data too   n cancel   ? help",
             Some((_, true)) => "y delete its data and key   n cancel   ? help",
             None => "y do it   n cancel   ? help",
         }
         .to_owned(),
+    }
+}
+
+// The bar of a name being typed: the ask, what is typed and a cursor, then the hints that fit in
+// the bar. A name so long that the first words of the ask leave no room for what is typed takes
+// the second, shorter words.
+fn name_bar(ask: &[String; 2], typed: &str, purge_key: &str) -> String {
+    let long = format!("{} {typed}_", ask[0]);
+    let line = if chars(&long) <= BAR_WIDTH {
+        long
+    } else {
+        format!("{} {typed}_", ask[1])
+    };
+    [
+        format!("{line}{purge_key}   Esc cancel"),
+        format!("{line}   Esc cancel"),
+    ]
+    .into_iter()
+    .find(|bar| chars(bar) <= BAR_WIDTH)
+    .unwrap_or(line)
+}
+
+// The key that deletes a destroyed server's volume too, or keeps it again, where there is one.
+fn purge_key(review: &Review) -> &'static str {
+    match (review.offers_purge(), &review.action) {
+        (true, Action::Destroy { purge: false, .. }) => "   P delete its volume too",
+        (true, _) => "   P keep its volume",
+        _ => "",
+    }
+}
+
+// A volume as the notes name it: with its size and kind when Home lists it, else its name alone.
+fn volume_words(name: &str, held: Option<&VolumeRow>) -> String {
+    match held.filter(|volume| volume.name == name) {
+        Some(volume) => format!(
+            "volume {} ({} GB, {})",
+            volume.name,
+            volume.size_gb,
+            kind_word(volume.kind)
+        ),
+        None => format!("volume {name}"),
     }
 }
 
@@ -153,6 +190,22 @@ pub fn review_body(review: &Review) -> Vec<String> {
         } else {
             format!("{kept}, so adding the app again brings it back.")
         }));
+    }
+    let held = review.volume.as_ref();
+    let note = match (review.deleted_volume(), held) {
+        (Some(name), _) => Some(format!(
+            "Deleted: {} and all data on it. This cannot be undone.",
+            volume_words(name, held)
+        )),
+        (None, Some(volume)) => Some(format!(
+            "Kept: {}, now free. storage attach puts it on another server; storage destroy removes it.",
+            volume_words(&volume.name, held)
+        )),
+        (None, None) => None,
+    };
+    if let Some(note) = note {
+        rows.push(String::new());
+        rows.extend(indented(&note));
     }
     rows.push(String::new());
     rows.extend(foot_rows(&shown.plan));
@@ -435,7 +488,8 @@ pub fn help_rows(page: &Page) -> Vec<String> {
             "output: what each step's program said; l or Esc goes back",
         ),
     ];
-    // A page that asks for a typed name takes every letter as text, so j and k do not scroll.
+    // A page that asks for a typed name takes the letters as text (all but `P` of a destroy with a
+    // volume), so j and k do not scroll.
     let asks_name = matches!(page, Page::Review(review) if review.asks_name());
     let scroll = [
         (
@@ -446,16 +500,31 @@ pub fn help_rows(page: &Page) -> Vec<String> {
         ("?", "this page; any key closes it"),
     ];
     let (keys, after): (Vec<(&str, &str)>, &str) = match page {
-        Page::Review(_) if asks_name => (
-            vec![
-                (
-                    "Enter",
-                    "do the plan when the text typed is the server's name (after the last row was on screen)",
-                ),
-                ("Esc", "cancel and go back to Home"),
-            ],
-            "Nothing is changed before the yes.",
-        ),
+        Page::Review(review) if asks_name => {
+            let enter = if review.deleted_volume().is_some() {
+                "do the plan: the server's name, then the volume's name"
+            } else {
+                "do the plan: the server's name"
+            };
+            let mut keys = vec![("Enter", enter), ("Esc", "cancel and go back to Home")];
+            if let (true, Action::Destroy { purge, .. }) = (review.offers_purge(), &review.action) {
+                keys.insert(
+                    1,
+                    (
+                        "P",
+                        if *purge {
+                            "plan the destroy that keeps its volume again"
+                        } else {
+                            "plan the destroy that deletes its volume and all data on it too"
+                        },
+                    ),
+                );
+            }
+            (
+                keys,
+                "Nothing is changed before the yes, which counts once the last row of the plan was on screen.",
+            )
+        }
         Page::Review(review) => {
             let mut keys = vec![(
                 "y",

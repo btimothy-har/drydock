@@ -14,7 +14,7 @@ use super::draw_plan_run::{review_body, run_body};
 use super::new_app::NewApp;
 use super::new_server::NewServer;
 use super::scroll::Scroll;
-use super::{Home, Page};
+use super::{Home, Page, VolumeRow};
 
 // What a server's name can be at most, so a name typed past its own length is still the text
 // that was typed and is refused, never cut to the name.
@@ -79,6 +79,12 @@ pub struct Review {
     pub shown: Option<Shown>,
     /// The name typed as the yes, for an action that asks for it.
     pub typed: Option<Typed>,
+    /// The volume of the server a destroy takes down, which the notes name; only a destroy's
+    /// review has one.
+    pub volume: Option<VolumeRow>,
+    // Whether the server's name was typed, for a destroy that also deletes its volume: the
+    // volume's name is asked next.
+    server_named: bool,
     scroll: Scroll,
 }
 
@@ -97,6 +103,8 @@ impl Review {
             action,
             shown: None,
             typed,
+            volume: None,
+            server_named: false,
             scroll: Scroll::default(),
         }
     }
@@ -110,6 +118,47 @@ impl Review {
     /// Whether the shown plan is a remove that keeps the app's data, which `P` makes a full one.
     pub fn offers_full_removal(&self) -> bool {
         self.shown.is_some() && matches!(self.action, Action::RemoveApp { purge: false, .. })
+    }
+
+    /// Whether the shown plan is a destroy of a server with a volume, which `P` plans again
+    /// with the volume deleted, or kept.
+    pub fn offers_purge(&self) -> bool {
+        self.shown.is_some() && self.volume.is_some()
+    }
+
+    /// The volume the shown plan deletes with its server. The plan names it, so it is the one the
+    /// run deletes; a plan that keeps the volume, or whose volume went free in an earlier run,
+    /// has none.
+    pub fn deleted_volume(&self) -> Option<&str> {
+        let shown = self.shown.as_ref()?;
+        shown.plan.steps.iter().find_map(Step::deletes_a_volume)
+    }
+
+    /// What the typed name is for, in the words the bar asks it in, and in fewer words for a name
+    /// too long for the first to leave room for what is typed.
+    pub fn ask(&self) -> [String; 2] {
+        match self.deleted_volume() {
+            Some(volume) if self.server_named => [
+                format!("Type {volume} to delete the volume and all data on it:"),
+                "Type the volume's name:".to_owned(),
+            ],
+            Some(_) => [
+                format!("Type {} to remove it:", self.action.name()),
+                "Type the server's name:".to_owned(),
+            ],
+            None => {
+                let ask = "Type the name, then Enter:".to_owned();
+                [ask.clone(), ask]
+            }
+        }
+    }
+
+    // The name that is the yes now: the server's, or once that was typed on a purge, the volume's.
+    fn expected(&self) -> &str {
+        match self.deleted_volume() {
+            Some(volume) if self.server_named => volume,
+            _ => self.action.name().as_str(),
+        }
     }
 
     /// Whether the keys of the shown plan go to a name being typed.
@@ -128,12 +177,17 @@ impl Review {
             self.scrolled(code, letter);
             return None;
         }
-        let name = self.action.name().as_str();
+        let server_first = self.deleted_volume().is_some() && !self.server_named;
+        let name = self.expected().to_owned();
         let typed = self.typed.as_mut()?;
         typed.refused = false;
         match (code, letter) {
             (KeyCode::Backspace, _) => {
                 typed.text.pop();
+            }
+            (KeyCode::Enter, _) if typed.text == name && server_first => {
+                typed.text.clear();
+                self.server_named = true;
             }
             (KeyCode::Enter, _) if typed.text == name => return self.confirm(),
             (KeyCode::Enter, _) => {
