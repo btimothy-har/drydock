@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+use drydock::release_input;
 use drydock::remote::{Planned, Remote, UNREACHABLE};
 use drydock::server_tree::{self, name, tar};
 use drydock::ssh::Login;
@@ -271,9 +272,43 @@ fn a_failed_fetch_is_a_failed_install_that_runs_no_program() {
     }
 }
 
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+// What the release build gives (`.github/workflows/release.yml` sets the two variables when it
+// builds, and again when it runs this test); a build from a clone gives none.
 #[test]
-fn a_build_made_without_the_hash_variables_carries_no_release() {
-    assert_eq!(server_tree::release(), None);
+fn a_program_carries_the_release_its_build_was_given_and_asks_the_server_for_its_assets() {
+    let given = |var| std::env::var(var).ok();
+    let (Some(x86_64), Some(aarch64)) = (
+        given(release_input::X86_64_VAR),
+        given(release_input::AARCH64_VAR),
+    ) else {
+        assert_eq!(server_tree::release(), None);
+        return;
+    };
+    let release = server_tree::release().unwrap();
+    assert_eq!(release.sha256_x86_64.as_str(), x86_64);
+    assert_eq!(release.sha256_aarch64.as_str(), aarch64);
+
+    let world = World::new();
+    let (result, texts) =
+        world.call_release(server_tree::release(), |remote| remote.apply(&request()));
+
+    result.unwrap();
+    let fetch = &texts[2];
+    for cpu in ["x86_64", "aarch64"] {
+        let asset = Command::new(root().join("dev/build-server.sh"))
+            .args(["--asset", cpu])
+            .output()
+            .unwrap();
+        let asset = String::from_utf8(asset.stdout)
+            .unwrap()
+            .replace(cpu, "$cpu");
+        assert!(fetch.contains(asset.trim()), "{asset}: {fetch}");
+    }
+    assert_eq!(fetch, fetch_cmd(&release).as_str());
+    assert!(fetch.contains(&format!("{x86_64} {aarch64}")), "{fetch}");
 }
 
 #[test]

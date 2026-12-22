@@ -1,0 +1,191 @@
+name: Release
+
+# A pushed tag `v<version>` that is a commit of main and the version of crates/drydock builds the
+# release: the server program for each Linux CPU, then the Mac program with their hashes built
+# in. Attestations are signed and a DRAFT release is made; nothing is public until the owner
+# reads the draft and publishes it. A run started by hand builds the same files and keeps them
+# as an artifact for a week: it publishes nothing. No pull request starts this workflow.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+# No permission by default; each job asks for its own.
+permissions: {}
+
+# `bash -eo pipefail`.
+defaults:
+  run:
+    shell: bash
+
+# One run per ref; a second push of the same tag waits, it never cancels the first.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A tag that is not on main, or whose name is not the crate's version, is a mistake.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is the version of a commit of main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not a commit of main"; exit 1; }
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/drydock/Cargo.toml | head -n 1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::$GITHUB_REF_NAME is not the version $version of crates/drydock"; exit 1; }
+
+  # Natively on each CPU, by the script the container check runs.
+  server:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - cpu: x86_64
+            runner: ubuntu-latest
+          - cpu: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: dev/build-server.sh "$CPU" dist
+        env:
+          CPU: ${{ matrix.cpu }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.cpu }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Apple silicon, with the hashes of the two server programs built in.
+  mac:
+    needs: server
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-*
+          merge-multiple: true
+          path: servers
+      - name: Take the hashes of the server programs
+        run: |
+          {
+            echo "DRYDOCK_SERVER_SHA256_X86_64=$(shasum -a 256 servers/"$(dev/build-server.sh --asset x86_64)" | cut -d' ' -f1)"
+            echo "DRYDOCK_SERVER_SHA256_AARCH64=$(shasum -a 256 servers/"$(dev/build-server.sh --asset aarch64)" | cut -d' ' -f1)"
+          } >>"$GITHUB_ENV"
+      # The runner's stable Rust, as CI uses; the versions are in the log.
+      - name: Build
+        working-directory: crates/drydock
+        run: |
+          rustc -V
+          cargo -V
+          cargo build --release --locked
+      # The program just built asks the server for the assets this run made, by their hashes.
+      - name: Test that it asks for them
+        working-directory: crates/drydock
+        run: cargo test --locked --test remote -- --exact a_program_carries_the_release_its_build_was_given_and_asks_the_server_for_its_assets
+      - name: Package
+        run: |
+          [ "$(lipo -archs crates/drydock/target/release/drydock)" = arm64 ]
+          mkdir dist
+          cp crates/drydock/target/release/drydock dist/drydock-aarch64-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # The three programs and their sums, the files a release holds besides the sums' own.
+  files:
+    needs: [server, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Sum them
+        working-directory: dist
+        run: |
+          files=(*)
+          [ "${files[*]}" = "drydock-aarch64-macos drydock-server-aarch64-linux drydock-server-x86_64-linux" ]
+          sha256sum drydock-* >SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Apart from the builds, so that nothing they ran can ask for the token that signs.
+  attest:
+    if: github.ref_type == 'tag'
+    needs: files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [files, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      # `gh` is on the runner; the draft is made from the tag that started this run.
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cat >notes.md <<EOF
+          Check a download before you use it:
+
+          \`\`\`sh
+          shasum -a 256 -c SHA256SUMS --ignore-missing
+          gh attestation verify drydock-aarch64-macos --repo $REPO
+          \`\`\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$REPO" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
