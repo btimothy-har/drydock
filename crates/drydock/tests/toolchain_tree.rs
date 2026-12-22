@@ -8,8 +8,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use drydock::server_tree::{File, name_of};
-use drydock::toolchain_tree::{files, name, tar};
+use drydock::server_tree::{File, name_of, tar_of};
+use drydock::toolchain_tree::{files, name};
 use drydock::tree_walk::walk;
 use drydock_core::sha256::sha256_hex;
 use support::Scratch;
@@ -51,7 +51,7 @@ fn the_tar_unpacks_to_the_toolchain_folder_under_the_name_the_program_gives_it()
         .stdin
         .take()
         .unwrap()
-        .write_all(&tar().unwrap())
+        .write_all(&tar_of(files()).unwrap())
         .unwrap();
     assert!(child.wait().unwrap().success());
 

@@ -129,10 +129,19 @@ else
     echo "$host ssh-ed25519 $shows" >"$known"
 fi
 # The install: it asks the first setup's status, then the probe answers the staged name once a
-# build followed the stage, and the build fails with what `build-fails` holds. Each call is a
-# line of `install-calls`.
+# build followed the stage, and the build fails with what `build-fails` holds. The toolchain
+# switch keeps its tar in `toolchain-tar` and its marker in `marker`, and fails with what
+# `toolchain-fails` holds. Each call is a line of `install-calls`.
 last=; for a in "$@"; do last=$a; done
 case $last in
+*"toolchain.sh"*)
+    echo toolchain >>"$d/install-calls"
+    cat >"$d/toolchain-tar"
+    [ -e "$d/toolchain-fails" ] && { cat "$d/toolchain-fails" >&2; exit 1; }
+    set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker"; exit 0 ;;
+*"toolchain.applied"*)
+    echo marker >>"$d/install-calls"
+    cat "$d/marker" 2>/dev/null; exit 0 ;;
 *"cloud-init status"*)
     echo setup >>"$d/install-calls"
     cat "$d/setup-says" 2>/dev/null || echo "status: done"

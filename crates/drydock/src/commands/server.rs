@@ -89,7 +89,10 @@ impl Order for Action {
     fn yes(&self) -> Yes<'_> {
         match self {
             Action::Destroy { name, .. } => Yes::Name(name.as_str()),
-            Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => Yes::Asked,
+            Action::New { .. }
+            | Action::AddApp { .. }
+            | Action::RemoveApp { .. }
+            | Action::Toolchain { .. } => Yes::Asked,
         }
     }
 

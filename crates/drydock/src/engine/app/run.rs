@@ -21,7 +21,7 @@ use crate::store::Write;
 use crate::tofu::Tofu;
 
 // The run's events, and how it ends.
-pub(super) struct Course<'r> {
+pub(in crate::engine) struct Course<'r> {
     out: &'r mut dyn FnMut(Event),
     stop: &'r dyn Fn() -> bool,
     ending: Ending,
@@ -30,7 +30,10 @@ pub(super) struct Course<'r> {
 }
 
 impl<'r> Course<'r> {
-    pub(super) fn new(out: &'r mut dyn FnMut(Event), stop: &'r dyn Fn() -> bool) -> Course<'r> {
+    pub(in crate::engine) fn new(
+        out: &'r mut dyn FnMut(Event),
+        stop: &'r dyn Fn() -> bool,
+    ) -> Course<'r> {
         Course {
             out,
             stop,
@@ -39,7 +42,7 @@ impl<'r> Course<'r> {
         }
     }
 
-    pub(super) fn emit(&mut self, event: Event) {
+    pub(in crate::engine) fn emit(&mut self, event: Event) {
         (self.out)(event);
     }
 
@@ -50,7 +53,7 @@ impl<'r> Course<'r> {
 
     // Asks `stop` at the top of a step; true while the run goes on, false once it failed or was
     // stopped. A stop heard while the last step ran is never asked, so it ends done.
-    pub(super) fn asked(&mut self) -> bool {
+    pub(in crate::engine) fn asked(&mut self) -> bool {
         if self.ending == Ending::Done && (self.stop)() {
             self.ending = Ending::Stopped;
         }
@@ -59,6 +62,13 @@ impl<'r> Course<'r> {
 
     pub(super) fn go_on(&self) -> bool {
         self.ending == Ending::Done
+    }
+
+    // Ends the run stopped where nobody asked it to: the person must act before it goes on.
+    pub(in crate::engine) fn stop_here(&mut self) {
+        if self.ending == Ending::Done {
+            self.ending = Ending::Stopped;
+        }
     }
 
     // Sends the start of `step`, unless the entry write already sent it.
@@ -70,7 +80,7 @@ impl<'r> Course<'r> {
     }
 
     // One plan step of one piece of work; whether the run goes on.
-    pub(super) fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
+    pub(in crate::engine) fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
         self.start(at);
         match work() {
             Ok(()) => self.emit(Event::StepDone { step: at }),
@@ -110,7 +120,7 @@ impl<'r> Course<'r> {
         }
     }
 
-    pub(super) fn finish(&mut self) -> Ending {
+    pub(in crate::engine) fn finish(&mut self) -> Ending {
         self.emit(Event::Finished {
             ending: self.ending,
         });
@@ -119,9 +129,13 @@ impl<'r> Course<'r> {
 }
 
 // A plan made again under the lock the run holds is run only when it is the plan shown and no
-// earlier run has left something to store first.
-pub(super) fn refuse_unless_shown(held: &Prepared, planned: &Plan, shown: &Plan) -> Result<()> {
-    if held.left.is_none() && planned == shown {
+// earlier run has left something to store first; `None` when no such plan is made any more.
+pub(in crate::engine) fn refuse_unless_shown(
+    held: &Prepared,
+    planned: Option<&Plan>,
+    shown: &Plan,
+) -> Result<()> {
+    if held.left.is_none() && planned == Some(shown) {
         return Ok(());
     }
     Err(Error::failure(
@@ -142,11 +156,11 @@ impl<'a> Engine<'a> {
         let mut held = self.prepare(&lock, action)?;
         let job = Job::of(action, &held.record)?;
         if let Some(left) = self.leftovers(&held, &job)? {
-            refuse_unless_shown(&held, &left, shown)?;
+            refuse_unless_shown(&held, Some(&left), shown)?;
             return self.finish_removal(&job, emit, stop);
         }
         let (login, tofu, built) = self.build_app(&lock, &held, &job, true)?;
-        refuse_unless_shown(&held, &built.plan, shown)?;
+        refuse_unless_shown(&held, Some(&built.plan), shown)?;
         let remote = Remote::new(&login);
         let mut c = Course::new(emit, stop);
         // A stop heard before the first step leaves nothing written.

@@ -33,7 +33,9 @@ pub(super) fn record_of(
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
         }
-        Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => {
+        Action::AddApp { server, .. }
+        | Action::RemoveApp { server, .. }
+        | Action::Toolchain { server, .. } => {
             return known
                 .filter(|record| record.host_key.is_some())
                 .cloned()
