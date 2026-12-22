@@ -1,4 +1,4 @@
-//! `Toolchain`. The toolchain is switched as `admin`, over
+//! `Toolchain`, and the toolchain row of a new server. The toolchain is switched as `admin`, over
 //! the login every server action uses: the tree this program carries goes on standard input with
 //! the values of the server's record in place of its `machine/values.json`, and the switch leaves
 //! a marker that names both. A plan reads the marker and says whether the switch would install,
@@ -161,10 +161,10 @@ fn row(account: Account, verb: Verb, target: String) -> Step {
     }
 }
 
-/// The plan of a toolchain whose profile `identity` finds no item `personal`: its one row makes
-/// the item empty, so a plan, a dry run's too, writes nothing.
+/// The plan of a new server or a toolchain whose profile `identity` finds no item `personal`:
+/// its one row makes the item empty, so a plan, a dry run's too, writes nothing.
 pub(super) fn personal_plan(p: &Prepared, action: &Action) -> Option<Plan> {
-    let needs = matches!(action, Action::Toolchain { .. })
+    let needs = matches!(action, Action::New { .. } | Action::Toolchain { .. })
         && p.personal.is_none()
         && applied(&listed(&p.record, action)).contains(&Profile::Identity);
     needs.then(|| Plan {
@@ -174,6 +174,46 @@ pub(super) fn personal_plan(p: &Prepared, action: &Action) -> Option<Plan> {
 }
 
 impl<'a> Engine<'a> {
+    /// The toolchain row of a new server's plan. A machine reached before (`known`) may hold a
+    /// toolchain a switch left, which only `drydock toolchain` changes: its row says so, and the
+    /// run reads the marker. The plan logs in nowhere.
+    pub(super) fn toolchain_row(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+        known: bool,
+    ) -> Result<Step> {
+        let wanted = self.wanted(&p.record, p.personal.as_ref())?;
+        let target = if known {
+            format!(
+                "{} (left as it is if the server holds one: drydock toolchain {name} changes it)",
+                wanted.target()
+            )
+        } else {
+            wanted.target()
+        };
+        Ok(row(Account::Server, Verb::Install, target))
+    }
+
+    /// The toolchain of a new server, over a login that trusts the host key the check before it
+    /// recorded. Nothing is sent when the server holds a toolchain a switch left.
+    pub(super) fn switch_new_server(&self, p: &Prepared, name: &ServerName) -> Result<()> {
+        let login = self.admin_login(p, name)?;
+        let remote = Remote::new(&login);
+        if !remote.toolchain_marker()?.is_empty() {
+            return Ok(());
+        }
+        let wanted = self.wanted(&p.record, p.personal.as_ref())?;
+        remote
+            .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
+            .map_err(|e| {
+                Error::failure(format!(
+                    "{}; run drydock toolchain {name} or the same server new again to finish it",
+                    e.message
+                ))
+            })
+    }
+
     /// Makes the empty item `personal`, and tells the person what to fill in. The run ends
     /// stopped, for nothing was switched.
     pub(super) fn run_personal(

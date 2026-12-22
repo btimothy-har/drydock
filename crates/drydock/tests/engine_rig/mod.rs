@@ -259,6 +259,8 @@ pub fn orchard_in(region: Option<&str>, size: Option<&str>) -> Action {
         region: region.map(word),
         size: size.map(word),
         storage: None,
+        profiles: None,
+        packages: None,
     }
 }
 
@@ -281,6 +283,9 @@ pub fn made(world: World) -> (World, ServerFile, String) {
     let lineage = row.state.unwrap().lineage().to_owned();
     (world, row.record, lineage)
 }
+
+/// The story of a new server's run that does each of its six steps.
+pub const NEW_DONE: &str = "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done";
 
 /// The steps and the ending as one line, "start 0, done 0, …, Done"; the preparing, the output
 /// and the notes are left out.

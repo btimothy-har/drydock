@@ -204,7 +204,7 @@ fn a_dry_run_prints_the_plan_and_reads_the_vault_in_two_calls_and_the_operator_i
     assert_eq!(code, Some(0), "{err}");
     assert!(
         out.ends_with(
-            "5. 1Password record server: orchard\nUndo: drydock server destroy orchard\n"
+            "6. 1Password record server: orchard\nUndo: drydock server destroy orchard\n"
         ),
         "{out}"
     );
