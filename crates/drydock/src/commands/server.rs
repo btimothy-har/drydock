@@ -50,11 +50,12 @@ pub fn parse(args: &[String]) -> Result<Request> {
             name,
             region: vendor_word("region")?,
             size: vendor_word("size")?,
+            storage: None,
         },
         "destroy"
             if !parsed.values.contains_key("region") && !parsed.values.contains_key("size") =>
         {
-            Action::Destroy { name }
+            Action::Destroy { name, purge: false }
         }
         _ => return Err(Error::usage(USAGE)),
     };
@@ -162,7 +163,9 @@ pub fn drive(
         Action::New { .. } | Action::AddApp { .. } | Action::RemoveApp { .. } => {
             confirm("Do this?", request.yes, asked, input, out)?
         }
-        Action::Destroy { name } => confirm_name(name.as_str(), request.yes, asked, input, out)?,
+        Action::Destroy { name, .. } => {
+            confirm_name(name.as_str(), request.yes, asked, input, out)?
+        }
     };
     if !confirmed {
         return emit(out, "Nothing was done.");

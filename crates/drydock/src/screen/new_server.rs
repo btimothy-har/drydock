@@ -119,7 +119,12 @@ impl NewServer {
             .and_then(|name| {
                 let region = word(region, edited_region).map_err(|why| (1, why))?;
                 let size = word(size, edited_size).map_err(|why| (2, why))?;
-                Ok(Action::New { name, region, size })
+                Ok(Action::New {
+                    name,
+                    region,
+                    size,
+                    storage: None,
+                })
             });
         match made {
             Ok(action) => Step::PlanServer(action),

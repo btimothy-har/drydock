@@ -226,6 +226,7 @@ pub fn orchard_in(region: Option<&str>, size: Option<&str>) -> Action {
         name: orchard_name(),
         region: region.map(word),
         size: size.map(word),
+        storage: None,
     }
 }
 

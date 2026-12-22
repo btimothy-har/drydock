@@ -47,6 +47,7 @@ const STUCK: &str = "stuck-in-forget";
 pub fn destroy_orchard() -> Action {
     Action::Destroy {
         name: orchard_name(),
+        purge: false,
     }
 }
 

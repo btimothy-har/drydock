@@ -46,6 +46,7 @@ pub enum Action {
         name: ServerName,
         region: Option<VendorWord>,
         size: Option<VendorWord>,
+        storage: Option<plan::StorageChoice>,
     },
     /// An app on a server drydock already made. `port` `None` takes the entry's port, or a free
     /// one (`free_port`); `private` and `public` are the names a person gave. An entry already in
@@ -67,15 +68,15 @@ pub enum Action {
         app: AppName,
         purge: bool,
     },
-    /// Takes the machine down and the server's row out of the store.
-    Destroy { name: ServerName },
+    /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
+    Destroy { name: ServerName, purge: bool },
 }
 
 impl Action {
     /// The server the action is about.
     pub fn name(&self) -> &ServerName {
         match self {
-            Action::New { name, .. } | Action::Destroy { name } => name,
+            Action::New { name, .. } | Action::Destroy { name, .. } => name,
             Action::AddApp { server, .. } | Action::RemoveApp { server, .. } => server,
         }
     }
