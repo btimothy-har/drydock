@@ -14,7 +14,7 @@ use super::event::{Ending, Event};
 use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
 use crate::model::{Personal, ServerFile};
-use crate::remote::{BUSY, Remote};
+use crate::remote::Remote;
 use crate::server_tree::{File, tar_of};
 use crate::ssh::Login;
 use crate::store::Write;
@@ -128,12 +128,11 @@ impl<'a> Engine<'a> {
         }
         remote
             .apply_toolchain(wanted.tar, &wanted.tree, &wanted.values)
-            .map_err(|e| match e.message.as_str() {
-                BUSY => e,
-                _ => Error::failure(format!(
+            .map_err(|e| {
+                Error::failure(format!(
                     "{}; run drydock toolchain {name} or the same server new again to finish it",
                     e.message
-                )),
+                ))
             })
     }
 

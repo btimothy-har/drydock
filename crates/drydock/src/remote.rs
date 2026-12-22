@@ -26,10 +26,6 @@ use crate::ssh::Login;
 /// Starts the message of a call in which `ssh` failed or the program exited non-zero.
 pub const UNREACHABLE: &str = "server unreachable";
 
-/// What a call says that found another run holding the server's lock.
-pub const BUSY: &str =
-    "another run on the server is still working: run the same command again when it ends";
-
 // What `ssh` itself exits with when it cannot reach or log in to the host.
 const SSH_FAILED: i32 = 255;
 const STDERR_LINES: usize = 10;
@@ -230,7 +226,9 @@ impl<'a> Remote<'a> {
 // and prints none; a change that makes it echo the request must change this.
 fn failed(what: &str, status: i32, out: &Output) -> Error {
     if status == EXIT_LOCK_BUSY {
-        return Error::failure(BUSY);
+        return Error::failure(
+            "another run on the server is still working: run the same command again when it ends",
+        );
     }
     let said = String::from_utf8_lossy(&out.stderr);
     let lines: Vec<&str> = said.lines().collect();
