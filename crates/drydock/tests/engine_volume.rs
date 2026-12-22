@@ -241,7 +241,7 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
         (
             "attach of a volume whose label was renamed in Vultr's console",
             data_free,
-            Some(("plan-renames-label", "")),
+            Some(("plan-changes", "label")),
             attach_data_to("orchard"),
             vec![
                 (
