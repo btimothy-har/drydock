@@ -8,7 +8,6 @@ use super::*;
 fn volume(name: &str, size_gb: u32, kind: &str, server: Option<&str>) -> VolumeRow {
     VolumeRow {
         name: name.to_owned(),
-        region: "sgp".to_owned(),
         size_gb,
         kind: kind.to_owned(),
         server: server.map(str::to_owned),
@@ -56,21 +55,59 @@ fn home_lists_a_held_and_a_free_volume_under_the_servers_with_size_kind_and_serv
 }
 
 #[test]
-fn a_volume_name_wider_than_its_column_is_cut_with_an_ellipsis() {
+fn a_volume_name_or_a_server_name_wider_than_its_column_is_cut_with_an_ellipsis() {
+    let long_server = "s".repeat(50);
     let screen = home_with(
         vec![],
-        vec![volume(
-            "a-very-long-volume-name-here",
-            40,
-            "performance",
-            None,
-        )],
+        vec![
+            volume("a-very-long-volume-name-here", 40, "performance", None),
+            volume("pgdata", 40, "performance", Some(&long_server)),
+        ],
     );
 
+    let shown = rows(&screen, 80, 24);
+
+    assert_eq!(shown[6], "  a-very-long-volu… 40 GB     performance  free");
     assert_eq!(
-        rows(&screen, 80, 24)[6],
-        "  a-very-long-volu… 40 GB     performance  free"
+        shown[7],
+        format!(
+            "  pgdata            40 GB     performance  {}…",
+            "s".repeat(36)
+        )
     );
+}
+
+fn vols(count: u32) -> Vec<VolumeRow> {
+    (0..count)
+        .map(|i| volume(&format!("vol{i}"), 10, "standard", None))
+        .collect()
+}
+
+#[test]
+fn four_volumes_are_all_listed_and_none_is_counted_as_more() {
+    let screen = home_with(vec![], vols(4));
+
+    let shown = rows(&screen, 80, 24);
+
+    assert_eq!(shown[9], "  vol3              10 GB     standard     free");
+    assert_eq!(shown[10], "");
+}
+
+#[test]
+fn a_note_keeps_its_place_on_the_page_under_the_servers_and_the_volumes() {
+    let servers = (0..11)
+        .map(|i| home::server(&format!("srv{i:02}"), "ok", vec![]))
+        .collect();
+    let mut screen = Screen::new(Home::default());
+    screen.on(Msg::Unlocked(Ok(Some(Home {
+        vault: VAULT.to_owned(),
+        servers,
+        volumes: vols(5),
+        note: Some("step 3 failed: boom".to_owned()),
+        ..Home::default()
+    }))));
+
+    assert_eq!(rows(&screen, 80, 24)[21], "  step 3 failed: boom");
 }
 
 #[test]
