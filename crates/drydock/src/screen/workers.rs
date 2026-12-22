@@ -7,12 +7,14 @@ use std::thread::{self, JoinHandle};
 
 use drydock_core::process::Cancel;
 
+use crate::cloudflare::Zones;
 use crate::op::Approvals;
 
 #[derive(Default)]
 pub struct Workers {
     cancel: Cancel,
     approvals: Approvals,
+    zones: Zones,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -24,6 +26,12 @@ impl Workers {
     /// What every `op` call of every worker adds to: the screen is one terminal session.
     pub fn approvals(&self) -> Approvals {
         self.approvals.clone()
+    }
+
+    /// What Cloudflare said of the token lately, which every plan, run and read of the screen
+    /// shares.
+    pub fn zones(&self) -> Zones {
+        self.zones.clone()
     }
 
     /// Runs `work` on its own thread; it is handed the handle that dropping the workers cancels.

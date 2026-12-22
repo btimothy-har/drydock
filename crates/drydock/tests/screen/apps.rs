@@ -87,13 +87,14 @@ fn tab(screen: &mut Screen) {
     screen.key(key(KeyCode::Tab));
 }
 
+// The form of orchard as `a` opens it, before Cloudflare has answered.
 fn form() -> Screen {
     let mut screen = on_home();
     screen.key(press('a'));
     screen
 }
 
-// The form of orchard on a Home whose Cloudflare item names `domains`, under tailnet example-tailnet.ts.net.
+// The form of orchard once Cloudflare has named `domains`, under tailnet example-tailnet.ts.net.
 pub fn form_with(domains: &[&str]) -> Screen {
     form_on("example-tailnet.ts.net", domains)
 }
@@ -104,11 +105,14 @@ pub fn form_on(tailnet: &str, domains: &[&str]) -> Screen {
         .map(|name| Zone::try_from((*name).to_owned()).unwrap());
     let mut screen = Screen::new(Home::default());
     screen.on(Msg::Unlocked(Ok(Some(Home {
-        cloudflare: Cloudflare::Domains(zones.collect()),
         tailnet: Some(Hostname::try_from(tailnet.to_owned()).unwrap()),
         ..home_of(&[tally()])
     }))));
     screen.key(press('a'));
+    screen.on(Msg::CloudflareRead {
+        fresh: false,
+        answer: Cloudflare::Domains(zones.collect()),
+    });
     screen
 }
 
@@ -276,7 +280,7 @@ fn a_on_a_server_or_an_app_opens_the_add_form_of_that_server_with_a_port_free_of
         assert_eq!(shown[3], format!("  Port          {port}"), "{case}");
         assert_eq!(shown[4], "  Private       [x]  <app>", "{case}");
         assert_eq!(
-            shown[5], "  Public        [ ]  off  (set up Cloudflare: c on Home)",
+            shown[5], "  Public        [ ]  off  (asking Cloudflare for the domains …)",
             "{case}"
         );
     }
@@ -563,27 +567,38 @@ fn the_public_address_names_the_app_typed_so_far_and_counts_domains_only_when_th
 }
 
 #[test]
-fn with_no_domain_to_choose_from_public_is_off_and_hears_no_key() {
-    let mut screen = form();
-    for _ in 0..3 {
-        tab(&mut screen);
-    }
-    let before = text(&screen);
+fn until_cloudflare_names_domains_public_hears_no_key() {
+    let unreadable = Cloudflare::Unreadable("no token".to_owned());
+    let table = [
+        ("asking", None),
+        ("no item", Some(Cloudflare::NotSet)),
+        ("an item that cannot be used", Some(unreadable)),
+        ("no answer", Some(Cloudflare::Refused("offline".to_owned()))),
+    ];
+    for (case, answer) in table {
+        let mut screen = form();
+        if let Some(answer) = answer {
+            screen.on(Msg::CloudflareRead {
+                fresh: false,
+                answer,
+            });
+        }
+        for _ in 0..3 {
+            tab(&mut screen);
+        }
+        let before = text(&screen);
 
-    for code in [
-        press(' '),
-        key(KeyCode::Left),
-        key(KeyCode::Right),
-        key(KeyCode::Backspace),
-    ] {
-        screen.key(code);
+        for code in [
+            press(' '),
+            key(KeyCode::Left),
+            key(KeyCode::Right),
+            key(KeyCode::Backspace),
+        ] {
+            screen.key(code);
 
-        assert_eq!(text(&screen), before);
+            assert_eq!(text(&screen), before, "{case}");
+        }
     }
-    assert_eq!(
-        rows(&screen, 80, 24)[5],
-        "  Public        [ ]  off  (set up Cloudflare: c on Home)"
-    );
 }
 
 #[test]
@@ -922,24 +937,4 @@ fn the_help_of_a_removal_plan_lists_p_only_where_the_removal_keeps_the_apps_data
         let found = text(&screen).lines().any(|shown| shown == row);
         assert_eq!(found, listed, "{case}");
     }
-}
-
-#[test]
-fn what_home_knows_of_the_cloudflare_item_is_still_known_after_a_run_reads_home_again() {
-    let kept = Cloudflare::Domains(vec![Zone::try_from("example.test".to_owned()).unwrap()]);
-    let mut screen = Screen::new(Home::default());
-    screen.on(Msg::Unlocked(Ok(Some(Home {
-        cloudflare: kept,
-        ..home_of(&[tally()])
-    }))));
-    screen.key(press('j'));
-    screen.key(press('x'));
-    screen.on(Msg::ServerPlanned(Ok(remove_plan())));
-    screen.key(press('y'));
-    ran(&mut screen, 2, Ending::Done, home_of(&[]));
-    screen.key(key(KeyCode::Enter));
-
-    screen.key(press('a'));
-
-    assert_eq!(rows(&screen, 80, 24)[5], "  Public        [ ]  off");
 }

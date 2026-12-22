@@ -12,6 +12,7 @@ use crossterm::event::{self, Event, KeyEventKind};
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner, Secret};
 
+use crate::cloudflare::Zones;
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::op::{Approvals, Item, OpClient};
@@ -68,10 +69,12 @@ fn start_unlock(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem) {
 
 // What a plan and a run need: the engine, and the store and the vault Home is read from again. A
 // plan runs on a runner that a quit cancels; a run is never cut halfway, and the screen does not
-// quit until it is over. The engine's own 1Password clients share the approvals the screen counts.
+// quit until it is over. The engine's own 1Password clients share the approvals the screen counts,
+// and its public addresses share what Cloudflare said lately in `zones`.
 fn with_engine(
     cancel: &Cancel,
     approvals: &Approvals,
+    zones: &Zones,
     cut_by_quit: bool,
     item: &Item,
     work: impl FnOnce(&Engine, &dyn Store, &str),
@@ -84,7 +87,9 @@ fn with_engine(
         None => Runner::mac(),
     };
     let workdir = Workdir::from_environment()?;
-    let engine = Engine::new(&runner, &store, &workdir, item).with_op(&op);
+    let engine = Engine::new(&runner, &store, &workdir, item)
+        .with_op(&op)
+        .with_zones(zones.clone());
     work(&engine, &store, op.vault());
     Ok(())
 }
@@ -92,13 +97,14 @@ fn with_engine(
 // After a first start the item was just made and is not in memory: the first plan reads it.
 fn start_plan(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, action: Action) {
     let approvals = workers.approvals();
+    let zones = workers.zones();
     workers.spawn(move |cancel| {
         let op = client(&approvals, Some(&cancel));
         let mut send = |msg| {
             let _ = tx.send(msg);
         };
         plan_server(&held, &op, &mut send, |item, send| {
-            with_engine(&cancel, &approvals, true, item, |engine, _, _| {
+            with_engine(&cancel, &approvals, &zones, true, item, |engine, _, _| {
                 plan_action(engine, &action, send);
             })
         });
@@ -114,16 +120,24 @@ fn start_run(
     stop: Arc<AtomicBool>,
 ) {
     let approvals = workers.approvals();
+    let zones = workers.zones();
     workers.spawn(move |cancel| {
         let op = client(&approvals, Some(&cancel));
         let mut send = |msg| {
             let _ = tx.send(msg);
         };
         run_server(&held, &op, &mut send, |item, send| {
-            with_engine(&cancel, &approvals, false, item, |engine, store, vault| {
-                let stopped = || stop.load(Ordering::Relaxed);
-                run_action(engine, store, vault, &action, &plan, &stopped, send);
-            })
+            with_engine(
+                &cancel,
+                &approvals,
+                &zones,
+                false,
+                item,
+                |engine, store, vault| {
+                    let stopped = || stop.load(Ordering::Relaxed);
+                    run_action(engine, store, vault, &action, &plan, &stopped, send);
+                },
+            )
         });
     });
 }
@@ -161,21 +175,25 @@ fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wa
 // 1Password take their time. A quit stops it.
 fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
     let approvals = workers.approvals();
+    let zones = workers.zones();
     workers.spawn(move |cancel| {
         let runner = Runner::mac().with_cancel(&cancel);
         let op = client(&approvals, Some(&cancel));
-        keep_action(&runner, &op, token, &mut |msg| {
+        keep_action(&runner, &op, &zones, token, &mut |msg| {
             let _ = tx.send(msg);
         });
     });
 }
 
-// The item is read again off the screen's thread, as 1Password takes its time. A quit stops it.
-fn start_read_cloudflare(workers: &mut Workers, tx: Sender<Msg>) {
+// What the token sees is asked of Cloudflare off the screen's thread, as the other reads are: the
+// item comes from 1Password and the domains from curl, which take their time. A quit stops it.
+fn start_read_cloudflare(workers: &mut Workers, tx: Sender<Msg>, fresh: bool) {
     let approvals = workers.approvals();
+    let zones = workers.zones();
     workers.spawn(move |cancel| {
+        let runner = Runner::mac().with_cancel(&cancel);
         let op = client(&approvals, Some(&cancel));
-        read_cloudflare_action(&op, &mut |msg| {
+        read_cloudflare_action(&runner, &op, &zones, fresh, &mut |msg| {
             let _ = tx.send(msg);
         });
     });
@@ -256,7 +274,9 @@ pub fn run() -> Result<()> {
                 Step::Stop => stop.store(true, Ordering::Relaxed),
                 Step::List(wanted) => start_list(&mut workers, tx.clone(), held.clone(), wanted),
                 Step::KeepCloudflare(token) => start_cloudflare(&mut workers, tx.clone(), token),
-                Step::ReadCloudflare => start_read_cloudflare(&mut workers, tx.clone()),
+                Step::ReadCloudflare { fresh } => {
+                    start_read_cloudflare(&mut workers, tx.clone(), fresh)
+                }
             }
         }
     }

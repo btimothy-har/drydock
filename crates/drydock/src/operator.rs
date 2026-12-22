@@ -59,10 +59,10 @@ pub fn first_start(
     if !titles.iter().any(|title| title == SSH_KEY_ITEM) {
         op.create_ssh_key_item()?;
     }
-    if let (Some(token), Some(found)) = (&first.cloudflare, &checked.cloudflare)
+    if let (Some(token), Some(_)) = (&first.cloudflare, &checked.cloudflare)
         && !titles.iter().any(|title| title == cloudflare::ITEM)
     {
-        cloudflare::make(op, token, found)?;
+        cloudflare::make(op, token)?;
     }
 
     let client_id = Secret::text(first.tailscale_client_id.clone())?;

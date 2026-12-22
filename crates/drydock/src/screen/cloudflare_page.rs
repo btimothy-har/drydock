@@ -1,6 +1,6 @@
-//! The Cloudflare page, opened by `c` on Home: the domains of the item when it is kept, and when it
-//! is not, the token typed here, with which one worker reads the domains Cloudflare shows it and
-//! keeps both in 1Password. The token is never drawn.
+//! The Cloudflare page, opened by `c` on Home: what Cloudflare says of the token when the item is
+//! kept, and when it is not, the token typed here, which one worker checks against Cloudflare
+//! and keeps in 1Password. The token is never drawn.
 
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
@@ -17,10 +17,14 @@ use super::draw_plan_run::indented;
 const LABEL: &str = "Cloudflare API token";
 
 enum State {
-    /// The worker is reading the item again, which Home may no longer match.
+    /// The worker is reading the item and asking Cloudflare what the token sees.
     Reading,
-    /// The item is kept: its domains, or why it cannot be read.
-    Listing(std::result::Result<Vec<Zone>, String>),
+    /// The item is kept and Cloudflare named these domains.
+    Listing(Vec<Zone>),
+    /// The item is kept and Cloudflare gave no domains; why.
+    Refused(String),
+    /// The item is kept and cannot be used; why.
+    Unreadable(String),
     Asking,
     Checking,
     Keeping,
@@ -58,12 +62,14 @@ impl CloudflarePage {
         matches!(self.state, State::Reading)
     }
 
-    /// The page for what the item says: the list when it is kept, else the field.
-    pub fn opened(cloudflare: &Cloudflare) -> CloudflarePage {
+    /// The page for what Cloudflare says of the token: the list when it answered, else the field
+    /// when there is no item.
+    pub fn opened(cloudflare: Cloudflare) -> CloudflarePage {
         let state = match cloudflare {
             Cloudflare::NotSet => State::Asking,
-            Cloudflare::Domains(domains) => State::Listing(Ok(domains.clone())),
-            Cloudflare::Unreadable(why) => State::Listing(Err(why.clone())),
+            Cloudflare::Domains(domains) => State::Listing(domains),
+            Cloudflare::Refused(why) => State::Refused(why),
+            Cloudflare::Unreadable(why) => State::Unreadable(why),
         };
         CloudflarePage {
             state,
@@ -86,7 +92,11 @@ impl CloudflarePage {
         match self.state {
             State::Reading if code == KeyCode::Esc => Heard::Home,
             State::Asking => self.asking_key(code, letter),
-            State::Listing(_) | State::Kept | State::Existing
+            State::Listing(_)
+            | State::Refused(_)
+            | State::Unreadable(_)
+            | State::Kept
+            | State::Existing
                 if matches!(code, KeyCode::Esc | KeyCode::Enter) =>
             {
                 Heard::Home
@@ -133,21 +143,15 @@ impl CloudflarePage {
         }
     }
 
-    /// How the worker ended, once per submission: only this ends the checking and keeping. The
-    /// domains of the item, when it is now there.
-    pub fn ended(&mut self, outcome: Result<Outcome>) -> Option<Vec<Zone>> {
+    /// How the worker ended, once per submission: only this ends the checking and keeping.
+    pub fn ended(&mut self, outcome: Result<Outcome>) {
         // A message when no worker is at work is not the end of a submission: nothing changes.
-        self.working()?;
-        let mut domains = None;
+        if self.working().is_none() {
+            return;
+        }
         match outcome {
-            Ok(Outcome::Made(made)) => {
-                self.state = State::Kept;
-                domains = Some(made);
-            }
-            Ok(Outcome::AlreadyThere(there)) => {
-                self.state = State::Existing;
-                domains = Some(there);
-            }
+            Ok(Outcome::Made) => self.state = State::Kept,
+            Ok(Outcome::AlreadyThere) => self.state = State::Existing,
             Ok(Outcome::CheckFailed) => self.state = State::Asking,
             Err(error) => {
                 self.state = State::Asking;
@@ -158,7 +162,6 @@ impl CloudflarePage {
                 ));
             }
         }
-        domains
     }
 
     pub fn header(&self) -> String {
@@ -170,7 +173,11 @@ impl CloudflarePage {
             State::Reading => "Esc back",
             State::Asking => "Enter continue   Esc back",
             State::Checking | State::Keeping => "Ctrl-c quit",
-            State::Listing(_) | State::Kept | State::Existing => "Enter or Esc back to Home",
+            State::Listing(_)
+            | State::Refused(_)
+            | State::Unreadable(_)
+            | State::Kept
+            | State::Existing => "Enter or Esc back to Home",
         }
     }
 
@@ -182,9 +189,18 @@ impl CloudflarePage {
             .map(|line| check_rows(std::slice::from_ref(line)))
             .unwrap_or_default();
         match &self.state {
-            State::Reading => rows.extend(indented("Reading the item from 1Password …")),
-            State::Listing(Ok(domains)) => rows.extend(listing_rows(domains, vault)),
-            State::Listing(Err(why)) => rows.extend(indented(&format!(
+            State::Reading => rows.extend(indented("Reading the item from 1Password and the domains from Cloudflare …")),
+            State::Listing(domains) => {
+                let mut head = indented("Domains the token sees in Cloudflare:");
+                head.extend(domains.iter().map(|domain| format!("    {domain}")));
+                rows.extend(with_stored_line(head));
+            }
+            State::Refused(why) => {
+                let mut head = indented("Cloudflare gave no domains:");
+                head.extend(indented(why));
+                rows.extend(with_stored_line(head));
+            }
+            State::Unreadable(why) => rows.extend(indented(&format!(
                 "The item \"{ITEM}\" in vault \"{vault}\" cannot be used: {why}"
             ))),
             State::Asking => rows.extend(self.asking_rows(vault, checked)),
@@ -222,7 +238,7 @@ impl CloudflarePage {
         ));
         rows.push(String::new());
         rows.extend(indented(&format!(
-            "drydock reads the domains the token can see in Cloudflare, read-only, then keeps the token and the domains in 1Password as item \"{ITEM}\" in vault \"{vault}\"."
+            "drydock reads the domains the token can see in Cloudflare, read-only, then keeps the token in 1Password as item \"{ITEM}\" in vault \"{vault}\"."
         )));
         rows.push(String::new());
         let dots = "•".repeat(chars(&self.token));
@@ -245,17 +261,9 @@ impl CloudflarePage {
     }
 }
 
-fn listing_rows(domains: &[Zone], vault: &str) -> Vec<String> {
-    let mut rows = indented(&format!(
-        "Domains kept in 1Password (item \"{ITEM}\" in vault \"{vault}\"):"
-    ));
-    rows.extend(domains.iter().map(|domain| format!("    {domain}")));
+// What the page says of the item last, after what Cloudflare said of the token.
+fn with_stored_line(mut rows: Vec<String>) -> Vec<String> {
     rows.push(String::new());
-    rows.extend(indented(
-        "The API token is kept there too and is not shown.",
-    ));
-    rows.extend(indented(
-        "To change either, delete the item in 1Password and press c again.",
-    ));
+    rows.extend(indented("Cloudflare API token is stored in 1Password."));
     rows
 }

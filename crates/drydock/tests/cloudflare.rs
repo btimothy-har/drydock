@@ -3,10 +3,12 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{FakeOp, NO_WAIT, runner_of, stepping, wait};
-use drydock::cloudflare::{Outcome, keep, read, required};
+use drydock::cloudflare::{Found, Outcome, Zones, keep, read, required};
 use drydock::op::OpClient;
-use drydock::vendor::Check;
+use drydock::vendor::{Check, Vendors};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
 use serde_json::json;
@@ -87,18 +89,14 @@ fn all_fields() -> Vec<(&'static str, &'static str, &'static str)> {
 }
 
 #[test]
-fn a_valid_token_lists_the_zones_it_sees_then_keeps_them_by_one_write_with_the_template_on_standard_input()
+fn a_valid_token_lists_the_zones_it_sees_then_keeps_the_token_by_one_write_with_the_template_on_standard_input()
  {
     let op = fresh();
     let page = zone_list(&[("beta.test", "acc123"), ("alpha.test", "acc123")], 1);
 
     let (result, reported) = kept(&op, in_harbor(&op), &[("zones-1", page, 0)]);
 
-    let Ok(Outcome::Made(domains)) = &result else {
-        panic!("{result:?}")
-    };
-    let names: Vec<_> = domains.iter().map(|zone| zone.as_str()).collect();
-    assert_eq!(names, ["alpha.test", "beta.test"]);
+    assert_eq!(result.unwrap(), Outcome::Made);
     assert_eq!(
         reported,
         [Check {
@@ -120,9 +118,7 @@ fn a_valid_token_lists_the_zones_it_sees_then_keeps_them_by_one_write_with_the_t
     assert_eq!(
         sent,
         json!({"title": "cloudflare", "category": "SECURE_NOTE", "fields": [
-            {"label": "cloudflare api token", "type": "CONCEALED", "value": TOKEN},
-            {"label": "domains", "type": "STRING", "value": "alpha.test beta.test"},
-            {"label": "account", "type": "STRING", "value": "acc123"}]})
+            {"label": "cloudflare api token", "type": "CONCEALED", "value": TOKEN}]})
     );
     for call in [1, 2] {
         let argv = op.argv(call).unwrap().join(" ");
@@ -142,13 +138,13 @@ fn a_list_of_several_pages_is_read_to_its_last_page() {
         ),
     ];
 
-    let (result, _) = kept(&op, op.child(), &zones);
+    let (result, reported) = kept(&op, op.child(), &zones);
 
-    let Ok(Outcome::Made(domains)) = &result else {
-        panic!("{result:?}")
-    };
-    let names: Vec<_> = domains.iter().map(|zone| zone.as_str()).collect();
-    assert_eq!(names, ["alpha.test", "beta.test"]);
+    assert_eq!(result.unwrap(), Outcome::Made);
+    assert_eq!(
+        reported[0].outcome,
+        Ok("token valid; 2 domains found: alpha.test, beta.test".to_owned())
+    );
     let urls: Vec<_> = [1, 2]
         .map(|n| op.curl_run(n).unwrap().0.last().unwrap().clone())
         .to_vec();
@@ -260,29 +256,25 @@ fn a_check_that_fails_is_reported_and_writes_nothing() {
 }
 
 #[test]
-fn an_item_that_is_already_there_is_an_outcome_with_its_domains_before_any_check_or_write() {
-    let op = FakeOp::new(&[(&item(&all_fields()), "", 0)]);
+fn an_item_that_is_already_there_is_an_outcome_before_any_check_or_write() {
+    let op = FakeOp::new(&[(&item(&all_fields()[..1]), "", 0)]);
 
     let (result, reported) = kept(&op, op.child(), &[]);
 
-    let Ok(Outcome::AlreadyThere(domains)) = &result else {
-        panic!("{result:?}")
-    };
-    let names: Vec<_> = domains.iter().map(|zone| zone.as_str()).collect();
-    assert_eq!(names, ["alpha.test", "beta.test"]);
+    assert_eq!(result.unwrap(), Outcome::AlreadyThere);
     assert!(reported.is_empty());
     assert!(op.curl_run(1).is_none() && op.argv(2).is_none());
 }
 
 #[test]
-fn an_item_that_is_there_but_not_whole_ends_the_submission_with_what_it_lacks() {
-    let op = FakeOp::new(&[(&item(&all_fields()[..1]), "", 0)]);
+fn an_item_that_is_there_without_the_token_ends_the_submission_with_what_it_lacks() {
+    let op = FakeOp::new(&[(&item(&all_fields()[1..]), "", 0)]);
 
     let (result, reported) = kept(&op, op.child(), &[]);
 
     let error = result.unwrap_err();
     assert!(
-        error.message.contains(r#"no field "domains""#),
+        error.message.contains(r#"no field "cloudflare api token""#),
         "{}",
         error.message
     );
@@ -330,20 +322,12 @@ fn nobody_approving_1password_ends_the_keep_before_curl_is_run() {
 }
 
 #[test]
-fn the_kept_item_reads_back_as_the_credential_and_asks_op_once_and_curl_never() {
+fn an_item_that_still_has_domains_and_account_fields_reads_as_the_token_alone() {
     let op = FakeOp::new(&[(&item(&all_fields()), "", 0)]);
 
-    let credential = read(&op.child()).unwrap().unwrap();
+    let token = read(&op.child()).unwrap().unwrap();
 
-    let names: Vec<_> = credential
-        .domains
-        .iter()
-        .map(|zone| zone.as_str())
-        .collect();
-    assert_eq!(names, ["alpha.test", "beta.test"]);
-    assert_eq!(credential.account.as_str(), "acc123");
-    assert_eq!(op.reveal(&credential.token), TOKEN);
-    assert!(!format!("{credential:?}").contains(TOKEN));
+    assert_eq!(op.reveal(&token), TOKEN);
     assert_eq!(op.recorded("count").unwrap(), "1\n");
     assert!(op.curl_run(1).is_none() && op.argv(2).is_none());
 }
@@ -368,39 +352,97 @@ fn with_no_item_the_plain_path_says_what_is_missing_and_starts_nothing() {
 }
 
 #[test]
-fn an_item_that_lacks_a_field_or_holds_a_bad_domain_is_an_error_naming_what_to_do() {
-    let edit = "edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home";
-    let mut bad_domain = all_fields();
-    bad_domain[1].2 = "alpha.test Not-A-Name";
-    let mut cases = vec![(
-        "a bad domain",
-        item(&bad_domain),
-        "the item \"cloudflare\" has a domain that is not a name like example.test: edit it in the 1Password app".to_owned(),
-    )];
-    let mut no_domain = all_fields();
-    no_domain[1].2 = " , ";
-    cases.push((
-        "an emptied domain list",
-        item(&no_domain),
-        format!("the item \"cloudflare\" names no domain: {edit}"),
-    ));
-    for (i, label) in ["cloudflare api token", "domains", "account"]
-        .iter()
-        .enumerate()
-    {
-        let mut fields = all_fields();
-        fields.remove(i);
-        cases.push((
-            "a missing field",
-            item(&fields),
-            format!("the item \"cloudflare\" has no field \"{label}\": {edit}"),
-        ));
-    }
-    for (case, existing, want) in cases {
-        let op = FakeOp::new(&[(&existing, "", 0)]);
+fn an_item_without_the_token_field_is_an_error_naming_the_field_and_what_to_do() {
+    let op = FakeOp::new(&[(&item(&all_fields()[1..]), "", 0)]);
 
-        let error = read(&op.child()).unwrap_err();
+    let error = read(&op.child()).err().unwrap();
 
-        assert_eq!(error.message, want, "{case}");
-    }
+    assert_eq!(
+        error.message,
+        "the item \"cloudflare\" has no field \"cloudflare api token\": edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home"
+    );
+}
+
+// The page of zones the stand-in `curl` answers to the list; calling again with other zones
+// changes the answer of the same stand-in.
+fn answering(op: &FakeOp, zones: &[(&str, &str)]) -> std::path::PathBuf {
+    op.curl(&[("zones-1", &zone_list(zones, 1), 0)])
+}
+
+// How many times the stand-in `curl` was run.
+fn asks(op: &FakeOp) -> usize {
+    (1..).take_while(|&n| op.curl_run(n).is_some()).count()
+}
+
+fn names(found: &Found) -> Vec<&str> {
+    found.domains.iter().map(|zone| zone.as_str()).collect()
+}
+
+#[test]
+fn two_asks_inside_the_ttl_are_answered_by_cloudflare_once() {
+    let op = FakeOp::new(&[]);
+    let runner = runner_of(&[("DRYDOCK_CURL", &answering(&op, &[("alpha.test", "acc1")]))]);
+    let vendors = Vendors::new(&runner);
+    let zones = Zones::default();
+    let first = zones.get(&vendors, &token()).unwrap();
+    answering(&op, &[("beta.test", "acc1")]);
+
+    let second = zones.get(&vendors, &token()).unwrap();
+
+    assert_eq!(
+        (names(&first), names(&second)),
+        (vec!["alpha.test"], vec!["alpha.test"])
+    );
+    assert_eq!(asks(&op), 1);
+}
+
+#[test]
+fn an_answer_older_than_the_ttl_is_asked_again() {
+    let op = FakeOp::new(&[]);
+    let runner = runner_of(&[("DRYDOCK_CURL", &answering(&op, &[("alpha.test", "acc1")]))]);
+    let vendors = Vendors::new(&runner);
+    let zones = Zones::with_ttl(Duration::ZERO);
+    zones.get(&vendors, &token()).unwrap();
+    answering(&op, &[("beta.test", "acc1")]);
+
+    let second = zones.get(&vendors, &token()).unwrap();
+
+    assert_eq!(names(&second), ["beta.test"]);
+    assert_eq!(asks(&op), 2);
+}
+
+#[test]
+fn an_ask_that_fails_leaves_the_answer_kept_as_it_was() {
+    let op = FakeOp::new(&[]);
+    let runner = runner_of(&[("DRYDOCK_CURL", &answering(&op, &[("alpha.test", "acc1")]))]);
+    let vendors = Vendors::new(&runner);
+    let zones = Zones::default();
+    zones.get(&vendors, &token()).unwrap();
+    op.curl(&[("zones-1", "", 22)]);
+    assert_eq!(
+        zones.fresh(&vendors, &token()).unwrap_err().message,
+        REFUSED
+    );
+    answering(&op, &[("beta.test", "acc1")]);
+
+    let next = zones.get(&vendors, &token()).unwrap();
+
+    assert_eq!(names(&next), ["alpha.test"]);
+    assert_eq!(asks(&op), 2);
+}
+
+#[test]
+fn an_ask_that_fails_is_not_kept() {
+    let op = FakeOp::new(&[]);
+    let curl = op.curl(&[("zones-1", "", 22)]);
+    let runner = runner_of(&[("DRYDOCK_CURL", &curl)]);
+    let vendors = Vendors::new(&runner);
+    let zones = Zones::default();
+    assert_eq!(zones.get(&vendors, &token()).unwrap_err().message, REFUSED);
+    answering(&op, &[("alpha.test", "acc1")]);
+
+    let second = zones.get(&vendors, &token()).unwrap();
+
+    assert_eq!(names(&second), ["alpha.test"]);
+    assert_eq!(asks(&op), 2);
 }

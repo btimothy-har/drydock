@@ -10,6 +10,7 @@ use app_rig::{
     Apps, Entry, Fault, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, User, add, held_app, lantern,
     only_reads, story, tally,
 };
+use drydock::cloudflare::Zones;
 use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
 use drydock::model::App;
@@ -242,6 +243,24 @@ fn no_stop_is_asked_after_the_servers_call_of_an_add_with_no_wait() {
     let went = apps.go(&lantern(), &app_rig::stop_from(3));
 
     assert_eq!(went.ending(), Ending::Done);
+}
+
+#[test]
+fn two_plans_of_a_public_add_sharing_the_answers_ask_cloudflare_for_the_domains_once() {
+    let apps = Apps::new();
+    apps.finds(&CLOUDFLARE);
+    let zones = Zones::default();
+
+    for _ in 0..2 {
+        let engine = apps.engine().with_zones(zones.clone());
+        engine.plan(&lantern()).unwrap();
+    }
+
+    let asked = apps.world.recorded("zones-asked");
+    assert_eq!(
+        asked.lines().collect::<Vec<_>>(),
+        ["https://api.cloudflare.com/client/v4/zones?page=1&per_page=50"]
+    );
 }
 
 #[test]

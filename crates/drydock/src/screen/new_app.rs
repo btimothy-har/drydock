@@ -1,14 +1,15 @@
 //! The add-app form: the app's name and port, and a switch for each of its two addresses, the
-//! public one with a choice of domain.
+//! public one with a choice of domain, which Cloudflare names once it has answered.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, Zone};
 
+use crate::cloudflare::ITEM;
 use crate::engine::{Action, free_port};
 
 use super::draw::{TEXT_WIDTH, chars, clipped};
-use super::{Home, Step};
+use super::{Cloudflare, Home, Step};
 
 pub const LABELS: [&str; 4] = ["App name", "Port", "Private", "Public"];
 pub const PRIVATE: usize = 2;
@@ -42,7 +43,8 @@ pub struct NewApp {
     /// Whether the app has a Tailscale Service, named after the app.
     private: bool,
     tailnet: Option<Hostname>,
-    domains: Vec<Zone>,
+    /// What Cloudflare said of the token; none while the form waits for it.
+    cloudflare: Option<Cloudflare>,
     public: bool,
     /// The domain Public is on, or comes back on, as an index of `domains`.
     domain: usize,
@@ -59,14 +61,9 @@ fn port_of(text: &str) -> Result<Port, String> {
 
 impl NewApp {
     /// The form for an app on `server`, with `port` in the Port field when one is free, and the
-    /// `domains` of the Cloudflare item for Public to choose from, and the `tailnet` the Private
-    /// address is under when it is known. Private starts on, Public off.
-    pub fn new(
-        server: ServerName,
-        port: Option<Port>,
-        domains: Vec<Zone>,
-        tailnet: Option<Hostname>,
-    ) -> NewApp {
+    /// `tailnet` the Private address is under when it is known. Private starts on, Public off,
+    /// and Public offers no domain until `hears` is told them.
+    pub fn new(server: ServerName, port: Option<Port>, tailnet: Option<Hostname>) -> NewApp {
         let port = port.map(|port| port.to_string()).unwrap_or_default();
         NewApp {
             server,
@@ -76,9 +73,31 @@ impl NewApp {
             error: None,
             private: true,
             tailnet,
-            domains,
+            cloudflare: None,
             public: false,
             domain: 0,
+        }
+    }
+
+    /// Takes what Cloudflare said of the token. Only the first answer counts, whichever ask it
+    /// answers: a later one must not change the choices under a person's hand.
+    pub fn hears(&mut self, answer: Cloudflare) {
+        self.cloudflare.get_or_insert(answer);
+    }
+
+    // The domains Public can choose from: none until Cloudflare names some.
+    fn offered(&self) -> &[Zone] {
+        match &self.cloudflare {
+            Some(Cloudflare::Domains(domains)) => domains,
+            _ => &[],
+        }
+    }
+
+    /// Why there are no domains to choose from, in full, for the page to draw under the fields.
+    pub fn why_no_domains(&self) -> Option<&str> {
+        match &self.cloudflare {
+            Some(Cloudflare::Unreadable(why) | Cloudflare::Refused(why)) => Some(why),
+            _ => None,
         }
     }
 
@@ -135,7 +154,7 @@ impl NewApp {
                     .map_err(|why| (PRIVATE, why))?;
                 let public = self
                     .public
-                    .then(|| Hostname::try_from(format!("{app}.{}", self.domains[self.domain])))
+                    .then(|| Hostname::try_from(format!("{app}.{}", self.offered()[self.domain])))
                     .transpose()
                     .map_err(|why| (PUBLIC, why))?;
                 Ok(Action::AddApp {
@@ -165,14 +184,14 @@ impl NewApp {
     fn switch(&mut self) {
         if self.focus == PRIVATE {
             self.private = !self.private;
-        } else if !self.domains.is_empty() {
+        } else if !self.offered().is_empty() {
             self.public = !self.public;
         }
     }
 
     // The arrows pick the next or the previous domain round the ends; Public is on, so one is.
     fn pick_domain(&mut self, code: KeyCode) {
-        let count = self.domains.len();
+        let count = self.offered().len();
         self.domain = if code == KeyCode::Left {
             (self.domain + count - 1) % count
         } else {
@@ -185,10 +204,10 @@ impl NewApp {
     pub fn keys_named(&self) -> (bool, bool) {
         let switches = match self.focus {
             PRIVATE => true,
-            PUBLIC => !self.domains.is_empty(),
+            PUBLIC => !self.offered().is_empty(),
             _ => false,
         };
-        let picks = self.focus == PUBLIC && self.public && self.domains.len() > 1;
+        let picks = self.focus == PUBLIC && self.public && self.offered().len() > 1;
         (switches, picks)
     }
 
@@ -222,13 +241,24 @@ impl NewApp {
     }
 
     /// What the Public row shows: its switch, the choice of domain beside the address when there
-    /// is more than one; with no domain to choose from, how to get one.
+    /// is more than one; with no domain to choose from, why not.
     pub fn public_shown(&self) -> String {
-        if self.domains.is_empty() {
-            return "[ ]  off  (set up Cloudflare: c on Home)".to_owned();
+        let domains = self.offered();
+        if domains.is_empty() {
+            let why = match &self.cloudflare {
+                None => "asking Cloudflare for the domains …".to_owned(),
+                Some(Cloudflare::NotSet) => "set up Cloudflare: c on Home".to_owned(),
+                Some(Cloudflare::Unreadable(_)) => {
+                    format!("the item \"{ITEM}\" cannot be used: c on Home")
+                }
+                Some(Cloudflare::Refused(_) | Cloudflare::Domains(_)) => {
+                    "no domains from Cloudflare".to_owned()
+                }
+            };
+            return format!("[ ]  off  ({why})");
         }
-        let address = format!("{}.{}", self.app_typed(), self.domains[self.domain]);
-        let count = self.domains.len();
+        let address = format!("{}.{}", self.app_typed(), domains[self.domain]);
+        let count = domains.len();
         let tail = if count > 1 {
             format!("   ‹ {} of {count} ›", self.domain + 1)
         } else {

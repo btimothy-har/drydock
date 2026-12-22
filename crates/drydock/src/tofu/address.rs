@@ -11,7 +11,7 @@ use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, Zone
 use serde::Serialize;
 
 use super::{Inputs, Summary};
-use crate::cloudflare::{Credential, ITEM};
+use crate::cloudflare::Credential;
 use crate::engine::plan::{Account, Step, Verb};
 use crate::model::{App, Settings};
 
@@ -23,11 +23,6 @@ const SERVICE: &str = "tailscale_service";
 const TUNNEL: &str = "cloudflare_zero_trust_tunnel_cloudflared";
 const ROUTE: &str = "cloudflare_zero_trust_tunnel_cloudflared_config";
 const RECORD: &str = "cloudflare_dns_record";
-
-// Said after what is wrong with a public host: both ways out end in the same item.
-fn edit_cloudflare() -> String {
-    format!("edit the item \"{ITEM}\" in 1Password, or set Cloudflare up on the drydock screen")
-}
 
 #[derive(Serialize)]
 struct Wanted<'a> {
@@ -68,15 +63,13 @@ impl Addresses {
                 (None, _) => None,
                 (Some(host), None) => {
                     return Err(Error::failure(format!(
-                        "{host} needs Cloudflare, which is not set up: {}",
-                        edit_cloudflare()
+                        "{host} needs Cloudflare, which is not set up: set it up on the drydock screen (key c on Home)"
                     )));
                 }
                 (Some(host), Some(credential)) => {
                     let zone = zone_of(host, &credential.domains).ok_or_else(|| {
                         Error::failure(format!(
-                            "{host} is under none of the domains of the Cloudflare item: {}",
-                            edit_cloudflare()
+                            "{host} is under none of the domains the token sees in Cloudflare: give the token Zone Read for that domain in Cloudflare"
                         ))
                     })?;
                     Some(zone)

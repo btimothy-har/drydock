@@ -26,6 +26,7 @@ type Planned = (&'static str, fn(&Apps), Action);
 
 const ZONE: &str = r#"{"success":true,"result":[{"id":"zone1"}]}"#;
 const RECORD: &str = r#"{"success":true,"result":[{"id":"rec1"}]}"#;
+const DOES_NOT_ANSWER: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
 const NO_ZONE: &str = r#"{"success":true,"result":[]}"#;
 
 // What `tofu plan` prints for the one object `action`d.
@@ -81,6 +82,12 @@ fn lantern_lookups(apps: &Apps, zone: Option<&str>, record: Option<&str>) {
     }
 }
 
+// The token is kept in 1Password, and Cloudflare does not answer the list of its zones.
+fn silent_cloudflare(apps: &Apps) {
+    apps.world.put_cloudflare_item();
+    apps.world.unset("curl-out.zones-1");
+}
+
 #[test]
 fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_nothing_changed() {
     // (the case, what is given, the action, what it is refused with)
@@ -98,19 +105,19 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
         ),
         (
-            "a public host under none of the item's domains",
+            "a public host under none of the domains Cloudflare says",
             |apps| apps.world.put_cloudflare_item(),
             add("lantern", Some(18090), None, Some("lantern.other.test")),
-            "lantern.other.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
+            "lantern.other.test is under none of the domains the token sees in Cloudflare: give the token Zone Read for that domain in Cloudflare",
         ),
         (
             "a public host that only ends as a domain's name does",
             |apps| apps.world.put_cloudflare_item(),
             add("lantern", Some(18090), None, Some("badexample.test")),
-            "badexample.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
+            "badexample.test is under none of the domains the token sees in Cloudflare: give the token Zone Read for that domain in Cloudflare",
         ),
         (
-            "a public host that is not the app under a domain of the item",
+            "a public host that is not the app under a domain Cloudflare says",
             |apps| apps.world.put_cloudflare_item(),
             add(
                 "lantern",
@@ -118,7 +125,22 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 None,
                 Some("lantern.sub.example.test"),
             ),
-            "lantern.sub.example.test is not lantern under a domain of the Cloudflare item: its domains are example.test: add the app under one of them",
+            "lantern.sub.example.test is not lantern under a domain the token sees in Cloudflare: those domains are example.test: add the app under one of them",
+        ),
+        (
+            "a public host and Cloudflare not answering",
+            silent_cloudflare,
+            lantern(),
+            DOES_NOT_ANSWER,
+        ),
+        (
+            "a public app held and Cloudflare not answering",
+            |apps| {
+                silent_cloudflare(apps);
+                holds(apps, "lantern", public_app("lantern.example.test", true));
+            },
+            remove_app("lantern", false),
+            DOES_NOT_ANSWER,
         ),
         (
             "a plan that also changes the machine",
@@ -268,6 +290,19 @@ fn an_add_of_an_address_this_server_already_made_is_planned_without_reading_the_
 
         assert!(planned.is_ok(), "{made}: {planned:?}");
     }
+}
+
+#[test]
+fn a_private_add_is_planned_while_cloudflare_does_not_answer_and_never_asks_it() {
+    let apps = Apps::new();
+    silent_cloudflare(&apps);
+    apps.world
+        .set("plan-summary", &plans(SERVICE_TALLY, "replace"));
+
+    let (planned, _) = apps.plan(&tally());
+
+    assert!(planned.is_ok(), "{planned:?}");
+    assert_eq!(apps.world.recorded("zones-asked"), "");
 }
 
 #[test]

@@ -1,14 +1,16 @@
-//! The Cloudflare page opened by `c` on Home: the domains of the item when it is kept, else its
-//! token field, what it shows while the credential is checked and kept, and where each way out leads.
+//! The Cloudflare page opened by `c` on Home: what Cloudflare says of the token when the item is
+//! kept, else its token field, what it shows while the credential is checked and kept, and where
+//! each way out leads; and the domains the add form offers as Cloudflare answers it.
 
 use crossterm::event::KeyCode;
 use drydock::cloudflare::Outcome;
+use drydock::engine::Action;
 use drydock::screen::{Cloudflare, Home, Msg, Screen, Step};
 use drydock::vendor::Check;
 use drydock_core::error::Error;
 use drydock_core::types::Zone;
 
-use super::apps::{home_of, public_lantern, tally};
+use super::apps::{filled, form_with, home_of, public_lantern, tally};
 use super::home;
 use super::*;
 
@@ -22,6 +24,9 @@ const WORKING_BAR: &str = "Ctrl-c quit";
 const CHECKING: &str = "  Checking each credential, read-only:";
 const OK_LINE: &str = "   Cloudflare     ok   token valid; 1 domain found: example.test";
 const NOT_WRITTEN: &str = "  Nothing was written to 1Password. Fix what failed, then press Enter.";
+const STORED: &str = "  Cloudflare API token is stored in 1Password.";
+const ASKING_ROW: &str = "  Public        [ ]  off  (asking Cloudflare for the domains …)";
+const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
 
 fn zones(names: &[&str]) -> Vec<Zone> {
     names
@@ -30,39 +35,57 @@ fn zones(names: &[&str]) -> Vec<Zone> {
         .collect()
 }
 
-// Home as the unlock read it, with what it found of the Cloudflare item.
-fn on_home(cloudflare: Cloudflare) -> Screen {
+// Home as the unlock read it.
+fn on_home() -> Screen {
     let mut screen = Screen::new(Home::default());
     screen.on(Msg::Unlocked(Ok(Some(Home {
         vault: VAULT.to_owned(),
-        cloudflare,
         ..Home::default()
     }))));
     screen
 }
 
-// The page of an item that is not set up, opened by `c`.
+// Home with orchard and its app tally, the mark on orchard.
+fn on_orchard() -> Screen {
+    let mut screen = Screen::new(Home::default());
+    screen.on(Msg::Unlocked(Ok(Some(home_of(&[tally()])))));
+    screen
+}
+
+// The page `c` opens, once Cloudflare has answered.
+fn opened(answer: Cloudflare) -> Screen {
+    let mut screen = on_home();
+    screen.key(press('c'));
+    screen.on(Msg::CloudflareRead {
+        fresh: true,
+        answer,
+    });
+    screen
+}
+
+// The page of an item that is not set up.
 fn asking() -> Screen {
-    let mut screen = on_home(Cloudflare::NotSet);
-    screen.key(press('c'));
-    screen.on(Msg::CloudflareRead(Cloudflare::NotSet));
-    screen
+    opened(Cloudflare::NotSet)
 }
 
-// The page of an item that is kept, opened by `c`.
+// The page of an item that is kept.
 fn listing() -> Screen {
-    let mut screen = on_home(Cloudflare::NotSet);
-    screen.key(press('c'));
-    screen.on(Msg::CloudflareRead(Cloudflare::Domains(zones(&[
-        "example.test",
-        "other.test",
-    ]))));
-    screen
+    opened(Cloudflare::Domains(zones(&["example.test", "other.test"])))
 }
 
-// The page while the item is read again.
+// The page of an item that is kept, when Cloudflare gave no domains.
+fn silent() -> Screen {
+    opened(Cloudflare::Refused(REFUSED.to_owned()))
+}
+
+// The page of an item that is there and cannot be used.
+fn unusable() -> Screen {
+    opened(Cloudflare::Unreadable("it has no token".to_owned()))
+}
+
+// The page while Cloudflare is asked.
 fn reading() -> Screen {
-    let mut screen = on_home(Cloudflare::NotSet);
+    let mut screen = on_home();
     screen.key(press('c'));
     screen
 }
@@ -109,18 +132,13 @@ fn failed_check() -> Msg {
 fn made() -> Screen {
     let mut screen = checking();
     screen.on(ok_check());
-    screen.on(Msg::CloudflareKept(Ok(Outcome::Made(zones(&[
-        "example.test",
-    ])))));
+    screen.on(Msg::CloudflareKept(Ok(Outcome::Made)));
     screen
 }
 
 fn found() -> Screen {
     let mut screen = checking();
-    screen.on(Msg::CloudflareKept(Ok(Outcome::AlreadyThere(zones(&[
-        "example.test",
-        "other.test",
-    ])))));
+    screen.on(Msg::CloudflareKept(Ok(Outcome::AlreadyThere)));
     screen
 }
 
@@ -134,8 +152,7 @@ fn asking_page(token: &str, below: &[&str]) -> String {
         "  Cloudflare is not set up, and the public address of an app needs it.",
         "",
         "  drydock reads the domains the token can see in Cloudflare, read-only, then",
-        "  keeps the token and the domains in 1Password as item \"cloudflare\" in vault",
-        "  \"ops\".",
+        "  keeps the token in 1Password as item \"cloudflare\" in vault \"ops\".",
         "",
         &token,
     ];
@@ -161,27 +178,28 @@ fn checking_page() -> String {
 fn listing_page(domains: &[&str]) -> String {
     let rule = rule();
     let listed: Vec<String> = domains.iter().map(|name| format!("    {name}")).collect();
-    let mut top = vec![
-        HEADER,
-        &rule,
-        "  Domains kept in 1Password (item \"cloudflare\" in vault \"ops\"):",
-    ];
+    let mut top = vec![HEADER, &rule, "  Domains the token sees in Cloudflare:"];
     top.extend(listed.iter().map(String::as_str));
-    top.extend([
-        "",
-        "  The API token is kept there too and is not shown.",
-        "  To change either, delete the item in 1Password and press c again.",
-    ]);
+    top.extend(["", STORED]);
     page(&top, BACK_BAR)
 }
 
 #[test]
-fn c_on_home_opens_the_page_for_what_the_item_says() {
+fn c_on_home_shows_what_cloudflare_says_of_the_token() {
     let rule = rule();
-    let unusable = [
+    let unusable_page = [
         HEADER,
         &rule,
-        "  The item \"cloudflare\" in vault \"ops\" cannot be used: it names no domain",
+        "  The item \"cloudflare\" in vault \"ops\" cannot be used: it has no token",
+    ];
+    let silent_page = [
+        HEADER,
+        &rule,
+        "  Cloudflare gave no domains:",
+        "  Cloudflare refused the token or did not answer: check that it is an active",
+        "  API token with zone read, and that this Mac is online",
+        "",
+        STORED,
     ];
     let table = [
         ("no item", Cloudflare::NotSet, asking_page("", &[])),
@@ -192,15 +210,23 @@ fn c_on_home_opens_the_page_for_what_the_item_says() {
         ),
         (
             "an item that cannot be used",
-            Cloudflare::Unreadable("it names no domain".to_owned()),
-            page(&unusable, BACK_BAR),
+            Cloudflare::Unreadable("it has no token".to_owned()),
+            page(&unusable_page, BACK_BAR),
+        ),
+        (
+            "an item and no domains",
+            Cloudflare::Refused(REFUSED.to_owned()),
+            page(&silent_page, BACK_BAR),
         ),
     ];
     for (case, cloudflare, want) in table {
-        let mut screen = on_home(Cloudflare::NotSet);
+        let mut screen = on_home();
         screen.key(press('c'));
 
-        screen.on(Msg::CloudflareRead(cloudflare));
+        screen.on(Msg::CloudflareRead {
+            fresh: true,
+            answer: cloudflare,
+        });
 
         assert_eq!(text(&screen), want, "{case}");
     }
@@ -213,6 +239,16 @@ fn a_key_that_leaves_the_page_goes_back_to_home() {
         ("enter on the list", listing(), KeyCode::Enter),
         ("esc on the fields", asking(), KeyCode::Esc),
         ("esc while the item is read", reading(), KeyCode::Esc),
+        (
+            "esc when Cloudflare gave no domains",
+            silent(),
+            KeyCode::Esc,
+        ),
+        (
+            "enter on an item that cannot be used",
+            unusable(),
+            KeyCode::Enter,
+        ),
         ("esc after the item was kept", made(), KeyCode::Esc),
         ("enter after the item was kept", made(), KeyCode::Enter),
         ("enter after the item was found", found(), KeyCode::Enter),
@@ -226,48 +262,273 @@ fn a_key_that_leaves_the_page_goes_back_to_home() {
 }
 
 #[test]
-fn c_reads_the_item_again_and_shows_that_it_does_until_the_answer() {
-    let mut screen = on_home(Cloudflare::Domains(zones(&["example.test"])));
+fn c_asks_for_the_answer_of_cloudflare_itself_and_shows_that_it_does_until_it_comes() {
+    let mut screen = on_home();
 
     let step = screen.key(press('c'));
 
-    assert!(matches!(step, Step::ReadCloudflare));
+    assert!(matches!(step, Step::ReadCloudflare { fresh: true }));
     let rule = rule();
-    let reading = [HEADER, &rule, "  Reading the item from 1Password …"];
+    let reading = [
+        HEADER,
+        &rule,
+        "  Reading the item from 1Password and the domains from Cloudflare …",
+    ];
     assert_eq!(text(&screen), page(&reading, "Esc back"));
 }
 
 #[test]
-fn the_add_form_offers_what_the_last_read_of_the_item_found() {
-    let hint = "  Public        [ ]  off  (set up Cloudflare: c on Home)";
+fn a_opens_the_add_form_at_once_and_asks_for_the_domains_cloudflare_said_lately() {
+    let mut screen = on_orchard();
+
+    let step = screen.key(press('a'));
+
+    assert!(matches!(step, Step::ReadCloudflare { fresh: false }));
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
+    assert_eq!(shown[5], ASKING_ROW);
+}
+
+#[test]
+fn the_answer_of_cloudflare_is_what_the_public_row_then_says() {
+    let unreadable = Cloudflare::Unreadable("it has no token".to_owned());
     let table = [
         (
-            "an item made since",
-            Cloudflare::NotSet,
+            "domains",
             Cloudflare::Domains(zones(&["example.test"])),
-            false,
+            "[ ]  off",
         ),
         (
-            "an item deleted since",
-            Cloudflare::Domains(zones(&["example.test"])),
+            "no item",
             Cloudflare::NotSet,
-            true,
+            "[ ]  off  (set up Cloudflare: c on Home)",
+        ),
+        (
+            "an item that cannot be used",
+            unreadable,
+            "[ ]  off  (the item \"cloudflare\" cannot be used: c on Home)",
+        ),
+        (
+            "no domains",
+            Cloudflare::Refused(REFUSED.to_owned()),
+            "[ ]  off  (no domains from Cloudflare)",
         ),
     ];
-    for (case, before, read, offers_setup) in table {
-        let mut screen = Screen::new(Home::default());
-        screen.on(Msg::Unlocked(Ok(Some(Home {
-            cloudflare: before,
-            ..home_of(&[tally()])
-        }))));
-        screen.key(press('c'));
-        screen.on(Msg::CloudflareRead(read));
-        screen.key(key(KeyCode::Esc));
-
+    for (case, answer, shown) in table {
+        let mut screen = on_orchard();
         screen.key(press('a'));
 
-        assert_eq!(rows(&screen, 80, 24)[5] == hint, offers_setup, "{case}");
+        screen.on(Msg::CloudflareRead {
+            fresh: false,
+            answer,
+        });
+
+        let public = format!("  Public        {shown}");
+        assert_eq!(rows(&screen, 80, 24)[5], public, "{case}");
     }
+}
+
+#[test]
+fn why_there_are_no_domains_is_given_in_full_under_the_fields_and_after_a_refused_field() {
+    let reason = [
+        "  Cloudflare refused the token or did not answer: check that it is an active",
+        "  API token with zone read, and that this Mac is online",
+    ];
+    let refusal = "  Give the port the app listens on";
+    let refused = || Cloudflare::Refused(REFUSED.to_owned());
+    let table = [
+        (
+            "on its own",
+            refused(),
+            false,
+            vec!["", reason[0], reason[1]],
+        ),
+        (
+            "after a refused field",
+            refused(),
+            true,
+            vec!["", refusal, "", reason[0], reason[1]],
+        ),
+        (
+            "an item that cannot be used",
+            Cloudflare::Unreadable("it has no token".to_owned()),
+            false,
+            vec!["", "  it has no token"],
+        ),
+    ];
+    for (case, answer, refused, below) in table {
+        let mut screen = filled("loom", Some(""));
+        screen.on(Msg::CloudflareRead {
+            fresh: false,
+            answer,
+        });
+        if refused {
+            screen.key(key(KeyCode::Enter));
+        }
+
+        let shown = rows(&screen, 80, 24);
+
+        assert_eq!(shown[6..6 + below.len()], below[..], "{case}");
+    }
+}
+
+#[test]
+fn private_and_enter_work_whatever_cloudflare_has_said_or_not_yet() {
+    let table = [
+        ("nothing yet", None),
+        ("no item", Some(Cloudflare::NotSet)),
+        (
+            "an item that cannot be used",
+            Some(Cloudflare::Unreadable("it has no token".to_owned())),
+        ),
+        ("no domains", Some(Cloudflare::Refused(REFUSED.to_owned()))),
+    ];
+    for (case, answer) in table {
+        let mut screen = on_orchard();
+        screen.key(press('a'));
+        if let Some(answer) = answer {
+            screen.on(Msg::CloudflareRead {
+                fresh: false,
+                answer,
+            });
+        }
+        type_text(&mut screen, "loom");
+        screen.key(key(KeyCode::Tab));
+        screen.key(key(KeyCode::Tab));
+        screen.key(press(' '));
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanServer(Action::AddApp {
+            private, public, ..
+        }) = step
+        else {
+            panic!("{case}: {step:?}");
+        };
+        assert_eq!((private, public), (None, None), "{case}");
+    }
+}
+
+#[test]
+fn an_answer_that_comes_after_the_person_typed_loses_nothing() {
+    let mut screen = on_orchard();
+    screen.key(press('a'));
+    type_text(&mut screen, "loom");
+    screen.key(key(KeyCode::Tab));
+    type_text(&mut screen, "1");
+    let before = rows(&screen, 80, 24);
+
+    screen.on(Msg::CloudflareRead {
+        fresh: false,
+        answer: Cloudflare::Domains(zones(&["example.test"])),
+    });
+
+    let after = rows(&screen, 80, 24);
+    assert_eq!(after[..5], before[..5]);
+    assert_eq!(after[5], "  Public        [ ]  off");
+}
+
+#[test]
+fn an_answer_that_comes_while_the_plan_is_made_is_on_the_form_the_refusal_returns_to() {
+    let mut screen = on_orchard();
+    screen.key(press('a'));
+    type_text(&mut screen, "loom");
+    assert!(matches!(
+        screen.key(key(KeyCode::Enter)),
+        Step::PlanServer(_)
+    ));
+    screen.on(Msg::CloudflareRead {
+        fresh: false,
+        answer: Cloudflare::Domains(zones(&["example.test"])),
+    });
+
+    screen.on(Msg::ServerPlanned(Err(Error::failure("no plan today"))));
+
+    assert_eq!(rows(&screen, 80, 24)[5], "  Public        [ ]  off");
+}
+
+#[test]
+fn a_second_answer_does_not_change_the_domains_already_offered() {
+    let mut screen = form_with(&["example.test"]);
+    screen.on(Msg::CloudflareRead {
+        fresh: false,
+        answer: Cloudflare::Domains(zones(&["other.test"])),
+    });
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Tab));
+    }
+
+    screen.key(press(' '));
+
+    assert_eq!(
+        rows(&screen, 80, 24)[5],
+        "  Public        [x]  <app>.example.test"
+    );
+}
+
+#[test]
+fn an_answer_that_comes_to_a_page_that_did_not_ask_changes_nothing() {
+    let esc = key(KeyCode::Esc);
+    let mut home_after_c = reading();
+    home_after_c.key(esc);
+    let mut home_after_a = on_orchard();
+    home_after_a.key(press('a'));
+    home_after_a.key(esc);
+    let mut new_server = on_home();
+    new_server.key(press('n'));
+    let table = [
+        ("home after the page was left", home_after_c),
+        ("home after the add form was left", home_after_a),
+        ("the new server form", new_server),
+        ("the token field", asking()),
+    ];
+    for (case, mut screen) in table {
+        let before = text(&screen);
+
+        screen.on(Msg::CloudflareRead {
+            fresh: false,
+            answer: Cloudflare::Domains(zones(&["example.test"])),
+        });
+
+        assert_eq!(text(&screen), before, "{case}");
+    }
+}
+
+#[test]
+fn the_page_waits_for_the_answer_of_cloudflare_itself_and_not_for_one_the_add_form_asked_for() {
+    let mut screen = on_orchard();
+    screen.key(press('a'));
+    screen.key(key(KeyCode::Esc));
+    screen.key(press('c'));
+    let answer = || Cloudflare::Domains(zones(&["example.test"]));
+
+    screen.on(Msg::CloudflareRead {
+        fresh: false,
+        answer: answer(),
+    });
+    let waiting = text(&screen);
+    screen.on(Msg::CloudflareRead {
+        fresh: true,
+        answer: answer(),
+    });
+
+    assert!(waiting.contains("Reading the item from 1Password"));
+    assert!(text(&screen).contains("Domains the token sees in Cloudflare:"));
+}
+
+#[test]
+fn an_answer_to_c_that_comes_after_esc_is_not_kept_for_the_next_add_form() {
+    let mut screen = on_orchard();
+    screen.key(press('c'));
+    screen.key(key(KeyCode::Esc));
+    screen.on(Msg::CloudflareRead {
+        fresh: false,
+        answer: Cloudflare::Domains(zones(&["example.test"])),
+    });
+
+    screen.key(press('a'));
+
+    assert_eq!(rows(&screen, 80, 24)[5], ASKING_ROW);
 }
 
 #[test]
@@ -307,7 +568,7 @@ fn enter_on_a_wrong_token_says_why_under_the_field_and_starts_nothing() {
 
         assert!(is_stay(step), "{case}");
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[10], format!("  {why}"), "{case}");
+        assert_eq!(shown[9], format!("  {why}"), "{case}");
         assert!(!text(&screen).contains("Reading the domains"), "{case}");
     }
 }
@@ -409,10 +670,7 @@ fn an_item_that_cannot_be_made_returns_to_the_fields_with_why() {
 fn the_token_is_in_no_page_of_the_flow_and_not_in_what_the_step_says_of_itself() {
     let (mut screen, step) = submitted();
     let mut seen = vec![format!("{step:?}"), text(&screen)];
-    for msg in [
-        ok_check(),
-        Msg::CloudflareKept(Ok(Outcome::Made(zones(&["example.test"])))),
-    ] {
+    for msg in [ok_check(), Msg::CloudflareKept(Ok(Outcome::Made))] {
         screen.on(msg);
         seen.push(text(&screen));
     }
@@ -434,7 +692,7 @@ fn a_message_that_comes_after_the_end_of_a_submission_changes_nothing() {
     for (case, mut screen) in table {
         let before = text(&screen);
 
-        screen.on(Msg::CloudflareKept(Ok(Outcome::Made(Vec::new()))));
+        screen.on(Msg::CloudflareKept(Ok(Outcome::Made)));
         screen.on(ok_check());
 
         assert_eq!(text(&screen), before, "{case}");
@@ -447,6 +705,8 @@ fn ctrl_c_quits_from_every_state_of_the_page() {
     keeping.on(ok_check());
     let table = [
         ("listing", listing()),
+        ("no answer", silent()),
+        ("an item that cannot be used", unusable()),
         ("asking", asking()),
         ("checking", checking()),
         ("keeping", keeping),

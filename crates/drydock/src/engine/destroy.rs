@@ -134,7 +134,7 @@ pub(super) fn explain_the_refusal(
 
 impl Engine<'_> {
     /// The 1Password client: a destroy lists the vault and deletes the login keys through it,
-    /// and any action reads the Cloudflare item through it when an app is public.
+    /// and any action reads the Cloudflare token through it when an app is public.
     pub(super) fn need_op(&self) -> Result<&OpClient> {
         self.op.ok_or_else(|| {
             Error::failure("this action needs 1Password: the engine was given no op client")

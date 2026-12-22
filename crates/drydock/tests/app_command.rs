@@ -257,7 +257,8 @@ fn a_public_add_with_no_cloudflare_item_is_refused_in_the_plan_asking_and_writin
 }
 
 #[test]
-fn a_public_domain_the_cloudflare_item_does_not_name_is_refused_in_the_plan_and_writes_nothing() {
+fn a_public_domain_the_token_does_not_see_in_cloudflare_is_refused_in_the_plan_and_writes_nothing()
+{
     let apps = Apps::new();
     apps.finds(&[
         (TUNNEL, "create"),
@@ -269,7 +270,7 @@ fn a_public_domain_the_cloudflare_item_does_not_name_is_refused_in_the_plan_and_
     let (out, done) = run(&apps, "add orchard lantern --public other.test --yes");
 
     let refused = Error::failure(
-        "lantern.other.test is under none of the domains of the Cloudflare item: edit the item \"cloudflare\" in 1Password, or set Cloudflare up on the drydock screen",
+        "lantern.other.test is under none of the domains the token sees in Cloudflare: give the token Zone Read for that domain in Cloudflare",
     );
     assert_eq!((out.as_str(), done), ("", Err(refused)));
     assert!(only_reads(&apps.calls_after(set_up)));

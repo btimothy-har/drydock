@@ -6,22 +6,35 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use drydock_core::error::Result;
+use drydock_core::process::Runner;
 
-use crate::cloudflare;
+use crate::cloudflare::{self, Zones};
 use crate::model::App;
 use crate::op::{Item, OpClient};
 use crate::store::{Snapshot, Store, Want};
+use crate::vendor::Vendors;
 
 use super::{AppRow, Cloudflare, Home, ServerRow};
 
 impl Cloudflare {
-    /// What the item says, in one `op` call. A read that fails is not a failure of Home: a
-    /// malformed item must not lock a person out, so the page says why it cannot be used.
-    pub fn read(op: &OpClient) -> Cloudflare {
-        match cloudflare::read(op) {
-            Ok(Some(kept)) => Cloudflare::Domains(kept.domains),
-            Ok(None) => Cloudflare::NotSet,
-            Err(error) => Cloudflare::Unreadable(error.message),
+    /// What Cloudflare says of the token the item holds: one `op` call, then the domains from
+    /// `zones`, or from Cloudflare itself when `fresh`. A read that fails is an answer too: the
+    /// Cloudflare page and the add form say why the item cannot be used or gave no domains.
+    pub fn read(runner: &Runner, op: &OpClient, zones: &Zones, fresh: bool) -> Cloudflare {
+        let token = match cloudflare::read(op) {
+            Ok(Some(token)) => token,
+            Ok(None) => return Cloudflare::NotSet,
+            Err(error) => return Cloudflare::Unreadable(error.message),
+        };
+        let vendors = Vendors::new(runner);
+        let asked = if fresh {
+            zones.fresh(&vendors, &token)
+        } else {
+            zones.get(&vendors, &token)
+        };
+        match asked {
+            Ok(found) => Cloudflare::Domains(found.domains),
+            Err(error) => Cloudflare::Refused(error.message),
         }
     }
 }
@@ -59,7 +72,6 @@ impl Home {
                 .as_ref()
                 .map(|settings| settings.defaults.clone()),
             tailnet: tailnet.cloned(),
-            cloudflare: Cloudflare::NotSet,
         }
     }
 

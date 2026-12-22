@@ -20,7 +20,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
 
-use crate::cloudflare::{self, Credential};
+use crate::cloudflare::{self, Credential, Zones};
 use crate::model::{App, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
@@ -90,6 +90,8 @@ pub struct Engine<'a> {
     workdir: &'a Workdir,
     item: &'a Item,
     op: Option<&'a OpClient>,
+    /// What Cloudflare said of the token lately, which a public address's plan asks of it.
+    zones: Zones,
     /// How long each join step (the machine appears on the tailnet, it answers a login) waits, and the pause between tries.
     pub join_window: Duration,
     pub join_pause: Duration,
@@ -312,6 +314,7 @@ impl<'a> Engine<'a> {
             workdir,
             item,
             op: None,
+            zones: Zones::default(),
             join_window: Duration::from_secs(600),
             join_pause: Duration::from_secs(10),
             app_window: Duration::from_secs(30 * 60),
@@ -326,6 +329,12 @@ impl<'a> Engine<'a> {
     /// login key pair is made and read through.
     pub fn with_op(mut self, op: &'a OpClient) -> Engine<'a> {
         self.op = Some(op);
+        self
+    }
+
+    /// The answers of Cloudflare that other actions of the same run of the program share.
+    pub fn with_zones(mut self, zones: Zones) -> Engine<'a> {
+        self.zones = zones;
         self
     }
 
@@ -671,10 +680,12 @@ impl<'a> Engine<'a> {
         Ok(Tofu::new(self.runner, recipe, p.dir().state_path(), inputs))
     }
 
-    // The Cloudflare item, read when one of the apps is public.
+    // The token and what Cloudflare says it sees, asked when one of the apps is public.
     fn credential_of(&self, apps: &BTreeMap<AppName, App>) -> Result<Option<Credential>> {
         any_public(apps)
-            .then(|| cloudflare::required(self.need_op()?))
+            .then(|| {
+                cloudflare::credential(self.need_op()?, &Vendors::new(self.runner), &self.zones)
+            })
             .transpose()
     }
 

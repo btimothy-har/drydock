@@ -1,8 +1,12 @@
-//! The Cloudflare credential: made by the first start or by the Cloudflare page (key c on Home),
-//! its domains read from Cloudflare with the token (every zone the token can see), kept in its
-//! own 1Password item and read back from it. The token is a `Secret` all along: it reaches
-//! `curl` and `op` on standard input only. The lookup of a DNS record by name is the one read an
-//! add makes before it creates one.
+//! The Cloudflare credential: the token, made into its own 1Password item by the first start or
+//! by the Cloudflare page (key c on Home). The domains and the account are not kept: they are
+//! asked of Cloudflare with the token (every zone the token can see) whenever they are needed,
+//! and an answer is held in memory for a few minutes. The token is a `Secret` all along: it
+//! reaches `curl` and `op` on standard input only. The lookup of a DNS record by name is the one
+//! read an add makes before it creates one.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
@@ -16,25 +20,24 @@ pub const ITEM: &str = "cloudflare";
 /// How a refusal for want of the item begins, and what the page says when there is none.
 pub const NOT_SET_UP: &str = "Cloudflare is not set up";
 const TOKEN_FIELD: &str = "cloudflare api token";
-const DOMAINS_FIELD: &str = "domains";
-const ACCOUNT_FIELD: &str = "account";
 
 const ZONES: &str = "https://api.cloudflare.com/client/v4/zones";
 const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
-const EDIT: &str =
-    "edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home";
 
 const NO_ZONE: &str = "the token sees no domain in Cloudflare: give it Zone Read permission for the domains to use, and check the zones it covers";
 const TWO_ACCOUNTS: &str = "the token sees domains in more than one Cloudflare account: limit the token to one account, in Cloudflare";
 
+/// How long an answer of Cloudflare is held in memory.
+const TTL: Duration = Duration::from_secs(5 * 60);
+
 /// The zones a token sees and the one account that owns them.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Found {
     pub domains: Vec<Zone>,
     pub account: NonEmpty,
 }
 
-/// What the engine takes: the token, the domains the token sees, and the account that owns them.
+/// What the engine takes: the token, and the domains and the account Cloudflare says it sees.
 #[derive(Debug)]
 pub struct Credential {
     pub token: Secret,
@@ -43,33 +46,59 @@ pub struct Credential {
     pub account: NonEmpty,
 }
 
-// Domains split on spaces and commas, lower-cased, sorted, without duplicates. An error never
-// holds a word's text: a token can be pasted into the wrong field.
-fn zones(text: &str) -> Result<Vec<Zone>> {
-    let mut zones = Vec::new();
-    for word in text
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|word| !word.is_empty())
-    {
-        zones.push(Zone::try_from(word.to_lowercase()).map_err(|_| {
-            Error::failure(format!(
-                "the item \"{ITEM}\" has a domain that is not a name like example.test: edit it in the 1Password app"
-            ))
-        })?);
+/// The last answer of Cloudflare about a token, held in memory only. A handle: clones share the
+/// answer. It is not kept per token, since a token cannot be compared; `fresh` is for the one
+/// who must see what the token sees now, and `forget` for whoever replaces the token. Two asks
+/// that miss at the same time each go to Cloudflare.
+#[derive(Clone)]
+pub struct Zones {
+    ttl: Duration,
+    kept: Arc<Mutex<Option<(Instant, Found)>>>,
+}
+
+impl Default for Zones {
+    fn default() -> Zones {
+        Zones::with_ttl(TTL)
     }
-    if zones.is_empty() {
-        return Err(Error::failure(format!(
-            "the item \"{ITEM}\" names no domain: {EDIT}"
-        )));
+}
+
+impl Zones {
+    pub fn with_ttl(ttl: Duration) -> Zones {
+        Zones {
+            ttl,
+            kept: Arc::default(),
+        }
     }
-    zones.sort();
-    zones.dedup();
-    Ok(zones)
+
+    /// The kept answer when it is younger than the ttl, else what Cloudflare says now.
+    pub fn get(&self, vendors: &Vendors<'_>, token: &Secret) -> Result<Found> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, found)) = &*kept
+            && at.elapsed() < self.ttl
+        {
+            return Ok(found.clone());
+        }
+        drop(kept);
+        self.fresh(vendors, token)
+    }
+
+    /// What Cloudflare says now, which is kept. A refusal is not kept.
+    pub fn fresh(&self, vendors: &Vendors<'_>, token: &Secret) -> Result<Found> {
+        let found = vendors.cloudflare_zones(token)?;
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((Instant::now(), found.clone()));
+        Ok(found)
+    }
+
+    /// Drops the kept answer: it was given for a token that is no longer the one in use.
+    pub fn forget(&self) {
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 impl Vendors<'_> {
     /// Every zone the token can read, paged, with the one account that owns them all. A token
-    /// that sees no zone, or zones of two accounts, is refused: the item holds one account.
+    /// that sees no zone, or zones of two accounts, is refused: a plan takes the one account that owns the domains.
     pub fn cloudflare_zones(&self, token: &Secret) -> Result<Found> {
         let mut zones: Vec<Zone> = Vec::new();
         let mut account: Option<NonEmpty> = None;
@@ -141,16 +170,16 @@ impl Vendors<'_> {
     }
 }
 
-/// How `keep` ended; the domains are the item's.
+/// How `keep` ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The item was made.
-    Made(Vec<Zone>),
+    Made,
     /// The check failed, and `report` was told so; nothing was written.
     CheckFailed,
     /// The item was there before anything was asked: drydock uses it, and what was typed is not
     /// stored (a second item with the same title would make every later read ambiguous).
-    AlreadyThere(Vec<Zone>),
+    AlreadyThere,
 }
 
 /// Lists the zones the token sees, with the line the check shows for it.
@@ -167,28 +196,19 @@ pub fn look(vendors: &Vendors<'_>, token: &Secret) -> (Check, Option<Found>) {
     }
 }
 
-/// Makes the item with one write.
-pub fn make(op: &OpClient, token: &Secret, found: &Found) -> Result<()> {
-    let names: Vec<&str> = found.domains.iter().map(Zone::as_str).collect();
+/// Makes the item, which holds the token only, with one write.
+pub fn make(op: &OpClient, token: &Secret) -> Result<()> {
     let token = Field {
         label: TOKEN_FIELD,
         value: Some(token),
     };
-    op.create_item_with_text(
-        op.vault(),
-        ITEM,
-        &[token],
-        &[
-            (DOMAINS_FIELD, &names.join(" ")),
-            (ACCOUNT_FIELD, found.account.as_str()),
-        ],
-    )
-    // `op`'s own words are not shown: the template it was given holds the token.
-    .map_err(|_| {
-        Error::failure(format!(
-            "1Password did not make the item \"{ITEM}\": check 1Password and try again"
-        ))
-    })?;
+    op.create_item(op.vault(), ITEM, &[token])
+        // `op`'s own words are not shown: the template it was given holds the token.
+        .map_err(|_| {
+            Error::failure(format!(
+                "1Password did not make the item \"{ITEM}\": check 1Password and try again"
+            ))
+        })?;
     Ok(())
 }
 
@@ -200,52 +220,51 @@ pub fn keep(
     token: Secret,
     report: impl FnOnce(&Check),
 ) -> Result<Outcome> {
-    if let Some(kept) = read(op)? {
-        return Ok(Outcome::AlreadyThere(kept.domains));
+    if read(op)?.is_some() {
+        return Ok(Outcome::AlreadyThere);
     }
     let (check, found) = look(&Vendors::new(runner), &token);
     report(&check);
-    let Some(found) = found else {
+    if found.is_none() {
         return Ok(Outcome::CheckFailed);
-    };
-    make(op, &token, &found)?;
-    Ok(Outcome::Made(found.domains))
+    }
+    make(op, &token)?;
+    Ok(Outcome::Made)
 }
 
-/// The kept credential: one `op` call, the second under the unlock's approval. `None` while the
-/// item is not made, by the first start or by the Cloudflare page (key c on Home).
-pub fn read(op: &OpClient) -> Result<Option<Credential>> {
+/// The kept token: one `op` call, the second under the unlock's approval. `None` while the item
+/// is not made, by the first start or by the Cloudflare page (key c on Home). Fields the item
+/// has besides the token are not looked at.
+pub fn read(op: &OpClient) -> Result<Option<Secret>> {
     let Some(item) = op.item(ITEM)? else {
         return Ok(None);
     };
-    let lacks = |label: &str| {
+    item.into_field(TOKEN_FIELD).map(Some).map_err(|_| {
         Error::failure(format!(
-            "the item \"{ITEM}\" has no field \"{label}\": {EDIT}"
+            "the item \"{ITEM}\" has no field \"{TOKEN_FIELD}\": edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home"
         ))
-    };
-    let domains = item.text(DOMAINS_FIELD).map_err(|_| lacks(DOMAINS_FIELD))?;
-    let domains = zones(domains)?;
-    let account = item
-        .text(ACCOUNT_FIELD)
-        .ok()
-        .and_then(|account| NonEmpty::try_from(account.to_owned()).ok())
-        .ok_or_else(|| lacks(ACCOUNT_FIELD))?;
-    let token = item
-        .into_field(TOKEN_FIELD)
-        .map_err(|_| lacks(TOKEN_FIELD))?;
-    Ok(Some(Credential {
-        token,
-        domains,
-        account,
-    }))
+    })
 }
 
-/// The kept credential, or a refusal that begins `NOT_SET_UP`.
-pub fn required(op: &OpClient) -> Result<Credential> {
+/// The kept token, or a refusal that begins `NOT_SET_UP`.
+pub fn required(op: &OpClient) -> Result<Secret> {
     read(op)?.ok_or_else(|| {
         Error::failure(format!(
             "{NOT_SET_UP}: there is no item \"{ITEM}\" in vault \"{}\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
             op.vault()
         ))
+    })
+}
+
+/// What a plan with a public address takes: the token, and what Cloudflare says it sees, from
+/// `zones` when that holds an answer younger than its ttl. Cloudflare not answering is a refusal
+/// here, before anything changes.
+pub fn credential(op: &OpClient, vendors: &Vendors<'_>, zones: &Zones) -> Result<Credential> {
+    let token = required(op)?;
+    let found = zones.get(vendors, &token)?;
+    Ok(Credential {
+        token,
+        domains: found.domains,
+        account: found.account,
     })
 }
