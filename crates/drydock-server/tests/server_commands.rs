@@ -85,7 +85,7 @@ fn put_private_writes_one_line_of_standard_input_as_a_private_file() {
 fn a_command_with_the_wrong_arguments_is_a_usage_error_and_changes_nothing() {
     let world = retired_hearth();
     let before = world.snapshot();
-    let rows: [&[&str]; 9] = [
+    let rows: [&[&str]; 10] = [
         &["purge"],
         &["purge", "Hearth"],
         &["purge", "hearth", "alpha"],
@@ -94,6 +94,7 @@ fn a_command_with_the_wrong_arguments_is_a_usage_error_and_changes_nothing() {
         &["set-hash", "sha256:nothex"],
         &["put-private"],
         &["stop-tunnel", "now"],
+        &["storage-release", "now"],
         &["nonsense"],
     ];
 
@@ -119,10 +120,11 @@ fn an_ordinary_user_is_refused_by_every_command_that_changes_the_machine_and_not
     world.clear_calls();
     let stage = world.stage.to_str().unwrap();
     let request = world.request_text();
-    let rows: [(&[&str], &str); 3] = [
+    let rows: [(&[&str], &str); 4] = [
         (&["purge", "hearth"], "purge must run as root"),
         (&["stop-tunnel"], "stop-tunnel must run as root"),
         (&["set-hash", HASH], "set-hash must run as root"),
+        (&["storage-release"], "storage-release must run as root"),
     ];
 
     for (args, message) in rows {
@@ -159,6 +161,7 @@ fn an_unknown_command_is_answered_with_the_commands_there_are() {
         "set-hash",
         "put-private",
         "stop-tunnel",
+        "storage-release",
         "secrets",
     ] {
         assert!(message.contains(command), "{command}: {message}");

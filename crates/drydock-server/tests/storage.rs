@@ -33,11 +33,15 @@ const WIPEFS: &str = r#"[ -e "$d/wipefs.err" ] && cat "$d/wipefs.err" >&2
 [ -e "$d/wipefs.out" ] && cat "$d/wipefs.out"
 exit "$(cat "$d/wipefs.status" 2>/dev/null || echo 0)"
 "#;
-const MKFS: &str = r#"printf 'DEVNAME=%s\nUUID=u-new\nTYPE=ext4\n' "$3" >"$d/blkid.out"
+const MKFS: &str = r#"cat "$root/var/lib/drydock/journal" >"$d/journal-at-mkfs"
+[ -e "$d/mkfs.err" ] && { cat "$d/mkfs.err" >&2; exit 1; }
+printf 'DEVNAME=%s\nUUID=u-new\nTYPE=ext4\n' "$3" >"$d/blkid.out"
 echo 0 >"$d/blkid.status"; echo ext4 >"$d/wipefs.out"
 "#;
 const SYSTEMCTL: &str = r#"case "$1 $2 $3" in
-  "enable --now data.mount") echo "$root/dev/vdb" >"$d/mounted" ;;
+  "enable --now data.mount")
+    [ -e "$d/enable.err" ] && { cat "$d/enable.err" >&2; exit 1; }
+    echo "$root/dev/vdb" >"$d/mounted" ;;
   "stop data.mount ") [ -e "$d/busy" ] && { echo "target is busy" >&2; exit 1; }; rm -f "$d/mounted" ;;
 esac
 exit 0
@@ -117,6 +121,9 @@ impl Host {
             "blkid.status",
             "wipefs.out",
             "wipefs.status",
+            "journal-at-mkfs",
+            "mkfs.err",
+            "enable.err",
         ] {
             let _ = fs::remove_file(self.world.standins.dir.join(name));
         }
@@ -167,12 +174,15 @@ impl Host {
         self.shows(0, "UUID=u-1\nTYPE=ext4\n", 0, "ext4\n");
     }
 
-    /// The disk mounted on `/data` by our unit, as an apply leaves it.
+    /// The disk mounted on `/data` by our unit, as an apply leaves it, with a file on it.
     fn mounted(&self) {
         self.shows_ext4();
         self.says("mounted", &format!("{}\n", self.device().display()));
         fs::create_dir_all(self.unit_file().parent().unwrap()).unwrap();
         fs::write(self.unit_file(), unit("u-1")).unwrap();
+        let data = self.world.root.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("x"), "").unwrap();
     }
 
     fn write_byte(&self, offset: u64) {
@@ -232,6 +242,9 @@ fn an_empty_disk_is_formatted_without_discard_then_made_immutable_mounted_by_its
     );
     assert_eq!(fs::read_to_string(host.unit_file()).unwrap(), unit("u-new"));
     assert!(data.is_dir());
+    let at_mkfs = Journal::new(host.world.standins.dir.join("journal-at-mkfs"));
+    let open: Vec<String> = at_mkfs.open_steps().unwrap().into_iter().collect();
+    assert_eq!(open, ["storage-format S1"]);
 }
 
 #[test]
@@ -250,6 +263,7 @@ fn a_rerun_after_the_volume_is_mounted_changes_nothing_and_never_formats_again()
 }
 
 #[test]
+#[rustfmt::skip]
 fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply_before_any_change()
 {
     let host = Host::new();
@@ -292,6 +306,14 @@ fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply
             fs::write(&other, "").unwrap();
             h.says("mounted", &format!("{}\n", other.display()));
         }, "storage: /data is mounted from another disk".to_owned()),
+        ("/data mounted from the disk, which shows no signature", |h| {
+            h.says("mounted", &format!("{}\n", h.device().display()));
+        }, refused("no signature while it is mounted on /data")),
+        ("/data a link to an empty folder", |h| {
+            let empty = h.world.root.join("empty");
+            fs::create_dir_all(&empty).unwrap();
+            symlink(&empty, h.world.root.join("data")).unwrap();
+        }, "storage: /data on the root disk is not empty".to_owned()),
         ("/data not empty", |h| {
             let data = h.world.root.join("data");
             fs::create_dir_all(&data).unwrap();
@@ -444,9 +466,12 @@ fn an_apply_ends_a_format_left_open_unless_it_formats_that_disk_again() {
             "mkfs.ext4 fails",
             |h| {
                 h.format_open("S1");
-                h.world.fail("mkfs.ext4");
+                h.says(
+                    "mkfs.err",
+                    "mke2fs 1.47.0 (5-Feb-2023)\n/dev/vdb is in use\n",
+                );
             },
-            fails("storage: mkfs.ext4 failed: "),
+            fails("storage: mkfs.ext4 failed: /dev/vdb is in use"),
             true,
         ),
         (
@@ -534,26 +559,25 @@ fn a_volume_formatted_before_is_mounted_and_grown_but_never_formatted() {
             [MOUNT_CREATED, GROW_UNCHANGED],
         ),
         (
-            "one ext4, after a format of this disk cut short here",
+            "mounted, the unit written with other options",
             |h| {
-                Journal::new(h.world.paths.journal())
-                    .start("storage-format S1")
-                    .unwrap();
-                h.shows_ext4();
+                h.mounted();
+                let old = unit("u-1").replace(",nosuid,nodev", "");
+                fs::write(h.unit_file(), old).unwrap();
             },
             [MOUNT_CREATED, GROW_UNCHANGED],
         ),
     ];
     // `/data` is made immutable only while nothing is mounted on it.
-    let made_immutable = [
-        "one ext4, not mounted",
-        "one ext4, after a format of this disk cut short here",
-    ];
+    let made_immutable = ["one ext4, not mounted"];
     for (case, set_up, steps) in rows {
         host.fresh();
         set_up(&host);
 
+        let plan = host.run(false);
         let document = host.run(true);
+
+        assert_eq!(plan, outcome(&[steps[0].to_owned()], &[], None), "{case}");
 
         assert_eq!(
             document,
@@ -595,14 +619,18 @@ fn a_format_cut_short_on_this_server_is_made_again_over_the_data_it_left() {
 fn an_apply_cut_after_the_format_mounts_the_new_filesystem_on_the_next_run_without_a_second_format()
 {
     let host = Host::new();
-    host.world.fail("systemctl");
+    host.says("enable.err", "dependency failed\n");
     let cut = host.run(true);
-    fs::remove_file(host.world.standins.dir.join("fail-systemctl")).unwrap();
+    fs::remove_file(host.world.standins.dir.join("enable.err")).unwrap();
     host.world.clear_calls();
 
     let document = host.run(true);
 
-    assert!(cut.contains(r#""failed":{"step":"storage""#), "{cut}");
+    let failed = (
+        "storage",
+        "storage: /data was not mounted: dependency failed",
+    );
+    assert_eq!(cut, outcome(&[FORMAT.to_owned()], &[], Some(failed)));
     let steps = [MOUNT_CREATED, GROW_UNCHANGED].map(str::to_owned);
     assert_eq!(document, outcome(&steps, &[], None));
     assert_eq!(host.calls_to("mkfs.ext4"), Vec::<String>::new());
@@ -642,7 +670,11 @@ fn with_no_volume_requested_nothing_runs_and_a_unit_left_behind_is_named() {
     assert_eq!(bare, outcome(&[], &[], None));
     let named = outcome(&[], &[note], None);
     assert_eq!(with_unit, (named.clone(), named));
-    assert_eq!(host.calls(), Vec::<String>::new());
+    assert!(
+        host.calls().iter().all(|c| c == "id [-u]"),
+        "{:?}",
+        host.calls()
+    );
 }
 
 /// A host with `/data` mounted and the apps `b` (uid 20002) and `a` (uid 20001).
@@ -703,16 +735,4 @@ fn a_release_of_a_busy_mount_fails_saying_what_holds_it() {
 
     let busy = Error::failure("storage: /data is in use: target is busy");
     assert_eq!((result, out), (Err(busy), String::new()));
-}
-
-#[test]
-fn a_release_by_an_ordinary_user_is_refused_before_anything_runs() {
-    let host = host_with_apps();
-    host.world.run_as(1000);
-
-    let (result, _) = release(&host);
-
-    let refused = Error::failure("storage-release must run as root");
-    assert_eq!(result, Err(refused));
-    assert_eq!(host.calls(), ["id [-u]"]);
 }
