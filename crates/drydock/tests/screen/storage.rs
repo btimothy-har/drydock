@@ -625,12 +625,21 @@ fn a_purge_whose_plan_deletes_no_volume_asks_only_the_servers_name() {
     screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
     let asking = bar(&screen);
     let shown = text(&screen);
+    screen.key(press('?'));
+    let helped = rows(&screen, 80, 24);
+    screen.key(press('x'));
 
     let step = entered(&mut screen, "orchard");
 
     assert_eq!(
         asking,
         "Type the name, then Enter: _   P keep its volume   Esc cancel"
+    );
+    assert!(
+        helped
+            .iter()
+            .any(|row| row.trim_end() == "  Enter        do the plan: the server's name"),
+        "{helped:?}"
     );
     assert!(
         shown.contains("  Kept: volume pgdata (40 GB, performance), now free."),
