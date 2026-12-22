@@ -45,6 +45,7 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
             })
             .collect(),
         volumes: Default::default(),
+        personal: None,
     }
 }
 

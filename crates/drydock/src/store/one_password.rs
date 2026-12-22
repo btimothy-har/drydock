@@ -1,7 +1,8 @@
 //! The store in 1Password: one Secure Note `settings`, one Server item per server and one Secure
 //! Note `volume <name>` per volume, each holding its record as text fields and its state as the
-//! attachment `state`. Every item carries the tag `drydock`; a load is two calls (a list, then the
-//! items the list names) and a third when a state is wanted.
+//! attachment `state`, and the Secure Note `personal` the person fills in. Every item carries the
+//! tag `drydock`; a load is two calls (a list, then the items the list names) and a third when a
+//! state is wanted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
@@ -18,13 +19,15 @@ use super::{
     SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
     Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{ServerFile, Settings, VolumeFile};
+use crate::model::{Personal, ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
 
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
 const VOLUME_PREFIX: &str = "volume ";
+const PERSONAL_TITLE: &str = "personal";
+const GIT: &str = "git";
 const MACHINE: &str = "machine";
 const VOLUME: &str = "volume";
 const SERIAL: &str = "state serial";
@@ -35,6 +38,8 @@ enum Kind {
     Text,
     // A value that is not a string (a number, a list), kept as its JSON text.
     Json,
+    // A list of words, kept as one text of them joined by commas, as a person edits it.
+    List,
 }
 
 // Which field of the model's JSON each labelled field of an item holds.
@@ -50,7 +55,7 @@ const SETTINGS: [Row; 7] = [
     ("default size", &["defaults", "size"], Kind::Text),
 ];
 
-const MACHINE_ROWS: [Row; 8] = [
+const MACHINE_ROWS: [Row; 10] = [
     ("region", &["region"], Kind::Text),
     ("size", &["size"], Kind::Text),
     ("image", &["image"], Kind::Text),
@@ -59,6 +64,8 @@ const MACHINE_ROWS: [Row; 8] = [
     ("tailnet device", &["device_id"], Kind::Text),
     ("volume", &["volume", "name"], Kind::Text),
     ("volume instance", &["volume", "instance"], Kind::Text),
+    ("profiles", &["profiles"], Kind::List),
+    ("packages", &["packages"], Kind::List),
 ];
 
 const VOLUME_ROWS: [Row; 6] = [
@@ -76,6 +83,11 @@ const APP_ROWS: [Row; 5] = [
     ("public", &["public"], Kind::Text),
     ("secrets", &["secrets"], Kind::Json),
     ("login key", &["login_key"], Kind::Text),
+];
+
+const PERSONAL_ROWS: [Row; 2] = [
+    ("name", &["name"], Kind::Text),
+    ("email", &["email"], Kind::Text),
 ];
 
 const APP_SECTION: &str = "app ";
@@ -253,6 +265,8 @@ fn is_mark(title: &str, (section, label): &(String, String)) -> bool {
 fn owned(title: &str, section: &str, label: &str) -> bool {
     let rows: &[Row] = if title == SETTINGS_TITLE && section == SETTINGS_TITLE {
         &SETTINGS
+    } else if title == PERSONAL_TITLE && section == GIT {
+        &PERSONAL_ROWS
     } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
         &VOLUME_ROWS
     } else if title.starts_with(SERVER_PREFIX) && section == MACHINE {
@@ -273,6 +287,10 @@ fn flatten(section: &str, value: &Value, rows: &[Row], out: &mut Fields) {
         };
         let text = match (kind, found.as_str()) {
             (Kind::Text, Some(text)) => text.to_owned(),
+            (Kind::List, _) => (found.as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
             _ => found.to_string(),
         };
         out.insert((section.to_owned(), (*label).to_owned()), text);
@@ -287,6 +305,11 @@ fn inflate(fields: &Fields, section: &str, rows: &[Row], into: &mut Value) -> Re
         };
         let value = match kind {
             Kind::Text => Value::String(text.clone()),
+            Kind::List => (text.split(','))
+                .map(str::trim)
+                .filter(|word| !word.is_empty())
+                .map(|word| Value::String(word.to_owned()))
+                .collect(),
             Kind::Json => serde_json::from_str(text).map_err(|_| {
                 Error::failure(format!("the field {label} of {section} is not JSON"))
             })?,
@@ -368,6 +391,7 @@ fn ours(listed: &Value) -> bool {
     let title = listed["title"].as_str().unwrap_or_default();
     is_tagged(listed)
         && (title == SETTINGS_TITLE
+            || title == PERSONAL_TITLE
             || title.starts_with(SERVER_PREFIX)
             || title.starts_with(VOLUME_PREFIX))
 }
@@ -382,11 +406,17 @@ fn unreadable(title: &str, why: impl std::fmt::Display) -> Error {
 fn read_item<T: DeserializeOwned>(item: &Item, what: &str, value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|refused| {
         let message = refused.to_string();
+        // A list field's value is quoted one word at a time.
+        let quotes = |text: &str| {
+            message.contains(&format!("{text:?}"))
+                || (text.split(',').map(str::trim))
+                    .any(|word| !word.is_empty() && message.contains(&format!("{word:?}")))
+        };
         let field = item
             .fields
             .iter()
             .filter(|((section, label), _)| owned(&item.title, section, label))
-            .find(|(_, text)| message.contains(&format!("{text:?}")));
+            .find(|(_, text)| quotes(text));
         match field {
             Some(((section, label), _)) => unreadable(
                 &item.title,
@@ -401,6 +431,23 @@ fn settings_of(item: &Item) -> Result<Settings> {
     let mut value = json!({});
     inflate(&item.fields, SETTINGS_TITLE, &SETTINGS, &mut value)?;
     read_item(item, "the settings", value)
+}
+
+// The item `personal`, read so that it never fails the load: the person fills it in by hand, and
+// only the profile `identity` reads it. An empty field is not set; fields that fail their check
+// are kept as the refusal `identity` raises.
+fn personal_of(item: &Item) -> Personal {
+    let filled: Fields = (item.fields.iter())
+        .filter(|(_, text)| !text.trim().is_empty())
+        .map(|(key, text)| (key.clone(), text.clone()))
+        .collect();
+    let mut value = json!({});
+    inflate(&filled, GIT, &PERSONAL_ROWS, &mut value)
+        .and_then(|()| read_item(item, "the personal item", value))
+        .unwrap_or_else(|refused| Personal {
+            refused: Some(refused.message),
+            ..Personal::default()
+        })
 }
 
 fn record_of(item: &Item) -> Result<ServerFile> {
@@ -463,6 +510,7 @@ impl Store for OnePasswordStore {
         let mut servers = BTreeMap::new();
         let mut volume_ids = BTreeMap::new();
         let mut volumes = BTreeMap::new();
+        let mut personal = None;
         for value in &items {
             let item = item_of(value).ok_or_else(|| {
                 Error::failure("op item get printed an item without a title, an id and a version")
@@ -486,6 +534,10 @@ impl Store for OnePasswordStore {
             }
             if item.title == SETTINGS_TITLE {
                 known.settings = Some(settings_of(&item)?);
+                continue;
+            }
+            if item.title == PERSONAL_TITLE {
+                personal = Some(personal_of(&item));
                 continue;
             }
             let volume = item.title.starts_with(VOLUME_PREFIX);
@@ -562,6 +614,7 @@ impl Store for OnePasswordStore {
             settings,
             servers,
             volumes,
+            personal,
         })
     }
 
@@ -671,5 +724,25 @@ impl Store for OnePasswordStore {
 
     fn forget_volume(&self, volume: &VolumeName) -> Result<()> {
         self.remove(&format!("{VOLUME_PREFIX}{volume}"))
+    }
+
+    fn make_personal(&self) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
+        if known.items.contains_key(PERSONAL_TITLE) {
+            return Ok(());
+        }
+        self.put(
+            known,
+            Put {
+                title: PERSONAL_TITLE,
+                category: "Secure Note",
+                fields: &Fields::new(),
+                url: None,
+                state: None,
+            },
+        )
     }
 }
