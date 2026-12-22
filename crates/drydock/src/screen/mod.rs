@@ -24,7 +24,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{Port, Zone};
+use drydock_core::types::{Hostname, Port, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
@@ -61,6 +61,8 @@ pub struct Home {
     pub note: Option<String>,
     /// The region and size a new server gets when the form leaves them empty: the settings'.
     pub defaults: Option<Defaults>,
+    /// The tailnet the apps' private addresses are under, when the settings are known.
+    pub tailnet: Option<Hostname>,
     /// The Cloudflare item as the unlock found it, or as the page last read or kept it; the store does not
     /// hold it, so a Home read from the store has `NotSet` until the screen carries it over.
     pub cloudflare: Cloudflare,
@@ -382,7 +384,8 @@ impl Screen {
                     let server = selected.server().clone();
                     let port = new_app::free_port_on(&self.home, &server);
                     let domains = self.home.cloudflare.domains();
-                    self.page = Page::NewApp(NewApp::new(server, port, domains));
+                    let tailnet = self.home.tailnet.clone();
+                    self.page = Page::NewApp(NewApp::new(server, port, domains, tailnet));
                 }
                 Step::Stay
             }
@@ -456,7 +459,7 @@ impl Screen {
                 let step = form.key(&key);
                 if let Step::PlanServer(action) = &step {
                     // The form goes with the page, to come back to if the plan is refused.
-                    let blank = NewApp::new(form.server.clone(), None, Vec::new());
+                    let blank = NewApp::new(form.server.clone(), None, Vec::new(), None);
                     let kept = Kept::App(std::mem::replace(form, blank));
                     self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
                 }

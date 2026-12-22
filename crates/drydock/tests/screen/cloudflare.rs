@@ -239,7 +239,7 @@ fn c_reads_the_item_again_and_shows_that_it_does_until_the_answer() {
 
 #[test]
 fn the_add_form_offers_what_the_last_read_of_the_item_found() {
-    let hint = "  Public        off  (set up Cloudflare: c on Home)";
+    let hint = "  Public        [ ]  off  (set up Cloudflare: c on Home)";
     let table = [
         (
             "an item made since",

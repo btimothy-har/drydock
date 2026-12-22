@@ -60,12 +60,12 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
     rows
 }
 
-// Space is named only where it does something: on the switch and the choice.
+// Space and the arrows are named only where they do something.
 pub fn app_form_bar(form: &NewApp) -> &'static str {
-    if form.typing() {
-        "Tab next field   Enter review   Esc cancel"
-    } else {
-        "Tab next field   Space switch   Enter review   Esc cancel"
+    match form.keys_named() {
+        (false, _) => "Tab next field   Enter review   Esc cancel",
+        (true, false) => "Tab next field   Space on/off   Enter review   Esc cancel",
+        (true, true) => "Tab next field   Space on/off   ←/→ domain   Enter review   Esc cancel",
     }
 }
 

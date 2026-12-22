@@ -9,7 +9,7 @@ use drydock::engine::plan::Verb::{Create, Record, Remove};
 use drydock::engine::{Action, free_port};
 use drydock::screen::{Cloudflare, Home, Msg, Screen, ServerRow, Step};
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{Port, ServerName, Zone};
+use drydock_core::types::{Hostname, Port, ServerName, Zone};
 
 use super::home;
 use super::new_run::{ASKING_BAR, done, failed, finished, heard, note, started};
@@ -93,14 +93,19 @@ fn form() -> Screen {
     screen
 }
 
-// The form of orchard on a Home whose Cloudflare item names `domains`.
+// The form of orchard on a Home whose Cloudflare item names `domains`, under tailnet example-tailnet.ts.net.
 pub fn form_with(domains: &[&str]) -> Screen {
+    form_on("example-tailnet.ts.net", domains)
+}
+
+fn form_on(tailnet: &str, domains: &[&str]) -> Screen {
     let zones = domains
         .iter()
         .map(|name| Zone::try_from((*name).to_owned()).unwrap());
     let mut screen = Screen::new(Home::default());
     screen.on(Msg::Unlocked(Ok(Some(Home {
         cloudflare: Cloudflare::Domains(zones.collect()),
+        tailnet: Some(Hostname::try_from(tailnet.to_owned()).unwrap()),
         ..home_of(&[tally()])
     }))));
     screen.key(press('a'));
@@ -269,9 +274,9 @@ fn a_on_a_server_or_an_app_opens_the_add_form_of_that_server_with_a_port_free_of
         );
         assert_eq!(shown[2], "  App name      _", "{case}");
         assert_eq!(shown[3], format!("  Port          {port}"), "{case}");
-        assert_eq!(shown[4], "  Private       [x]", "{case}");
+        assert_eq!(shown[4], "  Private       [x]  <app>", "{case}");
         assert_eq!(
-            shown[5], "  Public        off  (set up Cloudflare: c on Home)",
+            shown[5], "  Public        [ ]  off  (set up Cloudflare: c on Home)",
             "{case}"
         );
     }
@@ -438,64 +443,88 @@ fn typing_fills_the_field_in_focus_and_tab_down_back_tab_and_up_move_it_round() 
 }
 
 #[test]
-fn private_is_on_to_begin_with_and_space_or_an_arrow_switches_it_off_where_it_is_in_focus() {
-    let mut screen = form();
-    assert_eq!(rows(&screen, 80, 24)[4], "  Private       [x]");
-    tab(&mut screen);
-    tab(&mut screen);
+fn private_is_on_to_begin_with_and_shows_the_address_under_the_tailnet_for_the_name_typed_so_far() {
+    let mut screen = form_with(&[]);
     assert_eq!(
         rows(&screen, 80, 24)[4],
-        "  Private       [x]  (Space switches)"
+        "  Private       [x]  <app>.example-tailnet.ts.net"
     );
 
-    for (case, code) in [
-        ("space", press(' ')),
-        ("left", key(KeyCode::Left)),
-        ("right", key(KeyCode::Right)),
-    ] {
-        let mut screen = form();
-        tab(&mut screen);
-        tab(&mut screen);
+    type_text(&mut screen, "loom");
 
-        screen.key(code);
+    assert_eq!(
+        rows(&screen, 80, 24)[4],
+        "  Private       [x]  loom.example-tailnet.ts.net"
+    );
+}
 
-        assert_eq!(
-            rows(&screen, 80, 24)[4],
-            "  Private       [ ]  (Space switches)",
-            "{case}"
-        );
+#[test]
+fn space_switches_private_off_and_back_on_where_it_is_in_focus() {
+    let mut screen = form_with(&[]);
+    type_text(&mut screen, "loom");
+    tab(&mut screen);
+    tab(&mut screen);
+
+    screen.key(press(' '));
+    assert_eq!(rows(&screen, 80, 24)[4], "  Private       [ ]  off");
+
+    screen.key(press(' '));
+    assert_eq!(
+        rows(&screen, 80, 24)[4],
+        "  Private       [x]  loom.example-tailnet.ts.net"
+    );
+}
+
+#[test]
+fn the_arrows_change_nothing_on_private_or_on_public_while_it_is_off() {
+    for (case, tabs) in [("private", 2), ("public off", 3)] {
+        for code in [KeyCode::Left, KeyCode::Right] {
+            let mut screen = form_with(&["example.test", "other.test"]);
+            for _ in 0..tabs {
+                tab(&mut screen);
+            }
+            let before = text(&screen);
+
+            screen.key(key(code));
+
+            assert_eq!(text(&screen), before, "{case} {code:?}");
+        }
     }
 }
 
 #[test]
-fn space_switches_private_back_on_where_it_is_in_focus() {
-    let mut screen = form();
-    tab(&mut screen);
-    tab(&mut screen);
-    screen.key(press(' '));
-
-    screen.key(press(' '));
-
-    assert_eq!(
-        rows(&screen, 80, 24)[4],
-        "  Private       [x]  (Space switches)"
-    );
-}
-
-#[test]
-fn the_key_bar_names_space_only_where_the_focus_is_on_private_or_public() {
-    let names_space = "  Tab next field   Space switch   Enter review   Esc cancel";
-    let does_not = "  Tab next field   Enter review   Esc cancel";
+fn the_key_bar_names_space_and_the_arrows_only_where_they_act() {
+    let space = "  Tab next field   Space on/off   Enter review   Esc cancel";
+    let arrows = "  Tab next field   Space on/off   ←/→ domain   Enter review   Esc cancel";
+    let neither = "  Tab next field   Enter review   Esc cancel";
     let table = [
-        ("app name", 0, does_not),
-        ("port", 1, does_not),
-        ("private", 2, names_space),
-        ("public", 3, names_space),
+        ("app name", vec![], 0, &["a.test", "b.test"][..], neither),
+        ("port", vec![], 1, &["a.test", "b.test"], neither),
+        ("private", vec![], 2, &["a.test", "b.test"], space),
+        ("public with no domain", vec![], 3, &[], neither),
+        ("public off", vec![], 3, &["a.test", "b.test"], space),
+        (
+            "public on with one domain",
+            vec![press(' ')],
+            3,
+            &["a.test"],
+            space,
+        ),
+        (
+            "public on with several",
+            vec![press(' ')],
+            3,
+            &["a.test", "b.test"],
+            arrows,
+        ),
     ];
-    for (case, tabs, bar) in table {
-        let mut screen = form();
+    for (case, keys, tabs, domains, bar) in table {
+        let mut screen = form_with(domains);
         for _ in 0..tabs {
             tab(&mut screen);
+        }
+        for code in keys {
+            screen.key(code);
         }
 
         assert_eq!(rows(&screen, 80, 24)[23], bar, "{case}");
@@ -518,26 +547,32 @@ fn backspace_on_private_or_public_changes_nothing() {
 }
 
 #[test]
-fn space_and_the_arrows_choose_public_off_or_a_domain_of_the_item_round_the_ends() {
+fn space_turns_public_on_and_off_and_the_arrows_pick_the_domain_round_the_ends_and_keep_it_through_off()
+ {
     let (space, left, right) = (press(' '), key(KeyCode::Left), key(KeyCode::Right));
     let table = [
-        ("off to begin with", vec![], "off  (Space chooses)"),
-        ("space", vec![space], "loom.example.test  (Space chooses)"),
+        ("off to begin with", vec![], "[ ]  off"),
+        ("space", vec![space], "[x]  loom.example.test   ‹ 1 of 2 ›"),
+        ("space twice", vec![space, space], "[ ]  off"),
         (
-            "space twice",
-            vec![space, space],
-            "loom.other.test  (Space chooses)",
+            "right",
+            vec![space, right],
+            "[x]  loom.other.test   ‹ 2 of 2 ›",
         ),
         (
-            "space round the end",
-            vec![space, space, space],
-            "off  (Space chooses)",
+            "right round the end",
+            vec![space, right, right],
+            "[x]  loom.example.test   ‹ 1 of 2 ›",
         ),
-        ("right", vec![right], "loom.example.test  (Space chooses)"),
         (
             "left round the start",
-            vec![left],
-            "loom.other.test  (Space chooses)",
+            vec![space, left],
+            "[x]  loom.other.test   ‹ 2 of 2 ›",
+        ),
+        (
+            "off and on again",
+            vec![space, right, space, space],
+            "[x]  loom.other.test   ‹ 2 of 2 ›",
         ),
     ];
     for (case, keys, shown) in table {
@@ -560,16 +595,16 @@ fn space_and_the_arrows_choose_public_off_or_a_domain_of_the_item_round_the_ends
 }
 
 #[test]
-fn the_public_choices_name_the_app_typed_so_far() {
+fn the_public_address_names_the_app_typed_so_far_and_counts_domains_only_when_there_are_several() {
     let mut screen = form_with(&["example.test"]);
-    assert_eq!(rows(&screen, 80, 24)[5], "  Public        off");
+    assert_eq!(rows(&screen, 80, 24)[5], "  Public        [ ]  off");
     for _ in 0..3 {
         tab(&mut screen);
     }
     screen.key(press(' '));
     assert_eq!(
         rows(&screen, 80, 24)[5],
-        "  Public        <app>.example.test  (Space chooses)"
+        "  Public        [x]  <app>.example.test"
     );
 
     screen.key(key(KeyCode::BackTab));
@@ -577,7 +612,41 @@ fn the_public_choices_name_the_app_typed_so_far() {
     screen.key(key(KeyCode::BackTab));
     type_text(&mut screen, "lo");
 
-    assert_eq!(rows(&screen, 80, 24)[5], "  Public        lo.example.test");
+    assert_eq!(
+        rows(&screen, 80, 24)[5],
+        "  Public        [x]  lo.example.test"
+    );
+}
+
+#[test]
+fn an_address_wider_than_the_page_is_cut_with_an_ellipsis_and_the_domain_count_stays_whole() {
+    let tailnet = format!("{}.ts.net", "b".repeat(40));
+    let domain = format!("{}.test", "c".repeat(50));
+    let mut screen = form_on(&tailnet, &[&domain, "other.test"]);
+    type_text(&mut screen, &"a".repeat(21));
+    for _ in 0..3 {
+        tab(&mut screen);
+    }
+    screen.key(press(' '));
+
+    let shown = rows(&screen, 80, 24);
+
+    assert_eq!(
+        shown[4],
+        format!(
+            "  Private       [x]  {}.{}…",
+            "a".repeat(21),
+            "b".repeat(32)
+        )
+    );
+    assert_eq!(
+        shown[5],
+        format!(
+            "  Public        [x]  {}.{}…   ‹ 1 of 2 ›",
+            "a".repeat(21),
+            "c".repeat(19)
+        )
+    );
 }
 
 #[test]
@@ -600,7 +669,7 @@ fn with_no_domain_to_choose_from_public_is_off_and_hears_no_key() {
     }
     assert_eq!(
         rows(&screen, 80, 24)[5],
-        "  Public        off  (set up Cloudflare: c on Home)"
+        "  Public        [ ]  off  (set up Cloudflare: c on Home)"
     );
 }
 
@@ -650,7 +719,7 @@ fn enter_derives_the_private_and_public_names_from_the_switch_and_the_choice() {
         ),
         (
             "private off and the second domain chosen",
-            vec![tabs, tabs, space, tabs, space, space],
+            vec![tabs, tabs, space, tabs, space, key(KeyCode::Right)],
             add("loom", None, None, Some("loom.other.test")),
         ),
     ];
@@ -784,7 +853,7 @@ fn a_plan_the_engine_refuses_for_an_add_puts_the_form_back_with_the_reason() {
     assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
     assert_eq!(shown[2], "  App name      loom");
     assert_eq!(shown[3], format!("  Port          {}_", offered()));
-    assert_eq!(shown[4], "  Private       [x]");
+    assert_eq!(shown[4], "  Private       [x]  loom");
     assert_eq!(shown[7], format!("  The plan could not be made: {WHY}"));
 }
 
@@ -959,5 +1028,5 @@ fn what_home_knows_of_the_cloudflare_item_is_still_known_after_a_run_reads_home_
 
     screen.key(press('a'));
 
-    assert_eq!(rows(&screen, 80, 24)[5], "  Public        off");
+    assert_eq!(rows(&screen, 80, 24)[5], "  Public        [ ]  off");
 }
