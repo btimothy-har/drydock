@@ -161,6 +161,11 @@ impl Step {
             && self.target == SERVER_INSTALL
     }
 
+    /// The step of a new server's plan that switches its toolchain.
+    pub fn applies_the_toolchain(&self) -> bool {
+        self.account == Account::Server && self.target.starts_with(TOOLCHAIN)
+    }
+
     /// The one step of a plan that makes the empty item `personal`.
     pub fn makes_personal(&self) -> bool {
         self.account == Account::OnePassword && self.target == PERSONAL

@@ -54,12 +54,15 @@ pub use volume::VolumeAction;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// `region` and `size` are what a person asked for. `None` takes the server's row, or the
-    /// settings' default for a new server; a value that differs from a row is refused.
+    /// settings' default for a new server; a value that differs from a row is refused. So are
+    /// `profiles` and `packages`, the server's toolchain.
     New {
         name: ServerName,
         region: Option<VendorWord>,
         size: Option<VendorWord>,
         storage: Option<plan::StorageChoice>,
+        profiles: Option<Vec<Profile>>,
+        packages: Option<Vec<Package>>,
     },
     /// An app on a server drydock already made. `port` `None` takes the entry's port, or a free
     /// one (`free_port`); `private` and `public` are the names a person gave. An entry already in
@@ -396,6 +399,7 @@ impl<'a> Engine<'a> {
         // The rows of a volume's group after its first, which the group ran.
         let mut through = 0;
         let mut installed = false;
+        let mut mounted = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
@@ -498,6 +502,7 @@ impl<'a> Engine<'a> {
                 }
                 Account::OnePassword => self.remove_login_key(name, s),
                 Account::Server if s.installs_the_server() => self.install_server(&p, name),
+                Account::Server if s.applies_the_toolchain() => self.switch_new_server(&p, name),
                 _ => self.log_in_and_record(&mut p, name),
             };
             if let Err(e) = done {
@@ -509,9 +514,10 @@ impl<'a> Engine<'a> {
                 break;
             }
             installed |= s.installs_the_server();
+            mounted |= s.mounts_a_volume();
             emit(Event::StepDone { step });
         }
-        if installed && ending != Ending::Done {
+        if installed && !mounted && ending != Ending::Done {
             notes.extend(p.chosen.as_ref().map(Chosen::unfinished));
         }
         notes.extend(self.volume_note(&p, action));
@@ -793,6 +799,9 @@ impl<'a> Engine<'a> {
         }
         steps.extend(attached);
         steps.extend(volume.last);
+        if !destroy {
+            steps.push(self.toolchain_row(p, name, known)?);
+        }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
             Account::OnePassword,

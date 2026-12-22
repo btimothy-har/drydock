@@ -21,14 +21,15 @@ use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
 use engine_rig::{World, orchard, orchard_in, orchard_name, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
     2. Tailscale wait orchard joins tailnet\n\
     3. orchard check admin login\n\
     4. orchard install drydock-server\n\
-    5. 1Password record server: orchard\n\
+    5. orchard install toolchain: base, private\n\
+    6. 1Password record server: orchard\n\
     Undo: drydock server destroy orchard\n";
 
 fn words(line: &str) -> Vec<String> {
@@ -115,6 +116,8 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
             "vendor word \"SGP\" must be lowercase letters, digits and dashes",
         ),
         ("new orchard --base main", "unknown option --base"),
+        ("destroy orchard --profile desk", USAGE),
+        ("new orchard --region --profile desk", USAGE),
     ];
     for (line, message) in rows {
         assert_eq!(
@@ -132,6 +135,8 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
         region: None,
         size: None,
         storage: Some(storage),
+        profiles: None,
+        packages: None,
     };
     let rows = [
         (
@@ -161,6 +166,18 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
                 VolumeName::try_from("pgdata".to_owned()).unwrap(),
             )),
             (false, false, false),
+        ),
+        (
+            "new orchard --profile desk --package jq --profile identity --yes",
+            Action::New {
+                name: orchard_name(),
+                region: None,
+                size: None,
+                storage: None,
+                profiles: Some(vec![Profile::Desk, Profile::Identity]),
+                packages: Some(vec![Package::try_from("jq".to_owned()).unwrap()]),
+            },
+            (false, true, false),
         ),
         ("destroy orchard", destroy_orchard(), (false, false, false)),
         (
@@ -270,7 +287,7 @@ fn a_toolchain_dry_run_prints_its_plan_and_switches_nothing() {
     assert_eq!(done, Ok(()));
     assert_eq!(
         text,
-        "Toolchain of server orchard\n1. orchard install toolchain: base, private\n"
+        "Toolchain of server orchard\n1. orchard check toolchain: base, private (unchanged)\n"
     );
     assert_eq!(switches(), before);
 }
@@ -283,11 +300,12 @@ fn a_yes_runs_the_plan_and_prints_each_step_and_how_to_log_in() {
 
     assert_eq!(done, Ok(()));
     let steps = "prepare\n\
-        1/5 Vultr create server: orchard (add 2, change 0, destroy 0)\n1/5 done\n\
-        2/5 Tailscale wait orchard joins tailnet\n2/5 done\n\
-        3/5 orchard check admin login\n3/5 done\n\
-        4/5 orchard install drydock-server\n4/5 done\n\
-        5/5 1Password record server: orchard\n5/5 done\n\
+        1/6 Vultr create server: orchard (add 2, change 0, destroy 0)\n1/6 done\n\
+        2/6 Tailscale wait orchard joins tailnet\n2/6 done\n\
+        3/6 orchard check admin login\n3/6 done\n\
+        4/6 orchard install drydock-server\n4/6 done\n\
+        5/6 orchard install toolchain: base, private\n5/6 done\n\
+        6/6 1Password record server: orchard\n6/6 done\n\
         note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert_eq!(out, format!("{PLAN}{steps}"));
 }
@@ -300,11 +318,11 @@ fn a_json_run_prints_the_plan_and_then_each_event_as_a_line() {
     let mut lines = out.lines();
     let plan: Plan = serde_json::from_str(lines.next().unwrap()).unwrap();
     let events: Vec<Event> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(plan.steps.len(), 5);
+    assert_eq!(plan.steps.len(), 6);
     assert_eq!(events[0], Event::Preparing);
     assert_eq!(
         story(&events),
-        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done"
+        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, start 5, done 5, Done"
     );
 }
 
@@ -338,12 +356,12 @@ fn a_step_that_fails_is_reported_with_its_control_characters_replaced_and_the_ru
         (
             "a plain reason",
             "the vendor said no",
-            "1/5 failed: tofu apply failed: the vendor said no\n",
+            "1/6 failed: tofu apply failed: the vendor said no\n",
         ),
         (
             "a reason with an escape character",
             r"the vendor said \u001b[31mno",
-            "1/5 failed: tofu apply failed: the vendor said ?[31mno\n",
+            "1/6 failed: tofu apply failed: the vendor said ?[31mno\n",
         ),
     ];
     for (case, said, printed) in rows {
@@ -376,7 +394,7 @@ fn with_no_yes_and_no_question_to_ask_the_plan_is_shown_and_nothing_is_done() {
     // The words, the answer on a terminal (none: no terminal) and the lines the plan has. A
     // `--json` run is never asked, even on a terminal.
     for (line, terminal, lines) in [
-        ("new orchard", None, 7),
+        ("new orchard", None, 8),
         ("new orchard --json", Some("y\n"), 1),
     ] {
         let world = World::in_memory();

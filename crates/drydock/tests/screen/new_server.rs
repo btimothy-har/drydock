@@ -141,6 +141,8 @@ pub fn action(name: &str, region: Option<&str>, size: Option<&str>) -> Action {
         region: region.map(word),
         size: size.map(word),
         storage: None,
+        profiles: None,
+        packages: None,
     }
 }
 

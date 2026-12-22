@@ -1,6 +1,6 @@
-//! `drydock toolchain` on a made server: the plan read from the server's marker, the switch with
-//! the tree and its values, the record's lists, and the item `personal` the profile `identity`
-//! reads. Stand-ins for `op`, `tofu`, `ssh` and `curl`.
+//! `drydock toolchain` on a made server, and the toolchain row of `server new`: the plan read from
+//! the server's marker, the switch with the tree and its values, the record's lists, and the item
+//! `personal` the profile `identity` reads. Stand-ins for `op`, `tofu`, `ssh` and `curl`.
 
 mod app_rig;
 mod common;
@@ -14,7 +14,8 @@ use drydock::engine::plan::{Account, PERSONAL, Step, Verb};
 use drydock::toolchain_tree;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{Package, Profile, ServerName};
-use engine_rig::{World, orchard_name, what_failed};
+use engine_rig::destroy::destroy_orchard;
+use engine_rig::{World, orchard_name, story, what_failed};
 use support::personal_by_hand;
 
 fn profiles(words: &[&str]) -> Vec<Profile> {
@@ -34,6 +35,17 @@ fn packages(words: &[&str]) -> Vec<Package> {
 fn toolchain(given: Option<&[&str]>, extra: Option<&[&str]>) -> Action {
     Action::Toolchain {
         server: orchard_name(),
+        profiles: given.map(profiles),
+        packages: extra.map(packages),
+    }
+}
+
+fn new_with(given: Option<&[&str]>, extra: Option<&[&str]>) -> Action {
+    Action::New {
+        name: orchard_name(),
+        region: None,
+        size: None,
+        storage: None,
         profiles: given.map(profiles),
         packages: extra.map(packages),
     }
@@ -350,11 +362,18 @@ fn identity_without_an_item_personal_plans_only_making_it_empty_and_touches_no_s
     let fill_in = r#"fill in "name" and "email" in the section "git" of the item "personal""#;
     let made = || made_without_personal().0;
     type Case = (&'static str, fn() -> World, Action);
-    let cases: [Case; 1] = [(
-        "a made server's toolchain",
-        made,
-        toolchain(Some(&["identity"]), None),
-    )];
+    let cases: [Case; 2] = [
+        (
+            "a new server",
+            World::in_memory,
+            new_with(Some(&["identity"]), None),
+        ),
+        (
+            "a made server's toolchain",
+            made,
+            toolchain(Some(&["identity"]), None),
+        ),
+    ];
     for (case, world, action) in cases {
         let world = world();
         let calls = world.recorded("install-calls");
@@ -443,4 +462,140 @@ fn identity_gives_the_switch_the_name_and_the_email_of_the_item_personal() {
     assert!(values_in(&apps.sent("toolchain")).contains(
         r#""identity":{"name":"Test One","email":"test1@example.com","signing_key":null}"#
     ));
+}
+
+#[test]
+fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record() {
+    let world = World::in_memory();
+
+    let ran = world.go_with(&new_with(Some(&["desk"]), Some(&["jq"])), &|| false);
+
+    assert_eq!(ran.ending, Ending::Done);
+    let rows = &ran.plan.steps;
+    assert_eq!(
+        rows[rows.len() - 2],
+        switch(Verb::Install, "toolchain: base, private, desk")
+    );
+    let record = world.row().unwrap().record;
+    assert_eq!(record.profiles, profiles(&["desk"]));
+    assert_eq!(record.packages, packages(&["jq"]));
+    assert!(
+        world
+            .recorded("install-calls")
+            .ends_with("marker\ntoolchain\n"),
+        "{}",
+        world.recorded("install-calls")
+    );
+}
+
+#[test]
+fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
+    for (case, held) in [
+        ("the toolchain it would switch to", None),
+        ("another, an older drydock's", Some("another switch\n")),
+    ] {
+        let world = World::in_memory();
+        world.go(&|| false);
+        if let Some(marker) = held {
+            world.set("marker", marker);
+        }
+        let marker = world.recorded("marker");
+
+        let again = world.go(&|| false);
+
+        assert_eq!(again.ending, Ending::Done, "{case}");
+        let rows = &again.plan.steps;
+        assert_eq!(
+            rows[rows.len() - 2],
+            switch(
+                Verb::Install,
+                "toolchain: base, private (left as it is if the server holds one: drydock toolchain orchard changes it)"
+            ),
+            "{case}"
+        );
+        let calls = world.recorded("install-calls");
+        assert_eq!(calls.matches("toolchain").count(), 1, "{case}: {calls}");
+        assert_eq!(world.recorded("marker"), marker, "{case}");
+    }
+}
+
+#[test]
+fn a_new_on_a_made_server_is_refused_only_when_its_lists_differ() {
+    for (case, action, said) in [
+        (
+            "profiles",
+            new_with(Some(&["desk"]), None),
+            Some(
+                "orchard is already made with profiles base, private: change them with drydock toolchain orchard",
+            ),
+        ),
+        (
+            "packages",
+            new_with(None, Some(&["jq"])),
+            Some(
+                "orchard is already made with packages none: change them with drydock toolchain orchard",
+            ),
+        ),
+        (
+            "every server's profiles",
+            new_with(Some(&["base", "private"]), Some(&[])),
+            None,
+        ),
+    ] {
+        let world = World::in_memory();
+        world.go(&|| false);
+
+        let planned = world.engine().plan(&action);
+
+        assert_eq!(
+            planned.err().map(|e| e.message),
+            said.map(str::to_owned),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_new_run_again_before_the_server_was_reached_takes_the_lists_it_is_given() {
+    let world = World::in_memory();
+    world.go_asking_during(1);
+    assert!(world.row().is_some_and(|r| r.record.host_key.is_none()));
+
+    let ran = world.go_with(&new_with(Some(&["desk"]), Some(&["jq"])), &|| false);
+
+    assert_eq!(ran.ending, Ending::Done);
+    let record = world.row().unwrap().record;
+    assert_eq!(
+        (record.profiles, record.packages),
+        (profiles(&["desk"]), packages(&["jq"]))
+    );
+}
+
+#[test]
+fn a_new_whose_toolchain_fails_keeps_the_server_and_says_how_to_finish_it() {
+    let world = World::in_memory();
+    world.set("toolchain-fails", "error: builder failed\n");
+
+    let ran = world.go(&|| false);
+
+    let last = ran.plan.steps.len() - 1;
+    assert!(
+        story(&ran.events).ends_with(&format!(
+            "failed {}, start {last}, done {last}, Failed",
+            last - 1
+        )),
+        "{}",
+        story(&ran.events)
+    );
+    let said = what_failed(&ran.events);
+    assert!(
+        said.starts_with("the toolchain switch on the server failed")
+            && said.ends_with(
+                "; run drydock toolchain orchard or the same server new again to finish it"
+            ),
+        "{said}"
+    );
+    assert!(world.row().unwrap().record.host_key.is_some());
+    let world = world.ready_to_destroy();
+    assert!(world.engine().plan(&destroy_orchard()).is_ok());
 }
