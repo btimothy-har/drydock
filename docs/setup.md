@@ -122,7 +122,7 @@ Nothing is kept in git. The vault holds:
 - one `volume <name>` item per volume, with its record and its OpenTofu state
 - the `operator` and `admin key` items
 - the `cloudflare` item, if you use public apps
-- the `personal` and `mac` items, if you use a [toolchain](toolchain.md)
+- the `personal` item, if you use the `identity` profile, and the `mac` item, if you give your Mac a [toolchain](toolchain.md)
 
 On your Mac, drydock keeps a folder only you can read: `$XDG_STATE_HOME/drydock/`, or `~/.local/state/drydock/` if `XDG_STATE_HOME` isn't set to an absolute path. It holds:
 
