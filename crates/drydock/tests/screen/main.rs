@@ -2,6 +2,7 @@
 //! text, and what each key and each message from a worker does.
 
 mod agent;
+mod app_form;
 mod apps;
 mod checks;
 mod cloudflare;

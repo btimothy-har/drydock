@@ -98,7 +98,7 @@ pub fn form_with(domains: &[&str]) -> Screen {
     form_on("example-tailnet.ts.net", domains)
 }
 
-fn form_on(tailnet: &str, domains: &[&str]) -> Screen {
+pub fn form_on(tailnet: &str, domains: &[&str]) -> Screen {
     let zones = domains
         .iter()
         .map(|name| Zone::try_from((*name).to_owned()).unwrap());
@@ -476,62 +476,6 @@ fn space_switches_private_off_and_back_on_where_it_is_in_focus() {
 }
 
 #[test]
-fn the_arrows_change_nothing_on_private_or_on_public_while_it_is_off() {
-    for (case, tabs) in [("private", 2), ("public off", 3)] {
-        for code in [KeyCode::Left, KeyCode::Right] {
-            let mut screen = form_with(&["example.test", "other.test"]);
-            for _ in 0..tabs {
-                tab(&mut screen);
-            }
-            let before = text(&screen);
-
-            screen.key(key(code));
-
-            assert_eq!(text(&screen), before, "{case} {code:?}");
-        }
-    }
-}
-
-#[test]
-fn the_key_bar_names_space_and_the_arrows_only_where_they_act() {
-    let space = "  Tab next field   Space on/off   Enter review   Esc cancel";
-    let arrows = "  Tab next field   Space on/off   ←/→ domain   Enter review   Esc cancel";
-    let neither = "  Tab next field   Enter review   Esc cancel";
-    let table = [
-        ("app name", vec![], 0, &["a.test", "b.test"][..], neither),
-        ("port", vec![], 1, &["a.test", "b.test"], neither),
-        ("private", vec![], 2, &["a.test", "b.test"], space),
-        ("public with no domain", vec![], 3, &[], neither),
-        ("public off", vec![], 3, &["a.test", "b.test"], space),
-        (
-            "public on with one domain",
-            vec![press(' ')],
-            3,
-            &["a.test"],
-            space,
-        ),
-        (
-            "public on with several",
-            vec![press(' ')],
-            3,
-            &["a.test", "b.test"],
-            arrows,
-        ),
-    ];
-    for (case, keys, tabs, domains, bar) in table {
-        let mut screen = form_with(domains);
-        for _ in 0..tabs {
-            tab(&mut screen);
-        }
-        for code in keys {
-            screen.key(code);
-        }
-
-        assert_eq!(rows(&screen, 80, 24)[23], bar, "{case}");
-    }
-}
-
-#[test]
 fn backspace_on_private_or_public_changes_nothing() {
     for (case, tabs) in [("private", 2), ("public", 3)] {
         let mut screen = form_with(&["example.test"]);
@@ -615,37 +559,6 @@ fn the_public_address_names_the_app_typed_so_far_and_counts_domains_only_when_th
     assert_eq!(
         rows(&screen, 80, 24)[5],
         "  Public        [x]  lo.example.test"
-    );
-}
-
-#[test]
-fn an_address_wider_than_the_page_is_cut_with_an_ellipsis_and_the_domain_count_stays_whole() {
-    let tailnet = format!("{}.ts.net", "b".repeat(40));
-    let domain = format!("{}.test", "c".repeat(50));
-    let mut screen = form_on(&tailnet, &[&domain, "other.test"]);
-    type_text(&mut screen, &"a".repeat(21));
-    for _ in 0..3 {
-        tab(&mut screen);
-    }
-    screen.key(press(' '));
-
-    let shown = rows(&screen, 80, 24);
-
-    assert_eq!(
-        shown[4],
-        format!(
-            "  Private       [x]  {}.{}…",
-            "a".repeat(21),
-            "b".repeat(32)
-        )
-    );
-    assert_eq!(
-        shown[5],
-        format!(
-            "  Public        [x]  {}.{}…   ‹ 1 of 2 ›",
-            "a".repeat(21),
-            "c".repeat(19)
-        )
     );
 }
 
