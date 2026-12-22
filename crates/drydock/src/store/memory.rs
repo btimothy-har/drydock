@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::ServerName;
+use drydock_core::types::{ServerName, VolumeName};
 
 use super::{
-    FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot,
-    StateFile, Store, Want, Write, refuse_stale,
+    FIRST_VOLUME_WRITE_NEEDS_A_STATE, FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING,
+    SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
+    Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{ServerFile, Settings};
+use crate::model::{ServerFile, Settings, VolumeFile};
 
 #[derive(Default)]
 pub struct MemoryStore {
@@ -22,11 +23,12 @@ pub struct MemoryStore {
 struct Held {
     loaded: bool,
     settings: Option<Settings>,
-    servers: BTreeMap<ServerName, Row>,
+    servers: BTreeMap<ServerName, Row<ServerFile>>,
+    volumes: BTreeMap<VolumeName, Row<VolumeFile>>,
 }
 
-struct Row {
-    record: ServerFile,
+struct Row<R> {
+    record: R,
     state: StateFile,
     version: u32,
 }
@@ -60,9 +62,25 @@ impl Store for MemoryStore {
                 (name.clone(), row)
             })
             .collect();
+        let volumes = held
+            .volumes
+            .iter()
+            .map(|(name, row)| {
+                let row = VolumeRow {
+                    record: row.record.clone(),
+                    state_serial: row.state.serial(),
+                    state_lineage: row.state.lineage().to_owned(),
+                    version: row.version,
+                    state: want.volume_states.contains(name).then(|| row.state.clone()),
+                    attached_serial: None,
+                };
+                (name.clone(), row)
+            })
+            .collect();
         Ok(Snapshot {
             settings: held.settings.clone(),
             servers,
+            volumes,
         })
     }
 
@@ -76,7 +94,7 @@ impl Store for MemoryStore {
             (Some(row), state) => {
                 if let Some(state) = &state {
                     refuse_stale(
-                        &write.server,
+                        &format_args!("server {}", write.server),
                         (row.state.serial(), row.state.lineage()),
                         state,
                     )?;
@@ -120,6 +138,53 @@ impl Store for MemoryStore {
             return Err(Error::failure(LOAD_BEFORE_WRITING));
         }
         held.servers.remove(server);
+        Ok(())
+    }
+
+    fn write_volume(&self, write: VolumeWrite) -> Result<()> {
+        let mut held = self.held();
+        if !held.loaded {
+            return Err(Error::failure(LOAD_BEFORE_WRITING));
+        }
+        if let Some(state) = &write.state {
+            refuse_without_the_volume(&write.volume, state)?;
+        }
+        match (held.volumes.get_mut(&write.volume), write.state) {
+            (Some(row), state) => {
+                if let Some(state) = &state {
+                    refuse_stale(
+                        &format_args!("volume {}", write.volume),
+                        (row.state.serial(), row.state.lineage()),
+                        state,
+                    )?;
+                }
+                row.record = write.record;
+                if let Some(state) = state {
+                    row.state = state;
+                }
+                row.version += 1;
+            }
+            (None, Some(state)) => {
+                held.volumes.insert(
+                    write.volume,
+                    Row {
+                        record: write.record,
+                        state,
+                        version: 1,
+                    },
+                );
+            }
+            (None, None) => return Err(Error::failure(FIRST_VOLUME_WRITE_NEEDS_A_STATE)),
+        }
+        Ok(())
+    }
+
+    fn forget_volume(&self, volume: &VolumeName) -> Result<()> {
+        let mut held = self.held();
+        if !held.loaded {
+            return Err(Error::failure(LOAD_BEFORE_WRITING));
+        }
+        held.volumes.remove(volume);
         Ok(())
     }
 }

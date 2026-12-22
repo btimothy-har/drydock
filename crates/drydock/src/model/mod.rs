@@ -63,6 +63,24 @@ pub struct ServerFile {
     pub apps: BTreeMap<AppName, App>,
 }
 
+/// One volume's record, kept under its name in the store: what Home, the plans and the request
+/// to a server need, read with no state. `region`, `size_gb` and `kind` are what Vultr said at
+/// the last refresh; the volume is attached to the instance `instance` (and `server` is that
+/// server's name, for display), and free when both are absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeFile {
+    pub region: VendorWord,
+    pub size_gb: u32,
+    pub kind: VolumeKind,
+    /// The serial the server sees the disk under.
+    pub mount_id: DiskSerial,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<NonEmpty>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerName>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {

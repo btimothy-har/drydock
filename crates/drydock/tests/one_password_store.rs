@@ -12,9 +12,9 @@ use std::process::Command;
 
 use common::{FakeOp, NO_WAIT, runner_of};
 use drydock::op::OpClient;
-use drydock::store::{OnePasswordStore, StateFile, Store, Want, Write};
-use drydock_core::types::ServerName;
-use support::{server, settings};
+use drydock::store::{OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
+use drydock_core::types::{ServerName, VolumeName};
+use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
 const STATE: &str = "{\n  \"serial\": 5,\n  \"lineage\": \"abc\",\n  \"key\": \"s3cret\"\n}";
@@ -125,6 +125,7 @@ fn a_load_is_two_calls_and_a_third_for_the_states_however_many_are_wanted() {
             rig.store
                 .load(&Want {
                     states: wanted.into_iter().collect(),
+                    ..Want::default()
                 })
                 .unwrap(),
         );
@@ -263,6 +264,7 @@ fn a_failed_read_of_the_state_files_names_the_call() {
         .store
         .load(&Want {
             states: [orchard()].into(),
+            ..Want::default()
         })
         .unwrap_err();
 
@@ -304,6 +306,7 @@ fn by_hand(rig: &Rig, args: &[&str]) {
 fn wanting_orchard() -> Want {
     Want {
         states: [orchard()].into(),
+        ..Want::default()
     }
 }
 
@@ -427,6 +430,7 @@ fn an_edit_deletes_only_the_fields_drydock_wrote_and_leaves_what_an_owner_added(
             "drydock",
             "notes.owner[text]=keep",
             "machine.notes[text]=keep too",
+            "volume.region[text]=a section of another kind",
         ],
     );
     let later = OnePasswordStore::new(rig.fake.child());
@@ -446,6 +450,7 @@ fn an_edit_deletes_only_the_fields_drydock_wrote_and_leaves_what_an_owner_added(
     let argv = rig.argv(edited);
     assert!(argv.contains(&"app lantern.port[delete]".to_owned()));
     assert!(!argv.iter().any(|a| a.contains("notes")), "{argv:?}");
+    assert!(!argv.iter().any(|a| a.contains("volume.")), "{argv:?}");
 }
 
 #[test]
@@ -553,7 +558,7 @@ fn a_write_whose_state_reads_back_other_than_written_fails_naming_the_server() {
 
     assert_eq!(
         failed.to_string(),
-        "1Password does not hold the state that was written for orchard: its item reads back another"
+        "1Password does not hold the state that was written for server orchard: its item reads back another"
     );
 }
 
@@ -657,5 +662,196 @@ fn a_field_the_model_refuses_is_named_in_the_error_and_its_value_never_is() {
     assert_eq!(
         refused.to_string(),
         "the item server orchard cannot be read: the field host key of machine is not valid"
+    );
+}
+
+fn pgdata() -> VolumeName {
+    VolumeName::try_from("pgdata".to_owned()).unwrap()
+}
+
+fn write_volume(rig: &Rig, state: Option<StateFile>) {
+    rig.store
+        .write_volume(VolumeWrite {
+            volume: pgdata(),
+            record: volume(),
+            state,
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_volume_is_made_as_a_secure_note_with_its_tag_typed_text_fields_and_its_state_as_a_file() {
+    let rig = rig();
+    let made = rig.calls() + 1;
+
+    write_volume(&rig, Some(volume_state(5, "abc")));
+
+    let argv = rig.argv(made);
+    assert_eq!(
+        argv[..12],
+        [
+            "item",
+            "create",
+            "--category",
+            "Secure Note",
+            "--title",
+            "volume pgdata",
+            "--vault",
+            "drydock",
+            "--tags",
+            "drydock",
+            "--format",
+            "json"
+        ]
+    );
+    let (attached, typed) = argv[12..].split_last().unwrap();
+    assert_eq!(attached, "state[file]=/dev/fd/3");
+    let mut typed = typed.to_vec();
+    typed.sort();
+    assert_eq!(
+        typed,
+        [
+            "volume.instance[text]=i-9f2",
+            "volume.kind[text]=performance",
+            "volume.mount_id[text]=sgp-0123456789abcd",
+            "volume.region[text]=sgp",
+            "volume.server[text]=orchard",
+            "volume.size[text]=40",
+            "volume.state lineage[text]=abc",
+            "volume.state serial[text]=5",
+        ]
+    );
+    assert_eq!(rig.stdin(made), "");
+    assert_eq!(
+        rig.file(made).as_deref(),
+        Some(std::str::from_utf8(volume_state(5, "abc").bytes()).unwrap())
+    );
+}
+
+#[test]
+fn a_store_opened_on_a_vault_lists_the_volumes_in_it_with_their_fields_and_instance() {
+    let rig = rig();
+    write_volume(&rig, Some(volume_state(5, "abc")));
+    let opened = OnePasswordStore::new(rig.fake.child());
+
+    let held = opened.load(&Want::default()).unwrap();
+
+    let row = &held.volumes[&pgdata()];
+    assert_eq!(row.record, volume());
+    assert_eq!(row.record.instance.as_ref().unwrap().as_str(), "i-9f2");
+    assert_eq!((row.state_serial, row.state_lineage.as_str()), (5, "abc"));
+    assert!(held.servers.is_empty());
+}
+
+#[test]
+fn the_states_of_a_server_and_a_volume_wanted_together_come_back_each_to_its_own_row() {
+    let rig = rig();
+    write(&rig, server(), Some(state(STATE)));
+    write_volume(&rig, Some(volume_state(6, "vol")));
+    let at = rig.calls();
+
+    let held = rig
+        .store
+        .load(&Want {
+            states: [orchard()].into(),
+            volume_states: [pgdata()].into(),
+        })
+        .unwrap();
+
+    assert_eq!(rig.calls() - at, 3);
+    assert_eq!(
+        held.servers[&orchard()].state.as_ref().unwrap().bytes(),
+        STATE.as_bytes()
+    );
+    assert_eq!(
+        held.volumes[&pgdata()].state.as_ref().unwrap().bytes(),
+        volume_state(6, "vol").bytes()
+    );
+}
+
+#[test]
+fn a_load_leaves_alone_an_item_whose_title_only_looks_like_a_volume() {
+    let rig = rig();
+    write_volume(&rig, Some(volume_state(5, "abc")));
+    let made = |title: &str, tag: &str| {
+        let args = ["item", "create", "--category", "Login", "--title", title];
+        by_hand(
+            &rig,
+            &[&args[..], &["--vault", "drydock", "--tags", tag]].concat(),
+        );
+    };
+    made("volume stray", "other");
+    made("volumes backup", "drydock");
+    made("volume-backup", "drydock");
+    let at = rig.calls();
+
+    let held = rig.store.load(&Want::default()).unwrap();
+
+    assert_eq!(held.volumes.len(), 1);
+    let asked = rig.stdin(at + 2);
+    assert!(asked.contains("volume pgdata"));
+    assert!(!["stray", "backup"].iter().any(|word| asked.contains(word)));
+}
+
+#[test]
+fn a_forgotten_volume_is_deleted_by_its_id_and_an_untagged_item_of_its_title_stays() {
+    let rig = rig();
+    write_volume(&rig, Some(volume_state(5, "abc")));
+    let id = id_of(&rig, "volume pgdata");
+    plant(&rig, "a0", "volume pgdata", "other");
+    rig.store.load(&Want::default()).unwrap();
+    let deleted = rig.calls() + 1;
+
+    rig.store.forget_volume(&pgdata()).unwrap();
+
+    assert_eq!(rig.argv(deleted)[..3], ["item", "delete", id.as_str()]);
+    assert!(vault_dir(&rig).join("a0").exists());
+    assert!(!vault_dir(&rig).join(&id).exists());
+}
+
+#[test]
+fn an_edit_of_a_volume_deletes_its_own_fields_and_leaves_what_an_owner_added_even_under_a_servers_sections()
+ {
+    let rig = rig();
+    write_volume(&rig, Some(volume_state(5, "abc")));
+    by_hand(
+        &rig,
+        &[
+            "item",
+            "edit",
+            "volume pgdata",
+            "--vault",
+            "drydock",
+            "notes.owner[text]=keep",
+            "machine.region[text]=keep too",
+            "app lantern.port[text]=keep three",
+        ],
+    );
+    let later = OnePasswordStore::new(rig.fake.child());
+    later.load(&Want::default()).unwrap();
+    let edited = rig.calls() + 1;
+
+    later
+        .write_volume(VolumeWrite {
+            volume: pgdata(),
+            record: free_volume(),
+            state: None,
+        })
+        .unwrap();
+
+    let argv = rig.argv(edited);
+    assert!(
+        argv.contains(&"volume.instance[delete]".to_owned()),
+        "{argv:?}"
+    );
+    assert!(
+        argv.contains(&"volume.server[delete]".to_owned()),
+        "{argv:?}"
+    );
+    assert!(
+        !argv
+            .iter()
+            .any(|a| a.contains("notes") || a.starts_with("machine.") || a.starts_with("app ")),
+        "{argv:?}"
     );
 }

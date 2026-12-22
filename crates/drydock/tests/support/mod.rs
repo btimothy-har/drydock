@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use drydock::model::{ServerFile, Settings};
+use drydock::model::{ServerFile, Settings, VolumeFile};
+use drydock::store::StateFile;
 use drydock_core::process::Runner;
 use serde_json::Value;
 
@@ -30,6 +31,32 @@ pub fn settings() -> Settings {
 
 pub fn server() -> ServerFile {
     ServerFile::parse(SERVER).unwrap()
+}
+
+/// A volume held by the server `orchard`.
+pub fn volume() -> VolumeFile {
+    serde_json::from_str(
+        r#"{"region": "sgp", "size_gb": 40, "kind": "performance", "mount_id": "sgp-0123456789abcd",
+            "instance": "i-9f2", "server": "orchard"}"#,
+    )
+    .unwrap()
+}
+
+/// The same volume with no server.
+pub fn free_volume() -> VolumeFile {
+    VolumeFile {
+        instance: None,
+        server: None,
+        ..volume()
+    }
+}
+
+/// The state of a volume as OpenTofu writes one: spread over lines, with blank lines at the end.
+pub fn volume_state(serial: u64, lineage: &str) -> StateFile {
+    let text = format!(
+        "{{\n  \"serial\": {serial},\n  \"lineage\": \"{lineage}\",\n  \"resources\": [\n    {{\"mode\": \"managed\", \"type\": \"vultr_block_storage\", \"instances\": [{{}}]}}\n  ]\n}}\n\n"
+    );
+    StateFile::parse(text.into_bytes()).unwrap()
 }
 
 /// A folder of the test's own, removed when it goes out of scope.

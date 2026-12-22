@@ -1,4 +1,5 @@
-//! Where drydock keeps what it knows between runs: the settings and one row per server. The
+//! Where drydock keeps what it knows between runs: the settings, one row per server and one per
+//! volume. The
 //! engine reads and writes only through `Store`; the 1Password store and the in-memory one are
 //! its two implementations.
 
@@ -7,10 +8,10 @@ use std::fmt;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
-use drydock_core::types::ServerName;
+use drydock_core::types::{ServerName, VolumeName};
 use serde::Deserialize;
 
-use crate::model::{ServerFile, Settings};
+use crate::model::{ServerFile, Settings, VolumeFile};
 
 mod memory;
 mod one_password;
@@ -20,6 +21,9 @@ pub use one_password::OnePasswordStore;
 
 /// What both stores say to the write of a server that has no row yet and carries no state.
 const FIRST_WRITE_NEEDS_A_STATE: &str = "the first write of a server carries its state";
+
+/// The same for a volume.
+const FIRST_VOLUME_WRITE_NEEDS_A_STATE: &str = "the first write of a volume carries its state";
 
 /// What both stores say to the first write of a server while no settings are saved: in
 /// 1Password a server's URL names the tailnet, which only the settings hold.
@@ -33,14 +37,14 @@ const LOAD_BEFORE_WRITING: &str = "load the store before writing to it";
 /// stale recovery material left on this machine, not against a second machine writing between
 /// this one's load and write: nothing here compares and sets across machines. The words say
 /// nothing of what the states hold.
-fn refuse_stale(server: &ServerName, held: (u64, &str), state: &StateFile) -> Result<()> {
+fn refuse_stale(what: &impl fmt::Display, held: (u64, &str), state: &StateFile) -> Result<()> {
     if state.lineage() != held.1 {
         Err(Error::failure(format!(
-            "the state to write for {server} is of another lineage than the one the store holds for it: it is not stored"
+            "the state to write for {what} is of another lineage than the one the store holds for it: it is not stored"
         )))
     } else if state.serial() < held.0 {
         Err(Error::failure(format!(
-            "the state to write for {server} is older than the one the store holds for it (serial {} against {}): it is not stored",
+            "the state to write for {what} is older than the one the store holds for it (serial {} against {}): it is not stored",
             state.serial(),
             held.0
         )))
@@ -49,9 +53,20 @@ fn refuse_stale(server: &ServerName, held: (u64, &str), state: &StateFile) -> Re
     }
 }
 
+/// The rule both stores apply to a volume's state before they store it: it holds the volume.
+fn refuse_without_the_volume(volume: &VolumeName, state: &StateFile) -> Result<()> {
+    if state.holds_the_volume() {
+        Ok(())
+    } else {
+        Err(Error::failure(format!(
+            "the state to write for volume {volume} does not hold the volume: it is not stored"
+        )))
+    }
+}
+
 pub trait Store {
-    /// Everything the store holds: the settings and every server's row. The state file of a
-    /// server is fetched only for the servers in `want`.
+    /// Everything the store holds: the settings and every server's and volume's row. The state
+    /// file of a row is fetched only for the servers and volumes in `want`.
     fn load(&self, want: &Want) -> Result<Snapshot>;
 
     /// Makes the server's row the one in `write`: its record, and its state when the write
@@ -70,13 +85,22 @@ pub trait Store {
     /// Like `write`, only after a load, and only a row the store itself loaded or wrote: an item
     /// of the same title that the load did not see as drydock's own is left alone.
     fn forget(&self, server: &ServerName) -> Result<()>;
+
+    /// `write` for a volume's row. The state of a volume must hold the volume: one that does not
+    /// (Vultr no longer lists it) is refused, so no later apply starts from it and makes an
+    /// empty one.
+    fn write_volume(&self, write: VolumeWrite) -> Result<()>;
+
+    /// `forget` for a volume's row.
+    fn forget_volume(&self, volume: &VolumeName) -> Result<()>;
 }
 
-/// The servers whose state file `load` fetches. The engine wants the state of the server an
-/// action plans or runs.
+/// The servers and volumes whose state file `load` fetches. The engine wants the state of the
+/// server or volume an action plans or runs.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Want {
     pub states: BTreeSet<ServerName>,
+    pub volume_states: BTreeSet<VolumeName>,
 }
 
 #[derive(Debug)]
@@ -84,21 +108,26 @@ pub struct Snapshot {
     /// `None` before the first start.
     pub settings: Option<Settings>,
     pub servers: BTreeMap<ServerName, ServerRow>,
+    pub volumes: BTreeMap<VolumeName, VolumeRow>,
 }
 
+pub type ServerRow = Row<ServerFile>;
+pub type VolumeRow = Row<VolumeFile>;
+
+/// What the store holds of a server or of a volume: its record, and the marks of its state.
 #[derive(Debug)]
-pub struct ServerRow {
-    pub record: ServerFile,
+pub struct Row<R> {
+    pub record: R,
     pub state_serial: u64,
     pub state_lineage: String,
     /// How many times the row was written; 1Password counts one per call.
     pub version: u32,
-    /// Only for a server in `Want::states`, and `None` for one whose stored state is not the
+    /// Only for a row in `Want`, and `None` for one whose stored state is not the
     /// one its marks say (a partial edit by hand): the row's record and marks are still read.
     pub state: Option<StateFile>,
     /// The serial of an attachment of the row's lineage that is not the state its marks say (a
-    /// hand edit, or a write cut between the attachment and the marks); only for a server in
-    /// `Want::states`. A repair must not put an older state over it.
+    /// hand edit, or a write cut between the attachment and the marks); only for a row in
+    /// `Want`. A repair must not put an older state over it.
     pub attached_serial: Option<u64>,
 }
 
@@ -110,8 +139,16 @@ pub struct Write {
     pub state: Option<StateFile>,
 }
 
-/// OpenTofu's plain state of one server: the text exactly as OpenTofu wrote it, and the
-/// `serial` and `lineage` read from it, which tell two states of one server apart. It holds
+#[derive(Debug)]
+pub struct VolumeWrite {
+    pub volume: VolumeName,
+    pub record: VolumeFile,
+    /// `None` leaves the state the row holds as it is.
+    pub state: Option<StateFile>,
+}
+
+/// OpenTofu's plain state of one server or volume: the text exactly as OpenTofu wrote it, and the
+/// `serial` and `lineage` read from it, which tell two states of one stack apart. It holds
 /// keys, so nothing prints it.
 #[derive(Clone)]
 pub struct StateFile {
@@ -119,11 +156,20 @@ pub struct StateFile {
     serial: u64,
     lineage: String,
     machine: bool,
+    volume: bool,
     empty: bool,
+    outputs: BTreeMap<&'static str, String>,
 }
 
 // The type of the resource that is the machine; the others (the tailnet key) are made before it.
 const MACHINE_TYPE: &str = "vultr_instance";
+
+// The type of the resource that is a volume.
+const VOLUME_TYPE: &str = "vultr_block_storage";
+
+// The outputs of a state that `output` gives: a volume's, and a server's instance. The others are
+// not kept, one of a server's being the token that runs its tunnel.
+const OUTPUTS: [&str; 4] = ["id", "mount_id", "attached_to", "instance_id"];
 
 impl StateFile {
     /// The error says nothing of what the bytes hold.
@@ -134,6 +180,13 @@ impl StateFile {
             lineage: String,
             #[serde(default)]
             resources: Vec<Resource>,
+            #[serde(default)]
+            outputs: BTreeMap<String, Output>,
+        }
+        #[derive(Deserialize)]
+        struct Output {
+            #[serde(default)]
+            value: serde_json::Value,
         }
         #[derive(Deserialize)]
         struct Resource {
@@ -150,16 +203,26 @@ impl StateFile {
         };
         let text = String::from_utf8(bytes).map_err(|_| not_a_state())?;
         let marks: Marks = serde_json::from_str(&text).map_err(|_| not_a_state())?;
+        let holds = |kind: &str| {
+            marks.resources.iter().any(|r| {
+                r.mode.as_deref() == Some("managed") && r.kind == kind && !r.instances.is_empty()
+            })
+        };
+        let outputs = OUTPUTS
+            .into_iter()
+            .filter_map(|name| {
+                let value = marks.outputs.get(name)?.value.as_str()?;
+                (!value.is_empty()).then(|| (name, value.to_owned()))
+            })
+            .collect();
         Ok(StateFile {
+            machine: holds(MACHINE_TYPE),
+            volume: holds(VOLUME_TYPE),
+            empty: marks.resources.is_empty(),
+            outputs,
             text,
             serial: marks.serial,
             lineage: marks.lineage,
-            machine: marks.resources.iter().any(|r| {
-                r.mode.as_deref() == Some("managed")
-                    && r.kind == MACHINE_TYPE
-                    && !r.instances.is_empty()
-            }),
-            empty: marks.resources.is_empty(),
         })
     }
 
@@ -183,6 +246,18 @@ impl StateFile {
     /// Whether the state holds the machine: it names an instance, not only the key it joins by.
     pub fn holds_the_machine(&self) -> bool {
         self.machine
+    }
+
+    /// Whether the state holds a volume: Vultr listed it at the last refresh.
+    pub fn holds_the_volume(&self) -> bool {
+        self.volume
+    }
+
+    /// The string output `name` of the state: `id`, `mount_id` and `attached_to` of a volume,
+    /// `instance_id` of a server. None when the state has no such output or it is empty (a volume
+    /// that is attached to nothing has an empty `attached_to`); no other output is read.
+    pub fn output(&self, name: &str) -> Option<&str> {
+        self.outputs.get(name).map(String::as_str)
     }
 
     /// Whether the state lists no resources, as the state a destroy ended.

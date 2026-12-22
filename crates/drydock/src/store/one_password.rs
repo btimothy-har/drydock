@@ -1,27 +1,32 @@
-//! The store in 1Password: one Secure Note `settings`, and one Server item per server holding
-//! its record as text fields and its state as the attachment `state`. Every item carries the tag
-//! `drydock`; a load is two calls (a list, then the items the list names) and a third when
-//! a state is wanted.
+//! The store in 1Password: one Secure Note `settings`, one Server item per server and one Secure
+//! Note `volume <name>` per volume, each holding its record as text fields and its state as the
+//! attachment `state`. Every item carries the tag `drydock`; a load is two calls (a list, then the
+//! items the list names) and a third when a state is wanted.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::ServerName;
+use drydock_core::types::{ServerName, VolumeName};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::Row as Stored;
 use super::{
-    FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING, SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot,
-    StateFile, Store, Want, Write, refuse_stale,
+    FIRST_VOLUME_WRITE_NEEDS_A_STATE, FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING,
+    SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
+    Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{ServerFile, Settings};
+use crate::model::{ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
 
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
+const VOLUME_PREFIX: &str = "volume ";
 const MACHINE: &str = "machine";
+const VOLUME: &str = "volume";
 const SERIAL: &str = "state serial";
 const LINEAGE: &str = "state lineage";
 
@@ -54,6 +59,15 @@ const MACHINE_ROWS: [Row; 6] = [
     ("tailnet device", &["device_id"], Kind::Text),
 ];
 
+const VOLUME_ROWS: [Row; 6] = [
+    ("region", &["region"], Kind::Text),
+    ("size", &["size_gb"], Kind::Json),
+    ("kind", &["kind"], Kind::Text),
+    ("mount_id", &["mount_id"], Kind::Text),
+    ("instance", &["instance"], Kind::Text),
+    ("server", &["server"], Kind::Text),
+];
+
 const APP_ROWS: [Row; 5] = [
     ("port", &["port"], Kind::Json),
     ("private", &["private"], Kind::Text),
@@ -80,8 +94,8 @@ struct Known {
 struct Own {
     id: String,
     fields: BTreeSet<(String, String)>,
-    // The serial and lineage of the state the item holds, for a server's item: what a write
-    // is held against (`refuse_stale`). The settings item holds no state.
+    // The serial and lineage of the state the item holds, for a server's or a volume's item: what
+    // a write is held against (`refuse_stale`). The settings item holds no state.
     marks: Option<(u64, String)>,
 }
 
@@ -138,7 +152,7 @@ impl OnePasswordStore {
         let id = if let Some(held) = known.items.get(title) {
             for key in held.fields.iter().filter(|key| !fields.contains_key(*key)) {
                 // The marks of the state outlive a write that carries none.
-                if is_mark(key) {
+                if is_mark(title, key) {
                     next.insert(key.clone());
                 } else {
                     assigns.push(Assign::Delete {
@@ -167,38 +181,86 @@ impl OnePasswordStore {
         Ok(())
     }
 
+    // Whether the item `title` is new, after the two refusals a write of its row meets: a first
+    // write needs a state, and a state is held against the one the item has.
+    fn check_write(
+        known: &Known,
+        title: &str,
+        name: &impl Display,
+        first_write_needs_a_state: &str,
+        state: Option<&StateFile>,
+    ) -> Result<bool> {
+        let created = !known.items.contains_key(title);
+        if created && state.is_none() {
+            return Err(Error::failure(first_write_needs_a_state));
+        }
+        if let (
+            Some(state),
+            Some(Own {
+                marks: Some(held), ..
+            }),
+        ) = (state, known.items.get(title))
+        {
+            refuse_stale(name, (held.0, &held.1), state)?;
+        }
+        Ok(created)
+    }
+
+    // Removes the item `title` when the last load saw it: an item of that title that drydock did not
+    // make is not in `known`, so it is left alone.
+    fn remove(&self, title: &str) -> Result<()> {
+        let mut guard = self.known();
+        let known = guard
+            .as_mut()
+            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
+        if let Some(own) = known.items.get(title) {
+            self.op.remove_own_item(&own.id)?;
+            known.items.remove(title);
+        }
+        Ok(())
+    }
+
     // One call that reads the attachment of the item `id` and fails unless it is the state just
     // written: the marks are fields of the item, and only the attachment can differ from them.
     // The folder of a run is cleared only once this has passed.
-    fn read_back(&self, id: &str, server: &ServerName, written: &StateFile) -> Result<()> {
+    fn read_back(&self, id: &str, name: &impl Display, written: &StateFile) -> Result<()> {
         let files = self.op.read_state_files(&[id])?;
         if files.first().is_some_and(|read| read == written.bytes()) {
             Ok(())
         } else {
             Err(Error::failure(format!(
-                "1Password does not hold the state that was written for {server}: its item reads back another"
+                "1Password does not hold the state that was written for {name}: its item reads back another"
             )))
         }
     }
 }
 
-fn is_mark((section, label): &(String, String)) -> bool {
-    section == MACHINE && (label == SERIAL || label == LINEAGE)
+// Whether `(section, label)` is a mark of the state, in the item titled `title`.
+fn is_mark(title: &str, (section, label): &(String, String)) -> bool {
+    let at = if title.starts_with(VOLUME_PREFIX) {
+        VOLUME
+    } else {
+        MACHINE
+    };
+    section == at && (label == SERIAL || label == LINEAGE)
 }
 
-// The fields drydock writes: only these are deleted from an item, whatever an owner added.
-fn owned(section: &str, label: &str) -> bool {
-    let rows: &[Row] = if section == SETTINGS_TITLE {
+// The fields drydock writes: only these are deleted from an item, whatever an owner added. Which
+// rows an item has depends on its kind, so a section of another kind's name on it is the owner's.
+fn owned(title: &str, section: &str, label: &str) -> bool {
+    let rows: &[Row] = if title == SETTINGS_TITLE && section == SETTINGS_TITLE {
         &SETTINGS
-    } else if section == MACHINE {
+    } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
+        &VOLUME_ROWS
+    } else if title.starts_with(SERVER_PREFIX) && section == MACHINE {
         &MACHINE_ROWS
-    } else if section.starts_with(APP_SECTION) {
+    } else if title.starts_with(SERVER_PREFIX) && section.starts_with(APP_SECTION) {
         &APP_ROWS
     } else {
-        return false;
+        &[]
     };
     rows.iter().any(|(name, _, _)| *name == label)
-        || is_mark(&(section.to_owned(), label.to_owned()))
+        || is_mark(title, &(section.to_owned(), label.to_owned()))
 }
 
 fn flatten(section: &str, value: &Value, rows: &[Row], out: &mut Fields) {
@@ -257,6 +319,23 @@ fn server_fields(record: &ServerFile) -> Fields {
     fields
 }
 
+fn volume_fields(record: &VolumeFile) -> Fields {
+    let mut fields = Fields::new();
+    let value = serde_json::to_value(record).expect("a volume record serializes");
+    flatten(VOLUME, &value, &VOLUME_ROWS, &mut fields);
+    fields
+}
+
+// The fields that say which state an item holds, for the item of a row of `section`.
+fn marked(mut fields: Fields, section: &str, state: Option<&StateFile>) -> Fields {
+    if let Some(state) = state {
+        let at = |label: &str| (section.to_owned(), label.to_owned());
+        fields.insert(at(SERIAL), state.serial().to_string());
+        fields.insert(at(LINEAGE), state.lineage().to_owned());
+    }
+    fields
+}
+
 struct Item {
     id: String,
     title: String,
@@ -284,7 +363,10 @@ fn item_of(value: &Value) -> Option<Item> {
 
 fn ours(listed: &Value) -> bool {
     let title = listed["title"].as_str().unwrap_or_default();
-    is_tagged(listed) && (title == SETTINGS_TITLE || title.starts_with(SERVER_PREFIX))
+    is_tagged(listed)
+        && (title == SETTINGS_TITLE
+            || title.starts_with(SERVER_PREFIX)
+            || title.starts_with(VOLUME_PREFIX))
 }
 
 fn unreadable(title: &str, why: impl std::fmt::Display) -> Error {
@@ -300,7 +382,7 @@ fn read_item<T: DeserializeOwned>(item: &Item, what: &str, value: Value) -> Resu
         let field = item
             .fields
             .iter()
-            .filter(|((section, label), _)| owned(section, label))
+            .filter(|((section, label), _)| owned(&item.title, section, label))
             .find(|(_, text)| message.contains(&format!("{text:?}")));
         match field {
             Some(((section, label), _)) => unreadable(
@@ -337,10 +419,31 @@ fn record_of(item: &Item) -> Result<ServerFile> {
     read_item(item, "a server record", value)
 }
 
-fn mark<'a>(item: &'a Item, label: &str) -> Result<&'a String> {
+fn volume_of(item: &Item) -> Result<VolumeFile> {
+    let mut value = json!({});
+    inflate(&item.fields, VOLUME, &VOLUME_ROWS, &mut value)?;
+    read_item(item, "a volume record", value)
+}
+
+fn mark<'a>(item: &'a Item, section: &str, label: &str) -> Result<&'a String> {
     item.fields
-        .get(&(MACHINE.to_owned(), label.to_owned()))
+        .get(&(section.to_owned(), label.to_owned()))
         .ok_or_else(|| unreadable(&item.title, format!("it has no {label}")))
+}
+
+// Gives `row` the state in the attachment `bytes` when it is the state the marks say; an
+// attachment that is not (a partial edit by hand, an empty file) is no state, and the engine
+// decides what a folder's state can do.
+fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
+    let attached = StateFile::parse(bytes).ok();
+    let says = attached.as_ref().is_some_and(|state| {
+        (state.serial(), state.lineage()) == (row.state_serial, &*row.state_lineage)
+    });
+    row.attached_serial = attached
+        .as_ref()
+        .filter(|state| !says && state.lineage() == row.state_lineage)
+        .map(StateFile::serial);
+    row.state = attached.filter(|_| says);
 }
 
 impl Store for OnePasswordStore {
@@ -355,6 +458,8 @@ impl Store for OnePasswordStore {
         let mut known = Known::default();
         let mut ids = BTreeMap::new();
         let mut servers = BTreeMap::new();
+        let mut volume_ids = BTreeMap::new();
+        let mut volumes = BTreeMap::new();
         for value in &items {
             let item = item_of(value).ok_or_else(|| {
                 Error::failure("op item get printed an item without a title, an id and a version")
@@ -364,7 +469,7 @@ impl Store for OnePasswordStore {
                 fields: item
                     .fields
                     .keys()
-                    .filter(|(s, l)| owned(s, l))
+                    .filter(|(s, l)| owned(&item.title, s, l))
                     .cloned()
                     .collect(),
                 marks: None,
@@ -380,52 +485,86 @@ impl Store for OnePasswordStore {
                 known.settings = Some(settings_of(&item)?);
                 continue;
             }
-            let name = item.title.strip_prefix(SERVER_PREFIX).unwrap_or_default();
-            let name =
-                ServerName::try_from(name.to_owned()).map_err(|e| unreadable(&item.title, e))?;
-            let row = ServerRow {
-                record: record_of(&item)?,
-                state_serial: mark(&item, SERIAL)?
-                    .parse()
-                    .map_err(|_| unreadable(&item.title, "its state serial is not a number"))?,
-                state_lineage: mark(&item, LINEAGE)?.clone(),
-                version: item.version,
-                state: None,
-                attached_serial: None,
+            let (section, state_row) = if item.title.starts_with(VOLUME_PREFIX) {
+                (VOLUME, true)
+            } else {
+                (MACHINE, false)
             };
+            let marks = |item: &Item| -> Result<(u64, String, u32)> {
+                let serial = mark(item, section, SERIAL)?
+                    .parse()
+                    .map_err(|_| unreadable(&item.title, "its state serial is not a number"))?;
+                Ok((serial, mark(item, section, LINEAGE)?.clone(), item.version))
+            };
+            let (state_serial, state_lineage, version) = marks(&item)?;
             if let Some(own) = known.items.get_mut(&item.title) {
-                own.marks = Some((row.state_serial, row.state_lineage.clone()));
+                own.marks = Some((state_serial, state_lineage.clone()));
             }
-            ids.insert(name.clone(), item.id);
-            servers.insert(name, row);
+            if state_row {
+                let name = item.title.strip_prefix(VOLUME_PREFIX).unwrap_or_default();
+                let name = VolumeName::try_from(name.to_owned())
+                    .map_err(|e| unreadable(&item.title, e))?;
+                let row = VolumeRow {
+                    record: volume_of(&item)?,
+                    state_serial,
+                    state_lineage,
+                    version,
+                    state: None,
+                    attached_serial: None,
+                };
+                volume_ids.insert(name.clone(), item.id);
+                volumes.insert(name, row);
+            } else {
+                let name = item.title.strip_prefix(SERVER_PREFIX).unwrap_or_default();
+                let name = ServerName::try_from(name.to_owned())
+                    .map_err(|e| unreadable(&item.title, e))?;
+                let row = ServerRow {
+                    record: record_of(&item)?,
+                    state_serial,
+                    state_lineage,
+                    version,
+                    state: None,
+                    attached_serial: None,
+                };
+                ids.insert(name.clone(), item.id);
+                servers.insert(name, row);
+            }
         }
 
-        let wanted: Vec<_> = servers
+        let server_rows: Vec<_> = servers
             .iter_mut()
             .filter(|(name, _)| want.states.contains(*name))
             .collect();
-        if !wanted.is_empty() {
-            let wanted_ids: Vec<&str> =
-                wanted.iter().map(|(name, _)| ids[*name].as_str()).collect();
-            let files = self.op.read_state_files(&wanted_ids)?;
-            for ((_, row), bytes) in wanted.into_iter().zip(files) {
-                // An attachment that is not the state the marks say (a partial edit by hand, an
-                // empty file) is no state: the engine decides what a folder's state can do.
-                let attached = StateFile::parse(bytes).ok();
-                let says = attached.as_ref().is_some_and(|state| {
-                    (state.serial(), state.lineage()) == (row.state_serial, &*row.state_lineage)
-                });
-                row.attached_serial = attached
-                    .as_ref()
-                    .filter(|state| !says && state.lineage() == row.state_lineage)
-                    .map(StateFile::serial);
-                row.state = attached.filter(|_| says);
+        let volume_rows: Vec<_> = volumes
+            .iter_mut()
+            .filter(|(name, _)| want.volume_states.contains(*name))
+            .collect();
+        let wanted_ids: Vec<&str> = server_rows
+            .iter()
+            .map(|(name, _)| ids[*name].as_str())
+            .chain(
+                volume_rows
+                    .iter()
+                    .map(|(name, _)| volume_ids[*name].as_str()),
+            )
+            .collect();
+        if !wanted_ids.is_empty() {
+            let mut files = self.op.read_state_files(&wanted_ids)?.into_iter();
+            for ((_, row), bytes) in server_rows.into_iter().zip(files.by_ref()) {
+                adopt(row, bytes);
+            }
+            for ((_, row), bytes) in volume_rows.into_iter().zip(files) {
+                adopt(row, bytes);
             }
         }
 
         let settings = known.settings.clone();
         *self.known() = Some(known);
-        Ok(Snapshot { settings, servers })
+        Ok(Snapshot {
+            settings,
+            servers,
+            volumes,
+        })
     }
 
     fn write(&self, write: Write) -> Result<()> {
@@ -434,19 +573,13 @@ impl Store for OnePasswordStore {
             .as_mut()
             .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
         let title = format!("{SERVER_PREFIX}{}", write.server);
-        let created = !known.items.contains_key(&title);
-        if created && write.state.is_none() {
-            return Err(Error::failure(FIRST_WRITE_NEEDS_A_STATE));
-        }
-        if let (
-            Some(state),
-            Some(Own {
-                marks: Some(held), ..
-            }),
-        ) = (&write.state, known.items.get(&title))
-        {
-            refuse_stale(&write.server, (held.0, &held.1), state)?;
-        }
+        let created = Self::check_write(
+            known,
+            &title,
+            &format_args!("server {}", write.server),
+            FIRST_WRITE_NEEDS_A_STATE,
+            write.state.as_ref(),
+        )?;
         let url = match (&known.settings, created) {
             (Some(settings), true) => Some(format!(
                 "{}.{}",
@@ -456,12 +589,7 @@ impl Store for OnePasswordStore {
             (None, true) => return Err(Error::failure(SETTINGS_BEFORE_SERVERS)),
             (_, false) => None,
         };
-        let mut fields = server_fields(&write.record);
-        if let Some(state) = &write.state {
-            let machine = |label: &str| (MACHINE.to_owned(), label.to_owned());
-            fields.insert(machine(SERIAL), state.serial().to_string());
-            fields.insert(machine(LINEAGE), state.lineage().to_owned());
-        }
+        let fields = marked(server_fields(&write.record), MACHINE, write.state.as_ref());
         self.put(
             known,
             Put {
@@ -473,7 +601,11 @@ impl Store for OnePasswordStore {
             },
         )?;
         match &write.state {
-            Some(state) => self.read_back(&known.items[&title].id, &write.server, state),
+            Some(state) => self.read_back(
+                &known.items[&title].id,
+                &format_args!("server {}", write.server),
+                state,
+            ),
             None => Ok(()),
         }
     }
@@ -499,15 +631,47 @@ impl Store for OnePasswordStore {
     }
 
     fn forget(&self, server: &ServerName) -> Result<()> {
+        self.remove(&format!("{SERVER_PREFIX}{server}"))
+    }
+
+    fn write_volume(&self, write: VolumeWrite) -> Result<()> {
         let mut guard = self.known();
         let known = guard
             .as_mut()
             .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
-        let title = format!("{SERVER_PREFIX}{server}");
-        if let Some(own) = known.items.get(&title) {
-            self.op.remove_own_item(&own.id)?;
-            known.items.remove(&title);
+        if let Some(state) = &write.state {
+            refuse_without_the_volume(&write.volume, state)?;
         }
-        Ok(())
+        let title = format!("{VOLUME_PREFIX}{}", write.volume);
+        Self::check_write(
+            known,
+            &title,
+            &format_args!("volume {}", write.volume),
+            FIRST_VOLUME_WRITE_NEEDS_A_STATE,
+            write.state.as_ref(),
+        )?;
+        let fields = marked(volume_fields(&write.record), VOLUME, write.state.as_ref());
+        self.put(
+            known,
+            Put {
+                title: &title,
+                category: "Secure Note",
+                fields: &fields,
+                url: None,
+                state: write.state.as_ref(),
+            },
+        )?;
+        match &write.state {
+            Some(state) => self.read_back(
+                &known.items[&title].id,
+                &format_args!("volume {}", write.volume),
+                state,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    fn forget_volume(&self, volume: &VolumeName) -> Result<()> {
+        self.remove(&format!("{VOLUME_PREFIX}{volume}"))
     }
 }
