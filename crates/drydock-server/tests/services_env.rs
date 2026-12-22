@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use common::world::{COMMIT_1, KEY_A, VAULT, World};
+use common::world::{COMMIT_1, KEY_A, VAULT, World, uid};
 use serde_json::json;
 
 const TAILSCALE: &str = "#!/bin/sh\nd=${0%/*}\necho \"$*\" >>\"$d/calls\"\n[ \"$*\" = \"serve status --json\" ] && cat \"$d/status.json\"\nexit 0\n";
@@ -26,7 +26,7 @@ fn the_phase_refuses_a_bad_drain_wait_before_any_call_and_takes_whole_seconds() 
     fs::create_dir_all(world.state_file().parent().unwrap()).unwrap();
     fs::write(
         world.state_file(),
-        format!(r#"{{"version":1,"vault":"{VAULT}","drydock_commit":"{COMMIT_1}","cloudflare_hash":null,"apps":{{"alpha":{{"uid":58717,"secrets_item":"app-alpha","private":[{{"name":"old-admin","port":18020}}],"retired":false}}}}}}"#),
+        format!(r#"{{"version":1,"vault":"{VAULT}","drydock_commit":"{COMMIT_1}","cloudflare_hash":null,"apps":{{"alpha":{{"uid":{},"secrets_item":"app-alpha","private":[{{"name":"old-admin","port":18020}}],"retired":false}}}}}}"#, uid("alpha")),
     )
     .unwrap();
     fs::write(

@@ -45,7 +45,10 @@ mkdir -p "$root/home/$name"
 const USERDEL: &str = r#"
 name=$2
 grep -v "^$name:" "$root/etc/passwd" >"$d/passwd.new"; mv "$d/passwd.new" "$root/etc/passwd"
-grep -v "^$name:" "$root/etc/group" >"$d/group.new"; mv "$d/group.new" "$root/etc/group"
+for f in group subuid subgid; do
+  [ -e "$root/etc/$f" ] || continue
+  grep -v "^$name:" "$root/etc/$f" >"$d/$f.new"; mv "$d/$f.new" "$root/etc/$f"
+done
 rm -rf "$root/home/$name"
 "#;
 
@@ -58,7 +61,6 @@ while [ $# -gt 1 ]; do
   --add-sub*|--del-sub*)
     kind=${1##*-sub}; file="$root/etc/sub${kind%s}"
     first=${2%-*}; last=${2#*-}; line="$name:$first:$((last - first + 1))"
-    touch "$file"
     case "$1" in
     --add-*) echo "$line" >>"$file" ;;
     *) grep -vxF "$line" "$file" >"$d/sub.new"; mv "$d/sub.new" "$file" ;;
