@@ -98,8 +98,7 @@ esac
 
 // A test cannot own a file as another user, so owners and modes live in a file `owners` beside
 // the scripts, a line `<path> <uid> <gid> <mode>` per path. A path it does not name is root's,
-// `0755`. `stat` answers from it and from the real type of the path; `chown -h` and `chmod`
-// write it.
+// `0755`. `stat` answers from it; `chown -h` and `chmod` write it.
 const OWNERS: &str = r#"
 for p; do :; done
 entry="0 0 755"
@@ -113,9 +112,8 @@ set_entry() {
 "#;
 
 const STAT: &str = r#"
-if [ -L "$p" ]; then kind="symbolic link"; elif [ -d "$p" ]; then kind=directory
-elif [ -e "$p" ]; then kind="regular file"; else echo "stat: cannot stat '$p'" >&2; exit 1; fi
-printf '%s %s' "$entry" "$kind"
+[ -e "$p" ] || [ -L "$p" ] || { echo "stat: cannot stat '$p'" >&2; exit 1; }
+printf '%s' "$entry"
 "#;
 
 const CHOWN: &str = r#"
@@ -123,9 +121,12 @@ owner=$2; set -- $entry
 set_entry "${owner%:*} ${owner#*:} $3"
 "#;
 
+// As GNU chmod: a numeric mode of four digits or fewer keeps a directory's setuid and setgid.
 const CHMOD: &str = r#"
-mode=${1#0}; set -- $entry
-set_entry "$1 $2 $mode"
+m=$1; set -- $entry
+low=${m#"${m%???}"}; high=${m%???}; high=${high#0}; high=${high#0}
+[ ${#m} -le 4 ] && [ -d "$p" ] && high=${3%???}
+set_entry "$1 $2 $high$low"
 "#;
 
 /// The row of the phase table with this name.
