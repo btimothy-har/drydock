@@ -449,19 +449,30 @@ fn a_mistyped_item_personal_refuses_only_a_toolchain_with_identity() {
 }
 
 #[test]
-fn identity_gives_the_switch_the_name_and_the_email_of_the_item_personal() {
-    let apps = Apps::new();
-    apps.world.by_hand(&personal_by_hand(&[
-        "git.name[text]=Test One",
-        "git.email[text]=test1@example.com",
-    ]));
+fn identity_gives_the_switch_the_name_and_the_email_of_the_item_personal_and_never_its_signing_key()
+{
+    for key in [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest test1",
+        "AAAAC3Nza mistyped",
+    ] {
+        let apps = Apps::new();
+        let key = format!("git.signing key[text]={key}");
+        apps.world.by_hand(&personal_by_hand(&[
+            "git.name[text]=Test One",
+            "git.email[text]=test1@example.com",
+            &key,
+        ]));
 
-    let went = apps.add(&toolchain(Some(&["identity"]), None));
+        let went = apps.add(&toolchain(Some(&["identity"]), None));
 
-    assert_eq!(went.ended.unwrap(), Ending::Done);
-    assert!(values_in(&apps.sent("toolchain")).contains(
-        r#""identity":{"name":"Test One","email":"test1@example.com","signing_key":null}"#
-    ));
+        assert_eq!(went.ended.unwrap(), Ending::Done, "{key}");
+        assert!(
+            values_in(&apps.sent("toolchain")).contains(
+                r#""identity":{"name":"Test One","email":"test1@example.com","signing_key":null}"#
+            ),
+            "{key}"
+        );
+    }
 }
 
 #[test]

@@ -3,8 +3,8 @@
 use drydock_core::paths::Paths;
 use drydock_core::state::State;
 use drydock_core::types::{
-    AdminUser, DiskSerial, Email, HostAddress, Package, PersonName, Profile, ReleaseVersion,
-    Sha256, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
+    AdminUser, DiskSerial, Email, Forward, HostAddress, Package, PersonName, Profile,
+    ReleaseVersion, Sha256, SigningKey, SshPort, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
 };
 use serde_json::{Value, json};
 
@@ -350,6 +350,75 @@ fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
             "a name with a newline",
             check(PersonName::try_from("Test\nOne".to_owned()).map(drop)),
             Some(r#"name "Test\nOne" must not be empty or hold a control character"#),
+        ),
+        (
+            "a signing key that is no SSH public key",
+            check(SigningKey::try_from("AAAAC3Nza test1".to_owned()).map(drop)),
+            Some(
+                r#"signing key "AAAAC3Nza test1" must be an SSH public key, starting ssh-, with no control character"#,
+            ),
+        ),
+        (
+            "a signing key with a newline",
+            check(SigningKey::try_from("ssh-ed25519 AAAA\nx".to_owned()).map(drop)),
+            Some(
+                r#"signing key "ssh-ed25519 AAAA\nx" must be an SSH public key, starting ssh-, with no control character"#,
+            ),
+        ),
+        (
+            "a forward without a port",
+            check(Forward::try_from("localhost".to_owned()).map(drop)),
+            Some(r#"forward "localhost" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward without a host",
+            check(Forward::try_from(":8080".to_owned()).map(drop)),
+            Some(r#"forward ":8080" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward whose host has a space",
+            check(Forward::try_from("a b:80".to_owned()).map(drop)),
+            Some(r#"forward "a b:80" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward whose host has a control character",
+            check(Forward::try_from("a\u{7f}b:80".to_owned()).map(drop)),
+            Some(r#"forward "a\u{7f}b:80" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward whose port has a sign",
+            check(Forward::try_from("localhost:+80".to_owned()).map(drop)),
+            Some(r#"forward "localhost:+80" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward to any host",
+            check(Forward::try_from("*:8080".to_owned()).map(drop)),
+            Some(r#"forward "*:8080" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward to port 0",
+            check(Forward::try_from("localhost:0".to_owned()).map(drop)),
+            Some(r#"forward "localhost:0" must be host:port or host:*, with a literal host"#),
+        ),
+        (
+            "a forward to any port of one host",
+            check(Forward::try_from("localhost:*".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "a forward to one port",
+            check(Forward::try_from("127.0.0.1:5432".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "an sshd port over 65535",
+            check(SshPort::try_from("70000".to_owned()).map(drop)),
+            Some(r#"port "70000" must be a whole number from 1 to 65535"#),
+        ),
+        (
+            "an sshd port of 0",
+            check(SshPort::try_from("0".to_owned()).map(drop)),
+            Some(r#"port "0" must be a whole number from 1 to 65535"#),
         ),
     ];
 

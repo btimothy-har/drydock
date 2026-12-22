@@ -82,7 +82,33 @@ pub struct Personal {
     pub name: Option<PersonName>,
     #[serde(default)]
     pub email: Option<Email>,
-    /// Why the item cannot be read, with neither field set: the profile `identity` raises it.
+    /// The public key 1Password signs commits with on a Mac; servers never sign.
+    #[serde(default)]
+    pub signing_key: Option<SigningKey>,
+    /// Why the item cannot be read, with no field set: the profile `identity` raises it.
+    #[serde(skip)]
+    pub refused: Option<String>,
+    /// Why the signing key cannot be read, with the name and email kept: only a Mac, which
+    /// signs, raises it.
+    #[serde(skip)]
+    pub signing_refused: Option<String>,
+}
+
+/// The Mac's own record: the item `mac`. drydock writes its lists; the person may edit them,
+/// and sets the port and forwards of the profile `private`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MacFile {
+    /// The profiles a person chose, besides `base`, which every machine has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<Package>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<SshPort>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwards: Vec<Forward>,
+    /// Why the item cannot be read, with no field set: `drydock toolchain --mac` raises it.
     #[serde(skip)]
     pub refused: Option<String>,
 }

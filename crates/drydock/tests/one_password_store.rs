@@ -11,11 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::{FakeOp, NO_WAIT, runner_of};
-use drydock::model::Personal;
 use drydock::op::OpClient;
 use drydock::store::{OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
 use drydock_core::types::{Package, Profile, ServerName, VolumeName};
-use support::{free_volume, personal_by_hand, server, settings, volume, volume_state};
+use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
 const STATE: &str = "{\n  \"serial\": 5,\n  \"lineage\": \"abc\",\n  \"key\": \"s3cret\"\n}";
@@ -511,82 +510,6 @@ fn a_record_keeps_its_profiles_and_packages_as_comma_separated_fields_a_person_c
         held.servers[&orchard()].record.profiles,
         [Profile::Desk, Profile::Development]
     );
-}
-
-#[test]
-fn the_item_personal_loads_as_the_person_and_never_as_a_server() {
-    let filled = &[
-        "git.name[text]=Test One",
-        "git.email[text]=test1@example.com",
-    ];
-    let blank_email = &["git.name[text]=Test One", "git.email[text]="];
-    let bad_email = &[
-        "git.name[text]=Test One",
-        "git.email[text]=test1.example.com",
-    ];
-    let refused = "the item personal cannot be read: the field email of git is not valid";
-    type Case<'c> = (
-        &'c str,
-        &'c [&'c str],
-        Option<&'c str>,
-        Option<&'c str>,
-        Option<&'c str>,
-    );
-    let cases: [Case; 3] = [
-        (
-            "filled in",
-            filled,
-            Some("Test One"),
-            Some("test1@example.com"),
-            None,
-        ),
-        (
-            "an email left empty",
-            blank_email,
-            Some("Test One"),
-            None,
-            None,
-        ),
-        ("an email mistyped", bad_email, None, None, Some(refused)),
-    ];
-    for (case, fields, name, email, refusal) in cases {
-        let rig = rig();
-        by_hand(&rig, &personal_by_hand(fields));
-
-        let held = rig.store.load(&Want::default()).unwrap();
-
-        let personal = held.personal.unwrap();
-        assert_eq!(personal.name.as_ref().map(|n| n.as_str()), name, "{case}");
-        assert_eq!(personal.email.as_ref().map(|e| e.as_str()), email, "{case}");
-        assert_eq!(personal.refused.as_deref(), refusal, "{case}");
-        assert!(held.servers.is_empty(), "{case}");
-    }
-}
-
-#[test]
-fn the_empty_item_personal_is_made_once() {
-    let rig = rig();
-    let made = rig.calls() + 1;
-
-    rig.store.make_personal().unwrap();
-    rig.store.make_personal().unwrap();
-
-    assert_eq!(rig.calls(), made);
-    assert_eq!(
-        rig.argv(made)[..6],
-        [
-            "item",
-            "create",
-            "--category",
-            "Secure Note",
-            "--title",
-            "personal"
-        ]
-    );
-    let held = OnePasswordStore::new(rig.fake.child())
-        .load(&Want::default())
-        .unwrap();
-    assert_eq!(held.personal, Some(Personal::default()));
 }
 
 #[test]

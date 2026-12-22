@@ -9,9 +9,9 @@ mod vault;
 use std::collections::BTreeSet;
 
 use common::FakeOp;
-use drydock::model::VolumeFile;
+use drydock::model::{MacFile, VolumeFile};
 use drydock::store::{MemoryStore, OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::{Forward, Package, Profile, ServerName, SshPort, VolumeName};
 use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
@@ -342,6 +342,30 @@ fn forgetting_a_server_that_is_not_there_is_no_error() {
 }
 
 #[test]
+fn the_macs_record_loads_as_written_and_a_second_write_replaces_it() {
+    each_store(|store| {
+        assert_eq!(store.load(&wanting(&[])).unwrap().mac, None);
+        let first = MacFile {
+            profiles: vec![Profile::Identity, Profile::Private],
+            packages: vec![Package::try_from("tlaplus".to_owned()).unwrap()],
+            port: Some(SshPort::try_from("2200".to_owned()).unwrap()),
+            forwards: vec![Forward::try_from("localhost:*".to_owned()).unwrap()],
+            refused: None,
+        };
+        let second = MacFile {
+            profiles: vec![Profile::Desk],
+            ..first.clone()
+        };
+
+        for record in [first, second] {
+            store.write_mac(&record).unwrap();
+
+            assert_eq!(store.load(&wanting(&[])).unwrap().mac, Some(record));
+        }
+    });
+}
+
+#[test]
 fn nothing_is_written_before_the_store_is_loaded() {
     each_store_with(false, |store| {
         let record = Write {
@@ -358,6 +382,7 @@ fn nothing_is_written_before_the_store_is_loaded() {
                 .write_volume(volume_write(volume(), Some(volume_state(1, "abc"))))
                 .unwrap_err(),
             store.forget_volume(&volume_name("pgdata")).unwrap_err(),
+            store.write_mac(&MacFile::default()).unwrap_err(),
         ];
 
         for refusal in refused {
