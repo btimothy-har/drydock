@@ -366,7 +366,7 @@ string_type!(
 );
 
 /// One self-contained piece of a machine's toolchain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Profile {
     Base,
@@ -414,12 +414,6 @@ impl TryFrom<String> for Profile {
 impl From<Profile> for String {
     fn from(profile: Profile) -> String {
         profile.as_str().to_owned()
-    }
-}
-
-impl fmt::Display for Profile {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(self.as_str())
     }
 }
 

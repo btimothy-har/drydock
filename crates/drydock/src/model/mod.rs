@@ -75,7 +75,7 @@ pub struct ServerFile {
 }
 
 /// What the person is, the same on every machine: the item `personal`, filled in by hand.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Personal {
     #[serde(default)]
