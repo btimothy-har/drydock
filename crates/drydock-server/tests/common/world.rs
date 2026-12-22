@@ -96,6 +96,38 @@ case $last in
 esac
 "#;
 
+// A test cannot own a file as another user, so owners and modes live in a file `owners` beside
+// the scripts, a line `<path> <uid> <gid> <mode>` per path. A path it does not name is root's,
+// `0755`. `stat` answers from it and from the real type of the path; `chown -h` and `chmod`
+// write it.
+const OWNERS: &str = r#"
+for p; do :; done
+entry="0 0 755"
+if [ -e "$d/owners" ]; then
+  while read -r q u g m; do [ "$q" = "$p" ] && entry="$u $g $m"; done <"$d/owners"
+fi
+set_entry() {
+  { [ -e "$d/owners" ] && grep -v "^$p " "$d/owners"; echo "$p $1"; } >"$d/owners.new"
+  mv "$d/owners.new" "$d/owners"
+}
+"#;
+
+const STAT: &str = r#"
+if [ -L "$p" ]; then kind="symbolic link"; elif [ -d "$p" ]; then kind=directory
+elif [ -e "$p" ]; then kind="regular file"; else echo "stat: cannot stat '$p'" >&2; exit 1; fi
+printf '%s %s' "$entry" "$kind"
+"#;
+
+const CHOWN: &str = r#"
+owner=$2; set -- $entry
+set_entry "${owner%:*} ${owner#*:} $3"
+"#;
+
+const CHMOD: &str = r#"
+mode=${1#0}; set -- $entry
+set_entry "$1 $2 $mode"
+"#;
+
 /// The row of the phase table with this name.
 fn row(name: &str) -> Phase {
     let found = PHASES
@@ -206,7 +238,7 @@ impl World {
         for entry in fs::read_dir(&self.standins.dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
-            if name.starts_with("fail-") || name == "euid" {
+            if name.starts_with("fail-") || name == "euid" || name == "owners" {
                 fs::remove_file(path).unwrap();
             }
         }
@@ -259,6 +291,9 @@ impl World {
             ("systemctl", SYSTEMCTL),
             ("id", ID),
             ("nix", NIX),
+            ("stat", &format!("{OWNERS}{STAT}")),
+            ("chown", &format!("{OWNERS}{CHOWN}")),
+            ("chmod", &format!("{OWNERS}{CHMOD}")),
         ] {
             self.standin(name, body);
         }

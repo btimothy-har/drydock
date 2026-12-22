@@ -6,6 +6,7 @@
 mod accounts;
 pub mod admin;
 pub mod bundle;
+mod data;
 pub mod journal;
 pub mod platform;
 mod report;
@@ -71,7 +72,8 @@ pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
 
 /// In the order they run, after the platform: the volume first, so that a refused disk stops
 /// the run before any account is changed; then the services, because removing one needs its
-/// name in the state before the users phase rewrites it.
+/// name in the state before the users phase rewrites it; the volume's folders after the
+/// accounts that own them.
 pub const PHASES: &[Phase] = &[
     Phase {
         name: "storage",
@@ -87,6 +89,11 @@ pub const PHASES: &[Phase] = &[
         name: "users",
         plan: users::plan,
         apply: users::apply,
+    },
+    Phase {
+        name: "data",
+        plan: data::plan,
+        apply: data::apply,
     },
     Phase {
         name: "tunnel",

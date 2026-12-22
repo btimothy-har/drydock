@@ -29,6 +29,9 @@ pub enum Program {
     Lsblk,
     Resize2fs,
     Sync,
+    Stat,
+    Chown,
+    Chmod,
 }
 
 impl Program {
@@ -62,6 +65,9 @@ impl Program {
             Program::Lsblk => "lsblk",
             Program::Resize2fs => "resize2fs",
             Program::Sync => "sync",
+            Program::Stat => "stat",
+            Program::Chown => "chown",
+            Program::Chmod => "chmod",
         }
     }
 
@@ -95,6 +101,9 @@ impl Program {
             Program::Lsblk => "DRYDOCK_LSBLK",
             Program::Resize2fs => "DRYDOCK_RESIZE2FS",
             Program::Sync => "DRYDOCK_SYNC",
+            Program::Stat => "DRYDOCK_STAT",
+            Program::Chown => "DRYDOCK_CHOWN",
+            Program::Chmod => "DRYDOCK_CHMOD",
         }
     }
 }

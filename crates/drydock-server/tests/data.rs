@@ -1,0 +1,304 @@
+//! The `data` phase: on the mounted volume, `/data` root's, a folder per wanted app that its
+//! account owns unless the app's own ids already do, and every other folder closed to root,
+//! never below its top. Owners and modes are those the stand-in `stat`, `chown` and `chmod`
+//! keep in the file `owners`.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use common::world::{World, uid};
+use serde_json::json;
+
+const NOT_MOUNTED: &str = "exit 1\n";
+const MOUNTED: &str = "echo /dev/vdb\n";
+
+fn folder_step(app: &str, did: &str) -> String {
+    format!(r#"{{"step":"data-folder","app":"{app}","did":"{did}"}}"#)
+}
+
+/// How a row of a table makes its host differ from the default one.
+type SetUp = fn(&World);
+
+const CLOSED: &str = r#"{"step":"data-closed","did":"changed"}"#;
+
+fn closed_note(name: &str) -> String {
+    format!(
+        "storage: /data/{name} belongs to no app of this server: closed to root, its files kept"
+    )
+}
+
+/// A server with the volume `pgdata` in its request and mounted on `/data`, for these apps.
+fn host(apps: &[&str]) -> World {
+    let world = World::new();
+    world.standin("findmnt", MOUNTED);
+    wanted(&world, apps, true);
+    fs::create_dir_all(world.paths.data_dir()).unwrap();
+    world
+}
+
+fn wanted(world: &World, apps: &[&str], volume: bool) {
+    world.desired(apps);
+    let mut request = world.request();
+    if volume {
+        request["storage"] = json!({"volume": "pgdata", "serial": "S1"});
+    }
+    world.set_request(&request);
+}
+
+fn data(world: &World, name: &str) -> PathBuf {
+    world.paths.data_dir().join(name)
+}
+
+/// Gives `path` an owner, group and mode in the stand-ins' `owners` file.
+fn own(world: &World, path: &Path, uid: u32, gid: u32, mode: &str) {
+    let file = world.standins.dir.join("owners");
+    let mut text = fs::read_to_string(&file).unwrap_or_default();
+    text.push_str(&format!("{} {uid} {gid} {mode}\n", path.display()));
+    fs::write(file, text).unwrap();
+}
+
+/// The owner, group and mode of `path`, as the stand-in `stat` reads them.
+fn owner_of(world: &World, path: &Path) -> String {
+    let file = world.standins.dir.join("owners");
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let prefix = format!("{} ", path.display());
+    text.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .unwrap_or("0 0 755")
+        .to_owned()
+}
+
+fn changing_calls(world: &World) -> Vec<String> {
+    world
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("chown ") || c.starts_with("chmod "))
+        .collect()
+}
+
+/// Its name, the owner and mode of the folder before (none: absent), the step, and the owner,
+/// group and mode after.
+type Row = (
+    &'static str,
+    Option<(u32, &'static str)>,
+    &'static str,
+    String,
+);
+
+#[test]
+fn each_wanted_folder_is_made_handed_over_or_left_as_its_owner_says() {
+    let alpha = uid("alpha");
+    let first_sub_id = 2_737_357_312;
+    let last_sub_id = first_sub_id + 65_535;
+    // (row, owner and mode before or none, step, owner and mode after)
+    let rows: [Row; 6] = [
+        ("absent", None, "created", format!("{alpha} {alpha} 700")),
+        (
+            "its own uid, 0755",
+            Some((alpha, "755")),
+            "unchanged",
+            format!("{alpha} {alpha} 755"),
+        ),
+        (
+            "a sub-id of its range",
+            Some((first_sub_id + 999, "750")),
+            "unchanged",
+            format!("{} {} 750", first_sub_id + 999, first_sub_id + 999),
+        ),
+        (
+            "the last sub-id",
+            Some((last_sub_id, "700")),
+            "unchanged",
+            format!("{last_sub_id} {last_sub_id} 700"),
+        ),
+        (
+            "a foreign owner",
+            Some((1000, "777")),
+            "changed",
+            format!("{alpha} {alpha} 700"),
+        ),
+        (
+            "one past its range",
+            Some((last_sub_id + 1, "755")),
+            "changed",
+            format!("{alpha} {alpha} 700"),
+        ),
+    ];
+    for (row, before, did, after) in rows {
+        let world = host(&["alpha"]);
+        let folder = data(&world, "alpha");
+        if let Some((id, mode)) = before {
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("PG_VERSION"), "16\n").unwrap();
+            own(&world, &folder, id, id, mode);
+        }
+
+        let steps = world.apply("data").unwrap();
+
+        assert_eq!(steps, [folder_step("alpha", did)], "{row}");
+        assert_eq!(owner_of(&world, &folder), after, "{row}");
+        assert!(
+            changing_calls(&world)
+                .iter()
+                .all(|c| !c.contains("PG_VERSION")),
+            "{row}: below the top"
+        );
+    }
+}
+
+#[test]
+fn a_folder_of_no_wanted_app_is_closed_to_root_and_kept_with_its_files() {
+    let world = host(&["alpha", "hearth"]);
+    world.apply("data").unwrap();
+    fs::write(data(&world, "hearth").join("db"), "rows\n").unwrap();
+    fs::create_dir(data(&world, "lost+found")).unwrap();
+    own(&world, &data(&world, "lost+found"), 0, 0, "700");
+    fs::write(data(&world, "notes.txt"), "kept\n").unwrap();
+    wanted(&world, &["alpha"], true);
+
+    let steps = world.apply("data").unwrap();
+
+    assert_eq!(
+        steps,
+        [
+            folder_step("alpha", "unchanged"),
+            CLOSED.to_owned(),
+            closed_note("hearth")
+        ]
+    );
+    assert_eq!(owner_of(&world, &data(&world, "hearth")), "0 0 700");
+    assert_eq!(
+        fs::read_to_string(data(&world, "hearth").join("db")).unwrap(),
+        "rows\n"
+    );
+    assert_eq!(owner_of(&world, &data(&world, "notes.txt")), "0 0 755");
+}
+
+#[test]
+fn data_itself_is_brought_to_root_0755_without_a_step() {
+    let world = host(&[]);
+    own(&world, &world.paths.data_dir(), 1000, 1000, "777");
+
+    let steps = world.apply("data").unwrap();
+
+    assert!(steps.is_empty());
+    assert_eq!(owner_of(&world, &world.paths.data_dir()), "0 0 755");
+}
+
+#[test]
+fn a_wanted_path_that_is_not_a_directory_is_refused_before_any_change() {
+    let rows: [(&str, SetUp); 2] = [
+        ("a file", |w| fs::write(data(w, "alpha"), "x\n").unwrap()),
+        ("a link to a folder", |w| {
+            fs::create_dir(data(w, "elsewhere")).unwrap();
+            symlink(data(w, "elsewhere"), data(w, "alpha")).unwrap();
+        }),
+    ];
+    for (row, set_up) in rows {
+        let world = host(&["alpha"]);
+        own(&world, &world.paths.data_dir(), 1000, 1000, "777");
+        set_up(&world);
+
+        let error = world.apply("data").unwrap_err();
+
+        let path = data(&world, "alpha");
+        assert_eq!(
+            error.message,
+            format!("storage: {} is not a directory", path.display()),
+            "{row}"
+        );
+        assert!(changing_calls(&world).is_empty(), "{row}");
+    }
+}
+
+#[test]
+fn a_plan_changes_nothing_and_a_second_apply_reports_only_unchanged() {
+    let world = host(&["alpha", "hearth"]);
+    own(&world, &world.paths.data_dir(), 1000, 1000, "777");
+    fs::create_dir(data(&world, "alpha")).unwrap();
+    own(&world, &data(&world, "alpha"), 1000, 1000, "777");
+    fs::create_dir(data(&world, "old")).unwrap();
+    let before = (world.snapshot(), owner_of(&world, &data(&world, "alpha")));
+
+    let planned = world.plan("data").unwrap();
+    let after_plan = (world.snapshot(), owner_of(&world, &data(&world, "alpha")));
+    let applied = world.apply("data").unwrap();
+    world.clear_calls();
+    let again = world.apply("data").unwrap();
+
+    let first = [
+        folder_step("alpha", "changed"),
+        folder_step("hearth", "created"),
+        CLOSED.to_owned(),
+        closed_note("old"),
+    ];
+    assert_eq!(planned, first);
+    assert_eq!(after_plan, before);
+    assert_eq!(applied, first);
+    assert_eq!(
+        again,
+        [
+            folder_step("alpha", "unchanged"),
+            folder_step("hearth", "unchanged")
+        ]
+    );
+    assert!(changing_calls(&world).is_empty());
+}
+
+#[test]
+fn each_wanted_account_lingers_when_the_volume_is_mounted_and_a_refusal_is_a_note() {
+    let world = host(&["alpha", "hearth"]);
+    world.fail("loginctl-enable-linger");
+
+    let steps = world.apply("data").unwrap();
+
+    let linger: Vec<String> = world
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("loginctl "))
+        .collect();
+    assert_eq!(
+        linger,
+        [
+            "loginctl [enable-linger] [app-alpha]",
+            "loginctl [enable-linger] [app-hearth]"
+        ]
+    );
+    assert_eq!(
+        steps[2..],
+        [
+            "could not enable linger for app-alpha",
+            "could not enable linger for app-hearth"
+        ]
+    );
+}
+
+#[test]
+fn without_a_volume_or_a_mount_the_phase_does_nothing() {
+    let rows = [
+        ("no volume", false, MOUNTED),
+        ("not mounted", true, NOT_MOUNTED),
+    ];
+    for (row, volume, findmnt) in rows {
+        let world = host(&["alpha"]);
+        world.standin("findmnt", findmnt);
+        wanted(&world, &["alpha"], volume);
+        own(&world, &world.paths.data_dir(), 1000, 1000, "777");
+        world.clear_calls();
+
+        let planned = world.plan("data").unwrap();
+        let applied = world.apply("data").unwrap();
+
+        assert!(planned.is_empty() && applied.is_empty(), "{row}");
+        assert!(!data(&world, "alpha").exists(), "{row}");
+        assert!(
+            world.calls().iter().all(|c| c.starts_with("findmnt ")),
+            "{row}: {:?}",
+            world.calls()
+        );
+    }
+}
