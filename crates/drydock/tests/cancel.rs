@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{FakeOp, NO_WAIT, wait_until};
-use drydock::cloudflare::Outcome;
+use drydock::cloudflare::{Outcome, Zones};
 use drydock::op::OpClient;
 use drydock::screen::{Msg, Workers, keep_action};
 use drydock_core::error::Result;
@@ -130,9 +130,15 @@ fn dropping_the_workers_during_the_cloudflare_check_kills_curl_and_ends_it_faile
         };
         let runner = Runner::mac_with(runs.clone()).with_cancel(&cancel);
         let client = OpClient::new(Runner::mac_with(runs), NO_WAIT, |_| None);
-        keep_action(&runner, &client.with_cancel(&cancel), token, &mut |msg| {
-            let _ = sent.send(msg);
-        });
+        keep_action(
+            &runner,
+            &client.with_cancel(&cancel),
+            &Zones::default(),
+            token,
+            &mut |msg| {
+                let _ = sent.send(msg);
+            },
+        );
     });
     started(&op, 1);
     let began = Instant::now();

@@ -308,6 +308,24 @@ fn a_destroy_of_a_public_app_without_the_cloudflare_item_is_refused_before_any_t
 }
 
 #[test]
+fn a_destroy_of_a_public_app_while_cloudflare_does_not_answer_is_refused_before_any_tofu_call() {
+    let world = World::over_vault();
+    world.put_cloudflare_item();
+    let world = world.made_for_a_destroy();
+    world.give_apps();
+    world.unset("curl-out.zones-1");
+    let calls = world.recorded("tofu-args");
+
+    let refused = world.engine().plan(&destroy_orchard()).unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online"
+    );
+    assert_eq!(world.recorded("tofu-args"), calls);
+}
+
+#[test]
 fn a_destroy_reads_no_cloudflare_item_when_no_app_is_public() {
     let world = World::over_vault();
     world.put_cloudflare_item();

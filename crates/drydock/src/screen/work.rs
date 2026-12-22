@@ -7,7 +7,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
 
 use crate::agent_file;
-use crate::cloudflare::keep;
+use crate::cloudflare::{Outcome, Zones, keep};
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::op::{Item, OpClient};
@@ -63,29 +63,43 @@ pub fn create_action(
     });
     match started {
         Ok(None) => {}
-        Ok(Some(())) => send(Msg::Created(Home::read(store, op.vault()).map(
-            |mut home| {
-                home.cloudflare = Cloudflare::read(op);
-                home
-            },
-        ))),
+        Ok(Some(())) => send(Msg::Created(Home::read(store, op.vault()))),
         Err(error) => send(Msg::Created(Err(error))),
     }
 }
 
 /// Checks the Cloudflare credential and keeps it: the check's line when `keep` tells one, then
-/// exactly one `Msg::CloudflareKept`, which is the end of the submission.
-pub fn keep_action(runner: &Runner, op: &OpClient, token: Secret, send: &mut dyn FnMut(Msg)) {
+/// exactly one `Msg::CloudflareKept`, which is the end of the submission. A token newly kept
+/// makes what `zones` holds of the one before stale, so it is dropped.
+pub fn keep_action(
+    runner: &Runner,
+    op: &OpClient,
+    zones: &Zones,
+    token: Secret,
+    send: &mut dyn FnMut(Msg),
+) {
     let kept = keep(runner, op, token, |check| {
         send(Msg::CloudflareChecked(check.clone()));
     });
+    if matches!(kept, Ok(Outcome::Made)) {
+        zones.forget();
+    }
     send(Msg::CloudflareKept(kept));
 }
 
-/// Reads the Cloudflare item again, for a page that must show what 1Password holds now: exactly
-/// one `Msg::CloudflareRead`.
-pub fn read_cloudflare_action(op: &OpClient, send: &mut dyn FnMut(Msg)) {
-    send(Msg::CloudflareRead(Cloudflare::read(op)));
+/// Asks Cloudflare what the token of the item sees, `fresh` of Cloudflare itself and else of what
+/// it said lately in `zones`: exactly one `Msg::CloudflareRead`, which says which it was.
+pub fn read_cloudflare_action(
+    runner: &Runner,
+    op: &OpClient,
+    zones: &Zones,
+    fresh: bool,
+    send: &mut dyn FnMut(Msg),
+) {
+    send(Msg::CloudflareRead {
+        fresh,
+        answer: Cloudflare::read(runner, op, zones, fresh),
+    });
 }
 
 /// What a first start adds to `create_action`: once the Home is made, the offer of the agent file
@@ -118,9 +132,8 @@ pub fn unlock_action(
     send: &mut dyn FnMut(Msg),
 ) {
     let result = read_home(op, store, |left| send(Msg::Waiting(left))).map(|read| {
-        read.map(|(mut found, item)| {
+        read.map(|(found, item)| {
             held.keep(item);
-            found.cloudflare = Cloudflare::read(op);
             found
         })
     });

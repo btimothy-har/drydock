@@ -571,8 +571,8 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         }
         Step::Stay => {}
         Step::List(_) => unreachable!("these orders never press the list key"),
-        Step::KeepCloudflare(_) | Step::ReadCloudflare => {
-            unreachable!("these orders never open the Cloudflare page")
+        Step::KeepCloudflare(_) | Step::ReadCloudflare { .. } => {
+            unreachable!("these orders never open the Cloudflare page or the add form")
         }
     }
     // Ctrl-c quits, except on a run that is not over: there the first press asks whether to stop

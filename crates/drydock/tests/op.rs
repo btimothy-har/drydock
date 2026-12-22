@@ -451,19 +451,13 @@ fn a_secret_written_to_an_item_goes_on_standard_input_and_in_no_argument() {
 }
 
 #[test]
-fn a_plain_text_field_is_read_as_text_and_still_as_a_value_while_an_untyped_one_is_only_a_value() {
-    let item = r#"{"fields":[{"label":"note","type":"STRING","value":"keep this"},{"label":"token","type":"CONCEALED","value":"tok"},{"label":"untyped","value":"u"}]}"#;
+fn a_plain_text_field_is_read_as_a_value_like_a_hidden_one() {
+    let item = r#"{"fields":[{"label":"note","type":"STRING","value":"keep this"},{"label":"token","type":"CONCEALED","value":"tok"}]}"#;
     let op = FakeOp::new(&[(item, "", 0)]);
 
     let item = op.child().item("drydock notes").unwrap().unwrap();
 
-    assert_eq!(item.text("note").unwrap(), "keep this");
     assert_eq!(op.reveal(item.field("note").unwrap()), "keep this");
-    assert_eq!(
-        item.text("token").unwrap_err().message,
-        "the item has no field \"token\""
-    );
-    assert!(item.text("untyped").is_err());
     assert_eq!(op.reveal(&item.into_field("token").unwrap()), "tok");
 }
 
@@ -475,31 +469,6 @@ fn a_field_the_item_does_not_have_cannot_be_taken_out_of_it() {
     let error = item.into_field("missing").unwrap_err();
 
     assert_eq!(error.message, "the item has no field \"missing\"");
-}
-
-#[test]
-fn plain_text_fields_are_written_after_the_secret_ones_in_the_template_on_standard_input() {
-    let secret = Secret::text("tok".to_owned()).unwrap();
-    let op = FakeOp::new(&[("", "", 0)]);
-
-    op.child()
-        .create_item_with_text(
-            "drydock",
-            "drydock notes",
-            &[field("token", Some(&secret))],
-            &[("note", "keep this"), ("owner", "orchard")],
-        )
-        .unwrap();
-
-    let sent: serde_json::Value = serde_json::from_str(&op.stdin(1)).unwrap();
-    assert_eq!(
-        sent,
-        json!({"title": "drydock notes", "category": "SECURE_NOTE", "fields": [
-            {"label": "token", "type": "CONCEALED", "value": "tok"},
-            {"label": "note", "type": "STRING", "value": "keep this"},
-            {"label": "owner", "type": "STRING", "value": "orchard"}]})
-    );
-    assert_eq!(op.argv(1).unwrap(), words("item|create|--vault|drydock"));
 }
 
 // Each write with its arguments and the name of the call in an error.

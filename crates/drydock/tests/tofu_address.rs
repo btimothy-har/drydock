@@ -144,28 +144,25 @@ fn the_cloudflare_credential_reaches_tofu_as_a_variable_and_a_secret_only_when_g
 
 #[test]
 fn a_public_host_must_be_under_a_domain_of_the_credential_and_the_credential_must_be_given() {
-    let edit =
-        r#"edit the item "cloudflare" in 1Password, or set Cloudflare up on the drydock screen"#;
+    let none_of = "is under none of the domains the token sees in Cloudflare: give the token Zone Read for that domain in Cloudflare";
     let rows = [
         (
             "no domain has the suffix with a dot",
             public("lantern", 18002, "notexample.test"),
             Some(vec!["example.test"]),
-            format!("notexample.test is under none of the domains of the Cloudflare item: {edit}"),
+            format!("notexample.test {none_of}"),
         ),
         (
             "another domain",
             public("lantern", 18002, "lantern.other.test"),
             Some(vec!["example.test"]),
-            format!(
-                "lantern.other.test is under none of the domains of the Cloudflare item: {edit}"
-            ),
+            format!("lantern.other.test {none_of}"),
         ),
         (
             "no credential",
             public("lantern", 18002, "lantern.example.test"),
             None,
-            format!("lantern.example.test needs Cloudflare, which is not set up: {edit}"),
+            "lantern.example.test needs Cloudflare, which is not set up: set it up on the drydock screen (key c on Home)".to_owned(),
         ),
         (
             "the first app in name order is named",
@@ -175,7 +172,7 @@ fn a_public_host_must_be_under_a_domain_of_the_credential_and_the_credential_mus
                 public("lamp", 18003, "lamp.other.test")
             ),
             Some(vec!["example.test"]),
-            format!("lamp.other.test is under none of the domains of the Cloudflare item: {edit}"),
+            format!("lamp.other.test {none_of}"),
         ),
     ];
 

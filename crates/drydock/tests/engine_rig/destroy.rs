@@ -34,6 +34,8 @@ pub const NOTHING_LEFT: &str =
 /// The token of the Cloudflare item `put_cloudflare_item` makes.
 pub const CLOUDFLARE_TOKEN: &str = "cf_TOKEN-0123.abc";
 
+const ZONES: &str = r#"{"success":true,"result":[{"id":"zone1","name":"example.test","account":{"id":"example-account"}}],"result_info":{"total_pages":1}}"#;
+
 const FORGET_REFUSED: &str = "forget-refuses";
 
 /// The folder of the world the child process works in.
@@ -297,9 +299,11 @@ impl World {
         self.by_hand(&[&make[..], &[title, "--tags", tag, "--vault", "drydock"]].concat());
     }
 
-    /// The item the public address of an app is made through, for the domain `example.test`. The
-    /// stand-in vault keeps a field's label only under a section.
+    /// The item the public address of an app is made through, which holds the token only, and
+    /// the answer Cloudflare gives to the list of zones: `example.test`, of `example-account`.
+    /// The stand-in vault keeps a field's label only under a section.
     pub fn put_cloudflare_item(&self) {
+        self.set("curl-out.zones-1", ZONES);
         self.by_hand(&[
             "item",
             "create",
@@ -310,8 +314,6 @@ impl World {
             "--vault",
             "drydock",
             &format!("keep.cloudflare api token[text]={CLOUDFLARE_TOKEN}"),
-            "keep.domains[text]=example.test",
-            "keep.account[text]=example-account",
         ]);
     }
 

@@ -87,6 +87,15 @@ impl Rig {
             .collect()
     }
 
+    // The template the item titled `title` was made from.
+    fn template_of(&self, title: &str) -> Value {
+        (1..=self.calls())
+            .filter(|&n| self.call(n) == OPERATOR_CREATE)
+            .map(|n| serde_json::from_str::<Value>(&self.op.stdin(n)).unwrap())
+            .find(|template| template["title"] == title)
+            .unwrap()
+    }
+
     fn calls(&self) -> u32 {
         self.op
             .recorded("count")
@@ -269,6 +278,21 @@ fn a_cloudflare_token_has_its_zones_read_and_the_item_is_made_after_the_admin_ke
             "Cloudflare",
             Ok("token valid; 1 domain found: example.test".to_owned())
         )
+    );
+}
+
+#[test]
+fn the_cloudflare_item_a_first_start_makes_holds_the_token_and_no_domain_or_account() {
+    let rig = rig(ACCEPTED);
+
+    rig.start_with(&with_cloudflare(), |_| {}).unwrap();
+
+    let template = rig.template_of("cloudflare");
+    assert_eq!(
+        template["fields"],
+        serde_json::json!([
+            {"label": "cloudflare api token", "type": "CONCEALED", "value": "cf_TOKEN-0123.abc"}
+        ])
     );
 }
 

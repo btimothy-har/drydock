@@ -82,8 +82,8 @@ impl World {
         write("status", &status.to_string());
     }
 
-    // A `tofu` for a server whose file holds `apps` (the inside of a JSON object), given the
-    // credential of a Cloudflare item with the domain example.test.
+    // A `tofu` for a server whose file holds `apps` (the inside of a JSON object), given a
+    // Cloudflare credential whose token sees the domain example.test.
     pub fn tofu(&self, apps: &str) -> Tofu<'_> {
         self.tofu_with(apps, Some(credential(&["example.test"])))
             .unwrap()

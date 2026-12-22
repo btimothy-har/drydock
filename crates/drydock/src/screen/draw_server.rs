@@ -53,9 +53,15 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
         };
         rows.push(format!("  {label:<LABEL_WIDTH$}{shown}"));
     }
-    if let Some(error) = &form.error {
+    // What Enter was refused for, then why Public has no domains.
+    for text in form
+        .error
+        .as_deref()
+        .into_iter()
+        .chain(form.why_no_domains())
+    {
         rows.push(String::new());
-        rows.extend(indented(error));
+        rows.extend(indented(text));
     }
     rows
 }

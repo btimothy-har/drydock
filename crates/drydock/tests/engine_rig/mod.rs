@@ -18,7 +18,8 @@
 //!   standard error it holds; `setup-says`: what the first setup's status says (`status: done`
 //!   when none);
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
-//!   `services`, `zone-<domain>` and `record-<host>`.
+//!   `services`, `zones-<page>`, `zone-<domain>` and `record-<host>`;
+//! - `zones-asked`: what `curl` writes, one line per ask of the list of zones.
 #![allow(dead_code)]
 
 pub mod destroy;
@@ -173,6 +174,7 @@ case $url in
 */v2/instances*) k=instances; [ -e "$d/curl-out.instances" ] || { echo '{"instances":[]}'; exit 0; } ;;
 */services) k=services ;;
 https://*/) echo "$*" >>"$d/https-looks"; [ -e "$d/https-vanishes" ] && rm "$0"; exit "$(cat "$d/https-exit" 2>/dev/null || echo 0)" ;;
+*/zones?page=*) echo "$url" >>"$d/zones-asked"; p=${url#*page=}; k=zones-${p%%&*} ;;
 */zones?name=*) k=zone-${url#*name=} ;;
 */dns_records?name=*) k=record-${url#*name=} ;;
 esac

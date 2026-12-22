@@ -58,8 +58,6 @@ pub struct Item {
     // The id the answer names the vault by: a name is not unique across accounts.
     vault_id: Option<String>,
     fields: BTreeMap<String, Secret>,
-    // The fields typed `STRING` (not hidden in 1Password), also as text: values that are names, not secrets.
-    text: BTreeMap<String, String>,
     // Whether the item carries drydock's tag, which tells the items drydock made from the owner's.
     own: bool,
     // The admin key pair of the SSH Key item, private half first. It answers for the two admin
@@ -75,7 +73,6 @@ impl Item {
         let answer: Value = serde_json::from_slice(stdout)
             .map_err(|_| Error::failure("op item get did not print an item"))?;
         let mut fields = BTreeMap::new();
-        let mut text = BTreeMap::new();
         for field in answer["fields"].as_array().into_iter().flatten() {
             let (Some(label), Some(value)) = (field["label"].as_str(), field["value"].as_str())
             else {
@@ -90,9 +87,6 @@ impl Item {
                     "the item has two fields named \"{label}\""
                 )));
             }
-            if field["type"].as_str() == Some("STRING") {
-                text.insert(label.to_owned(), value.to_owned());
-            }
         }
         Ok(Item {
             vault: vault.to_owned(),
@@ -102,7 +96,6 @@ impl Item {
                 .map(str::to_owned),
             own: is_tagged(&answer),
             fields,
-            text,
             admin: OnceLock::new(),
             made: OnceLock::new(),
         })
@@ -147,14 +140,6 @@ impl Item {
                 Error::failure(format!("the item has no field \"{label}\""))
             }
         })
-    }
-
-    /// The text of a field that 1Password does not hide (type `STRING`).
-    pub fn text(&self, label: &str) -> Result<&str> {
-        self.text
-            .get(label)
-            .map(String::as_str)
-            .ok_or_else(|| Error::failure(format!("the item has no field \"{label}\"")))
     }
 
     /// A field's value, moved out of the item.
@@ -491,29 +476,14 @@ impl OpClient {
     /// its owner to fill in 1Password's own app. The values go in the template on standard
     /// input, never in an argument.
     pub fn create_item(&self, vault: &str, title: &str, fields: &[Field]) -> Result<()> {
-        self.create_item_with_text(vault, title, fields, &[])
-    }
-
-    /// As `create_item`, with plain (not hidden) text fields after the hidden ones: values
-    /// that are names, which `Item::text` reads back.
-    pub fn create_item_with_text(
-        &self,
-        vault: &str,
-        title: &str,
-        fields: &[Field],
-        text: &[(&str, &str)],
-    ) -> Result<()> {
         let args = ["item", "create", "--vault", vault];
-        let hidden = fields
-            .iter()
-            .map(|f| json!({"label": f.label, "type": "CONCEALED", "value": ""}));
-        let plain = text
-            .iter()
-            .map(|(label, value)| json!({"label": label, "type": "STRING", "value": value}));
         let template = json!({
             "title": title,
             "category": "SECURE_NOTE",
-            "fields": hidden.chain(plain).collect::<Vec<_>>(),
+            "fields": fields
+                .iter()
+                .map(|f| json!({"label": f.label, "type": "CONCEALED", "value": ""}))
+                .collect::<Vec<_>>(),
         });
         let places: Vec<(String, &Secret)> = fields
             .iter()

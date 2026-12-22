@@ -51,7 +51,7 @@ impl<'a> Engine<'a> {
     // Refuses the action with the words a person can act on, before the entry, the key or the
     // server is touched. OpenTofu only plans, and keeps the plan to apply when `save`; the
     // vendors are only read. `apps` are the apps OpenTofu is given, as the action leaves them;
-    // the Cloudflare item is read when one is public before the action or after it.
+    // Cloudflare is asked for the token's domains when one is public before the action or after it.
     pub(super) fn check_addresses(
         &self,
         lock: &Lock,
@@ -76,7 +76,7 @@ impl<'a> Engine<'a> {
         {
             let names: Vec<&str> = domains.iter().map(Zone::as_str).collect();
             return Err(Error::failure(format!(
-                "{host} is not {} under a domain of the Cloudflare item: its domains are {}: add the app under one of them",
+                "{host} is not {} under a domain the token sees in Cloudflare: those domains are {}: add the app under one of them",
                 job.app,
                 names.join(", ")
             )));
