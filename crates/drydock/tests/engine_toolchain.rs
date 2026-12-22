@@ -123,7 +123,8 @@ fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values(
         .unwrap();
     assert!(edit < switched, "{:?}", went.calls);
     let tar = apps.sent("toolchain");
-    assert_eq!(tar.matches("machine/values.json").count(), 1);
+    // An entry's name sits NUL-padded in its header; the tree's scripts also name the file.
+    assert_eq!(tar.matches("machine/values.json\0").count(), 1);
     let values = values_in(&tar);
     assert_eq!(
         values,
