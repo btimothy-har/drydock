@@ -1,6 +1,6 @@
-//! The files of the server's tree: what a server builds from and runs, found in `server/`
-//! through the links that put the crates' sources there. The build script and the crate both
-//! read this file, so it uses nothing but `std`.
+//! The files of a tree this program carries: the server's, found in `server/` through the links
+//! that put the crates' sources there, and the toolchain's, in `toolchain/`. The build script and
+//! the crate both read this file, so it uses nothing but `std`.
 
 use std::collections::HashSet;
 use std::fs;
@@ -17,16 +17,18 @@ pub const LINKS: [&str; 5] = [
     "drydock-server/src",
 ];
 
-// The tree holds source, the lock and the setup script; a stray editor or system file
-// is not part of it, and must not change its name.
-const NAMES: [&str; 5] = [
+// A tree holds source, locks, values and its scripts; a stray editor or system file is not part
+// of it, and must not change its name. `server/` holds no `toolchain.sh` and no JSON, so the
+// server tree's name does not depend on them.
+const NAMES: [&str; 6] = [
     "flake.nix",
     "flake.lock",
     "setup.sh",
+    "toolchain.sh",
     "Cargo.toml",
     "Cargo.lock",
 ];
-const EXTENSIONS: [&str; 3] = ["rs", "nix", "service"];
+const EXTENSIONS: [&str; 4] = ["rs", "nix", "service", "json"];
 
 #[derive(Debug)]
 pub struct Entry {

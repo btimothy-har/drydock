@@ -1,5 +1,6 @@
-//! What the walk of the server's tree takes from a folder: only what a server builds from, with
-//! the same modes on every machine, through the links that put the crates' sources in the tree.
+//! What the walk of a tree the program carries takes from a folder: only what a server or a
+//! toolchain is built from, with the same modes on every machine, through the links that put the
+//! crates' sources in the server's tree.
 
 mod support;
 
@@ -32,20 +33,23 @@ fn walked(root: &Path) -> Vec<(String, u32)> {
 }
 
 #[test]
-fn only_the_files_a_server_builds_from_are_taken() {
+fn only_the_files_a_tree_is_built_from_are_taken() {
     let scratch = Scratch::new();
-    let root = scratch.path("server");
+    let root = scratch.path("tree");
     for path in [
         "flake.nix",
         "flake.lock",
         "setup.sh",
+        "toolchain.sh",
         "Cargo.toml",
         "Cargo.lock",
         "src/a.rs",
         "home/h.nix",
         "units/u.service",
+        "machine/values.json",
         "src/deeper/b.rs",
         // Left out: no allowed name or extension, or a name that starts with a dot.
+        "other.sh",
         "README.md",
         "notes.txt",
         "image.png",
@@ -68,9 +72,11 @@ fn only_the_files_a_server_builds_from_are_taken() {
             "flake.lock",
             "flake.nix",
             "home/h.nix",
+            "machine/values.json",
             "setup.sh",
             "src/a.rs",
             "src/deeper/b.rs",
+            "toolchain.sh",
             "units/u.service",
         ]
     );
