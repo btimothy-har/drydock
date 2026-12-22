@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use drydock_core::types::{AppName, ServerName, required};
+use drydock_core::types::{AppName, ServerName, VolumeKind, VolumeName, required};
 use serde::{Deserialize, Serialize};
 
 /// What the login step of a new server says when it learns the host key.
@@ -21,6 +21,14 @@ pub const SSH_KEY: &str = "ssh key: ";
 
 /// What the target of the step that stops the tunnel connector of a server is.
 pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
+
+/// The volume a person asked a new server to have: a new one of this size and kind, named
+/// `<server>-data`, or a free one drydock already holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageChoice {
+    New { size_gb: u32, kind: VolumeKind },
+    Existing(VolumeName),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

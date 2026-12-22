@@ -373,7 +373,7 @@ impl Screen {
             }
             (Page::Home, Some('D')) => match self.selected() {
                 Some(Selected::Server(name)) => {
-                    let action = Action::Destroy { name };
+                    let action = Action::Destroy { name, purge: false };
                     self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
                     Step::PlanServer(action)
                 }

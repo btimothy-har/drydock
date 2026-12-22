@@ -24,8 +24,10 @@ pub(super) fn record_of(
     action: &Action,
 ) -> Result<ServerFile> {
     let (name, region, size) = match action {
-        Action::New { name, region, size } => (name, region, size),
-        Action::Destroy { name } => {
+        Action::New {
+            name, region, size, ..
+        } => (name, region, size),
+        Action::Destroy { name, .. } => {
             return known
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));

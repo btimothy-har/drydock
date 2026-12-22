@@ -62,6 +62,7 @@ fn unlocked(home: Home) -> Screen {
 fn destroy(name: &str) -> Action {
     Action::Destroy {
         name: ServerName::try_from(name.to_owned()).unwrap(),
+        purge: false,
     }
 }
 
