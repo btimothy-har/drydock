@@ -497,8 +497,8 @@ fn a_read_that_lists_nothing_goes_back_to_the_form_and_says_so() {
         screen.on(Msg::Listed(wanted.clone(), Ok(Vec::new())));
 
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[5], "", "{wanted:?}");
-        assert_eq!(shown[6], format!("  {message}"), "{wanted:?}");
+        assert_eq!(shown[6], "", "{wanted:?}");
+        assert_eq!(shown[7], format!("  {message}"), "{wanted:?}");
     }
 }
 

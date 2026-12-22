@@ -3,20 +3,26 @@
 use super::draw::{VALUE_WIDTH, chars, clipped, rule};
 use super::draw_plan_run::indented;
 use super::new_app::{self, LABEL_WIDTH, NewApp};
-use super::new_server::{LABELS, NewServer};
+use super::new_server::{LABELS, NewServer, STORAGE};
 use super::pick::Pick;
 
 pub fn form_rows(form: &NewServer) -> Vec<String> {
     let mut rows = vec![rule()];
     for (i, label) in LABELS.iter().enumerate() {
-        let value = &form.values[i];
-        let skip = chars(value).saturating_sub(VALUE_WIDTH);
-        let mut shown: String = value.chars().skip(skip).collect();
-        if i == form.focus {
-            shown.push('_');
-        } else if value.is_empty() {
-            shown = "(empty: the settings' default)".to_owned();
-        }
+        let shown = match i {
+            STORAGE => form.storage_shown(),
+            _ => {
+                let value = &form.values[i];
+                let skip = chars(value).saturating_sub(VALUE_WIDTH);
+                let mut shown: String = value.chars().skip(skip).collect();
+                if i == form.focus {
+                    shown.push('_');
+                } else if value.is_empty() {
+                    shown = "(empty: the settings' default)".to_owned();
+                }
+                shown
+            }
+        };
         rows.push(format!("  {label:<10}{shown}"));
     }
     if let Some(error) = &form.error {
@@ -26,12 +32,16 @@ pub fn form_rows(form: &NewServer) -> Vec<String> {
     rows
 }
 
-// The key that opens Vultr's list is named where it works: in Region and Size.
+// The key that opens Vultr's list is named where it works: in Region and Size; the keys of the
+// Storage row where it is, the digits of a size only with a new volume chosen.
 pub fn form_bar(form: &NewServer) -> &'static str {
-    if form.focus == 0 {
-        "Tab next field   Enter review   Esc cancel"
-    } else {
-        "Tab next field   Ctrl-l Vultr's list   Enter review   Esc cancel"
+    match (form.focus, form.sizing()) {
+        (0, _) => "Tab next field   Enter review   Esc cancel",
+        (STORAGE, false) => "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
+        (STORAGE, true) => {
+            "Tab next field   Space/←/→ pick   0-9 size in GB   Enter review   Esc cancel"
+        }
+        _ => "Tab next field   Ctrl-l Vultr's list   Enter review   Esc cancel",
     }
 }
 
