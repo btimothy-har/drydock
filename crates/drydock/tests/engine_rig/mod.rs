@@ -61,7 +61,8 @@ use vault::VAULT_OP;
 // the state's own, the same lineage) at the file `-state=` names, and keeps the old one beside it
 // as OpenTofu does. Without `-state=` it uses `terraform.tfstate` in its own folder, as OpenTofu
 // does. `apply-rewrites` has it write the state again under the serial it was given, with more in
-// it; `destroy-empties` has the apply of a destroy's plan leave a state without the machine.
+// it; `destroy-empties` has the apply of a destroy's plan leave a state without the machine;
+// `instance-id` has the apply give the state that instance_id output.
 // Every call leaves what it was given: `tofu-args`, `tofu-env`, `tofu-cwd`, and the state file
 // of each call but `init` in `tofu-state`.
 const TOFU: &str = r#"#!/bin/sh
@@ -93,6 +94,7 @@ apply)
         [ -e "$d/apply-rewrites" ] && { n=$((n-1)); extra=',"rewritten":true'; }
         res='[{"mode":"managed","type":"vultr_instance","name":"server","instances":[{}]}]'
         [ -e "$d/destroy-empties" ] && grep -q -- -destroy "$last" && res='[]'
+        [ -e "$d/instance-id" ] && extra="$extra,\"outputs\":{\"instance_id\":{\"value\":\"$(cat "$d/instance-id")\"}}"
         printf '{"serial":%s,"lineage":"%s","resources":%s%s}' "$n" "$lineage" "$res" "$extra" >"$state"
     fi
     if [ -e "$d/apply-fails" ]; then

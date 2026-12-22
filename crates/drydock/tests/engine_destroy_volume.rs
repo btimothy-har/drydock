@@ -141,6 +141,7 @@ fn a_wait_that_gives_up_refuses_the_destroy_and_leaves_the_volume_recorded_attac
 fn a_machine_row_refused_after_the_release_says_the_apps_stay_stopped() {
     let world = holding_data();
     world.set("apply-fails", "quota exceeded");
+    world.set("apply-writes-nothing", "");
 
     let ran = run(&world, &destroy_orchard());
 
