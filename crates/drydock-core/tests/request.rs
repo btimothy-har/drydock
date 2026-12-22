@@ -144,6 +144,25 @@ fn a_request_with_tokens_writes_them_back_but_never_prints_them() {
 }
 
 #[test]
+fn a_request_with_a_volume_reads_and_writes_back_and_a_null_storage_is_none() {
+    let none = Request::parse(REQUEST).unwrap();
+    let text = edited(REQUEST, |v| {
+        v["storage"] = json!({"volume": "pgdata", "serial": "sgp-5a603325fbc646"});
+    });
+
+    let request = Request::parse(&text).unwrap();
+
+    let storage = request.storage.as_ref().unwrap();
+    assert_eq!(storage.volume.as_str(), "pgdata");
+    assert_eq!(storage.serial.as_str(), "sgp-5a603325fbc646");
+    assert_eq!(
+        serde_json::to_value(&request).unwrap()["storage"],
+        json!({"volume": "pgdata", "serial": "sgp-5a603325fbc646"})
+    );
+    assert_eq!(none.storage, None);
+}
+
+#[test]
 fn a_secret_becomes_a_wire_token_only_when_it_is_a_token_and_the_error_never_repeats_it() {
     let good = Secret::token("ops_eyJ.abc-123".to_owned()).unwrap();
     let bad = Secret::text("has a space".to_owned()).unwrap();
@@ -172,7 +191,7 @@ fn a_malformed_token_is_refused_without_repeating_it() {
 
 #[test]
 fn a_request_breaking_a_rule_is_refused_and_the_error_names_the_cause() {
-    let cases: [(&str, Edit, &str); 10] = [
+    let cases: [(&str, Edit, &str); 14] = [
         (
             "a port below the range",
             |v| v["apps"]["tally"]["port"] = json!(9999),
@@ -198,6 +217,28 @@ fn a_request_breaking_a_rule_is_refused_and_the_error_names_the_cause() {
                 v.as_object_mut().unwrap().remove("vault_token");
             },
             "vault_token",
+        ),
+        (
+            "no storage key",
+            |v| {
+                v.as_object_mut().unwrap().remove("storage");
+            },
+            "storage",
+        ),
+        (
+            "an empty disk serial",
+            |v| v["storage"] = json!({"volume": "pgdata", "serial": ""}),
+            "disk serial",
+        ),
+        (
+            "a disk serial of 21 characters",
+            |v| v["storage"] = json!({"volume": "pgdata", "serial": "a".repeat(21)}),
+            "disk serial",
+        ),
+        (
+            "an unknown key in the storage",
+            |v| v["storage"] = json!({"volume": "pgdata", "serial": "S1", "mount": true}),
+            "mount",
         ),
         ("version 2", |v| v["version"] = json!(2), "version 2"),
         ("an empty vault name", |v| v["vault"] = json!(""), "vault"),

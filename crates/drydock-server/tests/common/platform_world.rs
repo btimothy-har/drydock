@@ -385,6 +385,7 @@ pub fn request_naming(vault: Option<&str>, vault_token: Option<&str>) -> String 
         "apps": {},
         "tunnel_token": null,
         "vault_token": vault_token,
+        "storage": null,
     })
     .to_string()
 }

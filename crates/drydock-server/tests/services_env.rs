@@ -21,6 +21,7 @@ fn the_phase_refuses_a_bad_drain_wait_before_any_call_and_takes_whole_seconds() 
         "apps": {"alpha": {"login_key": KEY_A, "port": 18000, "private": null, "secrets_item": "app-alpha"}},
         "tunnel_token": null,
         "vault_token": null,
+        "storage": null,
     }));
     fs::create_dir_all(world.state_file().parent().unwrap()).unwrap();
     fs::write(

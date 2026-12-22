@@ -264,6 +264,7 @@ impl World {
             "apps": entries,
             "tunnel_token": null,
             "vault_token": null,
+            "storage": null,
         }));
     }
 

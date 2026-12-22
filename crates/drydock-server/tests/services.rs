@@ -60,7 +60,7 @@ fn request_value(list: &str) -> Value {
             );
         }
     }
-    json!({"version": 1, "vault": VAULT, "apps": apps, "tunnel_token": null, "vault_token": null})
+    json!({"version": 1, "vault": VAULT, "apps": apps, "tunnel_token": null, "vault_token": null, "storage": null})
 }
 
 // The state for the routes the server owns. An owned route that is wanted too sits under its

@@ -302,6 +302,29 @@ string_type!(
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 );
+// The serial a virtio disk shows under `/dev/disk/by-id`: its own limit is 20 characters.
+string_type!(
+    DiskSerial,
+    "disk serial",
+    "must match [A-Za-z0-9_-]{1,20}",
+    |s: &str| (1..=20).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+);
+string_type!(
+    VolumeName,
+    "volume name",
+    "must match [a-z][a-z0-9-]{0,31}",
+    |s: &str| slug(s, 32)
+);
+
+/// The kind of a block-storage volume, in the words drydock shows it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VolumeKind {
+    Performance,
+    Standard,
+}
 string_type!(NonEmpty, "value", "must not be empty", non_empty);
 
 /// A port an app listens on, inside the range the record's rules fix.

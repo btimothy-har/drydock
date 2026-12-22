@@ -13,7 +13,8 @@ use common::{RECORD, Standins, mac_running};
 use drydock_core::error::Error;
 use drydock_core::paths::STAGE_SCRIPT;
 use drydock_core::process::{
-    Cmd, Program, RemoteCmd, Runner, Secret, SshTarget, secret_names_cmd, server_path, ssh,
+    Cmd, Program, RemoteCmd, Runner, Secret, SshTarget, apply_cmd, secret_names_cmd, server_path,
+    ssh, storage_release_cmd,
 };
 use drydock_core::types::{
     AdminUser, AppName, CloudflareHash, CommitSha, HostAddress, WorkspaceLabel,
@@ -91,6 +92,16 @@ fn an_app_name_and_a_cloudflare_hash_are_appended_to_a_remote_command_as_they_ar
         cmd.as_str(),
         format!("purge alpha-1 sha256:{}", "ab".repeat(32))
     );
+}
+
+#[test]
+fn the_storage_release_runs_the_server_program_under_the_lock_like_an_apply() {
+    let release = storage_release_cmd();
+
+    let apply = apply_cmd()
+        .as_str()
+        .replace("apply --stage /var/lib/drydock/stage", "storage-release");
+    assert_eq!(release.as_str(), apply);
 }
 
 #[test]

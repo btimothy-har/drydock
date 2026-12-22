@@ -65,7 +65,7 @@ esac
 
 const OUTCOME: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created","uid":20001}],"notes":["n"],"failed":null}"#;
 
-const REQUEST: &str = r#"{"version":1,"vault":null,"apps":{"tally":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-tally","port":18080,"private":"tally","secrets_item":null}},"tunnel_token":null,"vault_token":null}"#;
+const REQUEST: &str = r#"{"version":1,"vault":null,"apps":{"tally":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-tally","port":18080,"private":"tally","secrets_item":null}},"tunnel_token":null,"vault_token":null,"storage":null}"#;
 
 const HOST: &str = "orchard.example.test";
 
