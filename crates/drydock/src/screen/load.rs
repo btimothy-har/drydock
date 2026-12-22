@@ -9,6 +9,7 @@ use drydock_core::error::Result;
 use drydock_core::process::Runner;
 
 use crate::cloudflare::{self, Zones};
+use crate::engine::toolchain::{applied, words};
 use crate::model::App;
 use crate::op::{Item, OpClient};
 use crate::store::{Snapshot, Store, Want};
@@ -54,6 +55,7 @@ impl Home {
                 ServerRow {
                     name: name.to_string(),
                     address: format!("region {}, size {}", record.region, record.size),
+                    profiles: words(applied(record).iter().map(|p| p.as_str())),
                     state: NOT_CHECKED.to_owned(),
                     apps: record
                         .apps

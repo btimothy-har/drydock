@@ -67,12 +67,14 @@ fn on_home() -> Screen {
     home::home(servers(&[tally()]))
 }
 
-// Home's table cut to the name column (the arrow, the tree and the names), rows joined by `|`.
+// Home's table cut to the name column (the arrow, the tree and the names), rows joined by `|`;
+// a server's profiles line has nothing in that column and is left out.
 fn table(screen: &Screen) -> String {
     let shown = rows(screen, 80, 24);
     let body = shown.iter().skip(3).take_while(|row| !row.is_empty());
     let names: Vec<_> = body
         .map(|row| format!("{row:.20}").trim_end().to_owned())
+        .filter(|name| !name.is_empty())
         .collect();
     names.join("|")
 }

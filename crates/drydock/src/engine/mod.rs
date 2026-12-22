@@ -14,7 +14,7 @@ mod record;
 mod server_volume;
 mod service;
 mod storage;
-mod toolchain;
+pub(crate) mod toolchain;
 mod volume;
 
 pub mod event;
