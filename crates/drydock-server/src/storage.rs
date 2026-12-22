@@ -18,12 +18,13 @@ use drydock_core::files;
 use drydock_core::paths::{APP_USER_PREFIX, DISK_BY_ID, Paths};
 use drydock_core::process::{Cmd, Output, Program, Runner};
 use drydock_core::request::{Did, RequestStorage};
-use drydock_core::types::VolumeName;
 
 const MIB: u64 = 1 << 20;
 const UNIT: &str = "data.mount";
 const REFUSED: &str = "drydock formats only a disk that shows no data at all and mounts only ext4";
 const UNRECORDED: &str = "storage: /data is mounted but no volume is recorded for this server";
+const HALF_MADE: &str =
+    "if nothing was ever written to this volume, storage destroy then storage new";
 
 /// The journal's name for a format of this volume's disk, open from just before `mkfs.ext4`
 /// until it has ended.
@@ -32,8 +33,8 @@ fn format_step(storage: &RequestStorage) -> String {
 }
 
 enum Disk {
-    /// No signature, and zeros in the first and the last MiB; or a format of it that this
-    /// server started and did not see end.
+    /// No signature, and zeros in the first and the last MiB; or no signature, after a format
+    /// of it that this server started did not end.
     Empty,
     /// One signature, ext4.
     Ext4 { uuid: String },
@@ -117,8 +118,14 @@ fn data_at_an_end(disk: &Path) -> io::Result<Option<&'static str>> {
     Ok(None)
 }
 
-/// What the disk shows: `Disk`, or the words for anything else. Reads only.
-fn shown(runner: &Runner, disk: &Path) -> Result<std::result::Result<Disk, String>> {
+fn refuse(what: impl std::fmt::Display) -> Error {
+    Error::failure(format!("storage: the disk has {what}: {REFUSED}"))
+}
+
+/// What the disk shows, or the refusal that names what it shows. Reads only. `format_open`: a
+/// format of this disk that this server started did not end, so a disk showing no signature is
+/// that format's leftover and is made again, whatever its bytes are.
+fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
     let blkid = runner.run(
         Cmd::new(Program::Blkid)
             .args(["-p", "-o", "export"])
@@ -126,7 +133,7 @@ fn shown(runner: &Runner, disk: &Path) -> Result<std::result::Result<Disk, Strin
     )?;
     // 2 is "nothing found" and 8 "more than one signature", which wipefs names below.
     if !blkid.stderr.is_empty() || ![0, 2, 8].contains(&blkid.status) {
-        return Ok(Err(unreadable("blkid", &blkid)));
+        return Err(refuse(unreadable("blkid", &blkid)));
     }
     let wipefs = runner.run(
         Cmd::new(Program::Wipefs)
@@ -134,7 +141,7 @@ fn shown(runner: &Runner, disk: &Path) -> Result<std::result::Result<Disk, Strin
             .arg(disk),
     )?;
     if wipefs.status != 0 {
-        return Ok(Err(format!(
+        return Err(refuse(format!(
             "an unreadable disk (wipefs exit {})",
             wipefs.status
         )));
@@ -160,29 +167,23 @@ fn shown(runner: &Runner, disk: &Path) -> Result<std::result::Result<Disk, Strin
             signatures.push(found);
         }
     }
-    Ok(match (signatures.as_slice(), blkid.status) {
+    match (signatures.as_slice(), blkid.status) {
+        ([], 2) if format_open => Ok(Disk::Empty),
         ([], 2) => match data_at_an_end(disk) {
             Ok(None) => Ok(Disk::Empty),
-            Ok(Some(end)) => Err(format!("data in its {end} MiB and no signature")),
-            Err(e) => Err(format!("an unreadable disk ({e})")),
+            // What a format cut short leaves, which no other server can tell from data.
+            Ok(Some(end)) => Err(Error::failure(format!(
+                "storage: the disk has data in its {end} MiB and no signature: {REFUSED}; {HALF_MADE}"
+            ))),
+            Err(e) => Err(refuse(format!("an unreadable disk ({e})"))),
         },
-        ([], _) => Err(unreadable("blkid", &blkid)),
+        ([], _) => Err(refuse(unreadable("blkid", &blkid))),
         ([one], 0) if one == "ext4" => field("UUID")
             .map(|uuid| Disk::Ext4 { uuid })
-            .ok_or_else(|| unreadable("blkid", &blkid)),
-        ([one], _) => Err(format!("the signature {one}")),
-        (many, _) => Err(format!("the signatures {}", many.join(", "))),
-    })
-}
-
-/// What the disk shows, or the refusal that names what it shows. A format cut short on another
-/// server leaves a disk that cannot be told from one holding data, so the refusal says so.
-fn probe(runner: &Runner, disk: &Path, volume: &VolumeName) -> Result<Disk> {
-    shown(runner, disk)?.map_err(|what| {
-        Error::failure(format!(
-            "storage: the disk has {what}: {REFUSED}; if a format of this volume was cut short on another server, nothing was ever on it: storage destroy {volume} and storage new make a fresh one"
-        ))
-    })
+            .ok_or_else(|| refuse(unreadable("blkid", &blkid))),
+        ([one], _) => Err(refuse(format!("the signature {one}"))),
+        (many, _) => Err(refuse(format!("the signatures {}", many.join(", ")))),
+    }
 }
 
 /// Every check, before any change: the disk is there and is not the system's, `/data` is not
@@ -221,15 +222,11 @@ fn look(ctx: &Ctx, storage: &RequestStorage) -> Result<Seen> {
             }
         },
     };
-    let format_cut_short = !mounted
+    let format_open = !mounted
         && Journal::new(ctx.paths.journal())
             .open_steps()?
             .contains(&format_step(storage));
-    let disk = if format_cut_short {
-        Disk::Empty
-    } else {
-        probe(ctx.runner, &disk, &storage.volume)?
-    };
+    let disk = probe(ctx.runner, &disk, format_open)?;
     let data = ctx.paths.data_dir();
     let empty = match fs::symlink_metadata(&data) {
         Err(_) => true,
@@ -301,7 +298,7 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
             journal.done(&step)?;
             report.step("storage-format", Did::Created);
             Seen {
-                disk: probe(ctx.runner, &disk, &storage.volume)?,
+                disk: probe(ctx.runner, &disk, false)?,
                 mounted: false,
             }
         }

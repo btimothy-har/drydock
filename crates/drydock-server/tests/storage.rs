@@ -229,8 +229,13 @@ fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply
     let host = Host::new();
     let refused = |what: &str| {
         format!(
-            "storage: the disk has {what}: drydock formats only a disk that shows no data at all and mounts only ext4; if a format of this volume was cut short on another server, nothing was ever on it: storage destroy pgdata and storage new make a fresh one"
+            "storage: the disk has {what}: drydock formats only a disk that shows no data at all and mounts only ext4"
         )
+    };
+    // What a format cut short leaves; another server cannot tell it from data.
+    let half_made = |end: &str| {
+        refused(&format!("data in its {end} MiB and no signature"))
+            + "; if nothing was ever written to this volume, storage destroy then storage new"
     };
     let rows: Vec<(&str, SetUp, String)> = vec![
         ("a partition table", |h| h.shows(0, "PTTYPE=gpt\n", 0, "gpt\ngpt\nPMBR\n"), refused("the signatures gpt, PMBR")),
@@ -240,18 +245,22 @@ fn a_disk_that_shows_anything_but_zeros_or_one_ext4_is_refused_by_plan_and_apply
         ("RAID", |h| h.shows(0, "TYPE=linux_raid_member\n", 0, "linux_raid_member\n"), refused("the signature linux_raid_member")),
         ("swap", |h| h.shows(0, "TYPE=swap\n", 0, "swap\n"), refused("the signature swap")),
         ("two signatures", |h| h.shows(8, "", 0, "ext4\nxfs\n"), refused("the signatures ext4, xfs")),
-        ("data in the first MiB, as a format cut short on another server leaves it", |h| h.write_byte(4096), refused("data in its first MiB and no signature")),
-        ("a format of another disk cut short here", |h| {
+        ("data in the first MiB", |h| h.write_byte(4096), half_made("first")),
+        ("data in the last MiB", |h| h.write_byte(4 * MIB - 4096), half_made("last")),
+        ("data, and a format of another disk cut short here", |h| {
             Journal::new(h.world.paths.journal()).start("storage-format S2").unwrap();
-            h.shows(0, "TYPE=xfs\n", 0, "xfs\n");
-        }, refused("the signature xfs")),
-        ("a format of this disk that ended", |h| {
+            h.write_byte(4096);
+        }, half_made("first")),
+        ("data, and a format of this disk that ended", |h| {
             let journal = Journal::new(h.world.paths.journal());
             journal.start("storage-format S1").unwrap();
             journal.done("storage-format S1").unwrap();
+            h.write_byte(4096);
+        }, half_made("first")),
+        ("xfs, and a format of this disk cut short here", |h| {
+            Journal::new(h.world.paths.journal()).start("storage-format S1").unwrap();
             h.shows(0, "TYPE=xfs\n", 0, "xfs\n");
         }, refused("the signature xfs")),
-        ("data in the last MiB", |h| h.write_byte(4 * MIB - 4096), refused("data in its last MiB and no signature")),
         ("blkid cannot read it", |h| h.shows(4, "", 0, "ext4\n"), refused("an unreadable disk (blkid exit 4)")),
         ("one ext4 to wipefs, more than one signature to blkid", |h| h.shows(8, "", 0, "ext4\n"), refused("the signature ext4")),
         ("wipefs cannot read it", |h| h.shows(2, "", 1, ""), refused("an unreadable disk (wipefs exit 1)")),
@@ -317,6 +326,16 @@ fn a_volume_formatted_before_is_mounted_and_grown_but_never_formatted() {
             },
             [MOUNT_CREATED, GROW_UNCHANGED],
         ),
+        (
+            "one ext4, after a format of this disk cut short here",
+            |h| {
+                Journal::new(h.world.paths.journal())
+                    .start("storage-format S1")
+                    .unwrap();
+                h.shows_ext4();
+            },
+            [MOUNT_CREATED, GROW_UNCHANGED],
+        ),
     ];
     for (case, set_up, steps) in rows {
         host.fresh();
@@ -339,11 +358,10 @@ fn a_volume_formatted_before_is_mounted_and_grown_but_never_formatted() {
 }
 
 #[test]
-fn a_format_cut_short_on_this_server_is_made_again_whatever_the_half_made_disk_shows() {
+fn a_format_cut_short_on_this_server_is_made_again_over_the_data_it_left() {
     let host = Host::new();
     let journal = Journal::new(host.world.paths.journal());
     journal.start("storage-format S1").unwrap();
-    host.shows(0, "UUID=u-half\nTYPE=ext4\n", 0, "ext4\n");
     host.write_byte(4096);
 
     let document = host.run(true);
