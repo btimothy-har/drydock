@@ -59,11 +59,17 @@
               isDarwin = s == "aarch64-darwin";
             };
             modules = [
-              {
-                home.username = values.user;
-                home.homeDirectory = values.home;
-                home.stateVersion = "24.05";
-              }
+              (
+                { lib, pkgs, ... }:
+                {
+                  home.username = values.user;
+                  home.homeDirectory = values.home;
+                  home.stateVersion = "24.05";
+                  home.packages = map (
+                    name: lib.attrByPath (lib.splitString "." name) (throw ''package "${name}" is not in nixpkgs'') pkgs
+                  ) values.packages;
+                }
+              )
             ]
             ++ map profile profiles;
           };
