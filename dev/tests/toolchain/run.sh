@@ -129,6 +129,7 @@ fresh
 generations "/nix/store/a" "/nix/store/b"
 age 29 "$profiles/home-manager-1-link" "$profiles/home-manager-2-link"
 run
+[ "$code" = 0 ] || fail "generations under 30 days old exit 0, not $code"
 expect_calls "generations under 30 days old" "$(switch x86_64-linux)" "$expire"
 
 fresh
