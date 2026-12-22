@@ -1,6 +1,7 @@
 //! The toolchain's tree, carried in this program beside the server's: the files of `toolchain/`
-//! (only what the switch reads), the name a machine knows them by, and the tar that stages them.
-//! It is named and packed as the server's tree is, so the two names change apart.
+//! (only what the switch reads), their name and their tar. It is named and packed as the
+//! server's tree is; each name covers only its own folder's files, so a change in one tree leaves
+//! the other's name as it was.
 
 use drydock_core::error::Result;
 use drydock_core::types::CommitSha;
