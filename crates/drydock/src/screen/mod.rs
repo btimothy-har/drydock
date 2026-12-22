@@ -84,7 +84,8 @@ pub enum Cloudflare {
 pub struct ServerRow {
     pub name: String,
     pub address: String,
-    /// The profiles its toolchain is switched to, as Home says them.
+    /// The profiles the server's record asks its toolchain to have (`base`, `private`, then the
+    /// record's), as Home says them.
     pub profiles: String,
     pub state: String,
     pub apps: Vec<AppRow>,
