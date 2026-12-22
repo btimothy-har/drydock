@@ -35,29 +35,24 @@ pub(super) fn prepared_page(
 ) -> String {
     let rule = rule();
     let mut top = vec![format!(" drydock ─ new server \"orchard\" ─ {state}"), rule];
-    top.extend(prepare.map(|mark| {
-        format!(
-            "  {mark:<4}{:<20}read 1Password, plan; nothing changes",
-            "prepare"
-        )
-    }));
+    top.extend(prepare.map(|mark| format!("  {mark} prepare")));
     let rows = [
         format!(
-            "  {}   Vultr      create   server orchard (add 2, change 0, destroy 0)",
+            "  {} 1.  Vultr      create   server orchard (add 2, change 0, destroy 0)",
             marks[0]
         ),
         format!(
-            "  {}   Tailscale  wait     orchard joins the tailnet",
+            "  {} 2.  Tailscale  wait     orchard joins the tailnet",
             marks[1]
         ),
-        format!("  {}   orchard    check    admin login", marks[2]),
-        format!("  {}   1Password  record   server orchard", marks[3]),
+        format!("  {} 3.  orchard    check    admin login", marks[2]),
+        format!("  {} 4.  1Password  record   server orchard", marks[3]),
     ];
     for (row, mark) in rows.into_iter().zip(marks) {
         top.push(row);
         // A step that is running says for how long, from the clock the run has.
         if mark == "…" && state == "running" {
-            top.push(format!("{:26}running, 0 s so far", ""));
+            top.push(format!("{:28}running, 0 s so far", ""));
         }
     }
     top.extend(tail.iter().map(|row| (*row).to_owned()));
@@ -232,11 +227,11 @@ fn the_footnote_of_a_step_is_marked_on_its_row_and_drawn_below_the_steps() {
     let rows = [
         " drydock ─ new server \"orchard\" ─ running",
         &rule(),
-        "  …   prepare             read 1Password, plan; nothing changes",
-        "  ·   Vultr      create   server orchard (add 2, change 0, destroy 0)",
-        "  ·   Tailscale  wait     orchard joins the tailnet  *",
-        "  ·   orchard    check    admin login",
-        "  ·   1Password  record   server orchard",
+        "  … prepare",
+        "  · 1.  Vultr      create   server orchard (add 2, change 0, destroy 0)",
+        "  · 2.  Tailscale  wait     orchard joins the tailnet  *",
+        "  · 3.  orchard    check    admin login",
+        "  · 4.  1Password  record   server orchard",
         "",
         "  * step 2: approve it in the console",
     ];

@@ -105,13 +105,14 @@ fn a_server_without_this_build_is_planned_as_its_install() {
 
         let (plan, calls) = apps.plan(&tally());
 
-        let install = Step {
-            footnote: Some("a build of several minutes on a small server".to_owned()),
-            ..server_row(Verb::Create, UNDO)
-        };
         assert_eq!(
             plan.unwrap().steps,
-            [key_row(UNDO), install, wait_row(UNDO), record_row()],
+            [
+                key_row(UNDO),
+                server_row(Verb::Create, UNDO),
+                wait_row(UNDO),
+                record_row()
+            ],
             "{given}"
         );
         assert_eq!(

@@ -8,7 +8,7 @@ use drydock_core::request::{Did, Request, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
-use crate::engine::plan::{Account, Plan, SSH_KEY, Step, Verb, install_footnote};
+use crate::engine::plan::{Account, Plan, SSH_KEY, Step, Verb};
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
@@ -34,13 +34,6 @@ pub(super) struct Built {
     pub(super) wait: Option<usize>,
     // The token the state held when the plan was made, which the server's request carries.
     pub(super) token: Option<WireToken>,
-}
-
-// What the person does for an address row that is theirs, in the words of the row: where, and that
-// it is only needed when the tailnet's policy has not approved it.
-fn console_note(row: &str) -> String {
-    let what = row.split_once(", unless ").map_or(row, |(what, _)| what);
-    format!("{what} in Tailscale's console, unless your tailnet's policy does it")
 }
 
 pub(super) fn describe(app: &App) -> String {
@@ -159,12 +152,7 @@ fn server_row(job: &Job, held: bool, planned: &Planned, tunnel_to_come: bool) ->
         (Some(_), false) => Verb::Create,
         (Some(_), true) => Verb::Change,
     };
-    Some(Step {
-        footnote: matches!(planned, Planned::NotInstalled)
-            .then(install_footnote)
-            .flatten(),
-        ..step(Account::Server, verb, format!("app: {}", job.app))
-    })
+    Some(step(Account::Server, verb, format!("app: {}", job.app)))
 }
 
 // The plan's rows, in the order the run takes them: the key pair, the tunnel connector's stop, the
@@ -225,10 +213,7 @@ pub(super) fn app_plan(
     if let Some(at) = service
         && !approve.is_empty()
     {
-        let notes: Vec<String> = approve
-            .iter()
-            .map(|row| console_note(&row.target))
-            .collect();
+        let notes: Vec<&str> = approve.iter().map(|row| row.target.as_str()).collect();
         steps[at].footnote = Some(notes.join("; "));
     }
     // An app new to the record is undone by removing it; the record's row has no undo.

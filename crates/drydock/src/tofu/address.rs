@@ -263,11 +263,7 @@ pub fn drift(plan: &Summary) -> Vec<String> {
 /// does not read, and else by the owner in Tailscale's console: a new Service is followed by that
 /// step, and so is every private app's Service when the plan makes the machine, because a new
 /// device is a new host to approve. The steps carry no undo: the action owns it.
-pub fn define_service(
-    server: &ServerName,
-    plan: &Summary,
-    apps: &BTreeMap<AppName, App>,
-) -> Vec<Step> {
+pub fn define_service(plan: &Summary, apps: &BTreeMap<AppName, App>) -> Vec<Step> {
     let mut services: Vec<(&str, &Resource)> = plan
         .resources
         .iter()
@@ -303,9 +299,7 @@ pub fn define_service(
         step(
             Account::Tailscale,
             Verb::ByHand,
-            format!(
-                "approve {server} as host of Service \"{name}\", unless the tailnet's policy approves it"
-            ),
+            format!("approve {name} in Tailscale if required"),
         )
     }));
     steps

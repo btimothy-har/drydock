@@ -120,7 +120,7 @@ fn replacing_the_machine_of_a_held_server_logs_in_afresh_and_records_the_new_hos
     );
     assert_eq!(
         ran.plan.steps[0].footnote.as_deref(),
-        Some("the machine being replaced leaves the tailnet first")
+        Some("orchard is offline until the new machine joins")
     );
     assert_eq!(ran.plan.steps[2].target, "admin login");
     assert_eq!(ran.ending, Ending::Done);

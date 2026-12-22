@@ -145,10 +145,7 @@ fn a_rerun_that_first_records_what_a_killed_run_left_prepares_after_that_and_sto
         screen.key(ctrl('c'));
 
         let page = text(&screen);
-        let prepare = format!(
-            "  {mark:<4}{:<20}read 1Password, plan; nothing changes",
-            "prepare"
-        );
+        let prepare = format!("  {mark} prepare");
         assert!(page.contains(&prepare), "{case}: {page}");
         assert!(page.contains(ASKING_BAR), "{case}: {page}");
     }
@@ -164,12 +161,12 @@ fn a_rerun_that_first_records_what_a_killed_run_left_shows_that_row_first_and_pr
     let rows = [
         " drydock ─ new server \"orchard\" ─ running",
         &rule,
-        "  ✓   1Password  record   server: orchard (left by an earlier run)",
-        "  …   prepare             read 1Password, plan; nothing changes",
-        "  ·   Vultr      create   server orchard (add 2, change 0, destroy 0)",
-        "  ·   Tailscale  wait     orchard joins the tailnet",
-        "  ·   orchard    check    admin login",
-        "  ·   1Password  record   server orchard",
+        "  ✓ 1.  1Password  record   server: orchard (left by an earlier run)",
+        "  … prepare",
+        "  · 2.  Vultr      create   server orchard (add 2, change 0, destroy 0)",
+        "  · 3.  Tailscale  wait     orchard joins the tailnet",
+        "  · 4.  orchard    check    admin login",
+        "  · 5.  1Password  record   server orchard",
     ];
     assert_eq!(text(&screen), page(&rows, RUNNING_BAR));
 }
@@ -202,9 +199,6 @@ fn a_rerun_whose_record_of_what_was_left_failed_never_prepared() {
 
     let page = text(&screen);
 
-    let prepare = format!(
-        "  ·   {:<20}read 1Password, plan; nothing changes",
-        "prepare"
-    );
+    let prepare = "  · prepare".to_owned();
     assert!(page.contains(&prepare), "{page}");
 }

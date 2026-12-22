@@ -498,7 +498,7 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         let first = 3;
         let marks: Vec<char> = after_rows[first..]
             .iter()
-            .filter(|row| !row.starts_with(&" ".repeat(26)))
+            .filter(|row| !row.starts_with(&" ".repeat(28)))
             .take(4)
             .map(|row| row.chars().nth(2).unwrap())
             .collect();
@@ -508,7 +508,7 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
             .then(|| after_rows[2].chars().nth(2));
         let prepare = row
             .flatten()
-            .filter(|_| after_rows[2].contains(" prepare "));
+            .filter(|_| after_rows[2].ends_with(" prepare"));
         assert_eq!(prepare, run.prepare, "{events:?}");
     }
     // The bar speaks of the first step exactly while drydock is getting ready.

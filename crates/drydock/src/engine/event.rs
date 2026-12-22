@@ -8,10 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::plan::word;
 use crate::remote::plain;
 
-/// What drydock does before the first step, as the run page's prepare row and the plain command
-/// say it.
-pub const PREPARING: &str = "read 1Password, plan; nothing changes";
-
 // The most lines of one step that are reported; the earlier ones are counted.
 const OUTPUT_LINES: usize = 200;
 

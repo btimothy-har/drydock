@@ -24,7 +24,6 @@ const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     2. Tailscale wait orchard joins tailnet\n\
     3. orchard check admin login\n\
     4. orchard install drydock-server\n\
-    note: a build of several minutes on a small server\n\
     5. 1Password record server: orchard\n\
     Undo: drydock server destroy orchard\n";
 
@@ -147,7 +146,7 @@ fn a_yes_runs_the_plan_and_prints_each_step_and_how_to_log_in() {
     let (out, done) = run(&world, "new orchard --yes", None);
 
     assert_eq!(done, Ok(()));
-    let steps = "prepare: read 1Password, plan; nothing changes\n\
+    let steps = "prepare\n\
         1/5 Vultr create server: orchard (add 2, change 0, destroy 0)\n1/5 done\n\
         2/5 Tailscale wait orchard joins tailnet\n2/5 done\n\
         3/5 orchard check admin login\n3/5 done\n\
@@ -241,7 +240,7 @@ fn with_no_yes_and_no_question_to_ask_the_plan_is_shown_and_nothing_is_done() {
     // The words, the answer on a terminal (none: no terminal) and the lines the plan has. A
     // `--json` run is never asked, even on a terminal.
     for (line, terminal, lines) in [
-        ("new orchard", None, 8),
+        ("new orchard", None, 7),
         ("new orchard --json", Some("y\n"), 1),
     ] {
         let world = World::in_memory();

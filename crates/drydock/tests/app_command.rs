@@ -123,7 +123,7 @@ const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
     3. Tailscale wait response from service\n\
     4. 1Password record app: tally\n\
     Undo: remove app tally from orchard, then purge its account and home\n\
-    prepare: read 1Password, plan; nothing changes\n\
+    prepare\n\
     1/4 1Password create ssh key: tally\n\
     1/4 done\n\
     2/4 orchard create app: tally\n\
@@ -164,7 +164,7 @@ const LAST_PUBLIC_REMOVED: &str = "Remove app lantern from orchard\n\
     2. Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
     3. orchard remove app: lantern\n\
     4. 1Password record app: lantern\n\
-    prepare: read 1Password, plan; nothing changes\n\
+    prepare\n\
     1/4 orchard remove tunnel: connector\n\
     1/4 done\n\
     2/4 Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
@@ -210,7 +210,7 @@ fn a_dry_run_of_an_add_prints_its_plan_and_changes_nothing() {
 
     let (out, done) = run(&apps, "add orchard tally --private --dry-run");
 
-    assert_eq!(out, ADDED.split("prepare:").next().unwrap());
+    assert_eq!(out, ADDED.split("prepare\n").next().unwrap());
     assert_eq!(done, Ok(()));
     assert!(only_reads(&apps.calls()));
 }
@@ -282,7 +282,7 @@ fn needing_approval() -> Apps {
     apps
 }
 
-const APPROVE: &str = "approve orchard as host of Service \"tally\" in Tailscale's console, unless your tailnet's policy does it";
+const APPROVE: &str = "approve tally in Tailscale if required";
 
 #[test]
 fn the_approval_of_a_new_service_is_a_footnote_of_its_row_and_no_row_of_the_plan() {

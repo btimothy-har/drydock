@@ -10,7 +10,7 @@ use drydock_core::types::{ServerName, VendorWord};
 
 use super::ask::{confirm, confirm_name};
 use super::interrupt;
-use crate::engine::event::{Ending, Event, PREPARING};
+use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
@@ -79,7 +79,7 @@ fn event_line(event: &Event, plan: &Plan, name: &ServerName, json: bool) -> Opti
     }
     let total = plan.steps.len();
     match event {
-        Event::Preparing => Some(format!("prepare: {PREPARING}")),
+        Event::Preparing => Some("prepare".to_owned()),
         Event::StepStarted { step } => {
             let s = &plan.steps[*step];
             Some(format!(

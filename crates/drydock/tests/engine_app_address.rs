@@ -61,11 +61,8 @@ fn rows(app: &str, before: &[&str], after: &[&str]) -> Vec<String> {
 fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
     let service = |name, verb, counts| format!(r#"Tailscale {verb} service: {name} ({counts})"#);
     // The approval a created or replaced Service is owed, told under its row.
-    let approved = |row: String, name| {
-        format!(
-            r#"{row} [note: approve orchard as host of Service "{name}" in Tailscale's console, unless your tailnet's policy does it]"#
-        )
-    };
+    let approved =
+        |row: String, name| format!(r#"{row} [note: approve {name} in Tailscale if required]"#);
     let tally_title = "Add app tally to orchard (port 18080, private tally)";
     let cloudflare = |host, added| {
         format!("Cloudflare create address: {host} (add {added}, change 0, destroy 0)")
