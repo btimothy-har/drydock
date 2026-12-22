@@ -7,8 +7,8 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use common::world::{
-    COMMIT_1, KEY_A, KEY_H, VAULT, World, folder, key, outcome, sshd_step, tools_step, user_step,
-    vault_step,
+    COMMIT_1, KEY_A, KEY_H, VAULT, World, folder, key, outcome, sshd_step, tools_step, uid,
+    user_step, vault_step,
 };
 use serde_json::json;
 
@@ -17,10 +17,10 @@ fn first_apply() -> Vec<String> {
         tools_step(),
         sshd_step(),
         vault_step(),
-        user_step("alpha", "created", 20000),
+        user_step("alpha", "created"),
         key("alpha"),
         folder("alpha"),
-        user_step("hearth", "created", 20001),
+        user_step("hearth", "created"),
         key("hearth"),
         folder("hearth"),
     ]
@@ -86,9 +86,9 @@ fn the_steps_come_in_the_order_tools_sshd_vault_retirements_then_each_wanted_app
             tools_step(),
             sshd_step(),
             vault_step(),
-            user_step("hearth", "removed", 20000),
-            user_step("zulu", "removed", 20001),
-            user_step("alpha", "created", 20002),
+            user_step("hearth", "removed"),
+            user_step("zulu", "removed"),
+            user_step("alpha", "created"),
             key("alpha"),
             folder("alpha"),
         ]
@@ -161,11 +161,11 @@ fn root_opens_nothing_inside_an_apps_home() {
     lock(0o755);
 
     assert_eq!(converged, Vec::<String>::new());
-    assert_eq!(retire, [user_step("hearth", "removed", 20001)]);
+    assert_eq!(retire, [user_step("hearth", "removed")]);
     assert_eq!(
         restore,
         [
-            user_step("hearth", "changed", 20001),
+            user_step("hearth", "changed"),
             key("hearth"),
             folder("hearth")
         ]
@@ -176,22 +176,26 @@ fn root_opens_nothing_inside_an_apps_home() {
         [
             tools_step(),
             vault_step(),
-            user_step("alpha", "changed", 20000),
-            user_step("hearth", "changed", 20001)
+            user_step("alpha", "changed"),
+            user_step("hearth", "changed")
         ]
     );
 }
 
 #[test]
-fn a_first_apply_creates_each_account_with_a_private_home_and_ids_from_20000() {
+fn a_first_apply_creates_each_account_with_a_private_home_and_the_uid_its_name_gives() {
     let world = applied(&["alpha", "hearth"]);
+    let new_account = |app: &str| {
+        format!(
+            "useradd [-u] [{}] [-m] [-K] [HOME_MODE=0700] [-K] [SUB_UID_COUNT=0] \
+             [-K] [SUB_GID_COUNT=0] [-s] [/bin/bash] [app-{app}]",
+            uid(app)
+        )
+    };
 
     assert_eq!(
         calls_of(&world, "useradd"),
-        [
-            "useradd [-u] [20000] [-m] [-K] [HOME_MODE=0700] [-s] [/bin/bash] [app-alpha]",
-            "useradd [-u] [20001] [-m] [-K] [HOME_MODE=0700] [-s] [/bin/bash] [app-hearth]",
-        ]
+        [new_account("alpha"), new_account("hearth")]
     );
     assert!(
         world
@@ -264,8 +268,8 @@ fn a_first_apply_records_the_apps_the_vault_and_the_commit_in_the_state() {
     assert_eq!(state["vault"], VAULT);
     assert_eq!(state["drydock_commit"], COMMIT_1);
     assert_eq!(state["cloudflare_hash"], serde_json::Value::Null);
-    assert_eq!(state["apps"]["alpha"]["uid"], 20000);
-    assert_eq!(state["apps"]["hearth"]["uid"], 20001);
+    assert_eq!(state["apps"]["alpha"]["uid"], uid("alpha"));
+    assert_eq!(state["apps"]["hearth"]["uid"], uid("hearth"));
     assert_eq!(state["apps"]["alpha"]["retired"], false);
     assert_eq!(state["apps"]["alpha"]["secrets_item"], "app-alpha");
     assert_eq!(mode(&world, "var/lib/drydock/state.json"), 0o644);
@@ -292,10 +296,7 @@ fn an_app_removed_from_the_desired_set_is_retired_keeps_its_home_and_id_and_is_r
     let alpha = world.state_json()["apps"]["alpha"].clone();
     world.clear_calls();
 
-    assert_eq!(
-        go(&world, &["alpha"]),
-        [user_step("hearth", "removed", 20001)]
-    );
+    assert_eq!(go(&world, &["alpha"]), [user_step("hearth", "removed")]);
 
     let calls = world.calls();
     let expired = calls
@@ -311,14 +312,14 @@ fn an_app_removed_from_the_desired_set_is_retired_keeps_its_home_and_id_and_is_r
     assert!(!read(&world, "etc/tmpfiles.d/drydock.conf").contains("app-hearth"));
     let state = world.state_json();
     assert_eq!(state["apps"]["hearth"]["retired"], true);
-    assert_eq!(state["apps"]["hearth"]["uid"], 20001);
+    assert_eq!(state["apps"]["hearth"]["uid"], uid("hearth"));
     assert_eq!(state["apps"]["alpha"], alpha);
     assert!(go(&world, &["alpha"]).is_empty());
 
     assert_eq!(
         go(&world, &["alpha", "hearth"]),
         [
-            user_step("hearth", "changed", 20001),
+            user_step("hearth", "changed"),
             key("hearth"),
             folder("hearth")
         ]
@@ -345,34 +346,18 @@ fn retiring_removes_the_secrets_folder_of_the_app() {
 }
 
 #[test]
-fn a_new_app_never_takes_the_id_of_a_retired_one() {
-    let world = applied(&["alpha", "hearth"]);
-    go(&world, &["alpha"]);
-
-    assert_eq!(
-        go(&world, &["alpha", "zulu"]),
-        [
-            user_step("zulu", "created", 20002),
-            key("zulu"),
-            folder("zulu")
-        ]
-    );
-}
-
-#[test]
 fn retire_steps_come_in_name_order_before_the_steps_of_added_apps() {
-    // zulu is added first, so the ids run zulu, alpha, hearth: the order of the names is not
-    // the order of the ids.
+    // zulu is added before alpha and hearth: retirements still come in name order.
     let world = applied(&["zulu"]);
     go(&world, &["zulu", "alpha", "hearth"]);
 
     assert_eq!(
         go(&world, &["new"]),
         [
-            user_step("alpha", "removed", 20001),
-            user_step("hearth", "removed", 20002),
-            user_step("zulu", "removed", 20000),
-            user_step("new", "created", 20003),
+            user_step("alpha", "removed"),
+            user_step("hearth", "removed"),
+            user_step("zulu", "removed"),
+            user_step("new", "created"),
             key("new"),
             folder("new")
         ]
@@ -380,7 +365,7 @@ fn retire_steps_come_in_name_order_before_the_steps_of_added_apps() {
 }
 
 #[test]
-fn a_lost_state_adopts_the_existing_accounts_keeps_their_ids_and_a_new_app_goes_above() {
+fn a_lost_state_adopts_the_existing_accounts_with_the_uids_their_names_give() {
     let world = applied(&["alpha", "zulu", "hearth"]);
     fs::remove_file(world.state_file()).unwrap();
 
@@ -389,20 +374,17 @@ fn a_lost_state_adopts_the_existing_accounts_keeps_their_ids_and_a_new_app_goes_
         [
             tools_step(),
             vault_step(),
-            user_step("alpha", "changed", 20000),
-            user_step("hearth", "changed", 20001),
-            user_step("zulu", "changed", 20002)
+            user_step("alpha", "changed"),
+            user_step("hearth", "changed"),
+            user_step("zulu", "changed")
         ]
     );
-    assert_eq!(world.state_json()["version"], 1);
-    assert_eq!(
-        go(&world, &["alpha", "zulu", "hearth", "new"]),
-        [
-            user_step("new", "created", 20003),
-            key("new"),
-            folder("new")
-        ]
-    );
+
+    let state = world.state_json();
+    assert_eq!(state["version"], 1);
+    for app in ["alpha", "hearth", "zulu"] {
+        assert_eq!(state["apps"][app]["uid"], uid(app), "{app}");
+    }
 }
 
 #[test]
@@ -417,8 +399,8 @@ fn a_retired_app_listed_again_after_the_state_is_lost_is_adopted_and_reopened() 
         [
             tools_step(),
             vault_step(),
-            user_step("alpha", "changed", 20000),
-            user_step("hearth", "changed", 20001),
+            user_step("alpha", "changed"),
+            user_step("hearth", "changed"),
             key("hearth"),
             folder("hearth")
         ]
@@ -581,9 +563,9 @@ fn a_failed_tmpfiles_run_reports_no_secrets_folder_step() {
                 tools_step(),
                 sshd_step(),
                 vault_step(),
-                user_step("alpha", "created", 20000),
+                user_step("alpha", "created"),
                 key("alpha"),
-                user_step("hearth", "created", 20001),
+                user_step("hearth", "created"),
                 key("hearth")
             ],
             &[],
@@ -603,7 +585,7 @@ fn an_account_drydock_has_no_record_of_is_named_and_left_alone() {
         [
             tools_step(),
             vault_step(),
-            user_step("alpha", "changed", 20000),
+            user_step("alpha", "changed"),
             "unknown app-hearth: an account drydock has no record of; left alone".to_owned(),
         ]
     );
@@ -625,17 +607,6 @@ fn an_account_drydock_has_no_record_of_is_named_and_left_alone() {
 }
 
 #[test]
-fn a_new_app_takes_an_id_above_every_id_in_the_password_file() {
-    let world = applied(&["alpha", "hearth"]);
-    world.add_account("stray", 20007);
-
-    assert_eq!(
-        go(&world, &["alpha", "hearth", "n"]),
-        [user_step("n", "created", 20008), key("n"), folder("n")]
-    );
-}
-
-#[test]
 fn a_changed_record_is_applied_once_and_the_state_is_replaced_by_rename() {
     let world = applied(&["alpha", "hearth"]);
     let mut request = world.request();
@@ -647,7 +618,7 @@ fn a_changed_record_is_applied_once_and_the_state_is_replaced_by_rename() {
 
     assert_eq!(
         world.plan("users").unwrap(),
-        [user_step("alpha", "changed", 20000)]
+        [user_step("alpha", "changed")]
     );
     world.apply("users").unwrap();
 
@@ -836,7 +807,7 @@ fn an_active_app_whose_account_is_gone_gets_it_again_with_the_recorded_id() {
 
     assert_eq!(
         go(&world, &["alpha", "hearth"]),
-        [user_step("hearth", "created", 20001)]
+        [user_step("hearth", "created")]
     );
 
     assert_eq!(world.state_json()["apps"]["hearth"], entry);
@@ -887,7 +858,7 @@ fn a_failed_linger_of_a_retiring_app_is_a_note_and_the_retirement_is_reported() 
     assert_eq!(
         world.document(&["users"], true),
         outcome(
-            &[user_step("hearth", "removed", 20001)],
+            &[user_step("hearth", "removed")],
             &[
                 "could not disable linger for app-hearth",
                 "could not end the sessions of app-hearth"
@@ -906,10 +877,7 @@ fn retiring_apps_whose_sessions_cannot_end_reports_their_steps_and_one_note_each
     assert_eq!(
         world.document(&["users"], false),
         outcome(
-            &[
-                user_step("hearth", "removed", 20001),
-                user_step("zulu", "removed", 20002)
-            ],
+            &[user_step("hearth", "removed"), user_step("zulu", "removed")],
             &[],
             None
         )
@@ -918,10 +886,7 @@ fn retiring_apps_whose_sessions_cannot_end_reports_their_steps_and_one_note_each
     assert_eq!(
         world.document(&["users"], true),
         outcome(
-            &[
-                user_step("hearth", "removed", 20001),
-                user_step("zulu", "removed", 20002)
-            ],
+            &[user_step("hearth", "removed"), user_step("zulu", "removed")],
             &[
                 "could not end the sessions of app-hearth",
                 "could not end the sessions of app-zulu"
@@ -929,4 +894,105 @@ fn retiring_apps_whose_sessions_cannot_end_reports_their_steps_and_one_note_each
             None
         )
     );
+}
+
+#[test]
+fn the_uid_and_sub_id_range_of_every_app_come_from_its_name_and_these_numbers_never_change() {
+    // Changing the formula, even for one name, gives that app a new uid and so a new account
+    // on every server already running: these numbers are the contract.
+    let world = World::new();
+    world.desired(&["alpha", "hearth", "n", "web0", "web1", "web2", "web3"]);
+
+    let steps = world.apply("users").unwrap();
+
+    let users: Vec<String> = steps
+        .into_iter()
+        .filter(|s| s.starts_with(r#"{"step":"user""#))
+        .collect();
+    let expected = [
+        ("alpha", 58717),
+        ("hearth", 51391),
+        ("n", 21757),
+        ("web0", 42952),
+        ("web1", 43198),
+        ("web2", 38994),
+        ("web3", 22414),
+    ]
+    .map(|(app, uid)| format!(r#"{{"step":"user","app":"{app}","did":"created","uid":{uid}}}"#));
+    assert_eq!(users, expected);
+    for file in ["etc/subuid", "etc/subgid"] {
+        let ranges: Vec<String> = read(&world, file)
+            .lines()
+            .filter(|l| l.starts_with("app-alpha:") || l.starts_with("app-hearth:"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            ranges,
+            ["app-alpha:2737357312:65536", "app-hearth:2257240576:65536"],
+            "{file}"
+        );
+    }
+    assert_eq!(
+        calls_of(&world, "usermod")[..2],
+        [
+            "usermod [--add-subuids] [2737357312-2737422847] [app-alpha]",
+            "usermod [--add-subgids] [2737357312-2737422847] [app-alpha]"
+        ]
+    );
+}
+
+#[test]
+fn the_same_apps_get_the_same_uids_and_ranges_whatever_order_they_were_added_in() {
+    let ids = |world: &World| {
+        ["etc/passwd", "etc/subuid", "etc/subgid"].map(|file| {
+            let mut lines: Vec<String> = read(world, file).lines().map(str::to_owned).collect();
+            lines.sort();
+            lines
+        })
+    };
+    let world = applied(&["alpha", "hearth"]);
+    let direct = ids(&world);
+
+    world.reset();
+    go(&world, &["hearth"]);
+    go(&world, &["alpha", "hearth"]);
+
+    assert_eq!(ids(&world), direct);
+}
+
+#[test]
+fn a_wrong_or_missing_sub_id_range_of_an_app_is_replaced_by_exactly_its_own() {
+    const RIGHT: &str = "app-alpha:2737357312:65536\n";
+    const WRONG: &str = "app-alpha:300000000:65536\n";
+    const BOTH: &str = "app-alpha:2737357312:65536\napp-alpha:300000000:65536\n";
+    // (case, subuid before, subgid before); None is no file
+    let rows = [
+        ("no subuid file", None, Some(RIGHT)),
+        ("another range in subuid", Some(WRONG), Some(RIGHT)),
+        ("the right range and an extra one", Some(BOTH), Some(RIGHT)),
+        ("no subgid file", Some(RIGHT), None),
+    ];
+    for (case, subuid, subgid) in rows {
+        let world = applied(&["alpha"]);
+        for (path, text) in [
+            (world.paths.subuid(), subuid),
+            (world.paths.subgid(), subgid),
+        ] {
+            match text {
+                Some(text) => fs::write(path, text).unwrap(),
+                None => fs::remove_file(path).unwrap(),
+            }
+        }
+
+        assert_eq!(
+            world.plan("users").unwrap(),
+            [user_step("alpha", "changed")],
+            "{case}"
+        );
+        world.apply("users").unwrap();
+
+        assert_eq!(read(&world, "etc/subuid"), RIGHT, "{case}");
+        assert_eq!(read(&world, "etc/subgid"), RIGHT, "{case}");
+        assert!(world.plan("users").unwrap().is_empty(), "{case}");
+    }
 }

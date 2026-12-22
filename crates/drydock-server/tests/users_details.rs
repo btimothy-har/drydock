@@ -71,7 +71,7 @@ fn a_change_of_the_secrets_item_alone_or_of_the_routes_alone_is_an_update_that_t
 
         assert_eq!(
             world.plan("users").unwrap(),
-            [user_step("alpha", "changed", 20000)],
+            [user_step("alpha", "changed")],
             "{case}"
         );
         world.apply("users").unwrap();
@@ -98,7 +98,7 @@ fn a_port_change_is_a_user_step_only_for_an_app_with_a_private_route() {
     assert_eq!(without_route, Vec::<String>::new());
     assert_eq!(
         world.plan("users").unwrap(),
-        [user_step("alpha", "changed", 20000)]
+        [user_step("alpha", "changed")]
     );
 }
 
@@ -120,11 +120,11 @@ fn an_app_without_a_secrets_item_is_recorded_without_one_and_a_title_sent_later_
 
     assert_eq!(
         world.plan("users").unwrap(),
-        [user_step("alpha", "changed", 20000), folder("alpha")]
+        [user_step("alpha", "changed"), folder("alpha")]
     );
     assert_eq!(
         world.apply("users").unwrap(),
-        [user_step("alpha", "changed", 20000), folder("alpha")]
+        [user_step("alpha", "changed"), folder("alpha")]
     );
     assert_eq!(
         world.state_json()["apps"]["alpha"]["secrets_item"],
@@ -172,7 +172,7 @@ fn an_app_that_loses_its_secrets_item_is_an_update_with_no_folder_step_and_its_t
 
     assert_eq!(
         world.plan("users").unwrap(),
-        [user_step("alpha", "changed", 20000)]
+        [user_step("alpha", "changed")]
     );
     world.apply("users").unwrap();
     let tmpfiles = fs::read_to_string(world.root.join("etc/tmpfiles.d/drydock.conf")).unwrap();
@@ -195,7 +195,7 @@ fn a_server_with_an_app_and_no_vault_is_made_with_no_vault_step_and_records_none
         [
             tools_step(),
             sshd_step(),
-            user_step("alpha", "created", 20000),
+            user_step("alpha", "created"),
             key("alpha"),
         ]
     );
@@ -371,7 +371,7 @@ fn without_apparmor_the_tools_say_so_in_a_note_in_plan_and_apply_and_write_and_l
             tools_step(),
             sshd_step(),
             vault_step(),
-            user_step("alpha", "created", 20000),
+            user_step("alpha", "created"),
             key("alpha"),
             folder("alpha"),
             note.to_owned()
@@ -400,11 +400,11 @@ fn a_profile_that_did_not_load_stops_the_apply_naming_the_tools_and_is_not_kept(
 }
 
 #[test]
-fn ids_outside_the_app_range_and_lines_that_are_not_accounts_do_not_move_the_next_id() {
+fn lines_of_the_password_file_that_are_not_accounts_and_group_ids_there_hold_no_number() {
     let world = World::new();
-    // The low account's group id is in the app range: only the user id counts.
+    // The low account's group id is the number of `n`: only user ids hold a number.
     for line in [
-        "low:x:1000:20500::/home/low:/bin/sh",
+        "low:x:1000:21757::/home/low:/bin/sh",
         "nobody:x:65534:65534::/nonexistent:/usr/sbin/nologin",
         "odd:x:abc:5::/:/bin/sh",
         "short",
@@ -415,7 +415,7 @@ fn ids_outside_the_app_range_and_lines_that_are_not_accounts_do_not_move_the_nex
 
     let plan = world.plan("users").unwrap();
 
-    assert!(plan.contains(&user_step("n", "created", 20000)), "{plan:?}");
+    assert!(plan.contains(&user_step("n", "created")), "{plan:?}");
 }
 
 #[test]

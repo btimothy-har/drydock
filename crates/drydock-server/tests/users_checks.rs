@@ -24,82 +24,161 @@ fn app(name: &str) -> AppName {
 
 type Damage = Box<dyn Fn(&World)>;
 
+type Setup = fn() -> World;
+
 fn rewrite_passwd(world: &World, edit: impl Fn(&str) -> String) {
     let text = fs::read_to_string(world.paths.passwd()).unwrap();
     let edited: String = text.lines().map(|l| format!("{}\n", edit(l))).collect();
     fs::write(world.paths.passwd(), edited).unwrap();
 }
 
+/// A request the phase refuses, in plan and in apply, with this sentence and the world as it was.
+fn assert_refused_before_any_change(world: &World, case: &str, message: &str) {
+    let before = world.snapshot();
+
+    for error in [
+        world.plan("users").unwrap_err(),
+        world.apply("users").unwrap_err(),
+    ] {
+        assert_eq!((error.code, error.message.as_str()), (1, message), "{case}");
+    }
+
+    assert_eq!(world.snapshot(), before, "{case}");
+}
+
 #[test]
-fn ids_that_cannot_be_right_are_refused_before_any_change() {
-    let rows: [(&str, Damage, &str); 5] = [
+fn an_account_or_a_record_with_another_id_than_the_name_gives_is_refused_before_any_change() {
+    let rows: [(&str, Damage, &str); 3] = [
         (
-            "the recorded id is held by another account",
+            "the account has another id than the name gives",
             Box::new(|w| {
                 rewrite_passwd(w, |l| {
-                    if l.starts_with("app-alpha:") {
-                        String::new()
-                    } else {
-                        l.to_owned()
-                    }
+                    l.replace("app-hearth:x:51391:51391", "app-hearth:x:20005:20005")
                 });
-                w.add_account("squatter", 20000);
             }),
-            "app-alpha's recorded id 20000 is used by squatter",
+            "app-hearth has uid 20005, expected 51391 from its name",
         ),
         (
-            "the account has another id than the state",
+            "the state records another id than the name gives",
             Box::new(|w| {
-                rewrite_passwd(w, |l| {
-                    l.replace("app-hearth:x:20001:20001", "app-hearth:x:20005:20005")
-                });
+                let mut state = w.state_json();
+                state["apps"]["hearth"]["uid"] = 20001.into();
+                fs::write(w.state_file(), state.to_string()).unwrap();
             }),
-            "app-hearth has uid 20005, expected 20000-59999 and the state's id",
+            "app-hearth has uid 20001, expected 51391 from its name",
         ),
         (
-            "an account of the app outside the range, with no state",
+            "an account of the app outside the app range, with no state",
             Box::new(|w| {
                 fs::remove_file(w.state_file()).unwrap();
                 rewrite_passwd(w, |l| {
-                    l.replace("app-hearth:x:20001:20001", "app-hearth:x:1500:1500")
+                    l.replace("app-hearth:x:51391:51391", "app-hearth:x:1500:1500")
                 });
             }),
-            "app-hearth has uid 1500, expected 20000-59999 and the state's id",
-        ),
-        (
-            "an account of the app one below the range, with no state",
-            Box::new(|w| {
-                fs::remove_file(w.state_file()).unwrap();
-                rewrite_passwd(w, |l| {
-                    l.replace("app-hearth:x:20001:20001", "app-hearth:x:19999:19999")
-                });
-            }),
-            "app-hearth has uid 19999, expected 20000-59999 and the state's id",
-        ),
-        (
-            "an account of the app one above the range, with no state",
-            Box::new(|w| {
-                fs::remove_file(w.state_file()).unwrap();
-                rewrite_passwd(w, |l| {
-                    l.replace("app-hearth:x:20001:20001", "app-hearth:x:60000:60000")
-                });
-            }),
-            "app-hearth has uid 60000, expected 20000-59999 and the state's id",
+            "app-hearth has uid 1500, expected 51391 from its name",
         ),
     ];
     for (case, damage, message) in rows {
         let world = applied(&["alpha", "hearth"]);
         damage(&world);
-        let before = world.snapshot();
 
-        for error in [
-            world.plan("users").unwrap_err(),
-            world.apply("users").unwrap_err(),
-        ] {
-            assert_eq!((error.code, error.message.as_str()), (1, message), "{case}");
-        }
+        assert_refused_before_any_change(&world, case, message);
+    }
+}
 
-        assert_eq!(world.snapshot(), before, "{case}");
+fn add_group(world: &World, name: &str, gid: u32) {
+    let path = world.root.join("etc/group");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(path, format!("{text}{name}:x:{gid}:\n")).unwrap();
+}
+
+#[test]
+fn a_name_whose_id_someone_else_holds_is_refused_naming_the_holder_before_any_change() {
+    // `ah` and `cv` both give 31731; alpha gives 58717.
+    let rows: [(&str, Setup, &str); 6] = [
+        (
+            "two new apps: the later in name order is refused",
+            || {
+                let world = World::new();
+                world.desired(&["ah", "cv"]);
+                world
+            },
+            "app-cv would have uid 31731, which app-ah has: rename app cv",
+        ),
+        (
+            "a new app against an app of the state that is earlier in name order",
+            || {
+                let world = applied(&["ah"]);
+                world.desired(&["ah", "cv"]);
+                world
+            },
+            "app-cv would have uid 31731, which app-ah has: rename app cv",
+        ),
+        (
+            "a new app against an app of the state that is later in name order",
+            || {
+                let world = applied(&["cv"]);
+                world.desired(&["ah", "cv"]);
+                world
+            },
+            "app-ah would have uid 31731, which app-cv has: rename app ah",
+        ),
+        (
+            "a new app against a retired app",
+            || {
+                let world = applied(&["ah"]);
+                world.desired(&[]);
+                world.apply("users").unwrap();
+                world.desired(&["cv"]);
+                world
+            },
+            "app-cv would have uid 31731, which app-ah (retired) has: rename app cv",
+        ),
+        (
+            "an account that is not an app's",
+            || {
+                let world = World::new();
+                world.add_account("postgres", 58717);
+                world.desired(&["alpha"]);
+                world
+            },
+            "app-alpha would have uid 58717, which postgres has: rename app alpha",
+        ),
+        (
+            "a group with no account",
+            || {
+                let world = World::new();
+                add_group(&world, "staff2", 58717);
+                world.desired(&["alpha"]);
+                world
+            },
+            "app-alpha would have uid 58717, which staff2 has: rename app alpha",
+        ),
+    ];
+    for (case, setup, message) in rows {
+        assert_refused_before_any_change(&setup(), case, message);
+    }
+}
+
+#[test]
+fn sub_ids_that_overlap_those_of_another_owner_are_refused_before_any_change() {
+    // alpha's block is 2737357312-2737422847.
+    let rows = [
+        (
+            "etc/subuid",
+            "app-alpha's sub-ids 2737357312-2737422847 overlap those of someone in /etc/subuid",
+        ),
+        (
+            "etc/subgid",
+            "app-alpha's sub-ids 2737357312-2737422847 overlap those of someone in /etc/subgid",
+        ),
+    ];
+    for (file, message) in rows {
+        let world = World::new();
+        fs::write(world.root.join(file), "someone:2737357312:10\n").unwrap();
+        world.desired(&["alpha"]);
+
+        assert_refused_before_any_change(&world, file, message);
     }
 }
 
@@ -423,7 +502,7 @@ fn a_request_at_the_edge_of_what_is_allowed_plans_its_app_for_creation() {
                 tools_step(),
                 sshd_step(),
                 vault_step(),
-                user_step(created, "created", 20000),
+                user_step(created, "created"),
                 key(created),
                 folder(created),
             ],
@@ -563,7 +642,7 @@ fn links_an_app_plants_are_never_followed_by_a_key_change_or_a_retire() {
     world.desired(&["alpha"]);
     assert_eq!(
         world.plan("users").unwrap(),
-        [user_step("hearth", "removed", 20001), key("alpha")]
+        [user_step("hearth", "removed"), key("alpha")]
     );
     world.apply("users").unwrap();
     assert_eq!(what_the_links_point_at(&world), before);
@@ -580,7 +659,7 @@ fn a_purged_app_can_come_back_with_its_recorded_id() {
     assert_eq!(
         world.plan("users").unwrap(),
         [
-            user_step("hearth", "created", 20001),
+            user_step("hearth", "created"),
             key("hearth"),
             folder("hearth")
         ]
@@ -646,7 +725,7 @@ fn purging_a_retired_app_deletes_the_account_and_home_and_keeps_its_id_in_the_st
     assert_eq!(calls_of(&world, "userdel"), ["userdel [-r] [app-hearth]"]);
     assert!(!world.has_account("app-hearth"));
     assert!(!world.root.join("home/app-hearth").exists());
-    assert_eq!(world.state_json()["apps"]["hearth"]["uid"], 20001);
+    assert_eq!(world.state_json()["apps"]["hearth"]["uid"], 51391);
 }
 
 #[test]
@@ -679,7 +758,7 @@ fn a_purge_leaves_what_links_in_the_home_point_at_and_the_other_app_alone() {
 }
 
 #[test]
-fn purging_again_reports_nothing_and_a_new_app_still_skips_the_purged_id() {
+fn purging_again_reports_nothing_and_deletes_nothing() {
     let world = retired_hearth();
     run_purge(&world, "hearth").0.unwrap();
     world.clear_calls();
@@ -689,15 +768,6 @@ fn purging_again_reports_nothing_and_a_new_app_still_skips_the_purged_id() {
     result.unwrap();
     assert_eq!(printed, "");
     assert!(calls_of(&world, "userdel").is_empty());
-    world.desired(&["alpha", "new"]);
-    assert_eq!(
-        world.plan("users").unwrap(),
-        [
-            user_step("new", "created", 20002),
-            key("new"),
-            folder("new")
-        ]
-    );
 }
 
 #[test]
@@ -744,7 +814,7 @@ fn a_purge_refuses_an_account_whose_uid_is_not_the_one_the_state_recorded() {
     let text = fs::read_to_string(&passwd).unwrap();
     fs::write(
         &passwd,
-        text.replace("app-hearth:x:20001:20001", "app-hearth:x:1234:1234"),
+        text.replace("app-hearth:x:51391:51391", "app-hearth:x:1234:1234"),
     )
     .unwrap();
     let before = world.snapshot();
@@ -753,7 +823,7 @@ fn a_purge_refuses_an_account_whose_uid_is_not_the_one_the_state_recorded() {
 
     assert_eq!(
         result.unwrap_err().message,
-        "purge: app-hearth has uid 1234, the state recorded 20001: it is not deleted"
+        "purge: app-hearth has uid 1234, the state recorded 51391: it is not deleted"
     );
     assert_eq!(printed, "");
     assert!(calls_of(&world, "userdel").is_empty());

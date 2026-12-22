@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Write as _;
 use std::time::Duration;
 
-use common::world::{COMMIT_1, KEY_A, KEY_H, VAULT, World, shown};
+use common::world::{COMMIT_1, KEY_A, KEY_H, VAULT, World, shown, uid};
 use drydock_core::request::Request;
 use drydock_server::journal::Journal;
 use drydock_server::services::{Io, apply_with, drain_wait, plan};
@@ -77,13 +77,13 @@ fn state_value(owned: &str, list: &str, retired: bool) -> Value {
         .collect();
     apps.insert(
         "alpha".to_owned(),
-        json!({"uid": 20000, "secrets_item": "app-alpha", "private": alpha, "retired": retired}),
+        json!({"uid": uid("alpha"), "secrets_item": "app-alpha", "private": alpha, "retired": retired}),
     );
-    for (i, name) in wanted.iter().enumerate() {
+    for name in &wanted {
         let held: Vec<Value> = owned.iter().filter(|(n, _)| n == name).map(route).collect();
         apps.insert(
             (*name).to_owned(),
-            json!({"uid": 20001 + i, "secrets_item": null, "private": held, "retired": retired}),
+            json!({"uid": uid(name), "secrets_item": null, "private": held, "retired": retired}),
         );
     }
     json!({"version": 1, "vault": VAULT, "drydock_commit": COMMIT_1, "cloudflare_hash": null, "apps": apps})

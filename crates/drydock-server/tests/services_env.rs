@@ -25,7 +25,7 @@ fn the_phase_refuses_a_bad_drain_wait_before_any_call_and_takes_whole_seconds() 
     fs::create_dir_all(world.state_file().parent().unwrap()).unwrap();
     fs::write(
         world.state_file(),
-        format!(r#"{{"version":1,"vault":"{VAULT}","drydock_commit":"{COMMIT_1}","cloudflare_hash":null,"apps":{{"alpha":{{"uid":20000,"secrets_item":"app-alpha","private":[{{"name":"old-admin","port":18020}}],"retired":false}}}}}}"#),
+        format!(r#"{{"version":1,"vault":"{VAULT}","drydock_commit":"{COMMIT_1}","cloudflare_hash":null,"apps":{{"alpha":{{"uid":58717,"secrets_item":"app-alpha","private":[{{"name":"old-admin","port":18020}}],"retired":false}}}}}}"#),
     )
     .unwrap();
     fs::write(

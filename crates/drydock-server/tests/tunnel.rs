@@ -11,7 +11,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
 use common::world::{
-    COMMIT_1, KEY_H, VAULT, World, outcome, shown, sshd_step, tools_step, vault_step,
+    COMMIT_1, KEY_H, VAULT, World, outcome, shown, sshd_step, tools_step, uid, vault_step,
 };
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
@@ -537,7 +537,7 @@ fn the_memo_is_added_to_the_state_there_is_with_nothing_else_changed() {
         "cloudflare_hash": null,
         "tunnel_applied": null,
         "apps": {"alpha": {
-            "uid": 20001,
+            "uid": uid("alpha"),
             "secrets_item": "app-alpha",
             "private": [{"name": "hearth", "port": 18002}],
             "retired": false,
@@ -876,7 +876,7 @@ fn services_users_and_tunnel_are_planned_and_applied_as_one_run_in_the_order_of_
             r#"{"step":"tools","did":"changed"}"#,
             r#"{"step":"sshd","did":"changed"}"#,
             r#"{"step":"vault","did":"changed"}"#,
-            r#"{"step":"user","app":"hearth","did":"created","uid":20000}"#,
+            r#"{"step":"user","app":"hearth","did":"created","uid":51391}"#,
             r#"{"step":"key","app":"hearth","did":"changed"}"#,
             UNIT_STEP,
             ENABLE_STEP,

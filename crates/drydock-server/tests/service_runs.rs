@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 
 use common::platform_world::{ALL_STEPS, Run, World, doc, fail, request};
-use common::world::KEY_A;
+use common::world::{KEY_A, uid, user_step};
 use drydock_core::paths::APP_USER_PREFIX;
 use drydock_core::request::Outcome;
 use drydock_server::{Phase, services, users};
@@ -26,8 +26,6 @@ const BOTH: [Phase; 2] = [SERVICES_ROW, USERS_ROW];
 const SERVICES: [Phase; 1] = [SERVICES_ROW];
 
 const SET_HEARTH: &str = "starting service-set hearth\n";
-
-const ALPHA_CHANGED: &str = r#"{"step":"user","app":"alpha","did":"changed","uid":20000}"#;
 
 // Records the call, what the journal held when a Service was set, and the status; refuses to
 // set a Service while `serve-fails` is there.
@@ -88,6 +86,11 @@ impl Server {
             "root:x:0:0::/root:/bin/sh\ndrydock:x:995:995::/home/drydock:/usr/sbin/nologin\n",
         )
         .unwrap();
+        fs::write(
+            paths.passwd().with_file_name("group"),
+            "root:x:0:\ndrydock:x:995:\n",
+        )
+        .unwrap();
         let server = Server { world };
         server.set_state(json!({}));
         server.set_live(false);
@@ -109,12 +112,13 @@ impl Server {
     /// The state holds alpha, with no route, and so does the password file.
     fn record_alpha(&self) {
         self.set_state(json!({
-            "alpha": {"uid": 20000, "secrets_item": null, "private": [], "retired": false}
+            "alpha": {"uid": uid("alpha"), "secrets_item": null, "private": [], "retired": false}
         }));
         let name = format!("{APP_USER_PREFIX}alpha");
         let passwd = self.world.paths().passwd();
         let mut text = fs::read_to_string(&passwd).unwrap();
-        text.push_str(&format!("{name}:x:20000:20000::/home/{name}:/bin/bash\n"));
+        let uid = uid("alpha");
+        text.push_str(&format!("{name}:x:{uid}:{uid}::/home/{name}:/bin/bash\n"));
         fs::write(passwd, text).unwrap();
         fs::create_dir_all(self.world.root().join("home").join(name)).unwrap();
     }
@@ -243,7 +247,7 @@ fn an_open_start_of_a_route_the_state_already_records_is_closed_by_the_next_run(
     let server = Server::new();
     server.set_state(json!({
         "alpha": {
-            "uid": 20000,
+            "uid": uid("alpha"),
             "secrets_item": null,
             "private": [{"name": "hearth", "port": 18002}],
             "retired": false
@@ -280,7 +284,8 @@ fn a_run_killed_after_the_set_is_finished_by_the_rerun_without_setting_again() {
     let applied = server.run(&BOTH, "apply", true);
 
     let planned = steps(&plan);
-    assert!(planned.contains(&ALPHA_CHANGED.to_owned()), "{planned:?}");
+    let alpha_changed = user_step("alpha", "changed");
+    assert!(planned.contains(&alpha_changed), "{planned:?}");
     assert!(
         planned
             .iter()

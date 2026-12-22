@@ -400,18 +400,21 @@ desired alpha hearth
 run "$(request)" apply
 same "the first apply of two apps exits 0" 0 "$status"
 same "the first apply of two apps lists what it creates, in order" \
-	'{"step":"user","app":"alpha","did":"created","uid":20000}|{"step":"key","app":"alpha","did":"changed"}|{"step":"secrets-folder","app":"alpha","did":"changed"}|{"step":"user","app":"hearth","did":"created","uid":20001}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
-same "the apps have the ids from 20000 and a bash shell" "20000 20001 /bin/bash" \
+	'{"step":"user","app":"alpha","did":"created","uid":58717}|{"step":"key","app":"alpha","did":"changed"}|{"step":"secrets-folder","app":"alpha","did":"changed"}|{"step":"user","app":"hearth","did":"created","uid":51391}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
+same "the apps have the ids their names give and a bash shell" "58717 51391 /bin/bash" \
 	"$(id -u app-alpha) $(id -u app-hearth) $(getent passwd app-alpha | cut -d: -f7)"
+same "an app's group id is its user id" "58717 51391" "$(id -g app-alpha) $(id -g app-hearth)"
 same "an app's key file is root's, 0644, and holds restrict and the key" "root 644 restrict $key_a" \
 	"$(stat -c '%U %a' /etc/ssh/drydock-keys/app-alpha) $(cat /etc/ssh/drydock-keys/app-alpha)"
 same "an app's home is private to its user" "app-alpha 700" "$(stat -c '%U %a' /home/app-alpha)"
-same "each app has a range of subordinate ids" 2 "$(grep -c -E '^app-(alpha|hearth):' /etc/subuid)"
+same "each app has exactly one range of subordinate ids, from its id, in both files" \
+	"app-alpha:2737357312:65536|app-hearth:2257240576:65536 app-alpha:2737357312:65536|app-hearth:2257240576:65536" \
+	"$(grep -E '^app-(alpha|hearth):' /etc/subuid | sort | paste -sd'|') $(grep -E '^app-(alpha|hearth):' /etc/subgid | sort | paste -sd'|')"
 same "the tmpfiles file has the two parents and a line per app" \
 	"d /run/drydock 0755 root root -|d /run/drydock/secrets 0755 root root -|d /run/drydock/secrets/app-alpha 0750 drydock app-alpha -|d /run/drydock/secrets/app-hearth 0750 drydock app-hearth -" \
 	"$(paste -sd'|' /etc/tmpfiles.d/drydock.conf)"
 same "the state is root's and 0644, and holds both ids" "root 644 2" \
-	"$(stat -c '%U %a' $state_file) $(grep -c -E '2000[01]' $state_file)"
+	"$(stat -c '%U %a' $state_file) $(grep -c -E '58717|51391' $state_file)"
 same "the apply started the secrets unit as drydock, and each app has its secrets" "yes yes" \
 	"$(grep -q 'args=\[--user start drydock-secrets.service\] user=drydock' "$standins/log/systemctl" && echo yes) $([ -e /run/drydock/secrets/app-alpha/secrets.env ] && [ -e /run/drydock/secrets/app-hearth/secrets.env ] && echo yes)"
 same "an app cannot enter another app's home" "denied" \
@@ -479,17 +482,17 @@ same "a second apply of the same apps changes no account, file or link" "$apps_b
 
 desired alpha
 run "$(request)" apply
-same "an app taken from the desired set is retired" '{"step":"user","app":"hearth","did":"removed","uid":20001}' "$(app_steps)"
+same "an app taken from the desired set is retired" '{"step":"user","app":"hearth","did":"removed","uid":51391}' "$(app_steps)"
 same "a retired app keeps its home and id, is expired and has no login shell" \
-	"20001 yes 1 /usr/sbin/nologin" \
+	"51391 yes 1 /usr/sbin/nologin" \
 	"$(id -u app-hearth) $([ -d /home/app-hearth ] && echo yes || echo no) $(getent shadow app-hearth | cut -d: -f8) $(getent passwd app-hearth | cut -d: -f7)"
 same "a retired app's key file is empty" "0" "$(stat -c %s /etc/ssh/drydock-keys/app-hearth)"
 
 desired alpha hearth
 run "$(request)" apply
 same "a retired app that returns is restored, and gets its secrets folder again" \
-	'{"step":"user","app":"hearth","did":"changed","uid":20001}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
-same "a restored app has its id, no expiry and its shell again" "20001  /bin/bash" \
+	'{"step":"user","app":"hearth","did":"changed","uid":51391}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
+same "a restored app has its id, no expiry and its shell again" "51391  /bin/bash" \
 	"$(id -u app-hearth) $(getent shadow app-hearth | cut -d: -f8) $(getent passwd app-hearth | cut -d: -f7)"
 
 # A link an app plants moves no write of root's: the key file is root's, written by rename.
@@ -510,7 +513,7 @@ same "an app that is not retired cannot be purged" "1 drydock-server: purge: alp
 admin purge hearth
 same "a retired app is purged: its account and home go" "0 purge hearth no no" \
 	"$status $output $(id app-hearth >/dev/null 2>&1 && echo yes || echo no) $([ -e /home/app-hearth ] && echo yes || echo no)"
-same "a purged app's id stays in the state" "1" "$(grep -c 20001 $state_file)"
+same "a purged app's id stays in the state" "1" "$(grep -c 51391 $state_file)"
 admin purge hearth
 same "purging again prints nothing" "0 " "$status $output"
 admin purge Bad
