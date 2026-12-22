@@ -42,4 +42,4 @@ key crates/drydock/tests/engine_app_run.rs BEGIN OPENSSH PRIVATE KEY
 
 # The dummy name and email of the item `personal` in the tests.
 email crates/drydock/tests/one_password_by_hand.rs test1@example.com
-email crates/drydock/tests/engine_toolchain.rs test1@example.com
+email crates/drydock/tests/engine_ test1@example.com

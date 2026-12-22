@@ -1,0 +1,278 @@
+//! `drydock toolchain --mac`: the toolchain of the person's own account on this Mac. Its record
+//! is the item `mac`; the tree is written to drydock's folder and switched there by the same
+//! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
+//! well left. With the profile `private`, the Mac's own address is read from Tailscale at each
+//! plan and never stored.
+
+use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
+use std::net::Ipv4Addr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use drydock_core::error::{Error, Result};
+use drydock_core::files::{read_optional, remove_optional, write_atomic};
+use drydock_core::paths::NIX_BIN;
+use drydock_core::process::{Cmd, Program, Runner};
+use drydock_core::types::{Package, Profile};
+
+use super::Engine;
+use super::app::run::Course;
+use super::event::{Ending, Event};
+use super::plan::{Account, PERSONAL, Plan, Verb};
+use super::toolchain::{FILL_IN, Machine, Private, Wanted, row, switch_row, unique, wanted, words};
+use crate::model::MacFile;
+use crate::remote::said_failed;
+use crate::store::Want;
+
+const TREE: &str = "toolchain";
+const MARKER: &str = "toolchain.applied";
+// Where the switch's output goes: it outlives a killed drydock, and holds a lock on `OUT` while
+// it runs.
+const OUT: &str = "toolchain.out";
+const ERR: &str = "toolchain.err";
+
+/// `drydock toolchain --mac`: the lists given in place of the item's, and whose Mac it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mac {
+    pub profiles: Option<Vec<Profile>>,
+    pub packages: Option<Vec<Package>>,
+    pub user: String,
+    pub home: String,
+}
+
+enum Planned {
+    // The profile `identity` finds no item `personal`: the plan only makes it empty.
+    Personal(Plan),
+    Switch {
+        plan: Plan,
+        record: MacFile,
+        wanted: Wanted,
+    },
+}
+
+impl Planned {
+    fn plan(&self) -> &Plan {
+        match self {
+            Planned::Personal(plan) | Planned::Switch { plan, .. } => plan,
+        }
+    }
+}
+
+// The nix `toolchain.sh` runs: the one `DRYDOCK_NIX` names, else Nix's default profile's.
+fn require_nix(runner: &Runner) -> Result<()> {
+    let set = runner.program(Program::Nix);
+    let nix = if set == Program::Nix.name() {
+        Path::new(NIX_BIN)
+    } else {
+        Path::new(&set)
+    };
+    let runs = (nix.metadata()).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    if runs {
+        return Ok(());
+    }
+    Err(Error::failure(format!(
+        "Nix is not installed at {}, where toolchain.sh runs it: install it from https://nixos.org/download/; or set {} to the absolute path of nix",
+        nix.display(),
+        Program::Nix.env_var()
+    )))
+}
+
+impl Engine<'_> {
+    /// What `drydock toolchain --mac` would do. It reads the store, the marker and, with the
+    /// profile `private`, Tailscale; it writes nothing.
+    pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
+        require_nix(self.runner)?;
+        let _lock = self.workdir.lock()?;
+        Ok(self.mac_plan(mac)?.plan().clone())
+    }
+
+    /// Runs the plan made again under the lock when it is the one shown. The item's lists are
+    /// written first, so a switch that fails leaves them, and the same command finishes it.
+    pub fn run_mac(
+        &self,
+        mac: &Mac,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        emit(Event::Preparing);
+        require_nix(self.runner)?;
+        let _lock = self.workdir.lock()?;
+        let planned = self.mac_plan(mac)?;
+        if planned.plan() != shown {
+            return Err(Error::failure(
+                "the plan changed since it was shown; nothing was done: open it again",
+            ));
+        }
+        let mut c = Course::new(emit, stop);
+        match &planned {
+            Planned::Personal(_) => {
+                if c.asked() && c.step(0, || self.store.make_personal()) {
+                    c.emit(Event::Note {
+                        message: format!(
+                            r#"{FILL_IN} (and "signing key", the public key your commits are signed with, to sign them on this Mac), then run the same command again"#
+                        ),
+                    });
+                    c.stop_here();
+                }
+            }
+            Planned::Switch {
+                plan,
+                record,
+                wanted,
+            } => {
+                // `asked` also ends the run once a step failed.
+                for (at, step) in plan.steps.iter().enumerate() {
+                    if !c.asked() {
+                        break;
+                    }
+                    let went = c.step(at, || match step.verb {
+                        Verb::Record => self.store.write_mac(record),
+                        Verb::Check => Ok(()),
+                        _ => self.switch_mac(wanted),
+                    });
+                    if !went && step.verb != Verb::Record && !record.packages.is_empty() {
+                        c.emit(Event::Note {
+                            message: format!(
+                                r#"the item mac holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac""#,
+                                words(record.packages.iter().map(|p| p.as_str()))
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(c.finish())
+    }
+
+    fn mac_plan(&self, mac: &Mac) -> Result<Planned> {
+        let running = File::open(self.workdir.root().join(OUT))
+            .is_ok_and(|out| matches!(out.try_lock(), Err(TryLockError::WouldBlock)));
+        if running {
+            return Err(Error::failure(
+                "a toolchain switch an earlier drydock started is still running on this Mac: run the same command again when it ends",
+            ));
+        }
+        let held = self.store.load(&Want::default())?;
+        if let Some(MacFile {
+            refused: Some(refused),
+            ..
+        }) = &held.mac
+        {
+            return Err(Error::failure(format!(
+                "{refused}: correct the field in 1Password and run again"
+            )));
+        }
+        let mut record = held.mac.clone().unwrap_or_default();
+        if let Some(given) = &mac.profiles {
+            record.profiles = unique(given)
+                .into_iter()
+                .filter(|p| *p != Profile::Base)
+                .collect();
+        }
+        if let Some(given) = &mac.packages {
+            record.packages = unique(given);
+        }
+        let profiles = unique(&[&[Profile::Base][..], &record.profiles].concat());
+        if profiles.contains(&Profile::Identity) && held.personal.is_none() {
+            return Ok(Planned::Personal(Plan {
+                title: "Item personal for this Mac".to_owned(),
+                steps: vec![row(Account::OnePassword, Verb::Create, PERSONAL.to_owned())],
+            }));
+        }
+        let private = if profiles.contains(&Profile::Private) {
+            Some(Private {
+                address: self.mac_address()?,
+                port: record.port,
+                forwards: record.forwards.clone(),
+            })
+        } else {
+            None
+        };
+        let machine = Machine {
+            user: &mac.user,
+            home: &mac.home,
+            signs: true,
+            private,
+        };
+        let wanted = wanted(profiles, &record.packages, held.personal.as_ref(), &machine)?;
+        let mut steps = Vec::new();
+        if (held.mac.as_ref())
+            .is_none_or(|h| (&h.profiles, &h.packages) != (&record.profiles, &record.packages))
+        {
+            steps.push(row(
+                Account::OnePassword,
+                Verb::Record,
+                "item: mac".to_owned(),
+            ));
+        }
+        let marker = read_optional(&self.workdir.root().join(MARKER))?.unwrap_or_default();
+        steps.push(switch_row(Account::Mac, &marker, &wanted));
+        Ok(Planned::Switch {
+            plan: Plan {
+                title: "Toolchain of this Mac".to_owned(),
+                steps,
+            },
+            record,
+            wanted,
+        })
+    }
+
+    // The address Tailscale gave this Mac: the one the profile `private` listens on.
+    fn mac_address(&self) -> Result<Ipv4Addr> {
+        if !self.runner.can_start(Program::Tailscale) {
+            return Err(Error::failure(format!(
+                "the profile private needs the Tailscale app and its command \"tailscale\" on drydock's PATH (https://tailscale.com/download/mac, then turn on its command line in the app's settings); or set {} to where it is",
+                Program::Tailscale.env_var()
+            )));
+        }
+        let out = self
+            .runner
+            .run(Cmd::new(Program::Tailscale).args(["ip", "-4"]))?;
+        let said = String::from_utf8_lossy(&out.stdout);
+        let address = (said.lines().next().map(str::trim))
+            .filter(|_| out.status == 0)
+            .and_then(|line| line.parse::<Ipv4Addr>().ok())
+            .ok_or_else(|| {
+                Error::failure(
+                    "Tailscale gave no address of this Mac: sign in to the Tailscale app, then run again",
+                )
+            })?;
+        if address.is_unspecified() {
+            return Err(Error::failure(
+                "Tailscale gave 0.0.0.0, which is every address of this Mac: the profile private listens on this Mac's own address only",
+            ));
+        }
+        Ok(address)
+    }
+
+    // The marker goes before the tree is written and comes back only once `toolchain.sh` ended
+    // well, so a switch that failed or was cut is never taken for done. The switch is detached:
+    // a killed drydock leaves it running, and a later plan or run refuses until it ends.
+    fn switch_mac(&self, wanted: &Wanted) -> Result<()> {
+        let root = self.workdir.root();
+        let (tree, marker) = (root.join(TREE), root.join(MARKER));
+        remove_optional(&marker)?;
+        match fs::remove_dir_all(&tree) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(Error::failure(format!(
+                    "cannot remove {}: {e}",
+                    tree.display()
+                )));
+            }
+            _ => {}
+        }
+        for file in wanted.files() {
+            write_atomic(&tree.join(file.path), file.bytes, file.mode, 0o700)?;
+        }
+        let switch = Cmd::new(Program::Sh)
+            .arg(tree.join("toolchain.sh"))
+            .detached(root.join(OUT), root.join(ERR));
+        let out = self.runner.run(switch)?;
+        if out.status != 0 {
+            return Err(said_failed("the toolchain switch failed", out.status, &out));
+        }
+        write_atomic(&marker, wanted.marker().as_bytes(), 0o600, 0o700)
+    }
+}

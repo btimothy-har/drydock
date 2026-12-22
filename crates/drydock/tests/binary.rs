@@ -154,7 +154,10 @@ fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
         ("cloudflare", "drydock: unknown command \"cloudflare\"\n"),
         ("server new", "drydock: usage: drydock server new <name>"),
         ("app", "drydock: usage: drydock app add <server> <app>"),
-        ("toolchain", "drydock: usage: drydock toolchain <server>"),
+        (
+            "toolchain",
+            "drydock: usage: drydock toolchain (<server> | --mac)",
+        ),
         (
             "server new orchard --nope",
             "drydock: unknown option --nope\n",

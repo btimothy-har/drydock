@@ -1,42 +1,103 @@
 //! `drydock toolchain`: the words it takes, and the repeated `--profile` and `--package` that it
 //! and `drydock server new` take. The plan, the question and the run are `server::drive`'s.
 
+use std::ffi::OsString;
+use std::fmt::Display;
+use std::path::Path;
+
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};
 use drydock_core::types::{Package, Profile, ServerName};
 
-use super::server::Request;
-use crate::engine::Action;
+use super::server::{Order, Request, Yes};
+use crate::engine::event::{Ending, Event};
+use crate::engine::plan::Plan;
+use crate::engine::{Action, Engine, Mac};
 
-const USAGE: &str = "usage: drydock toolchain <server> [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock toolchain (<server> | --mac) [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
 
 const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json"],
+    flags: &["mac", "dry-run", "yes", "json"],
     valued: &[],
     positionals: 0..=usize::MAX,
 };
 
-/// A command line that is accepted: nothing has been read or touched to accept it.
-pub fn parse(args: &[String]) -> Result<Request> {
+/// A server's toolchain, or this Mac's.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Toolchain {
+    Server(Request),
+    Mac(Request<Mac>),
+}
+
+/// A command line that is accepted: nothing has been read or touched to accept it but `HOME`
+/// and `USER` of `env`, which name whose Mac it is.
+pub fn parse(args: &[String], env: impl Fn(&str) -> Option<OsString>) -> Result<Toolchain> {
     let Lists {
         rest,
         profiles,
         packages,
     } = lists(&OPTIONS, args)?;
     let parsed = read(&OPTIONS, rest.into_iter())?;
-    let [server] = parsed.positionals.as_slice() else {
-        return Err(Error::usage(USAGE));
-    };
-    Ok(Request {
-        action: Action::Toolchain {
-            server: ServerName::try_from(server.clone()).map_err(Error::usage)?,
-            profiles,
-            packages,
-        },
-        dry_run: parsed.flags.contains("dry-run"),
-        yes: parsed.flags.contains("yes"),
-        json: parsed.flags.contains("json"),
-    })
+    let flag = |name| parsed.flags.contains(name);
+    let (dry_run, yes, json) = (flag("dry-run"), flag("yes"), flag("json"));
+    match (flag("mac"), parsed.positionals.as_slice()) {
+        (false, [server]) => Ok(Toolchain::Server(Request {
+            action: Action::Toolchain {
+                server: ServerName::try_from(server.clone()).map_err(Error::usage)?,
+                profiles,
+                packages,
+            },
+            dry_run,
+            yes,
+            json,
+        })),
+        (true, []) => {
+            let text = |name| env(name).and_then(|v| v.into_string().ok());
+            let account = (text("USER").zip(text("HOME")))
+                .filter(|(user, home)| !user.is_empty() && Path::new(home).is_absolute());
+            let Some((user, home)) = account else {
+                return Err(Error::failure(
+                    "drydock cannot tell whose Mac this is: set USER, and HOME to an absolute path",
+                ));
+            };
+            Ok(Toolchain::Mac(Request {
+                action: Mac {
+                    profiles,
+                    packages,
+                    user,
+                    home,
+                },
+                dry_run,
+                yes,
+                json,
+            }))
+        }
+        _ => Err(Error::usage(USAGE)),
+    }
+}
+
+impl Order for Mac {
+    fn plan(&self, engine: &Engine) -> Result<Plan> {
+        engine.plan_mac(self)
+    }
+
+    fn run(
+        &self,
+        engine: &Engine,
+        shown: &Plan,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Ending> {
+        engine.run_mac(self, shown, emit, stop)
+    }
+
+    fn subject(&self) -> &dyn Display {
+        &"this Mac"
+    }
+
+    fn yes(&self) -> Yes<'_> {
+        Yes::Asked
+    }
 }
 
 /// A command line without each `--profile <profile>` and `--package <name>`, and what those

@@ -70,7 +70,10 @@ fn app_command(args: &[String]) -> Result<()> {
 }
 
 fn toolchain_command(args: &[String]) -> Result<()> {
-    run_plain(toolchain::parse(args)?)
+    match toolchain::parse(args, |name| std::env::var_os(name))? {
+        toolchain::Toolchain::Server(request) => run_plain(request),
+        toolchain::Toolchain::Mac(request) => run_plain(request),
+    }
 }
 
 fn storage_command(args: &[String]) -> Result<()> {

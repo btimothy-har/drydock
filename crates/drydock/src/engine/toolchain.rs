@@ -4,13 +4,18 @@
 //! a marker that names both. A plan reads the marker and says whether the switch would install,
 //! change or leave the toolchain; a run writes the record's lists first, then switches. When the
 //! profile `identity` finds no item `personal`, the plan only makes it empty, for the person to
-//! fill in.
+//! fill in. The values, the switch row and `wanted` are shared with `drydock toolchain --mac`.
+
+use std::net::Ipv4Addr;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::ADMIN_USER;
 use drydock_core::process::toolchain_marker;
 use drydock_core::sha256::sha256_hex;
-use drydock_core::types::{CommitSha, Email, Package, PersonName, Profile, ServerName, Sha256};
+use drydock_core::types::{
+    CommitSha, Email, Forward, Package, PersonName, Profile, ServerName, Sha256, SigningKey,
+    SshPort,
+};
 use serde::Serialize;
 
 use super::app::run::{Course, refuse_unless_shown};
@@ -27,7 +32,8 @@ use crate::toolchain_tree;
 const VALUES: &str = "machine/values.json";
 
 // Where the person writes what the profile `identity` reads.
-const FILL_IN: &str = r#"fill in "name" and "email" in the section "git" of the item "personal""#;
+pub(super) const FILL_IN: &str =
+    r#"fill in "name" and "email" in the section "git" of the item "personal""#;
 
 /// The profiles a server's record keeps of those a person gave: `base` and `private` are every
 /// server's and never kept, nor is a profile given twice.
@@ -97,7 +103,7 @@ pub(super) struct Wanted {
 }
 
 impl Wanted {
-    fn marker(&self) -> String {
+    pub(super) fn marker(&self) -> String {
         toolchain_marker(&self.tree, &self.values)
     }
 
@@ -108,9 +114,9 @@ impl Wanted {
         )
     }
 
-    // The tar the switch is sent: the tree with these values as its `machine/values.json`.
-    fn tar(&self) -> Result<Vec<u8>> {
-        let tree: Vec<File> = toolchain_tree::files()
+    /// The tree with these values as its `machine/values.json`.
+    pub(super) fn files(&self) -> Vec<File<'_>> {
+        toolchain_tree::files()
             .iter()
             .map(|file| File {
                 bytes: if file.path == VALUES {
@@ -120,8 +126,12 @@ impl Wanted {
                 },
                 ..*file
             })
-            .collect();
-        tar_of(&tree)
+            .collect()
+    }
+
+    // The tar the switch is sent.
+    fn tar(&self) -> Result<Vec<u8>> {
+        tar_of(&self.files())
     }
 }
 
@@ -129,19 +139,38 @@ impl Wanted {
 #[derive(Serialize)]
 struct Values<'a> {
     version: u32,
-    user: &'static str,
-    home: String,
+    user: &'a str,
+    home: &'a str,
     profiles: &'a [Profile],
     packages: &'a [Package],
     identity: Option<Identity<'a>>,
-    private: (),
+    private: Option<&'a Private>,
 }
 
 #[derive(Serialize)]
 struct Identity<'a> {
     name: &'a PersonName,
     email: &'a Email,
-    signing_key: (),
+    signing_key: Option<&'a SigningKey>,
+}
+
+/// What the profile `private` gives the Mac's own sshd: the address Tailscale gave this Mac.
+/// A port not set is left to the profile, which owns its default.
+#[derive(Serialize)]
+pub(super) struct Private {
+    pub(super) address: Ipv4Addr,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) port: Option<SshPort>,
+    pub(super) forwards: Vec<Forward>,
+}
+
+/// The account a toolchain is switched for, and what only a Mac has: commit signing and the
+/// address of the profile `private`.
+pub(super) struct Machine<'a> {
+    pub(super) user: &'a str,
+    pub(super) home: &'a str,
+    pub(super) signs: bool,
+    pub(super) private: Option<Private>,
 }
 
 // The first 8 hex digits of the SHA-256 of a marker: one short name that moves with the tree and
@@ -150,7 +179,7 @@ fn short(marker: &str) -> String {
     sha256_hex(marker.as_bytes())[..8].to_owned()
 }
 
-fn row(account: Account, verb: Verb, target: String) -> Step {
+pub(super) fn row(account: Account, verb: Verb, target: String) -> Step {
     Step {
         account,
         verb,
@@ -183,7 +212,7 @@ impl<'a> Engine<'a> {
         name: &ServerName,
         known: bool,
     ) -> Result<Step> {
-        let wanted = self.wanted(&p.record, p.personal.as_ref())?;
+        let wanted = server_wanted(&p.record, p.personal.as_ref())?;
         let target = if known {
             format!(
                 "{} (left as it is if the server holds one: drydock toolchain {name} changes it)",
@@ -203,7 +232,7 @@ impl<'a> Engine<'a> {
         if !remote.toolchain_marker()?.is_empty() {
             return Ok(());
         }
-        let wanted = self.wanted(&p.record, p.personal.as_ref())?;
+        let wanted = server_wanted(&p.record, p.personal.as_ref())?;
         remote
             .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
             .map_err(|e| {
@@ -290,7 +319,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, Login<'a>, ServerFile, Wanted)> {
         let server = action.name();
         let record = listed(&p.record, action);
-        let wanted = self.wanted(&record, p.personal.as_ref())?;
+        let wanted = server_wanted(&record, p.personal.as_ref())?;
         let login = self.admin_login(p, server)?;
         let marker = Remote::new(&login).toolchain_marker()?;
         let mut steps = Vec::new();
@@ -302,67 +331,9 @@ impl<'a> Engine<'a> {
                 format!("server: {server}"),
             ));
         }
-        let target = wanted.target();
-        steps.push(if marker == wanted.marker() {
-            row(
-                Account::Server,
-                Verb::Check,
-                format!("{target} (unchanged)"),
-            )
-        } else if marker.is_empty() {
-            row(Account::Server, Verb::Install, target)
-        } else {
-            let ids = format!("({} → {})", short(&marker), short(&wanted.marker()));
-            row(Account::Server, Verb::Change, format!("{target} {ids}"))
-        });
+        steps.push(switch_row(Account::Server, &marker, &wanted));
         let title = format!("Toolchain of server {server}");
         Ok((Plan { title, steps }, login, record, wanted))
-    }
-
-    // The profile `identity` needs the person's name and email, which the item `personal` holds
-    // once the person filled it in.
-    fn wanted(&self, record: &ServerFile, personal: Option<&Personal>) -> Result<Wanted> {
-        let profiles = applied(record);
-        let identity = match personal {
-            _ if !profiles.contains(&Profile::Identity) => None,
-            Some(Personal {
-                refused: Some(refused),
-                ..
-            }) => {
-                return Err(Error::failure(format!(
-                    "{refused}; the profile identity reads it: correct the field in 1Password and run again"
-                )));
-            }
-            Some(Personal {
-                name: Some(name),
-                email: Some(email),
-                ..
-            }) => Some(Identity {
-                name,
-                email,
-                signing_key: (),
-            }),
-            _ => {
-                return Err(Error::failure(format!(
-                    "the profile identity needs its name and email: {FILL_IN} and run again"
-                )));
-            }
-        };
-        let values = serde_json::to_vec(&Values {
-            version: 1,
-            user: ADMIN_USER,
-            home: format!("/home/{ADMIN_USER}"),
-            profiles: &profiles,
-            packages: &record.packages,
-            identity,
-            private: (),
-        })?;
-        Ok(Wanted {
-            tree: toolchain_tree::name(),
-            values: Sha256::try_from(sha256_hex(&values)).map_err(Error::failure)?,
-            values_json: values,
-            profiles,
-        })
     }
 
     fn admin_login(&self, p: &Prepared, server: &ServerName) -> Result<Login<'a>> {
@@ -375,4 +346,87 @@ impl<'a> Engine<'a> {
             self.app_window,
         )
     }
+}
+
+/// The row of the switch on `account`: install where no switch ended well, unchanged where the
+/// marker is the one this switch leaves, else a change from the marker's toolchain to this one.
+pub(super) fn switch_row(account: Account, marker: &str, wanted: &Wanted) -> Step {
+    let target = wanted.target();
+    if marker == wanted.marker() {
+        row(account, Verb::Check, format!("{target} (unchanged)"))
+    } else if marker.is_empty() {
+        row(account, Verb::Install, target)
+    } else {
+        let ids = format!("({} → {})", short(marker), short(&wanted.marker()));
+        row(account, Verb::Change, format!("{target} {ids}"))
+    }
+}
+
+// A server's toolchain is admin's, which never signs and has Tailscale from its first boot.
+fn server_wanted(record: &ServerFile, personal: Option<&Personal>) -> Result<Wanted> {
+    let home = format!("/home/{ADMIN_USER}");
+    let admin = Machine {
+        user: ADMIN_USER,
+        home: &home,
+        signs: false,
+        private: None,
+    };
+    wanted(applied(record), &record.packages, personal, &admin)
+}
+
+/// What a switch of `profiles` and `packages` is given on `machine`. The profile `identity`
+/// needs the person's name and email, which the item `personal` holds once the person filled
+/// it in.
+pub(super) fn wanted(
+    profiles: Vec<Profile>,
+    packages: &[Package],
+    personal: Option<&Personal>,
+    machine: &Machine,
+) -> Result<Wanted> {
+    let refuse = |refused| {
+        Err(Error::failure(format!(
+            "{refused}; the profile identity reads it: correct the field in 1Password and run again"
+        )))
+    };
+    let identity = match personal {
+        _ if !profiles.contains(&Profile::Identity) => None,
+        Some(Personal {
+            refused: Some(refused),
+            ..
+        }) => return refuse(refused),
+        Some(Personal {
+            signing_refused: Some(refused),
+            ..
+        }) if machine.signs => return refuse(refused),
+        Some(Personal {
+            name: Some(name),
+            email: Some(email),
+            signing_key,
+            ..
+        }) => Some(Identity {
+            name,
+            email,
+            signing_key: signing_key.as_ref().filter(|_| machine.signs),
+        }),
+        _ => {
+            return Err(Error::failure(format!(
+                "the profile identity needs its name and email: {FILL_IN} and run again"
+            )));
+        }
+    };
+    let values = serde_json::to_vec(&Values {
+        version: 1,
+        user: machine.user,
+        home: machine.home,
+        profiles: &profiles,
+        packages,
+        identity,
+        private: machine.private.as_ref(),
+    })?;
+    Ok(Wanted {
+        tree: toolchain_tree::name(),
+        values: Sha256::try_from(sha256_hex(&values)).map_err(Error::failure)?,
+        values_json: values,
+        profiles,
+    })
 }
