@@ -29,7 +29,7 @@ fn columns(plan: &Plan, server: &ServerName, label: usize) -> (usize, usize, usi
     let longest = plan
         .steps
         .iter()
-        .map(|step| step.account.place(server).chars().count() + 1)
+        .map(|step| step.place(server).chars().count() + 1)
         .max()
         .unwrap_or(0);
     let place = (LEAD - 15).max(longest);
@@ -330,7 +330,7 @@ fn step_row_groups(
             let words = format!(
                 "  {:<label_width$}{:<place$}{:<9}",
                 label(i),
-                step.account.place(server),
+                step.place(server),
                 step.verb.to_string()
             );
             let target = wrapped(&broken(&step.target, width), width);
@@ -611,7 +611,7 @@ fn output_rows(run: &Run) -> Vec<String> {
     let mut rows = Vec::new();
     for (i, lines) in run.output.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
         let step = &run.plan.steps[i];
-        let place = step.account.place(run.action.name());
+        let place = step.place(run.action.name());
         let heading = format!("{place} {} {}", step.verb, step.target);
         let heading = wrapped(&broken(&heading, TEXT_WIDTH - 4), TEXT_WIDTH - 4);
         for (n, row) in heading.iter().enumerate() {

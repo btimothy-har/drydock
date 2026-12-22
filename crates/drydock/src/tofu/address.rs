@@ -334,6 +334,7 @@ fn step(account: Account, verb: Verb, target: String) -> Step {
         verb,
         target,
         undo: None,
+        server: None,
         footnote: None,
     }
 }

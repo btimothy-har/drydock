@@ -181,7 +181,7 @@ fn event_line(event: &Event, plan: &Plan, name: &dyn Display, json: bool) -> Opt
             Some(format!(
                 "{}/{total} {} {} {}",
                 step + 1,
-                s.account.place(name),
+                s.place(name),
                 s.verb,
                 s.target
             ))
@@ -206,7 +206,7 @@ pub fn plan_lines(plan: &Plan, name: &dyn Display) -> String {
         lines.push(format!(
             "{}. {} {} {}",
             n + 1,
-            step.account.place(name),
+            step.place(name),
             step.verb,
             step.target
         ));

@@ -56,6 +56,7 @@ fn a_plan_names_each_distinct_undo_sentence_once_in_the_order_its_rows_give_them
         verb: Verb::Create,
         target: "a key".to_owned(),
         undo: undo.map(str::to_owned),
+        server: None,
         footnote: None,
     };
     let plan = Plan {

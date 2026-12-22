@@ -6,9 +6,11 @@ mod common;
 mod engine_rig;
 mod support;
 
+use drydock::commands::server::plan_lines;
+use drydock::engine::VolumeAction;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Verb};
-use engine_rig::volume::{attach_data_to, grow_data, new_data, with_orchard};
+use engine_rig::volume::{attach_data_to, data, grow_data, new_data, with_orchard};
 use engine_rig::{World, what_failed};
 use serde_json::{Value, json};
 
@@ -147,4 +149,23 @@ fn a_filesystem_the_server_did_not_grow_leaves_the_volume_grown_and_the_same_com
         );
         assert_eq!(requests(&world).len() - before, 2, "{case}");
     }
+}
+
+// The plan of `action` as the plain command prints it, over a world of its own.
+fn plan_text(attached: bool, action: VolumeAction) -> String {
+    let world = with_orchard();
+    world.volume(&new_data(40)).unwrap();
+    if attached {
+        world.volume(&attach_data_to("orchard")).unwrap();
+    }
+    plan_lines(&world.engine().plan_volume(&action).unwrap(), &data())
+}
+
+#[test]
+fn the_server_rows_of_a_volumes_plan_name_the_server_and_not_the_volume() {
+    let attach = plan_text(false, attach_data_to("orchard"));
+    let grow = plan_text(true, grow_data(80));
+
+    assert!(attach.contains("\n3. orchard mount volume: data\n"));
+    assert!(grow.ends_with("\n3. orchard change volume: data"));
 }

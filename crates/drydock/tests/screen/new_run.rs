@@ -960,6 +960,7 @@ fn whatever_the_text_the_run_pages_keep_to_80_columns_and_the_rule_and_the_key_b
             verb: Verb::Wait,
             target: long.clone(),
             undo: None,
+            server: None,
             footnote: None,
         })
         .collect();

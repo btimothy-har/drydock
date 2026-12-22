@@ -59,6 +59,7 @@ fn volume_step(account: Account, verb: Verb, what: String) -> Step {
         verb,
         target: format!("{VOLUME}{what}"),
         undo: None,
+        server: None,
         footnote: None,
     }
 }
