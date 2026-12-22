@@ -89,7 +89,7 @@ pub struct ServerRow {
 }
 
 /// A block-storage volume as Home lists it: what the store holds of it, with no call.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct VolumeRow {
     pub name: String,
     pub region: String,
@@ -387,7 +387,7 @@ impl Screen {
             (Page::Home, Some('D')) => match self.selected() {
                 Some(Selected::Server(name)) => {
                     let action = Action::Destroy { name, purge: false };
-                    self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                    self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
                     Step::PlanServer(action)
                 }
                 _ => Step::Stay,
@@ -505,6 +505,17 @@ impl Screen {
                 self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
                 Step::PlanServer(action)
             }
+            (Page::Review(review), Some('P')) if review.offers_purge() => {
+                let Action::Destroy { name, purge } = review.action.clone() else {
+                    return Step::Stay;
+                };
+                let action = Action::Destroy {
+                    name,
+                    purge: !purge,
+                };
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                Step::PlanServer(action)
+            }
             (Page::Review(review), Some('?')) if review.shown.is_some() => {
                 self.help = true;
                 Step::Stay
@@ -533,12 +544,23 @@ impl Screen {
                 Said::Again => {
                     let action = run.action.clone();
                     let kept = std::mem::take(&mut run.kept);
-                    self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
+                    self.page = Page::Review(Box::new(self.review_of(kept, action.clone())));
                     Step::PlanServer(action)
                 }
             },
             _ => Step::Stay,
         }
+    }
+
+    // The review of `action`; a destroy's knows the volume of the server, from Home's rows.
+    fn review_of(&self, kept: Kept, action: Action) -> Review {
+        let mut review = Review::new(kept, action);
+        if let Action::Destroy { name, .. } = &review.action {
+            review.volume = (self.home.volumes.iter())
+                .find(|volume| volume.server.as_deref() == Some(name.as_str()))
+                .cloned();
+        }
+        review
     }
 
     pub fn draw(&self, frame: &mut Frame) {

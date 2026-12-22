@@ -20,6 +20,7 @@ const WIDTH: u16 = 80;
 const HEIGHT: u16 = 24;
 pub(super) const TEXT_WIDTH: usize = 76;
 pub(super) const VALUE_WIDTH: usize = 49;
+pub(super) const BAR_WIDTH: usize = 78;
 
 pub(super) fn chars(text: &str) -> usize {
     text.chars().count()
