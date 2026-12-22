@@ -11,6 +11,7 @@ use std::process::Command;
 use drydock::server_tree::{File, name_of};
 use drydock::toolchain_tree::files;
 use drydock::tree_walk::walk;
+use drydock_core::sha256::sha256_hex;
 use support::Scratch;
 
 fn repository() -> &'static Path {
@@ -51,7 +52,7 @@ fn the_toolchain_tree_this_program_carries_is_every_file_git_tracks_in_the_toolc
         .output()
         .unwrap();
     // `git ls-files -s` prints `<mode> <object> <stage>\t<path>`.
-    let tracked: Vec<(String, u32, Vec<u8>)> = String::from_utf8(listed.stdout)
+    let tracked: Vec<(String, u32, String)> = String::from_utf8(listed.stdout)
         .unwrap()
         .lines()
         .map(|line| {
@@ -62,13 +63,13 @@ fn the_toolchain_tree_this_program_carries_is_every_file_git_tracks_in_the_toolc
                 0o644
             };
             let bytes = fs::read(repository().join(path)).unwrap();
-            (path["toolchain/".len()..].to_owned(), mode, bytes)
+            (path["toolchain/".len()..].to_owned(), mode, sha256_hex(&bytes))
         })
         .collect();
 
-    let carried: Vec<(String, u32, Vec<u8>)> = files()
+    let carried: Vec<(String, u32, String)> = files()
         .iter()
-        .map(|file| (file.path.to_owned(), file.mode, file.bytes.to_vec()))
+        .map(|file| (file.path.to_owned(), file.mode, sha256_hex(file.bytes)))
         .collect();
     assert_eq!(carried, tracked);
 }
