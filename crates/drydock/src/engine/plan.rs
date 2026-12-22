@@ -116,6 +116,39 @@ impl Step {
             .then(|| AppName::try_from(app.to_owned()).ok())
             .flatten()
     }
+
+    /// The server's apply after a volume was attached to it: it mounts the disk, formatting it
+    /// first when it shows no data at all.
+    pub fn mount(volume: &VolumeName) -> Step {
+        Step {
+            account: Account::Server,
+            verb: Verb::Mount,
+            target: format!("volume: {volume}"),
+            undo: None,
+            footnote: Some("formats it first when it shows no data at all".to_owned()),
+        }
+    }
+
+    pub fn mounts_a_volume(&self) -> bool {
+        self.account == Account::Server && self.verb == Verb::Mount
+    }
+
+    /// The server's apply after the volume it holds was made larger: it grows the filesystem.
+    pub fn grow(volume: &VolumeName) -> Step {
+        Step {
+            account: Account::Server,
+            verb: Verb::Change,
+            target: format!("volume: {volume}"),
+            undo: None,
+            footnote: None,
+        }
+    }
+
+    pub fn grows_a_volume(&self) -> bool {
+        self.account == Account::Server
+            && self.verb == Verb::Change
+            && self.target.starts_with("volume: ")
+    }
 }
 
 /// Where a step acts: the left column of a plan screen. `Server` is the server the action is
@@ -158,6 +191,7 @@ pub enum Verb {
     Record,
     Install,
     Wait,
+    Mount,
     Check,
     /// A step only a person can take, such as one in a vendor's console: the run never
     /// takes it and ends on its words as a note.

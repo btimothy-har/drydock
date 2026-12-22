@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use drydock_core::error::Result;
-use drydock_core::request::{Did, Request, WireToken};
+use drydock_core::request::{Did, Request, RequestStorage, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
@@ -102,7 +102,12 @@ pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
 // built by the one builder every action uses. An app of the record with no login key has nothing
 // on the server yet and is not in what is sent; only this app, when `planning` an add, carries
 // the placeholder in place of the key the add has yet to make.
-pub(super) fn request_for(record: &ServerFile, job: &Job, planning: bool) -> Result<Request> {
+pub(super) fn request_for(
+    record: &ServerFile,
+    job: &Job,
+    planning: bool,
+    storage: Option<RequestStorage>,
+) -> Result<Request> {
     let mut after = record.clone();
     match job.wanted() {
         Some(wanted) => {
@@ -125,7 +130,7 @@ pub(super) fn request_for(record: &ServerFile, job: &Job, planning: bool) -> Res
                 Some(DeployKey::try_from(PLACEHOLDER_KEY.to_owned()).expect("a valid key"));
         }
     }
-    let request = server_request::request_of(job.server, &after, None);
+    let request = server_request::request_of(job.server, &after, None, storage);
     // Two apps on one port or private name are refused by the parse, which names them both; an
     // app with no key yet is parsed with the rest, so it is refused too, and then left out.
     let mut parsed = Request::parse(&serde_json::to_string(&request)?)?;
@@ -242,5 +247,16 @@ pub(super) fn app_plan(
         apply,
         wait,
         token,
+    }
+}
+
+// A removal never touches what the app keeps on the server's volume, and the last row says so.
+pub(super) fn note_what_is_kept(plan: &mut Plan, job: &Job, storage: Option<&RequestStorage>) {
+    if let (None, Some(storage)) = (job.wanted(), storage) {
+        let record = plan.steps.last_mut().expect("a plan ends with the record");
+        record.footnote = Some(format!(
+            "Kept: /data/{} on volume {}",
+            job.app, storage.volume
+        ));
     }
 }

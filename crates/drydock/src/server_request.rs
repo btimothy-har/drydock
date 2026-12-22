@@ -9,12 +9,15 @@
 //! harm: its fetch fails and says so; what is left out does.
 //!
 //! A public app's tunnel run token is not an argument: the caller that has one sets
-//! `tunnel_token` on the returned request.
+//! `tunnel_token` on the returned request. The server's volume is: `storage_of` says which one
+//! the server holds, and every request to the server carries it.
 
-use drydock_core::request::{Request, RequestApp, WireToken, WireVersion};
-use drydock_core::types::{ItemTitle, ServerName};
+use std::collections::BTreeMap;
 
-use crate::model::ServerFile;
+use drydock_core::request::{Request, RequestApp, RequestStorage, WireToken, WireVersion};
+use drydock_core::types::{ItemTitle, ServerName, VolumeName};
+
+use crate::model::{ServerFile, VolumeFile};
 use crate::op::server::vault_name;
 
 /// The vault and the items are named once the entry has a service account; an app has its item
@@ -24,6 +27,7 @@ pub fn request_of(
     server: &ServerName,
     record: &ServerFile,
     vault_token: Option<WireToken>,
+    storage: Option<RequestStorage>,
 ) -> Request {
     let vaulted = record.secret_service_account.is_some();
     let apps = record
@@ -49,6 +53,28 @@ pub fn request_of(
         apps,
         tunnel_token: None,
         vault_token,
-        storage: None,
+        storage,
     }
+}
+
+/// The volume attached to the server whose own instance is `instance` (its `instance_id` in its
+/// state): the one whose item names that instance. Decided on the id and never on the name, so a
+/// new server with a destroyed one's name is not sent its volume.
+pub fn storage_of(
+    instance: Option<&str>,
+    volumes: &BTreeMap<VolumeName, VolumeFile>,
+) -> Option<RequestStorage> {
+    let instance = instance?;
+    volumes
+        .iter()
+        .find(|(_, volume)| {
+            volume
+                .instance
+                .as_ref()
+                .is_some_and(|i| i.as_str() == instance)
+        })
+        .map(|(name, volume)| RequestStorage {
+            volume: name.clone(),
+            serial: volume.mount_id.clone(),
+        })
 }

@@ -10,6 +10,7 @@ mod install;
 mod join;
 mod record;
 mod service;
+mod storage;
 
 pub mod event;
 pub mod plan;
@@ -19,12 +20,14 @@ use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
+use drydock_core::request::RequestStorage;
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, VendorWord};
 
 use crate::cloudflare::{self, Credential, Zones};
 use crate::model::{App, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
+use crate::server_request::storage_of;
 use crate::store::{ServerRow, StateFile, Store, Want, Write};
 use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
@@ -121,6 +124,8 @@ struct Prepared<'l> {
     left: Option<Left>,
     // The other servers' records, which an app's names are checked against.
     others: BTreeMap<ServerName, ServerFile>,
+    // The volume attached to the server's machine, which an app action's requests carry.
+    storage: Option<RequestStorage>,
     // The token that runs the tunnel an add's apply made, read from OpenTofu's state before the
     // state is stored and the folder with it goes.
     run_token: Option<Secret>,
@@ -479,6 +484,11 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
+        let volumes = snapshot
+            .volumes
+            .into_iter()
+            .map(|(volume, row)| (volume, row.record))
+            .collect();
         let others = snapshot
             .servers
             .into_iter()
@@ -509,6 +519,15 @@ impl<'a> Engine<'a> {
             )));
         }
         let record = record_of(known.as_ref(), &settings, action)?;
+        // The volume the server holds, read before the first write ends the folder; only an
+        // app action sends it.
+        let storage = match action.is_app() {
+            true => storage_of(
+                dir.state()?.as_ref().and_then(|s| s.output("instance_id")),
+                &volumes,
+            ),
+            false => None,
+        };
         Ok(Prepared {
             settings,
             row,
@@ -516,6 +535,7 @@ impl<'a> Engine<'a> {
             record,
             left,
             others,
+            storage,
             run_token: None,
         })
     }

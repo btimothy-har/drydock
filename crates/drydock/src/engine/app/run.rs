@@ -361,7 +361,7 @@ impl<'a> Engine<'a> {
             return;
         };
         c.emit(Event::StepStarted { step: at });
-        let applied = request_for(&held.record, job, false).and_then(|mut request| {
+        let applied = request_for(&held.record, job, false, held.storage.clone()).and_then(|mut request| {
             request.tunnel_token = match held.run_token.take() {
                 Some(token) => Some(WireToken::from_secret(&token)?),
                 None => built.token.clone(),
