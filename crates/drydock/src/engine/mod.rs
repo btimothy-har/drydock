@@ -509,7 +509,9 @@ impl<'a> Engine<'a> {
                 }
                 Account::OnePassword => self.remove_login_key(name, s),
                 Account::Server if s.installs_the_server() => self.install_server(&p, name),
-                Account::Server if s.applies_the_toolchain() => self.switch_new_server(&p, name),
+                Account::Server if s.applies_the_toolchain() => self
+                    .switch_new_server(&p, name)
+                    .map(|warnings| notes.extend(warnings)),
                 _ => self.log_in_and_record(&mut p, name),
             };
             if let Err(e) = done {

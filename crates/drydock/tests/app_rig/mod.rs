@@ -117,6 +117,7 @@ echo "$agent" >>"$d/ssh-agents"
 echo "$*" >>"$d/ssh-args"
 cat >"$d/stdin.$kind"
 if [ -e "$d/fail-$kind" ]; then cat "$d/err-$kind" >&2; exit "$(cat "$d/fail-$kind")"; fi
+if [ -e "$d/says-$kind" ]; then cat "$d/says-$kind" >&2; fi
 [ "$kind" = apply ] && touch "$d/server-applied"
 if [ "$kind" = probe ] && [ -e "$d/offline-after-apply" ] && [ -e "$d/server-applied" ]; then exit 255; fi
 user=$(cat "$d/user" 2>/dev/null || echo none)
@@ -609,6 +610,11 @@ impl Apps {
     pub fn ssh_call_fails(&self, kind: &str, status: u32, said: &str) {
         self.world.set(&format!("fail-{kind}"), &status.to_string());
         self.world.set(&format!("err-{kind}"), said);
+    }
+
+    /// The `ssh` calls of `kind` say `said` on standard error, and still end well.
+    pub fn ssh_call_says(&self, kind: &str, said: &str) {
+        self.world.set(&format!("says-{kind}"), said);
     }
 
     /// The server stops answering `ssh` once its apply has run.

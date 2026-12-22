@@ -33,12 +33,14 @@ const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest test1";
 // Whose Mac it is: a folder that is there, owned by the account running the tests.
 const HOME: &str = env!("CARGO_MANIFEST_DIR");
 
-// Records each run and the tree's values, and fails with the status the knob `sh-fails` holds.
+// Records each run and the tree's values, fails with the status the knob `sh-fails` holds, and
+// else says what the knob `sh-says` holds on standard error.
 const SH: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 echo "$@" >>"$d/sh-calls"
 cp "$(dirname "$1")/machine/values.json" "$d/sh-values"
 if [ -f "$d/sh-fails" ]; then echo "error: boom" >&2; exit "$(cat "$d/sh-fails")"; fi
+if [ -f "$d/sh-says" ]; then cat "$d/sh-says" >&2; fi
 # A detached switch writes to a file beside the tree, which a later run can find locked.
 if [ -f "$(dirname "$(dirname "$1")")/toolchain.out" ]; then echo "$@" >>"$d/sh-detached"; fi
 "#;
@@ -354,6 +356,24 @@ fn an_unchanged_toolchain_is_not_switched_again() {
 
     assert_eq!(ending, Ending::Done);
     assert_eq!(rig.recorded("sh-calls").lines().count(), 1);
+}
+
+#[test]
+fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
+    let warned = "toolchain.sh: warning: removing old generations failed; the switch is done";
+    let said = format!("Starting Home Manager activation\n{warned}\n");
+    for (case, says, told) in [
+        ("a switch that warns", said.as_str(), vec![warned]),
+        ("a quiet switch", "", vec![]),
+    ] {
+        let rig = rig();
+        rig.knob("sh-says", says);
+
+        let (ending, events) = rig.run(&mac(None, None));
+
+        assert_eq!(ending, Ending::Done, "{case}");
+        assert_eq!(notes(&events), told, "{case}");
+    }
 }
 
 #[test]
