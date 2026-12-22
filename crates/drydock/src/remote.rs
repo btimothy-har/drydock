@@ -18,7 +18,7 @@ use drydock_core::process::{
     stage_cmd, stop_tunnel_cmd, storage_release_cmd,
 };
 use drydock_core::request::{Outcome, Request};
-use drydock_core::types::{AppName, CommitSha, ServerRelease};
+use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease};
 
 use crate::server_tree;
 use crate::ssh::Login;
@@ -70,10 +70,11 @@ impl<'a> Remote<'a> {
     }
 
     /// Deletes the account and home of an app the server's program already retired (an `apply`
-    /// whose request no longer holds it). Returns what the server printed: the purge's own
-    /// line, or the note that the app has nothing to purge.
-    pub fn purge(&self, app: &AppName) -> Result<String> {
-        let out = self.login.run(&purge_cmd(app))?;
+    /// whose request no longer holds it) and, given the serial of the volume's disk, its folder
+    /// on that volume. Returns what the server printed: the purge's own lines, or the note that
+    /// the app has nothing to purge.
+    pub fn purge(&self, app: &AppName, serial: Option<&DiskSerial>) -> Result<String> {
+        let out = self.login.run(&purge_cmd(app, serial))?;
         self.step(&out, "the purge on the server failed")?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }

@@ -776,7 +776,7 @@ fn retired_hearth() -> World {
 
 fn run_purge(world: &World, name: &str) -> (drydock_core::error::Result<()>, String) {
     let mut out = Vec::new();
-    let result = purge(&world.paths, &world.runner(), &app(name), &mut out);
+    let result = purge(&world.paths, &world.runner(), &app(name), None, &mut out);
     (result, String::from_utf8(out).unwrap())
 }
 

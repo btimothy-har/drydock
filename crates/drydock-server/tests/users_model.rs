@@ -70,7 +70,7 @@ impl Model {
             }
             "purge" => {
                 let name = AppName::try_from(app.clone()).unwrap();
-                let _ = purge(&world.paths, &world.runner(), &name, &mut Vec::new());
+                let _ = purge(&world.paths, &world.runner(), &name, None, &mut Vec::new());
                 if self.retired.contains(&app) {
                     self.purged.insert(app);
                 }

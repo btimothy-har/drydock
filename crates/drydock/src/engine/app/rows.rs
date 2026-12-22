@@ -251,13 +251,22 @@ pub(super) fn app_plan(
     }
 }
 
-// A removal never touches what the app keeps on the server's volume, and the last row says so.
-pub(super) fn note_what_is_kept(plan: &mut Plan, job: &Job, storage: Option<&RequestStorage>) {
-    if let (None, Some(storage)) = (job.wanted(), storage) {
-        let record = plan.steps.last_mut().expect("a plan ends with the record");
-        record.footnote = Some(format!(
-            "Kept: /data/{} on volume {}",
-            job.app, storage.volume
+// A removal keeps what the app has on the server's volume, which the last row says; a purge
+// deletes it, which its own row says.
+pub(super) fn note_the_data_folder(built: &mut Built, job: &Job, storage: Option<&RequestStorage>) {
+    let (None, Some(storage)) = (job.wanted(), storage) else {
+        return;
+    };
+    let (app, volume) = (job.app, &storage.volume);
+    let steps = &mut built.plan.steps;
+    if job.purge() {
+        let purge = &mut steps[built.server_rows.end];
+        purge.target = format!("user, home and data folder: {app}");
+        purge.footnote = Some(format!(
+            "Deleted: /data/{app} on volume {volume} and all data in it"
         ));
+    } else {
+        let record = steps.last_mut().expect("a plan ends with the record");
+        record.footnote = Some(format!("Kept: /data/{app} on volume {volume}"));
     }
 }

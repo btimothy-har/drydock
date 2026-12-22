@@ -323,9 +323,9 @@ fn purging_an_app_runs_only_the_purge_and_returns_the_servers_line() {
     let world = World::new();
     let app = AppName::try_from("tally".to_owned()).unwrap();
 
-    let (result, texts) = world.call(|remote| remote.purge(&app));
+    let (result, texts) = world.call(|remote| remote.purge(&app, None));
 
-    assert_eq!(texts, [purge_cmd(&app).as_str()]);
+    assert_eq!(texts, [purge_cmd(&app, None).as_str()]);
     assert_eq!(result.unwrap(), "purged");
 }
 

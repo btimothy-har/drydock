@@ -10,6 +10,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use common::world::{World, uid, user_step};
+use drydock_server::run_with_exe;
 use serde_json::json;
 
 const NOT_MOUNTED: &str = "exit 1\n";
@@ -351,6 +352,220 @@ fn without_a_volume_or_a_mount_the_phase_does_nothing() {
             world.calls().iter().all(|c| c.starts_with("findmnt ")),
             "{row}: {:?}",
             world.calls()
+        );
+    }
+}
+
+/// `findmnt` for a purge: `/data` mounted from the source the file `source` names (none:
+/// nothing), and `/`, `/data` and the lines of the file `below` as every mount target.
+const PURGE_FINDMNT: &str = r#"case "$*" in
+  *--mountpoint*) [ -e "$d/source" ] || exit 1; cat "$d/source" ;;
+  *) echo /; echo "$root/data"; cat "$d/below" 2>/dev/null || true ;;
+esac
+"#;
+
+/// alpha and hearth with their folders on the volume of the disk `S1`, mounted on /data, each
+/// holding a file, and hearth retired; a link in hearth's folder points at `victim`, a folder
+/// with a file outside the volume.
+fn hearth_retired() -> World {
+    let world = host(&["alpha", "hearth"]);
+    let dev = world.root.join("dev");
+    fs::create_dir_all(dev.join("disk/by-id")).unwrap();
+    for disk in ["vdb", "vdc"] {
+        fs::write(dev.join(disk), "").unwrap();
+    }
+    symlink(dev.join("vdb"), dev.join("disk/by-id/virtio-S1")).unwrap();
+    mount_from(&world, "vdb");
+    world.standin("findmnt", PURGE_FINDMNT);
+    world.apply("users").unwrap();
+    world.apply("data").unwrap();
+    for app in ["alpha", "hearth"] {
+        fs::write(data(&world, app).join("db"), app).unwrap();
+    }
+    fs::create_dir(world.root.join("victim")).unwrap();
+    fs::write(world.root.join("victim/f"), "victim").unwrap();
+    symlink(
+        world.root.join("victim"),
+        data(&world, "hearth").join("leak"),
+    )
+    .unwrap();
+    wanted(&world, &["alpha"], true);
+    world.apply("users").unwrap();
+    world
+}
+
+fn mount_from(world: &World, disk: &str) {
+    let source = world.root.join("dev").join(disk);
+    fs::write(world.standins.dir.join("source"), source.to_str().unwrap()).unwrap();
+}
+
+/// `drydock-server purge` with `args`: what it printed, or why it failed.
+fn run_purge(world: &World, args: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = ["purge"]
+        .iter()
+        .chain(args)
+        .map(|a| (*a).to_owned())
+        .collect();
+    let mut out = Vec::new();
+    let mut input = std::io::Cursor::new(Vec::new());
+    let paths = &world.paths;
+    run_with_exe(
+        &world.exe,
+        &args,
+        paths,
+        &world.runner(),
+        &mut input,
+        &mut out,
+    )
+    .map(|_| String::from_utf8(out).unwrap())
+    .map_err(|e| e.message)
+}
+
+#[test]
+fn a_refused_purge_leaves_every_folder_on_the_volume() {
+    let foreign_uid: SetUp = |w| {
+        let text = fs::read_to_string(w.paths.passwd()).unwrap();
+        let text = text.replace("app-hearth:x:51391:51391", "app-hearth:x:1234:1234");
+        fs::write(w.paths.passwd(), text).unwrap();
+    };
+    // (row, set-up, the app purged, what it prints or why it fails)
+    let rows: [(&str, SetUp, &str, Result<&str, &str>); 4] = [
+        (
+            "not retired",
+            |_| {},
+            "alpha",
+            Err("purge: alpha is not a retired app"),
+        ),
+        (
+            "another uid",
+            foreign_uid,
+            "hearth",
+            Err("purge: app-hearth has uid 1234, the state recorded 51391: it is not deleted"),
+        ),
+        (
+            "userdel fails",
+            |w| w.fail("userdel"),
+            "hearth",
+            Err("userdel app-hearth failed"),
+        ),
+        ("never recorded", |_| {}, "ghost", Ok("")),
+    ];
+    for (row, set_up, name, expected) in rows {
+        let world = hearth_retired();
+        fs::create_dir(data(&world, "ghost")).unwrap();
+        fs::write(data(&world, "ghost").join("db"), "ghost").unwrap();
+        set_up(&world);
+
+        let result = run_purge(&world, &[name, "S1"]);
+
+        let expected = expected.map(str::to_owned).map_err(str::to_owned);
+        assert_eq!(result, expected, "{row}");
+        for app in ["alpha", "hearth", "ghost"] {
+            let db = fs::read_to_string(data(&world, app).join("db")).unwrap();
+            assert_eq!(db, app, "{row}");
+        }
+    }
+}
+
+#[test]
+fn a_purge_deletes_the_apps_folder_only_on_its_volume_and_nothing_else() {
+    let link_in_its_place: SetUp = |w| {
+        fs::remove_dir_all(data(w, "hearth")).unwrap();
+        symlink(w.root.join("victim"), data(w, "hearth")).unwrap();
+    };
+    let account_gone_first: SetUp = |w| {
+        fs::remove_file(w.standins.dir.join("source")).unwrap();
+        run_purge(w, &["hearth", "S1"]).unwrap_err();
+        mount_from(w, "vdb");
+    };
+    let a_mount_in_it: SetUp = |w| {
+        let below = format!("{}\n", data(w, "hearth").join("import").display());
+        fs::write(w.standins.dir.join("below"), below).unwrap();
+    };
+    let not_mounted = "purge: /data is not mounted from the disk S1: @ was not deleted; fix that and run the purge again";
+    let mount_in_it =
+        "purge: @/import is mounted in it: @ was not deleted; fix that and run the purge again";
+    // (row, set-up, the serial given, what the purge prints or why it fails, @ for the folder's
+    // path; the folder kept)
+    type Row = (
+        &'static str,
+        SetUp,
+        Option<&'static str>,
+        Result<&'static str, &'static str>,
+        bool,
+    );
+    let rows: [Row; 8] = [
+        (
+            "its volume",
+            |_| {},
+            Some("S1"),
+            Ok("purge hearth\ndeleted @ and all data in it\n"),
+            false,
+        ),
+        ("no serial", |_| {}, None, Ok("purge hearth\n"), true),
+        (
+            "not mounted",
+            |w| fs::remove_file(w.standins.dir.join("source")).unwrap(),
+            Some("S1"),
+            Err(not_mounted),
+            true,
+        ),
+        (
+            "another disk",
+            |w| mount_from(w, "vdc"),
+            Some("S1"),
+            Err(not_mounted),
+            true,
+        ),
+        (
+            "a mount in it",
+            a_mount_in_it,
+            Some("S1"),
+            Err(mount_in_it),
+            true,
+        ),
+        (
+            "a link",
+            link_in_its_place,
+            Some("S1"),
+            Ok("purge hearth\nleft alone: @ is not a directory\n"),
+            true,
+        ),
+        (
+            "a rerun",
+            account_gone_first,
+            Some("S1"),
+            Ok("deleted @ and all data in it\n"),
+            false,
+        ),
+        (
+            "already gone",
+            |w| fs::remove_dir_all(data(w, "hearth")).unwrap(),
+            Some("S1"),
+            Ok("purge hearth\n"),
+            false,
+        ),
+    ];
+    for (row, set_up, serial, expected, kept) in rows {
+        let world = hearth_retired();
+        set_up(&world);
+        let hearth = data(&world, "hearth");
+        let args: Vec<&str> = ["hearth"].into_iter().chain(serial).collect();
+
+        let result = run_purge(&world, &args);
+
+        let at = |text: &str| text.replace('@', &hearth.display().to_string());
+        assert_eq!(result, expected.map(at).map_err(at), "{row}");
+        assert_eq!(fs::symlink_metadata(&hearth).is_ok(), kept, "{row}");
+        assert_eq!(
+            fs::read_to_string(data(&world, "alpha").join("db")).unwrap(),
+            "alpha",
+            "{row}"
+        );
+        assert_eq!(
+            fs::read_to_string(world.root.join("victim/f")).unwrap(),
+            "victim",
+            "{row}"
         );
     }
 }

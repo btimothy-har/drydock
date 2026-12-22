@@ -2,9 +2,9 @@
 //! pair, the addresses OpenTofu makes for it (the approval of a Service is a footnote of its
 //! row), what the server's program says it would change and, for a private name, the wait for its
 //! Service; a remove plans the connector's stop and the addresses OpenTofu takes down, the
-//! server's part and, with `purge`, the app's home and its key item. The run (`run.rs`,
-//! `remove.rs`) keeps an order in
-//! which a crash leaves nothing pointing at nothing: an add writes the entry without its key, then
+//! server's part and, with `purge`, the app's home, its folder on the volume and its key item.
+//! The run (`run.rs`, `remove.rs`) keeps an order in which a crash leaves nothing pointing at
+//! nothing: an add writes the entry without its key, then
 //! the key item (made once, read on every rerun), then the entry with the key, then the addresses
 //! (one OpenTofu apply, its state stored), then asks the server, then waits for the Service; a
 //! remove stops the connector (the last public app's), takes the addresses down (one apply, its
@@ -34,7 +34,7 @@ use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
 use crate::tofu::Tofu;
 use crate::workdir::Lock;
-use rows::{Built, app_plan, describe, note_what_is_kept, request_for};
+use rows::{Built, app_plan, describe, note_the_data_folder, request_for};
 
 // What a person asked of one app.
 struct Job<'a> {
@@ -228,7 +228,7 @@ impl<'a> Engine<'a> {
         }
         let vault = self.op.map(OpClient::vault);
         let mut built = app_plan(job, record, vault, planned, address, connector, token);
-        note_what_is_kept(&mut built.plan, job, storage.as_ref());
+        note_the_data_folder(&mut built, job, storage.as_ref());
         Ok((login, tofu, built))
     }
 }

@@ -39,16 +39,23 @@ fn an_app_action_sends_the_server_the_volume_its_own_machine_holds_and_no_other(
 }
 
 #[test]
-fn removing_an_app_says_what_it_leaves_on_the_volume_only_when_the_server_holds_one() {
+fn removing_an_app_says_what_it_does_with_its_folder_and_a_purge_names_the_volume_it_deletes_on() {
+    let deleted = (
+        "user, home and data folder: tally",
+        "Deleted: /data/tally on volume pgdata and all data in it",
+    );
+    let kept = ("app: tally", "Kept: /data/tally on volume pgdata");
+    let with_serial = format!("tally {SERIAL}");
+    // (the machine the volume is attached to, purge, the rows with a footnote, what follows
+    // `drydock-server purge`)
     let cases = [
-        (
-            Some("i-1"),
-            Some("Kept: /data/tally on volume pgdata".to_owned()),
-        ),
-        (None, None),
+        (Some("i-1"), false, vec![kept], None),
+        (Some("i-1"), true, vec![deleted], Some(with_serial.as_str())),
+        (None, false, vec![], None),
+        (None, true, vec![], Some("tally")),
     ];
 
-    for (attached_to, footnote) in cases {
+    for (attached_to, purge, noted, purged) in cases {
         let apps = Apps::on_machine(
             |record| {
                 record
@@ -59,10 +66,20 @@ fn removing_an_app_says_what_it_leaves_on_the_volume_only_when_the_server_holds_
         )
         .with_a_volume(attached_to);
 
-        let plan = apps.plan(&remove_tally(false)).0.unwrap();
+        let went = apps.add(&remove_tally(purge));
 
-        let record = plan.steps.last().unwrap();
-        assert_eq!(record.footnote, footnote, "{attached_to:?}");
+        let case = format!("{attached_to:?} purge {purge}");
+        assert_eq!(went.ending(), Ending::Done, "{case}");
+        let footnoted: Vec<(&str, &str)> = (went.plan.steps.iter())
+            .filter_map(|s| Some((s.target.as_str(), s.footnote.as_deref()?)))
+            .collect();
+        assert_eq!(footnoted, noted, "{case}");
+        let arguments = apps.every_argument();
+        let sent = arguments
+            .lines()
+            .find_map(|line| line.split_once("drydock-server purge "))
+            .map(|(_, rest)| rest);
+        assert_eq!(sent, purged, "{case}");
     }
 }
 
