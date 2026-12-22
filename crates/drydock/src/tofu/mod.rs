@@ -4,6 +4,7 @@
 
 pub mod address;
 pub mod machine;
+pub mod volume;
 
 use std::fs::{DirBuilder, File, TryLockError};
 use std::os::unix::fs::DirBuilderExt;
@@ -85,6 +86,15 @@ pub struct Summary {
     pub machine_made: bool,
     pub resources: Vec<Resource>,
     pub drift: Vec<Resource>,
+}
+
+/// One object's change in a kept plan: OpenTofu's actions (`create`, `update`, `delete`, …) and
+/// its attributes before and after (JSON `null` where there is none).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedChange {
+    pub actions: Vec<String>,
+    pub before: Value,
+    pub after: Value,
 }
 
 impl Summary {
@@ -415,6 +425,39 @@ impl<'a> Tofu<'a> {
         });
         let _ = std::fs::remove_file(&plan);
         applied
+    }
+
+    /// What the plan `plan_to_apply` kept does to the one object of type `kind`, as `tofu show`
+    /// reads the plan file: its actions and its attributes before and after. `None` when the
+    /// plan leaves no such object as it is. Called for a volume's stack only, whose attributes
+    /// hold no secret.
+    pub fn planned_change(&self, kind: &str) -> Result<Option<PlannedChange>> {
+        let plan = self.plan_file().display().to_string();
+        let out = self
+            .runner
+            .run(self.base(&["show", "-json", "-no-color", &plan])?)?;
+        if out.status != 0 {
+            return Err(failure("show", &out, Vec::new()));
+        }
+        let shown: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|_| Error::failure("tofu show did not answer in JSON"))?;
+        let changes = shown["resource_changes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(changes
+            .into_iter()
+            .find(|c| c["type"] == kind && c["change"]["actions"] != serde_json::json!(["no-op"]))
+            .map(|c| PlannedChange {
+                actions: c["change"]["actions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| a.as_str().map(str::to_owned))
+                    .collect(),
+                before: c["change"]["before"].clone(),
+                after: c["change"]["after"].clone(),
+            }))
     }
 
     /// Reads every object of the description from its vendor, changing nothing at the vendor:

@@ -120,36 +120,43 @@ fn a_volume_folder_holding_exactly_the_state_its_row_holds_goes_when_dropped_and
 }
 
 #[test]
-fn a_refreshed_copy_that_still_holds_the_volume_replaces_the_state_and_goes() {
-    let scratch = PrivateDir::new("drydock-volume-test").unwrap();
-    let workdir = Workdir::new(scratch.path("state"));
-    let lock = workdir.lock().unwrap();
-    let folder = workdir.volume(&lock, &pgdata(), None).unwrap();
-    folder.put_state(&volume_state(3, "abc")).unwrap();
-    let copy = folder.state_path().with_extension("refreshed");
-    fs::write(&copy, volume_state(4, "abc").bytes()).unwrap();
+fn a_refreshed_copy_that_still_holds_the_volume_replaces_an_older_state_and_goes() {
+    let mut same_serial = volume_state(3, "abc").bytes().to_vec();
+    same_serial.insert(same_serial.len() - 1, b' ');
+    let newer = volume_state(4, "abc").bytes().to_vec();
+    // A copy of the folder state's serial changed nothing OpenTofu counts: the folder's is kept,
+    // so no two different states of one serial are ever left.
+    let rows = [
+        ("a newer serial", newer.clone(), newer),
+        (
+            "the same serial",
+            same_serial,
+            volume_state(3, "abc").bytes().to_vec(),
+        ),
+    ];
+    for (case, copied, kept) in rows {
+        let scratch = PrivateDir::new("drydock-volume-test").unwrap();
+        let workdir = Workdir::new(scratch.path("state"));
+        let lock = workdir.lock().unwrap();
+        let folder = workdir.volume(&lock, &pgdata(), None).unwrap();
+        folder.put_state(&volume_state(3, "abc")).unwrap();
+        let copy = folder.state_path().with_extension("refreshed");
+        fs::write(&copy, copied).unwrap();
 
-    let taken = folder.take_refreshed(&copy).unwrap();
+        let taken = folder.take_refreshed(&copy).unwrap().unwrap();
 
-    assert_eq!(taken.bytes(), volume_state(4, "abc").bytes());
-    assert_eq!(folder.state().unwrap().unwrap().bytes(), taken.bytes());
-    assert!(!copy.exists());
-    assert_eq!(mode(&folder.state_path()), 0o600);
+        assert_eq!(taken.bytes(), kept, "{case}");
+        assert_eq!(folder.state().unwrap().unwrap().bytes(), kept, "{case}");
+        assert!(!copy.exists(), "{case}");
+        assert_eq!(mode(&folder.state_path()), 0o600, "{case}");
+    }
 }
 
 #[test]
-fn a_refreshed_copy_that_lost_the_volume_is_deleted_and_the_state_stays_and_the_refusal_names_it() {
+fn a_refreshed_copy_that_lost_the_volume_is_deleted_and_the_state_stays() {
     let lost = br#"{"serial": 4, "lineage": "abc", "resources": []}"#;
     let held = include_str!("fixtures/volume-state.json");
-    let rows = [
-        (
-            "a state with the volume",
-            Some(held),
-            "Vultr no longer lists the volume pgdata (00000000-0000-4000-8000-000000000001)",
-        ),
-        ("no state", None, "Vultr no longer lists the volume pgdata"),
-    ];
-    for (case, before, said) in rows {
+    for (case, before) in [("a state with the volume", Some(held)), ("no state", None)] {
         let scratch = PrivateDir::new("drydock-volume-test").unwrap();
         let workdir = Workdir::new(scratch.path("state"));
         let lock = workdir.lock().unwrap();
@@ -162,9 +169,9 @@ fn a_refreshed_copy_that_lost_the_volume_is_deleted_and_the_state_stays_and_the_
         let copy = folder.state_path().with_extension("refreshed");
         fs::write(&copy, lost).unwrap();
 
-        let refused = folder.take_refreshed(&copy).unwrap_err();
+        let taken = folder.take_refreshed(&copy).unwrap();
 
-        assert_eq!(refused.to_string(), said, "{case}");
+        assert!(taken.is_none(), "{case}");
         assert!(!copy.exists(), "{case}");
         assert_eq!(
             folder.state().unwrap().map(|state| state.bytes().to_vec()),

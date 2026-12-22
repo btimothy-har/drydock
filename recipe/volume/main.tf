@@ -6,6 +6,17 @@ locals {
   }
 }
 
+# The instance an attach is for must exist at Vultr: a lookup that finds none fails the plan,
+# before an apply would record the volume on a machine that is gone.
+data "vultr_instance" "target" {
+  count = var.attached_to == null ? 0 : 1
+
+  filter {
+    name   = "id"
+    values = [var.attached_to]
+  }
+}
+
 resource "vultr_block_storage" "volume" {
   label      = var.label
   region     = var.region
