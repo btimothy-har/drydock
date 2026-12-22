@@ -1,8 +1,8 @@
 //! Embeds what the binary carries: the OpenTofu recipes of a server (`../../recipe/server`) and of
 //! a volume (`../../recipe/volume`), each the top-level files that tofu reads: the configuration,
 //! its templates, `pins.json` and the provider lock; their tests, their checks and their notes
-//! stay in the repository. And the server's tree (`../../server`
-//! with its links followed, as `tree_walk` selects it).
+//! stay in the repository. And two trees, as `tree_walk` selects them: the server's
+//! (`../../server`, with its links followed) and the toolchain's (`../../toolchain`).
 
 use std::collections::BTreeSet;
 use std::env;
@@ -25,7 +25,8 @@ fn is_recipe_file(name: &str) -> bool {
 fn main() {
     embed_recipe("recipe/server", "FILES", "recipe_files.rs");
     embed_recipe("recipe/volume", "VOLUME_FILES", "volume_files.rs");
-    embed_server_tree();
+    embed_tree("server", &tree_walk::LINKS, "server_tree_files.rs");
+    embed_tree("toolchain", &[], "toolchain_tree_files.rs");
     embed_release();
 }
 
@@ -82,15 +83,17 @@ fn embed_recipe(folder: &str, constant: &str, out: &str) {
     .unwrap();
 }
 
-fn embed_server_tree() {
-    let server = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../server");
-    let entries = tree_walk::walk(&server, &tree_walk::LINKS)
-        .unwrap_or_else(|e| panic!("the server's tree, {}: {e}", server.display()));
+fn embed_tree(folder: &str, links: &[&str], out: &str) {
+    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../..")
+        .join(folder);
+    let entries = tree_walk::walk(&root, links)
+        .unwrap_or_else(|e| panic!("the {folder} tree, {}: {e}", root.display()));
 
-    // The tree goes to every server, readable by every account on it: a scratch file left in the
+    // A tree goes to a machine, readable by every account on it: a scratch file left in the
     // working copy, or a link that leaves it, must not ride along unseen. Sources with no git
     // (a tarball) have nothing to check against.
-    let repository = server.join("..").canonicalize().unwrap();
+    let repository = root.join("..").canonicalize().unwrap();
     if repository.join(".git").exists() {
         let listed = Command::new("git")
             .arg("-C")
@@ -110,13 +113,13 @@ fn embed_server_tree() {
         );
         assert!(
             stray.is_empty(),
-            "files of the server's tree that git does not track, or that lie outside the repository (git add them): {stray:?}"
+            "files of the {folder} tree that git does not track, or that lie outside the repository (git add them): {stray:?}"
         );
     }
 
     // A file added to a folder of the tree moves the folder's time, not a file's. A change of
     // only a file's mode moves no time Cargo watches: touch the file.
-    let mut watched = BTreeSet::from([server]);
+    let mut watched = BTreeSet::from([root]);
     let mut source = String::from("&[\n");
     for entry in &entries {
         watched.insert(entry.source.parent().unwrap().to_path_buf());
@@ -131,7 +134,7 @@ fn embed_server_tree() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     fs::write(
-        PathBuf::from(env::var("OUT_DIR").unwrap()).join("server_tree_files.rs"),
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join(out),
         source,
     )
     .unwrap();
