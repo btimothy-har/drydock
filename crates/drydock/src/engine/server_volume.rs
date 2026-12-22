@@ -312,14 +312,17 @@ impl Engine<'_> {
             notes.push(format!(
                 "Vultr no longer has volume {name}: its item in 1Password is stale, and was left as it was"
             ));
-            if !(purged || attached) {
+            if ending != Ending::Done || !(purged || attached) {
                 return (ending, n);
             }
-            // The purge's or the attach's rows are done with nothing to do at Vultr.
+            // The rows that follow have nothing to do: an attach's are done, and a purge's are
+            // left without a mark, for its item stays.
             let more = group(&rows[n..]);
-            for step in first + n..first + n + more {
-                emit(Event::StepStarted { step });
-                emit(Event::StepDone { step });
+            if attached {
+                for step in first + n..first + n + more {
+                    emit(Event::StepStarted { step });
+                    emit(Event::StepDone { step });
+                }
             }
             return (ending, n + more);
         }
