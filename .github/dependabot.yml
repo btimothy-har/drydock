@@ -32,3 +32,23 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  - package-ecosystem: opentofu
+    directory: /recipe/server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      providers:
+        patterns: ["*"]
+
+  - package-ecosystem: opentofu
+    directory: /recipe/volume
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      providers:
+        patterns: ["*"]
