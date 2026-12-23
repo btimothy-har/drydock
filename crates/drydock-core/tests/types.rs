@@ -309,7 +309,9 @@ fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
         (
             "an unknown profile",
             check(Profile::try_from("Desk".to_owned()).map(drop)),
-            Some(r#"profile "Desk" must be one of base, identity, development, desk, private"#),
+            Some(
+                r#"profile "Desk" must be one of base, identity, development, desk, private, runtime, agents"#,
+            ),
         ),
         (
             "a package with a space",

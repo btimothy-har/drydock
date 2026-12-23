@@ -432,15 +432,19 @@ pub enum Profile {
     Development,
     Desk,
     Private,
+    Runtime,
+    Agents,
 }
 
 impl Profile {
-    const ALL: [Profile; 5] = [
+    const ALL: [Profile; 7] = [
         Profile::Base,
         Profile::Identity,
         Profile::Development,
         Profile::Desk,
         Profile::Private,
+        Profile::Runtime,
+        Profile::Agents,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -450,6 +454,8 @@ impl Profile {
             Profile::Development => "development",
             Profile::Desk => "desk",
             Profile::Private => "private",
+            Profile::Runtime => "runtime",
+            Profile::Agents => "agents",
         }
     }
 }

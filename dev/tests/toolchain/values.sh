@@ -68,7 +68,7 @@ for s in x86_64-linux aarch64-linux aarch64-darwin; do
 done
 
 # Every profile, on every system: it evaluates, and no activation entry fetches anything.
-all='{"profiles":["base","identity","development","desk","private"],
+all='{"profiles":["base","identity","development","desk","private","runtime","agents"],
   "identity":{"name":"Test One","email":"test1@example.test","signing_key":"ssh-ed25519 AAAAexample"},
   "private":{"address":"192.0.2.1","port":2222,"forwards":[]}}'
 values "$all"
@@ -110,6 +110,29 @@ case " $(cfg x86_64-linux config.home.packages 'map (p: p.pname or p.name)' | jq
   *" hello "*" git "* | *" git "*" hello "*) ;;
   *) fail "a named package and base's git are in the packages" ;;
 esac
+
+# The tool lists: what a profile holds, and that runtime and development share their tools.
+pkgs() { cfg "$1" config.home.packages 'map (p: p.pname or p.name)' | jq -r 'join(" ")'; }
+has() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
+for s in x86_64-linux aarch64-linux aarch64-darwin; do
+  values '{"profiles":["agents"]}'
+  have=$(pkgs "$s")
+  for p in omp pi-coding-agent claude-code; do has "$have" "$p" || fail "agents holds $p on $s"; done
+  [ "$(cfg "$s" config.home.sessionVariables.PI_SKIP_VERSION_CHECK)" = 1 ] || fail "agents switches pi's version check off on $s"
+  values '{"profiles":["runtime"]}'
+  have=$(pkgs "$s")
+  for p in nodejs pnpm bun uv podman podman-compose git-lfs; do has "$have" "$p" || fail "runtime holds $p on $s"; done
+  has "$have" go && fail "runtime holds no go on $s"
+  values '{"profiles":["runtime","development"]}'
+  drv "$s" >/dev/null || fail "runtime with development evaluates on $s: $(tail -5 "$dir/err")"
+  have=$(pkgs "$s")
+  for p in bun podman go cargo; do has "$have" "$p" || fail "runtime with development holds $p on $s"; done
+  for p in lazygit postgresql ruff neovim tmux; do has "$have" "$p" && fail "no profile but desk holds $p on $s"; done
+  values '{}'
+  have=$(pkgs "$s")
+  for p in wget ssh-copy-id; do has "$have" "$p" || fail "base holds $p on $s"; done
+  for p in neovim tmux; do has "$have" "$p" && fail "base holds no $p on $s"; done
+done
 
 # identity: a Mac signs with the key, Linux only names the author.
 values "$all"
