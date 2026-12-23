@@ -38,8 +38,8 @@ push() { jq -n --arg t "$(days_ago "$1")" --arg a "$(rev "$2")" '{timestamp: $t,
 commit() { jq -n --arg d "$(days_ago "$1")" --arg s "$(rev "$2")" '{sha: $s, commit: {committer: {date: $d}}}'; }
 
 # A new root with the real server lock, and a toolchain lock when asked, and the usual answers:
-# nixpkgs reached revision 1 just under 5 days ago, 2 just over, and 3 nine days ago, as GitHub
-# lists them, newest first; Home Manager's commit 8 is just under 5 days old and 7 just over.
+# nixpkgs reached revision 1 just under 3 days ago, 2 just over, and 3 nine days ago, as GitHub
+# lists them, newest first; Home Manager's commit 8 is just under 3 days old and 7 just over.
 setup() { # with-toolchain|server-only
   rm -rf "$dir/root" "$dir"/prefetch-*.json
   mkdir -p "$dir/root/dev" "$dir/root/server"
@@ -49,8 +49,8 @@ setup() { # with-toolchain|server-only
     mkdir "$dir/root/toolchain"
     cp "$repo/server/flake.lock" "$dir/root/toolchain/"
   fi
-  jq -s . <(push 4.9 1) <(push 5.1 2) <(push 9 3) >"$dir/nixpkgs.json"
-  jq -s . <(commit 4.9 8) <(commit 5.1 7) >"$dir/home-manager.json"
+  jq -s . <(push 2.9 1) <(push 3.1 2) <(push 9 3) >"$dir/nixpkgs.json"
+  jq -s . <(commit 2.9 8) <(commit 3.1 7) >"$dir/home-manager.json"
 }
 run() { (cd "$dir/root" && GH="$dir/gh" NIX="$dir/nix" dev/update-flake-lock.sh 2>&1); }
 lock_state() { cat "$dir/root"/*/flake.lock; }
@@ -101,10 +101,10 @@ bad_case() { # description, then the file to break and its content
 }
 bad_case "no push of the channel" nixpkgs.json '[]'
 bad_case "a channel answer that is not JSON" nixpkgs.json 'rate limited'
-bad_case "only pushes under 5 days old" nixpkgs.json "[{\"timestamp\":\"$(days_ago 4.9)\",\"after\":\"$(rev 1)\"}]"
+bad_case "only pushes under 3 days old" nixpkgs.json "[{\"timestamp\":\"$(days_ago 2.9)\",\"after\":\"$(rev 1)\"}]"
 bad_case "a push with a malformed date" nixpkgs.json "[{\"timestamp\":\"0\",\"after\":\"$(rev 1)\"}]"
 bad_case "no Home Manager commit" home-manager.json '[]'
-bad_case "only Home Manager commits under 5 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 4.9)\"}}}]"
+bad_case "only Home Manager commits under 3 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 2.9)\"}}}]"
 bad_case "a Home Manager commit with no date" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{}}]"
 bad_case "a Home Manager commit with a malformed date" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"0\"}}}]"
 bad_case "a prefetch of another revision" prefetch-home-manager.json "{\"locked\":{\"rev\":\"$(rev 9)\"}}"

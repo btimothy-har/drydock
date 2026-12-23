@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck -x -P SCRIPTDIR dev/scan dev/build-server.sh dev/check-crate-age.sh dev/check-flake-age.sh dev/test-groups dev/update-flake-lock.sh dev/tests/check-flake-age/run.sh dev/tests/crate-age/run.sh dev/tests/scan/run.sh dev/tests/test-groups/run.sh dev/tests/update-flake-lock/run.sh
+      - run: shellcheck -x -P SCRIPTDIR dev/scan dev/build-server.sh dev/check-crate-age.sh dev/check-flake-age.sh dev/check-pin-update.sh dev/test-groups dev/update-flake-lock.sh dev/tests/check-flake-age/run.sh dev/tests/check-pin-update/run.sh dev/tests/crate-age/run.sh dev/tests/scan/run.sh dev/tests/test-groups/run.sh dev/tests/update-flake-lock/run.sh
       - run: shellcheck -x -P SCRIPTDIR recipe/check.sh recipe/check-pins.sh
       - run: shellcheck -x -P SCRIPTDIR server/setup.sh crates/drydock-server/tests/container/run.sh crates/drydock-server/tests/container/scenario.sh
       - run: shellcheck -x -P SCRIPTDIR install.sh dev/tests/install/run.sh
@@ -41,6 +41,7 @@ jobs:
       - run: dev/tests/install/run.sh
       - run: dev/tests/test-groups/run.sh
       - run: dev/tests/check-flake-age/run.sh
+      - run: dev/tests/check-pin-update/run.sh
       - run: dev/tests/update-flake-lock/run.sh
       - run: dev/tests/toolchain/run.sh
       # The 5-day rule for crates: a crate younger than 5 days, or yanked, fails.
