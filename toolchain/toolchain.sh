@@ -31,14 +31,17 @@ nix() { "$nix" --extra-experimental-features 'nix-command flakes' "$@"; }
 # The tree is read-only here and its lock is complete: a stale lock must fail, not be written.
 hm() { nix run --no-update-lock-file "path:$tree#home-manager" -- "$@"; }
 
-# The closures of the old generations, taken before the switch adds one and the expiry removes
-# their links. A failed query only means less is removed.
+# The old generations other than the current one, and their closures, taken before the switch
+# adds one and the expiry removes their links. A failed query only means less is removed.
 : >"$work/held"
+: >"$work/older"
 if [ -d "$nix_profiles" ]; then
   current=$(readlink "$nix_profiles/home-manager" || true)
   find "$nix_profiles" -maxdepth 1 -name 'home-manager-*-link' -mmin +$((days * 1440)) | sort >"$work/old"
   while IFS= read -r link; do
-    [ "${link##*/}" = "${current##*/}" ] || "$nix_store" -qR "$link" >>"$work/held" || true
+    case ${link##*/} in "${current##*/}" | home-manager-*[!0-9]*-link) continue ;; esac
+    echo "$link" >>"$work/older"
+    "$nix_store" -qR "$link" >>"$work/held" || true
   done <"$work/old"
   # Home Manager expires a generation by its link's own time. The one current until this switch
   # may be the person's only way back, so it stays for 30 days from now. Like the queries, this
@@ -51,19 +54,40 @@ fi
 
 hm switch --no-update-lock-file --flake "path:$tree#toolchain@$system" -b backup
 
-# Names only what an old generation held and the store reported dead. A path that became live
-# since makes `nix store delete` refuse the whole call, so it stays one call, without
-# --ignore-liveness. `set -e` does not hold inside a function called from `if`, hence the returns.
+# Names only what an old generation held and the store reported dead, in one call, without
+# --ignore-liveness: Nix stops at a path that became live since, after deleting the ones before it.
+# `set -e` does not hold inside a function called from `if`, hence the returns.
 clean_up() {
   hm expire-generations "-$days days" || return 1
+  # Home Manager skips a generation whose store path is gone, so its link would stay for good.
+  while IFS= read -r link; do
+    [ -e "$link" ] || [ ! -L "$link" ] || rm "$link" || return 1
+  done <"$work/older"
   [ -s "$work/held" ] || return 0
   "$nix_store" --gc --print-dead >"$work/dead" || return 1
   sort -u "$work/held" >"$work/held.sorted" || return 1
   sort -u "$work/dead" >"$work/dead.sorted" || return 1
-  comm -12 "$work/held.sorted" "$work/dead.sorted" >"$work/remove" || return 1
+  comm -12 "$work/held.sorted" "$work/dead.sorted" >"$work/candidates" || return 1
+  [ -s "$work/candidates" ] || return 0
+  # Nix also refuses a dead path that a dead path left out of the call still refers to, such as
+  # a build never switched to: what those refer to stays.
+  xargs "$nix_store" -q --referrers-closure <"$work/candidates" >"$work/referrers" || return 1
+  sort -u "$work/referrers" >"$work/referrers.sorted" || return 1
+  comm -23 "$work/referrers.sorted" "$work/candidates" >"$work/blockers" || return 1
+  : >"$work/kept"
+  if [ -s "$work/blockers" ]; then
+    xargs "$nix_store" -qR <"$work/blockers" >"$work/kept" || return 1
+  fi
+  sort -u "$work/kept" >"$work/kept.sorted" || return 1
+  comm -23 "$work/candidates" "$work/kept.sorted" >"$work/remove" || return 1
   [ -s "$work/remove" ] || return 0
   nix store delete --stdin <"$work/remove" || return 1
 }
-if ! clean_up; then
-  echo "toolchain.sh: warning: removing old generations failed; the switch is done" >&2
+# drydock shows only the warning lines: the last three lines the clean-up wrote to standard error
+# go out as warnings, so the note says why.
+if ! clean_up 2>"$work/clean-up.err"; then
+  {
+    echo "toolchain.sh: warning: removing old generations failed; the switch is done"
+    tail -n 3 "$work/clean-up.err" | sed 's/^/toolchain.sh: warning: /'
+  } >&2
 fi
