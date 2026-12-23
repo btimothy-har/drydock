@@ -209,7 +209,7 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
 
 #[test]
 fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
-    let usage = "usage: drydock toolchain (<server> | --mac) [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
+    let usage = "usage: drydock toolchain (<server> | --local) [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
     let server_of = |profiles, packages, (dry_run, yes, json)| {
         Toolchain::Server(Request {
             action: Action::Toolchain {
@@ -257,12 +257,12 @@ fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
             )),
         ),
         (
-            "--mac --profile private --dry-run",
+            "--local --profile private --dry-run",
             Ok(mac_of(Some(vec![Profile::Private]), (true, false, false))),
         ),
-        ("--mac --yes", Ok(mac_of(None, (false, true, false)))),
+        ("--local --yes", Ok(mac_of(None, (false, true, false)))),
         ("", Err(usage)),
-        ("--mac orchard", Err(usage)),
+        ("--local orchard", Err(usage)),
         ("orchard extra", Err(usage)),
         ("orchard -- --profile desk", Err(usage)),
         ("orchard --region sgp", Err("unknown option --region")),
@@ -300,7 +300,7 @@ fn the_mac_is_refused_when_the_environment_does_not_say_whose_it_is() {
             _ => None,
         };
 
-        let parsed = toolchain::parse(&words("--mac"), env);
+        let parsed = toolchain::parse(&words("--local"), env);
 
         assert_eq!(parsed, Err(Error::failure(refused)), "{user:?} {home:?}");
     }
