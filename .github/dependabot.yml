@@ -5,8 +5,9 @@ version: 2
 # still fail it, and the pull request then waits for the next run.
 updates:
   # serde and serde_json are pinned exactly in drydock-core and again in the crates that depend on
-  # it by path, so they must move in all three together: one pull request for each. The other
-  # crates move together in one pull request for each directory.
+  # it by path. Dependabot resolves each directory alone, so it can only move them in drydock-core,
+  # which leaves the other two crates unable to build: they are bumped by hand, in all three
+  # crates together. The other crates move together in one pull request for each directory.
   - package-ecosystem: cargo
     directories:
       - /crates/drydock
@@ -16,10 +17,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 5
+    ignore:
+      - dependency-name: serde
+      - dependency-name: serde_json
     groups:
-      shared:
-        patterns: ["serde", "serde_json"]
-        group-by: dependency-name
       crates:
         patterns: ["*"]
 
