@@ -3,6 +3,7 @@
 
 use crossterm::event::KeyCode;
 use drydock::engine::VolumeAction;
+use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Step as PlanStep, Verb};
 use drydock::model::Defaults;
 use drydock::screen::{Home, Msg, Screen, Selected, Step};
@@ -11,7 +12,7 @@ use drydock_core::types::VolumeKind::{Performance, Standard};
 use drydock_core::types::{ServerName, VendorWord, VolumeName};
 
 use super::home::{server, shown, volume};
-use super::new_run::{preparing, started};
+use super::new_run::{done, finished, preparing, started};
 use super::new_server::plan_step;
 use super::*;
 
@@ -194,25 +195,94 @@ fn n_on_a_volume_row_opens_the_new_volume_form_saying_the_region_it_is_made_in()
 #[test]
 fn the_size_takes_up_to_nine_digits_and_nothing_else() {
     let typed = |c: char| press(c);
-    let table = [
-        ("in focus", vec![], "40_"),
-        ("a digit", vec![typed('5')], "405_"),
-        ("a backspace", vec![key(KeyCode::Backspace)], "4_"),
-        ("a letter", vec![typed('x')], "40_"),
-        ("a tenth digit", vec![typed('1'); 8], "401111111_"),
-    ];
-    for (case, keys, size) in table {
+    let new: fn() -> Screen = || {
         let mut screen = new_form();
         tabbed(&mut screen, 1);
+        screen
+    };
+    let grow: fn() -> Screen = grow_data1;
+    // (case, the form, the keys, its size row, its bar)
+    let table = [
+        ("in focus", new, vec![], "  Size      40_ GB", SIZE_BAR),
+        (
+            "a digit",
+            new,
+            vec![typed('5')],
+            "  Size      405_ GB",
+            SIZE_BAR,
+        ),
+        (
+            "a backspace",
+            new,
+            vec![key(KeyCode::Backspace)],
+            "  Size      4_ GB",
+            SIZE_BAR,
+        ),
+        (
+            "a letter",
+            new,
+            vec![typed('x')],
+            "  Size      40_ GB",
+            SIZE_BAR,
+        ),
+        (
+            "a tenth digit",
+            new,
+            vec![typed('1'); 8],
+            "  Size      401111111_ GB",
+            SIZE_BAR,
+        ),
+        (
+            "grow: a digit",
+            grow,
+            vec![typed('5')],
+            "  New size  5_ GB",
+            GROW_BAR,
+        ),
+        (
+            "grow: a backspace",
+            grow,
+            vec![typed('5'), typed('6'), key(KeyCode::Backspace)],
+            "  New size  5_ GB",
+            GROW_BAR,
+        ),
+        (
+            "grow: a letter",
+            grow,
+            vec![typed('x')],
+            "  New size  _ GB",
+            GROW_BAR,
+        ),
+        (
+            "grow: a tenth digit",
+            grow,
+            vec![typed('1'); 10],
+            "  New size  111111111_ GB",
+            GROW_BAR,
+        ),
+    ];
+    for (case, form, keys, size, bar) in table {
+        let mut screen = form();
 
         for key in keys {
             screen.key(key);
         }
 
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[3], format!("  Size      {size} GB"), "{case}");
-        assert_eq!(shown[23], format!("  {SIZE_BAR}"), "{case}");
+        assert_eq!(shown[3], size, "{case}");
+        assert_eq!(shown[23], format!("  {bar}"), "{case}");
     }
+}
+
+#[test]
+fn a_name_typed_wider_than_its_column_shows_its_end() {
+    let mut screen = new_form();
+    let typed = format!("{}end", "a".repeat(50));
+
+    type_text(&mut screen, &typed);
+
+    let tail = format!("  Name      {}end_", "a".repeat(45));
+    assert_eq!(rows(&screen, 80, 24)[2], tail);
 }
 
 #[test]
@@ -506,6 +576,38 @@ fn the_plan_of_a_new_volume_is_shown_and_y_runs_that_plan() {
 }
 
 #[test]
+fn a_volume_run_that_ends_goes_back_to_cloud_with_the_volume_read_again() {
+    let (mut screen, _) = asked_new();
+    screen.on(Msg::ServerPlanned(Ok(new_plan())));
+    screen.key(press('y'));
+    for event in [
+        preparing(),
+        started(0),
+        done(0),
+        started(1),
+        done(1),
+        finished(Ending::Done),
+    ] {
+        screen.on(event);
+    }
+    let mut read_again = harbor();
+    (read_again.volumes).push(volume("data2", 60, Standard, None));
+    screen.on(Msg::Ran(Ok(read_again)));
+    let bar = rows(&screen, 80, 24)[23].clone();
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    assert_eq!(
+        bar,
+        "  Enter or q back to Cloud   d details   l output   ? help"
+    );
+    assert!(is_stay(step));
+    let home = text(&screen);
+    assert!(home.starts_with(" drydock    [Cloud]"), "{home}");
+    assert!(home.contains("\n  data2 "), "{home}");
+}
+
+#[test]
 fn n_on_the_plan_of_a_new_volume_goes_back_to_home_with_the_mark_where_it_was() {
     let (mut screen, _) = asked_new();
     screen.on(Msg::ServerPlanned(Ok(new_plan())));
@@ -593,8 +695,11 @@ fn a_volume_run_prepares_before_its_first_step_even_one_a_killed_run_left() {
 
 #[test]
 fn ctrl_c_before_a_volume_run_prepares_asks_whether_to_stop_before_the_first_step() {
+    // A plan that leads with a row a killed run left still prepares first when it is a volume's.
+    let mut plan = new_plan();
+    (plan.steps).insert(0, PlanStep::volume_left_behind(&name("data2"), false));
     let (mut screen, _) = asked_new();
-    screen.on(Msg::ServerPlanned(Ok(new_plan())));
+    screen.on(Msg::ServerPlanned(Ok(plan)));
     screen.key(press('y'));
 
     screen.key(ctrl('c'));
@@ -623,6 +728,28 @@ fn g_opens_the_grow_form_saying_where_the_volume_is_and_takes_the_new_size() {
         );
         assert_eq!(rows(&screen, 80, 24)[3], "  New size  80_ GB", "{volume}");
     }
+}
+
+#[test]
+fn the_volume_row_of_a_form_shows_the_start_of_a_description_too_long_for_its_column() {
+    let mut home = harbor();
+    (home.servers).push(server("orchard-production-1", "machine ok", Vec::new()));
+    (home.volumes).push(volume(
+        "postgres-data-archive-2026",
+        40,
+        Performance,
+        Some("orchard-production-1"),
+    ));
+    let mut screen = on_data1(home);
+    screen.key(key(KeyCode::Down));
+    screen.key(key(KeyCode::Down));
+
+    screen.key(press('g'));
+
+    assert_eq!(
+        rows(&screen, 80, 24)[2],
+        "  Volume    postgres-data-archive-2026 (40 GB, performance, …"
+    );
 }
 
 #[test]
@@ -778,6 +905,40 @@ fn esc_on_a_volume_destroy_goes_back_to_home_with_the_mark_on_the_volume() {
 
     assert!(is_stay(step));
     assert_eq!(screen.selected(), Some(Selected::Volume(name("data1"))));
+}
+
+#[test]
+fn help_on_a_volume_destroy_says_the_volume_s_name_does_the_plan() {
+    let mut screen = destroy_review();
+
+    screen.key(press('?'));
+
+    let shown = text(&screen);
+    assert!(
+        shown.contains("  Enter        do the plan: the volume's name\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_volume_name_of_the_longest_length_typed_with_one_letter_more_is_refused() {
+    let longest = "abcdefghijklmnopqrstuvwxyz012345";
+    let mut home = harbor();
+    (home.volumes).push(volume(longest, 40, Performance, None));
+    let mut screen = on_data1(home);
+    screen.key(key(KeyCode::Down));
+    screen.key(key(KeyCode::Down));
+    screen.key(press('D'));
+    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    type_text(&mut screen, &format!("{longest}x"));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    assert!(is_stay(step));
+    assert_eq!(
+        rows(&screen, 80, 24)[23],
+        "  That is not the name; type it again: _   Esc cancel"
+    );
 }
 
 #[test]

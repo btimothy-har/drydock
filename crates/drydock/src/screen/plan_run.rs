@@ -21,7 +21,8 @@ use super::volume_form::VolumeForm;
 use super::{Home, Page, VolumeRow};
 
 // What a server's name can be at most, so a name typed past its own length is still the text
-// that was typed and is refused, never cut to the name.
+// that was typed and is refused, never cut to the name. A volume's name can be longer, so the
+// name asked for raises it.
 const LONGEST_NAME: usize = 31;
 
 /// What a plan and its run are for: an action of a server or of a volume, from Cloud, or this
@@ -292,7 +293,8 @@ impl Review {
                 typed.refused = true;
             }
             (_, Some(c))
-                if (c.is_ascii_alphanumeric() || c == '-') && typed.text.len() <= LONGEST_NAME =>
+                if (c.is_ascii_alphanumeric() || c == '-')
+                    && typed.text.len() <= LONGEST_NAME.max(name.len()) =>
             {
                 typed.text.push(c);
             }
