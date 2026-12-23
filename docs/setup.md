@@ -109,7 +109,7 @@ After the first start, and each time drydock opens while 1Password's SSH agent f
 | `DRYDOCK_VAULT` | the vault's name; `drydock` if not set |
 | `OP_ACCOUNT` | which 1Password account to use |
 | `DRYDOCK_TOFU` | where `tofu` is |
-| `DRYDOCK_OP`, `DRYDOCK_SSH`, `DRYDOCK_SSH_KEYGEN`, `DRYDOCK_SSH_AGENT`, `DRYDOCK_SSH_ADD`, `DRYDOCK_CURL`, `DRYDOCK_TAILSCALE` | where each of these programs is, if it isn't on your `PATH` |
+| `DRYDOCK_OP`, `DRYDOCK_SSH`, `DRYDOCK_SSH_KEYGEN`, `DRYDOCK_SSH_AGENT`, `DRYDOCK_SSH_ADD`, `DRYDOCK_CURL`, `DRYDOCK_TAILSCALE`, `DRYDOCK_GIT`, `DRYDOCK_SCUTIL` | where each of these programs is, if it isn't on your `PATH` |
 | `DRYDOCK_NIX` | the absolute path of `nix`, if it isn't at `/nix/var/nix/profiles/default/bin/nix` |
 | `XDG_STATE_HOME` | where drydock's folder on your Mac is (an absolute path) |
 
@@ -123,7 +123,7 @@ Nothing is kept in git. The vault holds:
 - one `volume <name>` item per volume, with its record and its OpenTofu state
 - the `operator` and `admin key` items
 - the `cloudflare` item, if you use public apps
-- the `personal` item, if you use the `identity` profile, and the `mac` item, if you give your Mac a [toolchain](toolchain.md)
+- one `mac <name>` item for each Mac you give a [toolchain](toolchain.md), named by its local host name
 
 On your Mac, drydock keeps a folder only you can read: `$XDG_STATE_HOME/drydock/`, or `~/.local/state/drydock/` if `XDG_STATE_HOME` isn't set to an absolute path. It holds:
 

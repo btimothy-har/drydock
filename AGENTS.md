@@ -9,7 +9,7 @@ drydock deploys virtual machines and the apps on them as a personal cloud: priva
 - `crates/drydock-server/`: the program that runs on a server
 - `recipe/`: OpenTofu for a server (`recipe/server/`, with its cloud-init template) and for a volume (`recipe/volume/`), each with its own tests
 - `server/`: what a server is built from: a Nix flake (`flake.nix`), `home/`, `units/` and `setup.sh`. `server/drydock-core/` and `server/drydock-server/` link to the crates
-- `toolchain/`: the Nix tree drydock puts on a machine for its account's tools: `flake.nix`, the profiles under `profiles/`, `machine/values.json` (what a machine is given) and `toolchain.sh`, which switches to it and removes old generations
+- `toolchain/`: the Nix tree drydock puts on a machine for its account's tools: `flake.nix`, the profiles under `profiles/`, what two profiles share under `shared/`, `machine/values.json` (what a machine is given) and `toolchain.sh`, which switches to it and removes old generations
 - `dev/`: the repository's own checks and their tests, and `dev/build-server.sh`
 - `install.sh`: installs the released Mac program, with its test in `dev/tests/install/run.sh`
 - `.github/workflows/`: CI, and the release build (`release.yml`)
@@ -48,10 +48,11 @@ dev/tests/crate-age/run.sh
 dev/tests/test-groups/run.sh
 dev/tests/install/run.sh                      # install.sh against a fake release, no network
 dev/tests/check-flake-age/run.sh
+dev/tests/check-pin-update/run.sh
 dev/tests/update-flake-lock/run.sh
 dev/tests/toolchain/run.sh                    # toolchain.sh against stand-in nix, nix-store and uname
 dev/check-crate-age.sh crates/<crate>/Cargo.lock
-dev/check-flake-age.sh                        # a Nix input under 5 days old, or server/ and toolchain/ locks that differ
+dev/check-flake-age.sh                        # a Nix input under 3 days old, or server/ and toolchain/ locks that differ
 shellcheck -x -P SCRIPTDIR <each script: install.sh, and those under dev/, recipe/, server/, toolchain/ and crates/drydock-server/tests/container/>
 ```
 
@@ -61,22 +62,24 @@ Three checks run on changes to what they cover:
 
 - `recipe/check.sh` validates and tests the OpenTofu recipes with mocked providers, and checks the cloud-init template. It needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry. CI only runs shellcheck on it, so run it yourself when you change `recipe/`.
 - `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). It runs when `crates/`, `server/` or `recipe/server/pins.json` change.
-- `.github/workflows/toolchain.yml` runs `dev/tests/toolchain/values.sh` (needs nix, jq, git and network) and builds `toolchain@x86_64-linux` with base alone and with every profile. It runs when `toolchain/`, `dev/tests/toolchain/` or `recipe/server/pins.json` change, and the weekly lock updater starts it.
+- `.github/workflows/toolchain.yml` runs `dev/tests/toolchain/values.sh` (needs nix, jq, git and network) and builds `toolchain@x86_64-linux` with base alone and with every profile. It runs when `toolchain/`, `dev/tests/toolchain/` or `recipe/server/pins.json` change, and the daily lock updater starts it on its branch.
 
 ## Conventions
 
 - **No real accounts in tests.** Tests run stand-in programs instead. On the Mac, every program drydock starts can be replaced through a `DRYDOCK_<PROGRAM>` variable (`DRYDOCK_OP`, `DRYDOCK_TOFU`, `DRYDOCK_SSH`, `DRYDOCK_CURL` and so on; the list is `Program::env_var` in `crates/drydock-core/src/process/program.rs`), and the tests point them at stand-ins (`crates/drydock/tests/common/`). On the server, `DRYDOCK_ROOT` moves the root every path sits under, so tests run in a temporary folder. `DRYDOCK_SERVICES_DRAIN_WAIT` sets, in whole seconds, how long the server waits for services to drain (30 if unset).
 - **One place starts programs.** `crates/drydock-core/src/process.rs` is the only code that uses `std::process::Command`. A secret is a `Secret`, which can't be printed or put in an argument.
-- **Exact versions, and nothing brand new.** Dependencies in `Cargo.toml` are exact (`=1.0.228`) and CI builds with `--locked`. A crate released less than 5 days ago, or yanked, fails `dev/check-crate-age.sh`. The OpenTofu providers and the Nix installer are listed with their release date in `recipe/*/pins.json`, and `recipe/check-pins.sh` fails a version under 5 days old. Nix inputs in the flake locks are held to the same 5 days by `dev/check-flake-age.sh`.
+- **Exact versions, and nothing brand new.** Dependencies in `Cargo.toml` are exact (`=1.0.228`) and CI builds with `--locked`. A crate released less than 5 days ago, or yanked, fails `dev/check-crate-age.sh`. The OpenTofu providers and the Nix installer are listed with their release date in `recipe/*/pins.json`, and `recipe/check-pins.sh` fails a version under 5 days old. The Nix inputs in the flake locks follow a 3-day rule instead: `dev/check-flake-age.sh` fails one under 3 days old. What npm, pnpm, bun and uv install on a machine stays at 5 days, set in `toolchain/shared/runtime-tools.nix`.
 - **Lints.** Each crate sets `clippy::all = "deny"`. CI uses the runner's stable Rust; `crates/drydock` needs 1.89 or newer.
 - **Nothing personal or machine-specific.** The repository is public. `dev/scan` fails on an email, a path into a user's home folder, a key, an IP address, a tailnet name or a ticket reference, in files and in the messages and added lines of a pull request's commits. Use example names (`test1`, `web.example.com`) and reserved addresses. An allowed exception is a line in `dev/scan-allow`.
 - **Commits and pull requests.** Sign your commits. Pull requests are squash merged, so the title becomes the commit subject on `main`: a short sentence that starts with a verb, such as "Grow the filesystem on the server after storage grow of an attached volume". GitHub adds the pull request's number.
 
 ## Pinned Nix packages
 
-`server/flake.lock` and `toolchain/flake.lock` pin the same revisions of nixpkgs and Home Manager. Every Monday, `.github/workflows/update-flake-lock.yml` runs `dev/update-flake-lock.sh`, which moves both locks to the newest revisions at least 5 days old. It commits them to the branch `automation/update-flake-lock` and starts CI, the container check and the toolchain check there. It can also be started by hand.
+`server/flake.lock` and `toolchain/flake.lock` pin the same revisions of nixpkgs and Home Manager. Every day, `.github/workflows/update-flake-lock.yml` runs `dev/update-flake-lock.sh`, which moves both locks to the newest nixpkgs revision its channel has held for 3 days and the newest Home Manager commit at least 3 days old. `dev/check-pin-update.sh` then fails the run unless only the two locks changed, and in them only `rev`, `narHash` and `lastModified`; each new revision is on its input's branch; and the profiles of the newest published release that carries a toolchain still evaluate with the new pin on every system (skipped while no release carries one). The workflow commits the locks to the branch `automation/update-flake-lock` and starts CI, the container check and the toolchain check there. It can also be started by hand.
 
-The workflow doesn't open the pull request: GitHub lets a workflow do that only with the repository setting "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), which is off. Until then, the run's summary links to the page that opens it. With the setting on, the workflow's `propose` job needs `pull-requests: write` and a `gh pr create --draft` step.
+The workflow's `propose` job doesn't open the pull request: the run's summary links to the page that opens it. Its `merge` job does nothing unless the repository variable `UPDATE_FLAKE_LOCK_MERGE` is `true`. Then it waits for the three checks, opens the pull request and squash merges it. It needs two settings as well: "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), and a ruleset on `main` that lets the workflow's change in.
+
+When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on `main` (`crates/drydock/src/toolchain_pin.rs`), so a pin merged there reaches every machine at its next `drydock toolchain`, without a release. drydock refuses that lock when its inputs differ from the lock it carries, so a change of inputs reaches machines only with a release.
 
 ## Release builds
 

@@ -6,35 +6,46 @@ A toolchain is the set of tools and settings drydock gives the account you work 
 
 | Profile | Everywhere | On a Mac, also |
 |---|---|---|
-| `base`, always on | git with plain defaults and no name or email, delta; gh, op, curl, jq, ripgrep, fd, fzf, bat, tree, htop, neovim, zoxide, tldr; tmux; bash and zsh set up, with your login shell left as it is | Nix before Homebrew on the `PATH`; OpenTofu, which drydock needs |
-| `identity` | your name and email in git | commit signing with your key in 1Password |
-| `development` | node with pnpm as `npm`, bun, uv, go, rust, ruby, the postgresql client, gnupg, git-lfs, lazygit, podman, tlaplus, universal-ctags, overmind, ruff; on a server, also herdr-core. npm, pnpm, bun, `uv tool`, `uvx` and `uv pip` install nothing released less than 5 days ago; uv's project commands, cargo, go and gem have no such limit | pinentry, cmake, ninja, act, actionlint, wget, ssh-copy-id |
-| `desk` | a prompt (starship), tmux settings, lsd, ov as the pager for git and bat, yazi as file manager (`y`), lazygit's look and `lg` (lazygit that leaves you in the folder you left it in), carapace completions, vim settings, `cat` as bat, yubikey-manager, speedtest | monospace fonts, and settings files for the Ghostty terminal and Herdr. It doesn't install either app |
+| `base`, always on | git with plain defaults and no name or email, delta; gh, op, curl, jq, ripgrep, fd, fzf, bat, tree, htop, zoxide, tldr, wget, ssh-copy-id; bash and zsh set up, with your login shell left as it is | Nix before Homebrew on the `PATH`; OpenTofu, which drydock needs |
+| `identity` | your name and email in git, taken from the Mac you run drydock on: see [your name and email in git](#your-name-and-email-in-git) | |
+| `runtime` | node with pnpm as `npm`, bun, uv, podman, podman-compose, git-lfs. npm, pnpm, bun, `uv tool`, `uvx` and `uv pip` install nothing released less than 5 days ago; uv's project commands have no such limit | |
+| `development` | everything in `runtime`, and go, rust, ruby, gnupg, tlaplus, universal-ctags, overmind. cargo, go and gem have no release-age limit | cmake, ninja, act, actionlint |
+| `agents` | the coding agents omp, Pi and Claude Code. None of them can update itself: they move with the pinned packages. Claude Code and Pi have their own update check turned off; omp still says when a newer release is out, which only your own omp settings can turn off | |
+| `desk` | a prompt (starship), lsd, ov as the pager for git and bat, yazi as file manager (`y`), lazygit with its look set, carapace completions, vim settings, `cat` as bat, yubikey-manager, speedtest | monospace fonts, and settings files for the Ghostty terminal and Herdr. It doesn't install either app |
 | `private` | nothing on a server: a server is on your tailnet from its first start | an ssh server for your account, on your Mac's Tailscale address only, with key login only: `ssh -p 2222 <you>@<your Mac's Tailscale name>`, with a key listed in `~/.ssh/authorized_keys` on the Mac |
 
-`--package <name>` adds any other package from [nixpkgs](https://search.nixos.org/packages) by its attribute name. Unfree packages, marked so on that page, aren't allowed.
+`--package <name>` adds any other package from [nixpkgs](https://search.nixos.org/packages) by its attribute name. Unfree packages, marked so on that page, aren't allowed. Some tools are in no profile, such as herdr-core: add them with `--package`, as in `--package herdr-core`.
 
 If `base` finds `~/.config/op/plugins.sh`, every shell loads it. `op plugin init gh` writes that file and lets the GitHub client take its token from 1Password.
 
-## Your details in 1Password
+Everything a toolchain holds is readable by every account on its machine.
 
-`identity` reads the item `personal` in the vault, a Secure Note with these fields in its section `git`:
+## Your name and email in git
 
-| Field | Value |
-|---|---|
-| `name` | your name, as git shows it |
-| `email` | your email |
-| `signing key` | optional, used on a Mac only: the public half of an SSH key kept in 1Password, one line such as `ssh-ed25519 AAAA…`. A mistyped key stops only the Mac's `identity` |
+`identity` sets git's name and email for the account a toolchain is for: yours on your Mac, `admin` on a server. drydock reads them from git on the Mac you run it on, from your `~/.gitconfig` or `~/.config/git/config`, and sets `user.name` and `user.email` in that account's plain `~/.gitconfig`. Every other setting in that file stays as it is.
 
-If the item doesn't exist yet, the plan has one row, `1Password create item: personal (empty: fill in name and email in its section git)`. Answer `y` and drydock makes the item empty and stops, without touching any server:
+If git on your Mac has no name or email, the plan stops before it changes anything and asks you to set them:
 
-> fill in "name" and "email" in the section "git" of the item "personal", then run the same command again
+```sh
+git config --global user.name "<your name>"
+git config --global user.email <your email>
+```
 
-Fill in the fields and run the same command again. Until both are filled in, the plan stops with the same request.
+Then run the same command again.
 
-Your Mac signs commits through the 1Password app, so the private key never leaves 1Password. Servers don't sign.
+The plan shows the step as the row `git: <name> <<email>>`, just before the toolchain is switched. drydock writes `~/.gitconfig` only when a value changes. On your Mac, if `~/.gitconfig` is a link, as an earlier Home Manager setup leaves it, drydock first replaces it with a plain file with the same settings.
 
-Everything a toolchain holds is readable by every account on its machine. On a server with `identity`, every app's account can read your name and email.
+No profile sets up commit signing. To sign your commits on your Mac, set it up in the 1Password app, which adds its own settings to your `~/.gitconfig`; drydock keeps them. Servers don't sign.
+
+## The packages' versions
+
+Every package comes from one pinned revision of nixpkgs and of Home Manager, in `toolchain/flake.lock` in drydock's repository. Each day, the repository moves that pin to the newest revisions at least 3 days old. Each time drydock plans a toolchain, it reads the pin from the repository's `main` branch, so a machine gets the newest pin without a new drydock.
+
+The toolchain row of a plan names the pin by the day of its nixpkgs, such as `toolchain: base, private · packages of 17 Dec`. When a change moves the machine to another day, the row ends with `now <day>`, the day of the packages the machine has now.
+
+drydock takes the pin on `main` only if it pins the same sources as the pin drydock carries, each at a full revision with its hash, and none less than 3 days old. If `main` can't be reached or its pin is refused, drydock keeps the newer of the pin the machine last switched to and the one it carries, and the row says why, such as `main could not be reached: kept the newest known`.
+
+A newer pin can need a newer drydock. If a toolchain switch fails after the pin has moved, upgrade drydock and run the same command again.
 
 ## A server
 
@@ -55,7 +66,7 @@ drydock toolchain test1 --profile development
 - `base` and `private` are always on a server, so you don't need to give them.
 - The lists are kept in the server's item, in its section `machine`, in the fields `profiles` and `packages`, as names separated by commas, such as `development, desk`. You can edit them there, then run `drydock toolchain <server>`.
 - The plan says what changes: `install` the first time, `change` with the old and new versions, or `check … (unchanged)`, when nothing on the server changes.
-- A newer drydock doesn't touch a server's toolchain until you run `drydock toolchain` for it.
+- Neither a newer drydock nor a newer pin touches a server's toolchain until you run `drydock toolchain` for it.
 
 The toolchain goes on the `admin` account only, without sudo. It doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
 
@@ -69,7 +80,7 @@ Before the first run:
 
 1. Install [Nix](https://nixos.org/download/). drydock runs it from `/nix/var/nix/profiles/default/bin/nix`; if yours is elsewhere, set `DRYDOCK_NIX` to its absolute path.
 2. For `private`, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings. `DRYDOCK_TAILSCALE` names another `tailscale`.
-3. For signing with `identity`, import your SSH key into 1Password as an SSH Key item, and have the [1Password app](https://1password.com/downloads/mac) in `/Applications`: its signing helper signs your commits.
+3. For `identity`, set your name and email in git on your Mac, as in [your name and email in git](#your-name-and-email-in-git).
 4. If a shell file of yours holds a token or key in plain text, move it into a 1Password item and use it through `op`: a shell plugin, `op run` or an Environment.
 
 Then run:
@@ -78,15 +89,15 @@ Then run:
 drydock toolchain --mac --profile identity --profile development --profile desk
 ```
 
-Run it as your own account, without sudo. Without Nix, drydock stops before it reads anything and says where to get it. The first run with `identity` makes the item `personal` and stops. Fill in `name`, `email` and `signing key` (the public half of your key, one line starting `ssh-`), as in [your details](#your-details-in-1password), and run the same command again.
+Run it as your own account, without sudo. Without Nix, drydock stops before it reads anything and says where to get it.
 
 drydock shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address for every plan and never keeps it in 1Password. It refuses an address that isn't one Tailscale gives out.
 
 If drydock is stopped during a switch, the switch keeps running. Until it ends, the next run says so and asks you to run the same command again when it ends.
 
-Your Mac's lists are kept in the item `mac`, which drydock makes the first time. With no profile given then, the Mac gets `base` only. One `mac` item serves every Mac you use, so on a new Mac you install the prerequisites and drydock, and run `drydock toolchain --mac`.
+Your Mac's lists are kept in the item `mac <name>`, where `<name>` is your Mac's local host name (System Settings › General › Sharing) in lowercase. drydock makes the item the first time. With no profile given then, the Mac gets `base` only. Each Mac has its own item, so two Macs that share a vault keep their own lists. An item titled `mac` alone, from an earlier drydock, is ignored. If your Mac has no local host name, or one that isn't letters, digits and dashes, 63 at most, the plan stops and says so.
 
-`mac` holds `profiles` and `packages` in its section `machine`, as on a server. For `private`, you can add fields to its section `private`:
+The item holds `profiles` and `packages` in its section `machine`, as on a server. For `private`, you can add fields to its section `private`:
 
 | Field | Value |
 |---|---|
