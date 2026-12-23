@@ -1,7 +1,9 @@
-//! `drydock toolchain --mac`: the plan read from the item `mac` and the marker in drydock's
-//! folder, the tree written there with its values and switched by `toolchain.sh`, and the
-//! address of the profile `private` read from Tailscale. Stand-ins for `op`, `nix`, `sh` and
-//! `tailscale`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale.
+//! `drydock toolchain --mac`: the plan read from the item `mac <name>` and the marker in drydock's
+//! folder, the pin read from main, the tree written there with its values and switched by
+//! `toolchain.sh`, the address of the profile `private` read from Tailscale, and git's name and
+//! email the profile `identity` sets in `~/.gitconfig`. Stand-ins for `op`, `curl`, `nix`, `sh`,
+//! `scutil`, `tailscale` and `git`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale,
+//! nor git on the person's own settings, nor reaches main.
 
 mod common;
 mod engine_rig;
@@ -12,35 +14,43 @@ use std::io::Cursor;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{FakeOp, runner_of};
 use drydock::commands::server::{Request, drive};
 use drydock::engine::event::{Ending, Event};
-use drydock::engine::plan::{Account, PERSONAL, Plan, Step, Verb};
+use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Engine, Mac};
 use drydock::op::Item;
+use drydock::screen::Workers;
 use drydock::store::{OnePasswordStore, Store, Want};
+use drydock::toolchain_pin::date_of;
 use drydock::workdir::Workdir;
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
-use drydock_core::types::{Package, Profile};
+use drydock_core::types::{MacName, Package, Profile};
 use engine_rig::vault::VAULT_OP;
-use engine_rig::{operator_item, story, what_failed};
+use engine_rig::{MAIN_DATE, main_lock, operator_item, story, what_failed};
 use serde_json::{Value, json};
-use support::{mac_by_hand, personal_by_hand, settings};
+use support::{mac_by_hand, settings};
 
-const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest test1";
 // Whose Mac it is: a folder that is there, owned by the account running the tests.
 const HOME: &str = env!("CARGO_MANIFEST_DIR");
 
+const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
+
 // Records each run and the tree's values, fails with the status the knob `sh-fails` holds, and
-// else says what the knob `sh-says` holds on standard error.
+// else says what the knob `sh-says` holds on standard error. As Home Manager does with the links
+// an earlier generation left, it removes the stand-in git's `~/.gitconfig` when that is a link,
+// and what the link points to.
 const SH: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 echo "$@" >>"$d/sh-calls"
 cp "$(dirname "$1")/machine/values.json" "$d/sh-values"
 if [ -f "$d/sh-fails" ]; then echo "error: boom" >&2; exit "$(cat "$d/sh-fails")"; fi
 if [ -f "$d/sh-says" ]; then cat "$d/sh-says" >&2; fi
+g="$d/git-home/.gitconfig"
+if [ -L "$g" ]; then rm -f "$(readlink "$g")" "$g"; fi
 # A detached switch writes to a file beside the tree, which a later run can find locked.
 if [ -f "$(dirname "$(dirname "$1")")/toolchain.out" ]; then echo "$@" >>"$d/sh-detached"; fi
 "#;
@@ -52,6 +62,26 @@ echo "$@" >>"$d/tailscale-calls"
 cat "$d/tailscale-out" 2>/dev/null
 exit "$(cat "$d/tailscale-status" 2>/dev/null || echo 0)"
 "#;
+
+// Prints the knob `scutil-out` ("Desk1" when absent); fails when the knob `scutil-fails` is there.
+const SCUTIL: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+cat "$d/scutil-out" 2>/dev/null || echo Desk1
+if [ -f "$d/scutil-fails" ]; then exit 1; fi
+"#;
+
+// Main's lock: prints the knob `lock-out` and exits with `lock-status` (0 when absent); each read
+// is a line of `lock-reads`, its arguments.
+const CURL: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >>"$d/lock-reads"
+cat "$d/lock-out" 2>/dev/null
+exit "$(cat "$d/lock-status" 2>/dev/null || echo 0)"
+"#;
+
+fn desk1() -> MacName {
+    MacName::try_from("desk1".to_owned()).unwrap()
+}
 
 struct Rig {
     fake: FakeOp,
@@ -86,15 +116,18 @@ fn rig_with(nix: Option<&str>, tailscale: bool) -> Rig {
     // Answers with the knob `id-out`, else with the number of the account that owns `HOME`.
     let uid = fs::metadata(HOME).unwrap().uid();
     let id = format!("#!/bin/sh\ncat \"$(dirname \"$0\")/id-out\" 2>/dev/null || echo {uid}\n");
-    fake.script("op-ssh-sign", "#!/bin/sh\nexit 0\n");
     let runner = runner_of(&[
         ("DRYDOCK_SH", &fake.script("sh", SH)),
         ("DRYDOCK_NIX", &nix),
         ("DRYDOCK_TAILSCALE", &tailscale),
         ("DRYDOCK_ID", &fake.script("id", &id)),
+        ("DRYDOCK_GIT", &fake.git()),
+        ("DRYDOCK_SCUTIL", &fake.script("scutil", SCUTIL)),
+        ("DRYDOCK_CURL", &fake.script("curl", CURL)),
     ]);
     let workdir = Workdir::new(fake.path().parent().unwrap().join("work"));
     fs::write(fake.path().with_file_name("tailscale-out"), "100.64.0.1\n").unwrap();
+    fs::write(fake.path().with_file_name("lock-out"), main_lock(MAIN_DATE)).unwrap();
     Rig {
         fake,
         store,
@@ -152,9 +185,19 @@ fn row(account: Account, verb: Verb, target: &str) -> Step {
 
 impl Rig {
     fn engine(&self) -> Engine<'_> {
-        let mut engine = Engine::new(&self.runner, &self.store, &self.workdir, &self.item);
-        engine.signing_helper = self.fake.path().with_file_name("op-ssh-sign");
-        engine
+        Engine::new(&self.runner, &self.store, &self.workdir, &self.item)
+    }
+
+    // The Mac of `profiles` whose home is the stand-in git's, with git's name and email where
+    // Home Manager writes them.
+    fn mac_with_git(&self, profiles: &[Profile]) -> Mac {
+        let home = self.fake.git_home();
+        fs::create_dir_all(home.join(".config/git")).unwrap();
+        fs::write(home.join(".config/git/config"), GIT_SET).unwrap();
+        Mac {
+            home: home.display().to_string(),
+            ..mac(Some(profiles), None)
+        }
     }
 
     fn plan(&self, mac: &Mac) -> Result<Plan> {
@@ -192,9 +235,12 @@ impl Rig {
     }
 
     fn mac_item(&self) -> Option<drydock::model::MacFile> {
-        (OnePasswordStore::new(self.fake.child()).load(&Want::default()))
-            .unwrap()
-            .mac
+        (OnePasswordStore::new(self.fake.child()).load(&Want {
+            mac: Some(desk1()),
+            ..Want::default()
+        }))
+        .unwrap()
+        .mac
     }
 
     fn marker(&self) -> Option<String> {
@@ -205,9 +251,10 @@ impl Rig {
 #[test]
 fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
     let rig = rig();
+    let action = rig.mac_with_git(&[Profile::Desk, Profile::Private, Profile::Identity]);
     let dry_run = |json| {
         let request = Request {
-            action: mac(Some(&[Profile::Desk, Profile::Private]), None),
+            action: action.clone(),
             dry_run: true,
             yes: true,
             json,
@@ -229,7 +276,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 
     assert_eq!(
         text,
-        "Toolchain of this Mac\n1. 1Password record item: mac\n2. this Mac install toolchain: base, desk, private\n"
+        "Toolchain of the Mac desk1\n1. 1Password record item: mac desk1\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity · packages of 17 Dec\n"
     );
     let rows: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][1]["account"], "mac");
@@ -237,6 +284,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
     assert!(!rig.workdir.root().join("toolchain").exists());
     assert_eq!(rig.marker(), None);
     assert_eq!(rig.recorded("sh-calls"), "");
+    assert!(!rig.fake.git_home().join(".gitconfig").exists());
 }
 
 #[test]
@@ -271,13 +319,17 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
     let again = rig.plan(&mac(None, None)).unwrap();
     let changed = rig.plan(&mac(None, Some(&["jq"]))).unwrap();
 
-    let record = row(Account::OnePassword, Verb::Record, "item: mac");
-    assert_eq!(first.title, "Toolchain of this Mac");
+    let record = row(Account::OnePassword, Verb::Record, "item: mac desk1");
+    assert_eq!(first.title, "Toolchain of the Mac desk1");
     assert_eq!(
         first.steps,
         [
             record.clone(),
-            row(Account::Mac, Verb::Install, "toolchain: base")
+            row(
+                Account::Mac,
+                Verb::Install,
+                "toolchain: base · packages of 17 Dec"
+            )
         ]
     );
     assert_eq!(
@@ -285,7 +337,7 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
         [row(
             Account::Mac,
             Verb::Check,
-            "toolchain: base (unchanged)"
+            "toolchain: base · packages of 17 Dec (unchanged)"
         )]
     );
     let verbs: Vec<_> = changed.steps.iter().map(|s| (&s.target, s.verb)).collect();
@@ -293,34 +345,221 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
     assert_eq!(verbs[1].1, Verb::Change);
 }
 
+// When the carried lock's packages were committed, which moves with every update of the pins.
+fn carried() -> u64 {
+    let lock: Value = serde_json::from_slice(drydock::toolchain_tree::lock()).unwrap();
+    lock["nodes"]["nixpkgs"]["locked"]["lastModified"]
+        .as_u64()
+        .unwrap()
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+// Main's lock with `edit` made to it.
+fn edited(edit: impl Fn(&mut Value)) -> String {
+    let mut lock: Value = serde_json::from_str(&main_lock(MAIN_DATE)).unwrap();
+    edit(&mut lock);
+    lock.to_string()
+}
+
+#[test]
+fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_one() {
+    let kept = |why: &str| {
+        format!(
+            "toolchain: base · packages of {} ({why}: kept the newest known)",
+            date_of(carried())
+        )
+    };
+    let refused = |reason: &str| kept(&format!("main's pin was refused ({reason})"));
+    let incomplete = refused("an input lacks a full revision, hash or date");
+    let hm = |field: &str| format!("/nodes/home-manager/locked/{field}");
+    for (case, served, status, target) in [
+        (
+            "main's lock",
+            main_lock(MAIN_DATE),
+            "0",
+            "toolchain: base · packages of 17 Dec".to_owned(),
+        ),
+        (
+            "a captive portal's page",
+            "<html><body>Sign in to the network</body></html>".to_owned(),
+            "0",
+            refused("it is not a lock"),
+        ),
+        (
+            "another owner in nixpkgs' locked",
+            edited(|l| l["nodes"]["nixpkgs"]["locked"]["owner"] = "someone".into()),
+            "0",
+            refused("its inputs are not drydock's"),
+        ),
+        (
+            "a short revision",
+            edited(|l| *l.pointer_mut(&hm("rev")).unwrap() = "abc123".into()),
+            "0",
+            incomplete.clone(),
+        ),
+        (
+            "a hash of another kind",
+            edited(|l| *l.pointer_mut(&hm("narHash")).unwrap() = "md5-AAAA".into()),
+            "0",
+            incomplete.clone(),
+        ),
+        (
+            "no date",
+            edited(|l| {
+                l.pointer_mut("/nodes/home-manager/locked")
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("lastModified");
+            }),
+            "0",
+            incomplete,
+        ),
+        (
+            "a lock not quite 3 days old",
+            main_lock(now() - 3 * 86_400 + 600),
+            "0",
+            refused("it is under 3 days old"),
+        ),
+        (
+            "main out of reach",
+            String::new(),
+            "6",
+            kept("main could not be reached"),
+        ),
+    ] {
+        let rig = rig();
+        rig.knob("lock-out", &served);
+        rig.knob("lock-status", status);
+
+        let plan = rig.plan(&mac(None, None)).unwrap();
+
+        assert_eq!(
+            plan.steps[1],
+            row(Account::Mac, Verb::Install, &target),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn out_of_reach_of_main_a_mac_switches_to_the_newer_of_the_pin_it_switched_to_and_the_carried_one()
+{
+    let carried_lock = String::from_utf8(drydock::toolchain_tree::lock().to_vec()).unwrap();
+    let newer = main_lock(now() - 3 * 86_400 - 60);
+    // (case, the lock the last switch was given, what the tree holds of it after, what is switched
+    // to)
+    let older = main_lock(carried() - 86_400);
+    let edited = main_lock(now() - 3 * 86_400 - 120);
+    for (case, switched, held, wanted) in [
+        ("a newer pin", &newer, &newer, &newer),
+        ("an older pin", &older, &older, &carried_lock),
+        (
+            "a lock edited after the switch",
+            &newer,
+            &edited,
+            &carried_lock,
+        ),
+    ] {
+        let rig = rig();
+        rig.knob("lock-out", switched);
+        rig.run(&mac(None, None));
+        let lock = rig.workdir.root().join("toolchain/flake.lock");
+        fs::write(&lock, held).unwrap();
+        rig.knob("lock-status", "6");
+
+        rig.run(&mac(None, None));
+
+        assert_eq!(&fs::read_to_string(&lock).unwrap(), wanted, "{case}");
+    }
+}
+
+#[test]
+fn a_plan_and_its_run_on_one_engine_read_main_once_over_https_alone() {
+    let rig = rig();
+    let engine = rig.engine();
+    let plan = engine.plan_mac(&mac(None, None)).unwrap();
+
+    let ending = engine
+        .run_mac(&mac(None, None), &plan, &mut |_| {}, &|| false)
+        .unwrap();
+
+    assert_eq!(ending, Ending::Done);
+    assert_eq!(
+        rig.recorded("lock-reads"),
+        "--disable --silent --fail --proto =https --max-time 20 --max-filesize 1000000 \
+         https://raw.githubusercontent.com/btimothy-har/drydock/main/toolchain/flake.lock\n"
+    );
+}
+
+#[test]
+fn a_screen_reads_main_again_at_each_plan_and_its_run_shares_the_read_of_its_plan() {
+    let rig = rig();
+    let mut workers = Workers::new();
+    let mac = mac(None, None);
+    let first = rig.engine().with_main_pin(workers.plan_main_pin());
+    first.plan_mac(&mac).unwrap();
+    let second = rig.engine().with_main_pin(workers.plan_main_pin());
+    let plan = second.plan_mac(&mac).unwrap();
+
+    let run = rig.engine().with_main_pin(workers.main_pin());
+    run.run_mac(&mac, &plan, &mut |_| {}, &|| false).unwrap();
+
+    assert_eq!(rig.recorded("lock-reads").lines().count(), 2);
+}
+
+#[test]
+fn a_curl_that_cannot_start_fails_the_plan_and_the_next_plan_reads_main_again() {
+    let rig = rig();
+    let engine = rig.engine();
+    let curl = rig.fake.path().with_file_name("curl");
+    fs::remove_file(&curl).unwrap();
+
+    let failed = engine.plan_mac(&mac(None, None)).unwrap_err();
+    rig.fake.script("curl", CURL);
+    let plan = engine.plan_mac(&mac(None, None)).unwrap();
+
+    assert_eq!(failed.to_string(), "cannot run curl");
+    assert_eq!(
+        plan.steps[1],
+        row(
+            Account::Mac,
+            Verb::Install,
+            "toolchain: base · packages of 17 Dec"
+        )
+    );
+}
+
 #[test]
 fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the_marker() {
     let rig = rig();
-    rig.by_hand(&personal_by_hand(&[
-        "git.name[text]=Test One",
-        "git.email[text]=test1@example.com",
-        &format!("git.signing key[text]={KEY}"),
-    ]));
     let stale = rig.workdir.root().join("toolchain/profiles/old.nix");
     fs::create_dir_all(stale.parent().unwrap()).unwrap();
     fs::write(&stale, "{ }").unwrap();
 
-    let (ending, events) = rig.run(&mac(
-        Some(&[Profile::Identity, Profile::Base]),
-        Some(&["jq"]),
-    ));
+    let (ending, events) = rig.run(&mac(Some(&[Profile::Desk, Profile::Base]), Some(&["jq"])));
 
     assert_eq!(story(&events), "start 0, done 0, start 1, done 1, Done");
     assert_eq!(ending, Ending::Done);
     let item = rig.mac_item().unwrap();
     assert_eq!(
         (item.profiles, item.packages.len()),
-        (vec![Profile::Identity], 1)
+        (vec![Profile::Desk], 1)
     );
     let tree = rig.workdir.root().join("toolchain");
     assert!(!stale.exists());
     let mode = fs::metadata(&tree).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(
+        fs::read_to_string(tree.join("flake.lock")).unwrap(),
+        main_lock(MAIN_DATE)
+    );
     assert_eq!(
         rig.recorded("sh-calls"),
         format!("{}\n", tree.join("toolchain.sh").display())
@@ -332,9 +571,8 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
             "version": 1,
             "user": "test1",
             "home": HOME,
-            "profiles": ["base", "identity"],
+            "profiles": ["base", "desk"],
             "packages": ["jq"],
-            "identity": {"name": "Test One", "email": "test1@example.com", "signing_key": KEY},
             "private": null,
         })
     );
@@ -342,7 +580,10 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
     let values = drydock_core::sha256::sha256_hex(rig.recorded("sh-values").as_bytes());
     assert_eq!(
         marker,
-        format!("{}\n{values}\n", drydock::toolchain_tree::name().as_str())
+        format!(
+            "{}\n{values}\n",
+            drydock::toolchain_tree::name_with(main_lock(MAIN_DATE).as_bytes()).as_str()
+        )
     );
     assert_eq!(rig.recorded("tailscale-calls"), "");
 }
@@ -378,7 +619,7 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
 
 #[test]
 fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
-    let hint = r#"the item mac holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac""#;
+    let hint = r#"the item mac desk1 holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac desk1""#;
     for (packages, said) in [(Some(&["jq"][..]), vec![hint]), (None, vec![])] {
         let rig = rig();
         rig.run(&mac(None, None));
@@ -397,7 +638,11 @@ fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
         assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Desk]);
         assert_eq!(
             rig.plan(&mac(None, None)).unwrap().steps,
-            [row(Account::Mac, Verb::Install, "toolchain: base, desk")]
+            [row(
+                Account::Mac,
+                Verb::Install,
+                "toolchain: base, desk · packages of 17 Dec"
+            )]
         );
     }
 }
@@ -410,7 +655,7 @@ fn private_gives_the_switch_the_address_tailscale_gives_and_the_items_port_and_f
     rig.by_hand(&[
         "item",
         "edit",
-        "mac",
+        "mac desk1",
         "--vault",
         "drydock",
         "private.port[text]=2200",
@@ -527,7 +772,7 @@ fn without_a_nix_that_runs_the_plan_and_the_run_are_refused_before_anything_is_r
         let nix = nix.display();
         let calls = rig.recorded("count");
         let shown = Plan {
-            title: "Toolchain of this Mac".to_owned(),
+            title: String::new(),
             steps: Vec::new(),
         };
 
@@ -556,7 +801,7 @@ fn a_run_as_root_or_with_another_accounts_home_is_refused_before_anything_is_rea
         rig.knob("id-out", &format!("{id}\n"));
         let calls = rig.recorded("count");
         let shown = Plan {
-            title: "Toolchain of this Mac".to_owned(),
+            title: String::new(),
             steps: Vec::new(),
         };
 
@@ -633,93 +878,116 @@ fn a_stop_ends_the_run_where_it_is_heard_and_switches_nothing_after_it() {
 }
 
 #[test]
-fn identity_without_an_item_personal_only_makes_it_empty_and_switches_nothing() {
-    let rig = rig();
-    let identity = mac(Some(&[Profile::Identity]), None);
-
-    let plan = rig.plan(&identity).unwrap();
-    let (ending, events) = rig.run(&identity);
-
-    assert_eq!(
-        plan.steps,
-        [row(Account::OnePassword, Verb::Create, PERSONAL)]
-    );
-    assert_eq!(ending, Ending::Stopped);
-    assert!(events.contains(&Event::Note {
-        message: r#"fill in "name" and "email" in the section "git" of the item "personal" (and "signing key", the public key your commits are signed with, to sign them on this Mac), then run the same command again"#.to_owned(),
-    }));
-    let personal = (OnePasswordStore::new(rig.fake.child()).load(&Want::default()))
-        .unwrap()
-        .personal;
-    assert!(personal.is_some());
-    assert_eq!(
-        (rig.mac_item(), rig.recorded("sh-calls")),
-        (None, String::new())
-    );
-}
-
-#[test]
-fn a_mistyped_signing_key_refuses_the_mac_toolchain_with_identity() {
-    let rig = rig();
-    rig.by_hand(&personal_by_hand(&[
-        "git.name[text]=Test One",
-        "git.email[text]=test1@example.com",
-        "git.signing key[text]=AAAAC3Nza mistyped",
-    ]));
-
-    let error = rig
-        .plan(&mac(Some(&[Profile::Identity]), None))
-        .unwrap_err();
-
-    assert_eq!(
-        error.to_string(),
-        "the item personal cannot be read: the field signing key of git is not valid; the profile identity reads it: correct the field in 1Password and run again"
-    );
-}
-
-#[test]
-fn a_signing_key_without_1passwords_signing_helper_that_runs_refuses_the_plan() {
-    // The profiles planned, whether `personal` has a signing key, and what is left of the
-    // stand-in helper. Only identity turns signing on.
-    for (profiles, key, helper) in [
-        (Profile::Identity, true, "missing"),
-        (Profile::Identity, true, "not runnable"),
-        (Profile::Identity, true, "a folder"),
-        (Profile::Identity, false, "missing"),
-        (Profile::Base, true, "missing"),
+fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_before_the_switch_and_keeps_the_rest() {
+    // Git's name and email in ~/.config/git/config, where Home Manager writes them, and
+    // ~/.gitconfig without them that holds the 1Password app's signing: a plain file, or a link
+    // into the Nix store as an earlier Home Manager generation leaves it, which the switch
+    // removes, and which may hold them already; or a plain file that gives the name twice.
+    let set = "[gpg]\n\tformat = ssh\n[user]\n\tname = Test One\n\temail = test1@example.com\n";
+    let gpg = "[gpg]\n\tformat = ssh\n";
+    let twice = "[gpg]\n\tformat = ssh\n[user]\n\tname = Test One\n[user]\n\tname = Test One\n";
+    let once =
+        "[gpg]\n\tformat = ssh\n[user]\n[user]\n\tname = Test One\n\temail = test1@example.com\n";
+    for (case, held, link, after) in [
+        ("a plain file", gpg, false, set),
+        ("a link", gpg, true, set),
+        ("a link that holds them already", set, true, set),
+        ("a plain file that gives the name twice", twice, false, once),
     ] {
         let rig = rig();
-        let mut fields = vec![
-            "git.name[text]=Test One".to_owned(),
-            "git.email[text]=test1@example.com".to_owned(),
-        ];
-        if key {
-            fields.push(format!("git.signing key[text]={KEY}"));
-        }
-        rig.by_hand(&personal_by_hand(
-            &fields.iter().map(String::as_str).collect::<Vec<_>>(),
-        ));
-        let path = rig.fake.path().with_file_name("op-ssh-sign");
-        match helper {
-            "missing" => fs::remove_file(&path).unwrap(),
-            "a folder" => {
-                fs::remove_file(&path).unwrap();
-                fs::create_dir(&path).unwrap();
-            }
-            _ => fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap(),
+        let identity = rig.mac_with_git(&[Profile::Identity]);
+        let home = rig.fake.git_home();
+        let stored = home.join("store-gitconfig");
+        fs::write(&stored, held).unwrap();
+        if link {
+            std::os::unix::fs::symlink(&stored, home.join(".gitconfig")).unwrap();
+        } else {
+            fs::copy(&stored, home.join(".gitconfig")).unwrap();
         }
 
-        let planned = rig.plan(&mac(Some(&[profiles]), None));
+        let plan = rig.plan(&identity).unwrap();
+        let (ending, _) = rig.run(&identity);
 
-        let refused = format!(
-            r#"commits on this Mac are signed with the 1Password app's helper {}, which is not there: install the 1Password app (https://1password.com/downloads/mac) in /Applications, or remove "signing key" from the item "personal""#,
-            path.display()
+        assert_eq!(
+            plan.steps,
+            [
+                row(Account::OnePassword, Verb::Record, "item: mac desk1"),
+                row(
+                    Account::Mac,
+                    Verb::Record,
+                    "git: Test One <test1@example.com>"
+                ),
+                row(
+                    Account::Mac,
+                    Verb::Install,
+                    "toolchain: base, identity · packages of 17 Dec"
+                ),
+            ],
+            "{case}"
         );
-        match profiles == Profile::Identity && key {
-            true => assert_eq!(planned.unwrap_err().to_string(), refused, "{helper}"),
-            false => assert!(planned.is_ok(), "{profiles:?}, key {key}: {planned:?}"),
-        }
+        assert_eq!(ending, Ending::Done, "{case}");
+        let gitconfig = home.join(".gitconfig");
+        assert!(
+            fs::symlink_metadata(&gitconfig).unwrap().is_file(),
+            "{case}"
+        );
+        assert_eq!(fs::read_to_string(&gitconfig).unwrap(), after, "{case}");
+        assert_eq!(fs::read_to_string(&stored).unwrap(), held, "{case}");
+        assert!(
+            !rig.workdir.root().join("gitconfig.edit").exists(),
+            "{case}"
+        );
+        assert_eq!(rig.values()["profiles"], json!(["base"]), "{case}");
+        assert_eq!(rig.values().get("identity"), None, "{case}");
     }
+}
+
+#[test]
+fn a_plain_gitconfig_that_holds_gits_name_and_email_is_left_as_it_is() {
+    let rig = rig();
+    let identity = rig.mac_with_git(&[Profile::Identity]);
+    let gitconfig = rig.fake.git_home().join(".gitconfig");
+    fs::write(&gitconfig, GIT_SET).unwrap();
+    let before = fs::metadata(&gitconfig).unwrap().ino();
+
+    let (ending, _) = rig.run(&identity);
+
+    assert_eq!(ending, Ending::Done);
+    assert_eq!(fs::metadata(&gitconfig).unwrap().ino(), before);
+    assert_eq!(fs::read_to_string(&gitconfig).unwrap(), GIT_SET);
+}
+
+#[test]
+fn what_a_run_cut_short_while_git_edited_left_is_cleared_and_the_run_goes_ahead() {
+    let rig = rig();
+    let identity = rig.mac_with_git(&[Profile::Identity]);
+    let scratch = rig.workdir.root().join("gitconfig.edit");
+    fs::create_dir_all(rig.workdir.root()).unwrap();
+    fs::write(&scratch, "[core]\n\teditor = vi\n").unwrap();
+    fs::write(scratch.with_extension("edit.lock"), "").unwrap();
+
+    let (ending, _) = rig.run(&identity);
+
+    assert_eq!(ending, Ending::Done);
+    let gitconfig = rig.fake.git_home().join(".gitconfig");
+    assert_eq!(fs::read_to_string(gitconfig).unwrap(), GIT_SET);
+    assert!(!scratch.exists() && !scratch.with_extension("edit.lock").exists());
+}
+
+#[test]
+fn identity_without_gits_name_and_email_refuses_the_mac_plan() {
+    let rig = rig();
+    let identity = Mac {
+        home: rig.fake.git_home().display().to_string(),
+        ..mac(Some(&[Profile::Identity]), None)
+    };
+
+    let refused = rig.plan(&identity).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        r#"the profile identity takes the name and email of git on this Mac, and git has none: run git config --global user.name "<your name>" and git config --global user.email <your email>, then run again"#
+    );
 }
 
 #[test]
@@ -744,13 +1012,13 @@ fn a_server_item_that_cannot_be_read_leaves_the_mac_plan_alone() {
 #[test]
 fn a_mistyped_item_mac_refuses_the_plan_naming_the_field() {
     let rig = rig();
-    rig.by_hand(&mac_by_hand(&["private.port[text]=70000"]));
+    rig.by_hand(&mac_by_hand("mac desk1", &["private.port[text]=70000"]));
 
     let error = rig.plan(&mac(None, None)).unwrap_err();
 
     assert_eq!(
         error.to_string(),
-        "the item mac cannot be read: the field port of private is not valid: correct the field in 1Password and run again"
+        "the item mac desk1 cannot be read: the field port of private is not valid: correct the field in 1Password and run again"
     );
 }
 
@@ -758,7 +1026,7 @@ fn a_mistyped_item_mac_refuses_the_plan_naming_the_field() {
 fn a_plan_that_changed_since_it_was_shown_is_refused_and_nothing_is_done() {
     let rig = rig();
     let shown = rig.plan(&mac(None, None)).unwrap();
-    rig.by_hand(&mac_by_hand(&["machine.profiles[text]=desk"]));
+    rig.by_hand(&mac_by_hand("mac desk1", &["machine.profiles[text]=desk"]));
 
     let refused = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
 
@@ -767,4 +1035,94 @@ fn a_plan_that_changed_since_it_was_shown_is_refused_and_nothing_is_done() {
         "the plan changed since it was shown; nothing was done: open it again"
     );
     assert_eq!(rig.recorded("sh-calls"), "");
+}
+
+#[test]
+fn only_this_macs_item_is_read_or_written() {
+    let rig = rig();
+    rig.by_hand(&mac_by_hand("mac desk2", &["machine.profiles[text]=desk"]));
+    rig.by_hand(&mac_by_hand("mac", &["machine.profiles[text]=desk"]));
+
+    let planned = rig.plan(&mac(None, None)).unwrap();
+    rig.run(&mac(Some(&[Profile::Private]), None));
+
+    assert_eq!(
+        planned.steps,
+        [
+            row(Account::OnePassword, Verb::Record, "item: mac desk1"),
+            row(
+                Account::Mac,
+                Verb::Install,
+                "toolchain: base · packages of 17 Dec"
+            )
+        ]
+    );
+    assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Private]);
+    let other = OnePasswordStore::new(rig.fake.child())
+        .load(&Want {
+            mac: Some(MacName::try_from("desk2".to_owned()).unwrap()),
+            ..Want::default()
+        })
+        .unwrap();
+    assert_eq!(other.mac.unwrap().profiles, [Profile::Desk]);
+}
+
+#[test]
+fn a_local_host_name_that_cannot_be_read_or_is_not_plain_refuses_the_plan_and_nothing_is_written() {
+    let fix =
+        "change this Mac's local host name in System Settings, General, Sharing, then run again";
+    let none = "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again";
+    let rule = "must be lowercase letters, digits and dashes, no dash at either end, 63 at most";
+    let cases = [
+        (
+            "scutil fails",
+            Some("scutil-fails"),
+            "desk1\n",
+            none.to_owned(),
+        ),
+        ("empty", None, "\n", none.to_owned()),
+        (
+            "a space",
+            None,
+            "My Mac\n",
+            format!("Mac name \"my mac\" {rule}: {fix}"),
+        ),
+        (
+            "a dot",
+            None,
+            "desk1.local\n",
+            format!("Mac name \"desk1.local\" {rule}: {fix}"),
+        ),
+        (
+            "a dash at the start",
+            None,
+            "-desk1\n",
+            format!("Mac name \"-desk1\" {rule}: {fix}"),
+        ),
+        (
+            "64 characters",
+            None,
+            &format!("{}\n", "a".repeat(64)),
+            format!("Mac name \"{}\" {rule}: {fix}", "a".repeat(64)),
+        ),
+    ];
+    for (case, knob, said, refusal) in cases {
+        let rig = rig();
+        rig.knob("scutil-out", said);
+        if let Some(knob) = knob {
+            rig.knob(knob, "");
+        }
+        let shown = Plan {
+            title: String::new(),
+            steps: Vec::new(),
+        };
+
+        let planned = rig.plan(&mac(None, None)).unwrap_err();
+        let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+
+        assert_eq!(planned.to_string(), refusal, "{case}");
+        assert_eq!(ran.unwrap_err().to_string(), refusal, "{case}");
+        assert_eq!(rig.mac_item(), None, "{case}");
+        assert_eq!(rig.recorded("sh-calls"), "", "{case}");
+    }
 }

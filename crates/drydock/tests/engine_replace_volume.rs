@@ -91,7 +91,11 @@ fn a_replace_attaches_the_volume_to_the_new_machine_before_the_join_and_mounts_i
             (Account::Server, Verb::Check, "admin login"),
             (Account::Server, Verb::Install, "drydock-server"),
             (Account::Server, Verb::Mount, "volume: data"),
-            (Account::Server, Verb::Install, "toolchain: base, private"),
+            (
+                Account::Server,
+                Verb::Install,
+                "toolchain: base, private · packages of 17 Dec"
+            ),
             (Account::OnePassword, Verb::Record, "server: orchard"),
         ]
     );
@@ -307,7 +311,7 @@ fn a_server_new_that_keeps_the_machine_only_mounts_its_volume() {
             (
                 Account::Server,
                 Verb::Install,
-                "toolchain: base, private (left as it is if the server holds one: drydock toolchain orchard changes it)",
+                "toolchain: base, private · packages of 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)",
             ),
             (Account::OnePassword, Verb::Record, "server: orchard"),
         ]

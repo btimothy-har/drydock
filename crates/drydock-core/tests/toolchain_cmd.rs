@@ -1,7 +1,7 @@
 //! The remote texts of the toolchain, run by `sh` in a home of the test's own: the marker names
 //! only a switch that ended well, a switch takes the tree it is sent alone, a second switch while
-//! one runs is refused at once and goes ahead once only what the first started runs on, and the
-//! marker reads empty where no switch ended well.
+//! one runs is refused at once and goes ahead once only what the first started runs on, the
+//! marker reads empty where no switch ended well, and `~/.gitconfig` is read and put in place.
 
 mod common;
 
@@ -12,7 +12,9 @@ use std::process::{Command, Output, Stdio};
 
 use common::{Standins, wait_until};
 use drydock_core::paths::EXIT_LOCK_BUSY;
-use drydock_core::process::{toolchain_cmd, toolchain_marker, toolchain_marker_cmd};
+use drydock_core::process::{
+    gitconfig_cmd, put_gitconfig_cmd, toolchain_cmd, toolchain_marker, toolchain_marker_cmd,
+};
 use drydock_core::types::{CommitSha, Sha256};
 
 fn tree() -> CommitSha {
@@ -92,13 +94,31 @@ fn the_marker_names_a_switch_only_once_it_ended_well() {
 }
 
 #[test]
-fn the_marker_reads_as_its_text_or_as_nothing_where_none_was_written() {
-    for (case, marker) in [("written", "tree\nvalues\n"), ("never written", "")] {
+fn the_marker_reads_as_its_text_and_its_trees_lock_or_as_nothing_where_none_was_written() {
+    for (case, marker, lock, read) in [
+        (
+            "written",
+            Some("tree\nvalues\n"),
+            "{}\n",
+            "tree\nvalues\n{}\n",
+        ),
+        (
+            "written, no lock",
+            Some("tree\nvalues\n"),
+            "",
+            "tree\nvalues\n",
+        ),
+        ("never written", None, "{}\n", ""),
+        ("written empty", Some(""), "{}\n", ""),
+    ] {
         let standins = Standins::new();
         let state = standins.dir.join(".local/state/drydock");
-        fs::create_dir_all(&state).unwrap();
-        if !marker.is_empty() {
+        fs::create_dir_all(state.join("toolchain")).unwrap();
+        if let Some(marker) = marker {
             fs::write(state.join("toolchain.applied"), marker).unwrap();
+        }
+        if !lock.is_empty() {
+            fs::write(state.join("toolchain/flake.lock"), lock).unwrap();
         }
 
         let out = Command::new("sh")
@@ -108,7 +128,7 @@ fn the_marker_reads_as_its_text_or_as_nothing_where_none_was_written() {
             .unwrap();
 
         assert!(out.status.success(), "{case}: {out:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), marker, "{case}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), read, "{case}");
     }
 }
 
@@ -146,5 +166,80 @@ fn a_second_switch_is_refused_while_the_first_runs_and_not_by_what_it_left_runni
 
         let expected = if busy { EXIT_LOCK_BUSY } else { 0 };
         assert_eq!(second.status.code(), Some(expected), "{case}: {second:?}");
+    }
+}
+
+#[test]
+fn gitconfig_reads_as_its_text_as_nothing_where_there_is_none_and_fails_where_it_cannot_be_read() {
+    for (case, held, read) in [
+        (
+            "a file",
+            Some("[user]\n\tname = Test One\n"),
+            Some("[user]\n\tname = Test One\n"),
+        ),
+        ("none", None, Some("")),
+        ("a folder", Some(""), None),
+    ] {
+        let standins = Standins::new();
+        let path = standins.dir.join(".gitconfig");
+        match held {
+            Some("") => fs::create_dir(&path).unwrap(),
+            Some(text) => fs::write(&path, text).unwrap(),
+            None => {}
+        }
+
+        let out = Command::new("sh")
+            .args(["-c", gitconfig_cmd().as_str()])
+            .env("HOME", &standins.dir)
+            .output()
+            .unwrap();
+
+        let got = out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned());
+        assert_eq!(got.as_deref(), read, "{case}");
+    }
+}
+
+#[test]
+fn put_gitconfig_leaves_a_plain_file_of_its_input_keeping_a_files_mode_and_a_links_target() {
+    use std::os::unix::fs::PermissionsExt;
+    // What ~/.gitconfig is before, and the mode it has after.
+    for (case, before, mode) in [
+        ("a private file", "file", 0o600),
+        ("none", "none", 0o644),
+        ("a link", "link", 0o644),
+    ] {
+        let standins = Standins::new();
+        let path = standins.dir.join(".gitconfig");
+        let target = standins.dir.join("target");
+        fs::write(&target, "old\n").unwrap();
+        match before {
+            "file" => {
+                fs::write(&path, "old\n").unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            "link" => std::os::unix::fs::symlink(&target, &path).unwrap(),
+            _ => {}
+        }
+        fs::write(standins.dir.join(".gitconfig.new"), "left by a cut run").unwrap();
+
+        let mut put = Command::new("sh")
+            .args(["-c", put_gitconfig_cmd().as_str()])
+            .env("HOME", &standins.dir)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        put.stdin.take().unwrap().write_all(b"new\n").unwrap();
+        let done = put.wait().unwrap();
+
+        assert!(done.success(), "{case}");
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert!(meta.is_file(), "{case}");
+        assert_eq!(meta.permissions().mode() & 0o777, mode, "{case}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n", "{case}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old\n", "{case}");
+        assert!(!standins.dir.join(".gitconfig.new").exists(), "{case}");
     }
 }

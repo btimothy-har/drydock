@@ -86,6 +86,8 @@ fn the_account_service_and_key_programs_run_under_their_own_name_and_variable() 
         (Program::Stat, "stat", "DRYDOCK_STAT"),
         (Program::Chown, "chown", "DRYDOCK_CHOWN"),
         (Program::Chmod, "chmod", "DRYDOCK_CHMOD"),
+        (Program::Git, "git", "DRYDOCK_GIT"),
+        (Program::Scutil, "scutil", "DRYDOCK_SCUTIL"),
     ];
     for (program, name, var) in rows {
         assert_eq!((program.name(), program.env_var()), (name, var));
@@ -561,27 +563,47 @@ const TOFU_AMBIENT: [&str; 5] = [
     "TAILSCALE_OAUTH_CLIENT_ID",
     "CLOUDFLARE_API_TOKEN",
 ];
+const GIT_AMBIENT: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+];
 
 #[test]
-fn a_tofu_child_inherits_no_tf_or_vendor_variable_of_the_shell_but_an_op_child_does() {
-    if std::env::var_os("DRYDOCK_TEST_TOFU_ENV_CHECK").is_some() {
+fn a_tofu_or_git_child_inherits_no_variable_of_the_shell_that_steers_it_but_an_op_child_does() {
+    if std::env::var_os("DRYDOCK_TEST_AMBIENT_ENV_CHECK").is_some() {
         let standins = Standins::new();
-        let pattern = TOFU_AMBIENT.join("|");
+        let pattern = [TOFU_AMBIENT.as_slice(), &GIT_AMBIENT].concat().join("|");
         let script = format!("#!/bin/sh\nenv | grep -E '^({pattern})=' | cut -d= -f1\n");
-        let tofu = standins.script("tofu", &script);
-        let op = standins.script("op", &script);
+        let inherited = |program, var, name| {
+            let child = standins.script(name, &script);
+            let out = mac_running(var, child).run(Cmd::new(program)).unwrap();
+            let mut names: Vec<String> = String::from_utf8(out.stdout)
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            names.sort();
+            names
+        };
+        let sorted = |names: &[&str]| {
+            let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            names.sort();
+            names
+        };
 
-        let from_tofu = mac_running("DRYDOCK_TOFU", tofu)
-            .run(Cmd::new(Program::Tofu))
-            .unwrap();
-        let from_op = mac_running("DRYDOCK_OP", op)
-            .run(Cmd::new(Program::Op))
-            .unwrap();
-
-        assert_eq!(String::from_utf8(from_tofu.stdout).unwrap(), "");
         assert_eq!(
-            String::from_utf8(from_op.stdout).unwrap().lines().count(),
-            5
+            inherited(Program::Tofu, "DRYDOCK_TOFU", "tofu"),
+            sorted(&GIT_AMBIENT)
+        );
+        assert_eq!(
+            inherited(Program::Git, "DRYDOCK_GIT", "git"),
+            sorted(&TOFU_AMBIENT)
+        );
+        assert_eq!(
+            inherited(Program::Op, "DRYDOCK_OP", "op"),
+            sorted(&[TOFU_AMBIENT.as_slice(), &GIT_AMBIENT].concat())
         );
         return;
     }
@@ -590,11 +612,11 @@ fn a_tofu_child_inherits_no_tf_or_vendor_variable_of_the_shell_but_an_op_child_d
     let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
     copy.args([
         "--exact",
-        "a_tofu_child_inherits_no_tf_or_vendor_variable_of_the_shell_but_an_op_child_does",
+        "a_tofu_or_git_child_inherits_no_variable_of_the_shell_that_steers_it_but_an_op_child_does",
         "--test-threads=1",
     ])
-    .env("DRYDOCK_TEST_TOFU_ENV_CHECK", "1");
-    for name in TOFU_AMBIENT {
+    .env("DRYDOCK_TEST_AMBIENT_ENV_CHECK", "1");
+    for name in TOFU_AMBIENT.iter().chain(&GIT_AMBIENT) {
         copy.env(name, "ambient");
     }
     let copy = copy.output().unwrap();

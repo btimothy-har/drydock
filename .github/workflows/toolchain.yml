@@ -48,8 +48,8 @@ jobs:
         run: |
           cp -R toolchain /tmp/all
           cat >/tmp/all/machine/values.json <<'EOF'
-          {"version":1,"user":"check","home":"/home/check","profiles":["base","identity","development","desk","private"],"packages":[],
-           "identity":{"name":"Test One","email":"test1@example.test","signing_key":null},"private":null}
+          {"version":1,"user":"check","home":"/home/check","profiles":["base","development","desk","private","runtime","agents"],"packages":[],
+           "private":null}
           EOF
           nix build --no-update-lock-file --out-link /tmp/all-profiles \
             "path:/tmp/all#homeConfigurations.\"toolchain@x86_64-linux\".activationPackage"

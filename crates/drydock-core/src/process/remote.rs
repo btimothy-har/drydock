@@ -164,11 +164,12 @@ pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
     }
 }
 
-/// The remote text that prints the toolchain marker of the login's account, or nothing when
-/// no toolchain switch has ended well there.
+/// The remote text that prints the toolchain marker of the login's account and after it the
+/// lock of the tree that switch was given, or nothing when no toolchain switch has ended well
+/// there.
 pub fn toolchain_marker_cmd() -> RemoteCmd {
     RemoteCmd::literal(
-        "sh -c 'cat \"$HOME/.local/state/drydock/toolchain.applied\" 2>/dev/null; exit 0'",
+        "sh -c 'd=\"$HOME/.local/state/drydock\"; [ -s \"$d/toolchain.applied\" ] && cat \"$d/toolchain.applied\" 2>/dev/null && cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
     )
 }
 
@@ -176,6 +177,23 @@ pub fn toolchain_marker_cmd() -> RemoteCmd {
 /// `toolchain_marker_cmd` prints it.
 pub fn toolchain_marker(tree: &CommitSha, values: &Sha256) -> String {
     format!("{}\n{}\n", tree.as_str(), values.as_str())
+}
+
+/// The remote text that prints the login account's `~/.gitconfig`, or nothing when it has none;
+/// a file that is there and cannot be read fails it.
+pub fn gitconfig_cmd() -> RemoteCmd {
+    RemoteCmd::literal(
+        "sh -c 'f=\"$HOME/.gitconfig\"; [ -e \"$f\" ] || [ -L \"$f\" ] || exit 0; exec cat \"$f\"'",
+    )
+}
+
+/// The remote text that puts standard input in place of the login account's `~/.gitconfig`, a
+/// link there included, so a reader sees the old file or the new one. A plain file keeps its
+/// mode; a new one is 0644, as git makes it.
+pub fn put_gitconfig_cmd() -> RemoteCmd {
+    RemoteCmd::literal(
+        "sh -c 'set -e; f=\"$HOME/.gitconfig\"; rm -f \"$f.new\"; if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then cp -p \"$f\" \"$f.new\"; else umask 022; fi; cat >\"$f.new\"; mv -f \"$f.new\" \"$f\"'",
+    )
 }
 
 /// The remote text that unpacks the tar on standard input as the account's toolchain tree and

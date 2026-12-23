@@ -9,12 +9,14 @@ use drydock_core::process::Cancel;
 
 use crate::cloudflare::Zones;
 use crate::op::Approvals;
+use crate::toolchain_pin::MainPin;
 
 #[derive(Default)]
 pub struct Workers {
     cancel: Cancel,
     approvals: Approvals,
     zones: Zones,
+    main_pin: MainPin,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -32,6 +34,18 @@ impl Workers {
     /// shares.
     pub fn zones(&self) -> Zones {
         self.zones.clone()
+    }
+
+    /// A fresh read of main's toolchain pin for a plan, kept for the run that follows it: a
+    /// screen left open reads main again at each plan, never a pin of days before.
+    pub fn plan_main_pin(&mut self) -> MainPin {
+        self.main_pin = MainPin::default();
+        self.main_pin.clone()
+    }
+
+    /// The read of main the last plan made, which its run shares.
+    pub fn main_pin(&self) -> MainPin {
+        self.main_pin.clone()
     }
 
     /// Runs `work` on its own thread; it is handed the handle that dropping the workers cancels.

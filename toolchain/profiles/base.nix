@@ -28,8 +28,9 @@ in
       bat
       tree
       htop
-      neovim
       tldr
+      wget
+      ssh-copy-id
     ])
     ++ lib.optionals isDarwin [ pkgs.opentofu ];
 
@@ -41,6 +42,9 @@ in
       merge.conflictstyle = "diff3";
       diff.colorMoved = "default";
     };
+    # Home Manager sets gpg.format to openpgp for a stateVersion before 25.05; signing is left to
+    # the machine's own ~/.gitconfig, such as the 1Password app's.
+    signing.format = null;
   };
   programs.delta = {
     enable = true;
@@ -50,7 +54,6 @@ in
       line-numbers = true;
     };
   };
-  programs.tmux.enable = true;
   programs.zoxide.enable = true;
 
   # Both shells are set up; the login shell stays the one the system gives.

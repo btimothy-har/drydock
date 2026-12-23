@@ -118,6 +118,7 @@ impl Rig {
             ("DRYDOCK_CURL", "curl"),
             ("DRYDOCK_NIX", "nix"),
             ("DRYDOCK_ID", "id"),
+            ("DRYDOCK_SCUTIL", "scutil"),
         ] {
             command.env(var, self.dir.join(file));
         }
@@ -289,11 +290,12 @@ fn a_mac_toolchain_plan_reads_no_operator_item() {
     let uid = fs::metadata(&rig.dir).unwrap().uid();
     rig.script("nix", "#!/bin/sh\n");
     rig.script("id", &format!("#!/bin/sh\necho {uid}\n"));
+    rig.script("scutil", "#!/bin/sh\necho desk1\n");
 
     let (out, err, code) = rig.drydock("toolchain --mac --dry-run");
 
     assert_eq!(code, Some(0), "{err}");
-    assert!(out.starts_with("Toolchain of this Mac\n"), "{out}");
+    assert!(out.starts_with("Toolchain of the Mac desk1\n"), "{out}");
 }
 
 #[test]

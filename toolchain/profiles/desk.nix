@@ -86,49 +86,6 @@ in
     };
   };
 
-  programs.tmux = {
-    prefix = "C-a";
-    mouse = true;
-    terminal = "tmux-256color";
-    historyLimit = 50000;
-    baseIndex = 1;
-    escapeTime = 0;
-    keyMode = "vi";
-    plugins = [ pkgs.tmuxPlugins.yank ];
-    extraConfig = ''
-      # Extended keys (CSI u), and the outer terminals that have them and true colour.
-      set -s extended-keys on
-      set -s extended-keys-format csi-u
-      set -as terminal-features ",xterm-ghostty:RGB:extkeys"
-      # The clipboard through OSC 52, focus events for editors.
-      set -s set-clipboard on
-      set -g focus-events on
-      # The title the program set, else the command and the folder.
-      set -g set-titles on
-      set -g set-titles-string "#{?#{==:#{pane_title},#{host}},#{pane_current_command} · #{b:pane_current_path},#{pane_title}}"
-      set -ga update-environment "GPG_TTY"
-      set -g pane-base-index 1
-      set -g renumber-windows on
-
-      # Option-key bindings, no prefix.
-      bind -n M-'-' split-window -v -c "#{pane_current_path}"
-      bind -n M-'\' split-window -h -c "#{pane_current_path}"
-      bind -n M-c new-window -c "#{pane_current_path}"
-      bind -n M-o select-pane -t :.+
-      bind -n M-l next-layout
-      bind -n M-n next-window
-      bind -n M-p previous-window
-      bind -n M-x confirm-before -p "kill-pane #P? (y/n)" kill-pane
-
-      set -g status-style "bg=default,fg=white"
-      set -g status-left "#[bold]#S "
-      set -g status-left-length 20
-      set -g status-right ""
-      set -g window-status-format "#I:#W"
-      set -g window-status-current-format "#[bold]#I:#W"
-    '';
-  };
-
   programs.lazygit = {
     enable = true;
     settings = {

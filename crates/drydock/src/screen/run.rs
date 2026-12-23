@@ -18,6 +18,7 @@ use crate::engine::{Action, Engine};
 use crate::op::{Approvals, Item, OpClient};
 use crate::operator::{FirstStart, read_item};
 use crate::store::{OnePasswordStore, Store};
+use crate::toolchain_pin::MainPin;
 use crate::workdir::Workdir;
 
 use super::{
@@ -70,11 +71,13 @@ fn start_unlock(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem) {
 // What a plan and a run need: the engine, and the store and the vault Home is read from again. A
 // plan runs on a runner that a quit cancels; a run is never cut halfway, and the screen does not
 // quit until it is over. The engine's own 1Password clients share the approvals the screen counts,
-// and its public addresses share what Cloudflare said lately in `zones`.
+// its public addresses share what Cloudflare said lately in `zones`, and a plan and its run share
+// one read of main's pin in `main_pin`.
 fn with_engine(
     cancel: &Cancel,
     approvals: &Approvals,
     zones: &Zones,
+    main_pin: &MainPin,
     cut_by_quit: bool,
     item: &Item,
     work: impl FnOnce(&Engine, &dyn Store, &str),
@@ -89,7 +92,8 @@ fn with_engine(
     let workdir = Workdir::from_environment()?;
     let engine = Engine::new(&runner, &store, &workdir, item)
         .with_op(&op)
-        .with_zones(zones.clone());
+        .with_zones(zones.clone())
+        .with_main_pin(main_pin.clone());
     work(&engine, &store, op.vault());
     Ok(())
 }
@@ -98,15 +102,24 @@ fn with_engine(
 fn start_plan(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, action: Action) {
     let approvals = workers.approvals();
     let zones = workers.zones();
+    let main_pin = workers.plan_main_pin();
     workers.spawn(move |cancel| {
         let op = client(&approvals, Some(&cancel));
         let mut send = |msg| {
             let _ = tx.send(msg);
         };
         plan_server(&held, &op, &mut send, |item, send| {
-            with_engine(&cancel, &approvals, &zones, true, item, |engine, _, _| {
-                plan_action(engine, &action, send);
-            })
+            with_engine(
+                &cancel,
+                &approvals,
+                &zones,
+                &main_pin,
+                true,
+                item,
+                |engine, _, _| {
+                    plan_action(engine, &action, send);
+                },
+            )
         });
     });
 }
@@ -121,6 +134,7 @@ fn start_run(
 ) {
     let approvals = workers.approvals();
     let zones = workers.zones();
+    let main_pin = workers.main_pin();
     workers.spawn(move |cancel| {
         let op = client(&approvals, Some(&cancel));
         let mut send = |msg| {
@@ -131,6 +145,7 @@ fn start_run(
                 &cancel,
                 &approvals,
                 &zones,
+                &main_pin,
                 false,
                 item,
                 |engine, store, vault| {

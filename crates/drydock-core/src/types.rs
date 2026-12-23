@@ -160,6 +160,14 @@ string_type!(
     "must match [a-z][a-z0-9-]{0,30}",
     |s: &str| slug(s, 31)
 );
+// The local host name of a Mac, in lowercase: one label of a hostname, as the item
+// `mac <name>` is titled.
+string_type!(
+    MacName,
+    "Mac name",
+    "must be lowercase letters, digits and dashes, no dash at either end, 63 at most",
+    |s: &str| s.len() <= 63 && dns_label(s)
+);
 string_type!(
     ServiceName,
     "service name",
@@ -365,17 +373,6 @@ string_type!(
     plain_text
 );
 
-fn signing_key(s: &str) -> bool {
-    s.starts_with("ssh-") && plain_text(s)
-}
-
-string_type!(
-    SigningKey,
-    "signing key",
-    "must be an SSH public key, starting ssh-, with no control character",
-    signing_key
-);
-
 // A literal host and a port or `*`, as sshd's PermitOpen takes them; the port in digits only, as
 // the profile `private` checks it (a `+` that Rust's parse takes would fail the switch).
 fn forward(s: &str) -> bool {
@@ -428,19 +425,24 @@ impl From<SshPort> for u16 {
 #[serde(try_from = "String", into = "String")]
 pub enum Profile {
     Base,
+    /// Set by drydock itself, git's name and email in `~/.gitconfig`: no file of the tree.
     Identity,
     Development,
     Desk,
     Private,
+    Runtime,
+    Agents,
 }
 
 impl Profile {
-    const ALL: [Profile; 5] = [
+    const ALL: [Profile; 7] = [
         Profile::Base,
         Profile::Identity,
         Profile::Development,
         Profile::Desk,
         Profile::Private,
+        Profile::Runtime,
+        Profile::Agents,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -450,6 +452,8 @@ impl Profile {
             Profile::Development => "development",
             Profile::Desk => "desk",
             Profile::Private => "private",
+            Profile::Runtime => "runtime",
+            Profile::Agents => "agents",
         }
     }
 }
