@@ -52,10 +52,10 @@ fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<O
                 login.host_key.as_ref(),
                 READ_WINDOW,
             )?;
-            Remote::new(&admin).toolchain_installed()
+            Remote::new(&admin).read_toolchain()
         })
         .map(|found| {
-            found.map(|switched| Installed {
+            found.switched.map(|switched| Installed {
                 at: local_time(runner, switched.at.to_string()),
                 nixpkgs_date: switched.lock.as_deref().and_then(date),
             })

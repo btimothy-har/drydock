@@ -90,6 +90,18 @@ pub struct MacFile {
     pub forwards: Vec<Forward>,
 }
 
+/// A server's lists, kept in admin's `~/.config/drydock/toolchain.json` on that server: drydock
+/// writes them, and the person may edit them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerLists {
+    /// The profiles a person chose, besides `base` and `private`, which every server has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<Package>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeenVolume {

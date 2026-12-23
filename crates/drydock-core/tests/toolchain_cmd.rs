@@ -13,8 +13,8 @@ use std::process::{Command, Output, Stdio};
 use common::{Standins, wait_until};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
-    gitconfig_cmd, put_gitconfig_cmd, toolchain_cmd, toolchain_installed_cmd, toolchain_marker,
-    toolchain_marker_cmd,
+    gitconfig_cmd, put_gitconfig_cmd, toolchain_cmd, toolchain_marker, toolchain_marker_cmd,
+    toolchain_read_cmd,
 };
 use drydock_core::types::{CommitSha, Sha256};
 
@@ -133,12 +133,29 @@ fn the_marker_reads_as_its_text_and_its_trees_lock_or_as_nothing_where_none_was_
     }
 }
 
+// The read as the server's login shell runs it, in the stand-ins' home. A server has GNU stat;
+// macOS's takes other flags.
+fn read(standins: &Standins) -> Output {
+    let bin = standins.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    if cfg!(not(target_os = "linux")) {
+        standins.script("bin/stat", "#!/bin/sh\necho 1797000000\n");
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    Command::new("sh")
+        .args(["-c", toolchain_read_cmd().as_str()])
+        .env("HOME", &standins.dir)
+        .env("PATH", path)
+        .output()
+        .unwrap()
+}
+
 #[test]
-fn the_installed_read_gives_the_markers_time_and_the_lock_nothing_where_none_was_written_and_fails_where_it_cannot_be_read()
+fn the_read_gives_the_markers_time_and_the_lock_after_the_lists_nothing_where_none_was_written_and_fails_where_it_cannot_be_read()
  {
-    // (case, the marker (`None`: a folder in its place), the lock, what is read after the time
-    // line: `None` when the read fails, empty when it prints nothing)
-    for (case, marker, lock, read) in [
+    // (case, the marker (`None`: a folder in its place), the lock, what is read after the lists
+    // and the time line: `None` when the read fails, empty when it prints nothing)
+    for (case, marker, lock, read_after) in [
         ("written", Some("tree\nvalues\n"), "{}\n", Some("{}\n")),
         ("written, no lock", Some("tree\nvalues\n"), "", Some("")),
         ("never written", Some(""), "{}\n", Some("")),
@@ -155,33 +172,81 @@ fn the_installed_read_gives_the_markers_time_and_the_lock_nothing_where_none_was
         if !lock.is_empty() {
             fs::write(state.join("toolchain/flake.lock"), lock).unwrap();
         }
-        // A server has GNU stat; macOS's takes other flags.
-        let bin = standins.dir.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        if cfg!(not(target_os = "linux")) {
-            standins.script("bin/stat", "#!/bin/sh\necho 1797000000\n");
-        }
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
 
-        let out = Command::new("sh")
-            .args(["-c", toolchain_installed_cmd().as_str()])
-            .env("HOME", &standins.dir)
-            .env("PATH", path)
-            .output()
-            .unwrap();
+        let out = read(&standins);
 
         let printed = String::from_utf8_lossy(&out.stdout);
-        let got = out
-            .status
-            .success()
-            .then(|| match printed.split_once('\n') {
+        let got = out.status.success().then(|| {
+            let rest = printed.strip_prefix("none 0\n").expect(&printed);
+            match rest.split_once('\n') {
                 Some((time, rest)) => {
                     assert!(time.parse::<u64>().is_ok(), "{case}: {printed}");
                     rest.to_owned()
                 }
-                None => printed.into_owned(),
-            });
-        assert_eq!(got.as_deref(), read, "{case}");
+                None => rest.to_owned(),
+            }
+        });
+        assert_eq!(got.as_deref(), read_after, "{case}");
+    }
+}
+
+#[test]
+fn the_read_gives_the_lists_file_byte_for_byte_else_the_installed_trees_values_once_a_switch_ended_well_and_fails_where_the_file_cannot_be_read()
+ {
+    const FILE: &str = "{\n  \"profiles\": [\"desk\"], \"note\": \"é\"\n}\n\n";
+    const VALUES: &str = r#"{"version":1,"profiles":["base","private"],"packages":[]}"#;
+    // (case, the lists file (`None`: a folder in its place), the tree's values, the marker,
+    // what the lists part reads: `None` when the read fails)
+    for (case, file, values, marker, lists) in [
+        (
+            "a file, with line breaks and a byte that is no letter of ASCII",
+            Some(FILE),
+            VALUES,
+            true,
+            Some(format!("file 42\n{FILE}")),
+        ),
+        (
+            "no file, a switch ended well",
+            Some(""),
+            VALUES,
+            true,
+            Some(format!("tree 57\n{VALUES}")),
+        ),
+        (
+            "no file, the tree of a switch that did not end",
+            Some(""),
+            VALUES,
+            false,
+            Some("none 0\n".to_owned()),
+        ),
+        ("neither", Some(""), "", false, Some("none 0\n".to_owned())),
+        ("a file that cannot be read", None, VALUES, true, None),
+    ] {
+        let standins = Standins::new();
+        let state = standins.dir.join(".local/state/drydock");
+        let config = standins.dir.join(".config/drydock");
+        fs::create_dir_all(state.join("toolchain/machine")).unwrap();
+        fs::create_dir_all(&config).unwrap();
+        match file {
+            Some("") => {}
+            Some(text) => fs::write(config.join("toolchain.json"), text).unwrap(),
+            None => fs::create_dir_all(config.join("toolchain.json/folder")).unwrap(),
+        }
+        if !values.is_empty() {
+            fs::write(state.join("toolchain/machine/values.json"), values).unwrap();
+        }
+        if marker {
+            fs::write(state.join("toolchain.applied"), "tree\nvalues\n").unwrap();
+        }
+
+        let out = read(&standins);
+
+        let printed = String::from_utf8_lossy(&out.stdout);
+        let got = out.status.success().then(|| match &lists {
+            Some(lists) => printed[..lists.len().min(printed.len())].to_owned(),
+            None => printed.into_owned(),
+        });
+        assert_eq!(got, lists, "{case}");
     }
 }
 

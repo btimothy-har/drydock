@@ -173,14 +173,28 @@ pub fn toolchain_marker_cmd() -> RemoteCmd {
     )
 }
 
-/// The remote text that prints, when a toolchain switch has ended well for the login's account,
-/// the time its marker was written (seconds since 1970) on a line, then the lock of the tree it
-/// installed; nothing when none has. A marker that is there and cannot be read fails it, so it
-/// is never taken for no toolchain.
-pub fn toolchain_installed_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sh -c 'd=\"$HOME/.local/state/drydock\"; f=\"$d/toolchain.applied\"; [ -s \"$f\" ] || exit 0; { stat -c %Y \"$f\" && cat \"$f\" >/dev/null; } || exit 1; cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
-    )
+// The shell text that prints the lists of the login account's toolchain, with `d` its state
+// folder: `file <n>` and the `n` bytes of `~/.config/drydock/toolchain.json`; without it, `tree
+// <n>` and the bytes of the installed tree's `machine/values.json` when a switch ended well (a tree
+// without the marker may be a cut unpack); else `none 0`. The file is read once, so its length
+// and its bytes always agree; one that is there and cannot be read exits 1.
+macro_rules! toolchain_lists {
+    () => {
+        "LC_ALL=C; f=\"$HOME/.config/drydock/toolchain.json\"; if [ -e \"$f\" ] || [ -L \"$f\" ]; then s=file; elif [ -s \"$d/toolchain.applied\" ] && [ -e \"$d/toolchain/machine/values.json\" ]; then s=tree; f=\"$d/toolchain/machine/values.json\"; else s=none; fi; if [ $s = none ]; then echo \"none 0\"; else x=$(cat \"$f\" && echo .) || exit 1; x=${x%.}; echo \"$s ${#x}\"; printf %s \"$x\"; fi; "
+    };
+}
+
+/// The remote text that prints the lists of the login account's toolchain (where they come
+/// from, their length and their bytes), then, when a toolchain switch has ended well for that
+/// account, the time its marker was written (seconds since 1970) on a line and the lock of the
+/// tree it installed. A lists file or a marker that is there and cannot be read fails it, so
+/// neither is ever taken for none.
+pub fn toolchain_read_cmd() -> RemoteCmd {
+    RemoteCmd::literal(concat!(
+        "sh -c 'd=\"$HOME/.local/state/drydock\"; ",
+        toolchain_lists!(),
+        "f=\"$d/toolchain.applied\"; [ -s \"$f\" ] || exit 0; { stat -c %Y \"$f\" && cat \"$f\" >/dev/null; } || exit 1; cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
+    ))
 }
 
 /// The marker a switch of `tree` with `values` leaves once it ended well, as

@@ -33,7 +33,7 @@ const VALUES: &str = "machine/values.json";
 
 /// The profiles a server's record keeps of those a person gave: `base` and `private` are every
 /// server's and never kept, nor is a profile given twice.
-pub(super) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
+pub(crate) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
     unique(given)
         .into_iter()
         .filter(|p| !matches!(p, Profile::Base | Profile::Private))
@@ -41,7 +41,7 @@ pub(super) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
 }
 
 /// `given` without the repeats, in its order.
-pub(super) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
+pub(crate) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
     let mut kept: Vec<T> = Vec::new();
     for item in given {
         if !kept.contains(item) {

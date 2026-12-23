@@ -11,7 +11,7 @@ use std::fs;
 use drydock::engine::Installed;
 use drydock::screen::{Msg, ServerLogin, check_server_action, read_server_action};
 use drydock_core::error::Result;
-use drydock_core::process::toolchain_installed_cmd;
+use drydock_core::process::toolchain_read_cmd;
 use drydock_core::types::{DeployKey, ServerName};
 
 use common::{FakeOp, runner_of};
@@ -133,9 +133,12 @@ fn login() -> ServerLogin {
     }
 }
 
-// What a server prints: when its marker was written, then the lock beside it.
+// What a server with no lists prints before anything else.
+const NO_LISTS: &str = "none 0\n";
+
+// What a server prints: no lists, then when its marker was written and the lock beside it.
 fn marker(written: &str, lock: &str) -> String {
-    format!("{written}\n{lock}")
+    format!("{NO_LISTS}{written}\n{lock}")
 }
 
 #[test]
@@ -154,7 +157,7 @@ fn a_server_with_a_toolchain_answers_when_in_this_macs_time_and_from_which_day_o
     );
     let argv = server.recorded("ssh-argv");
     assert_eq!(argv.iter().filter(|a| *a == "call").count(), 1);
-    assert_eq!(argv.last().unwrap(), toolchain_installed_cmd().as_str());
+    assert_eq!(argv.last().unwrap(), toolchain_read_cmd().as_str());
     assert!(argv.contains(&"admin@orchard.example-tailnet.ts.net".to_owned()));
     // The host key the record holds is the one ssh trusts.
     assert!(argv.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
@@ -173,7 +176,7 @@ fn each_answer_of_the_server_becomes_not_installed_unknown_versions_or_a_failed_
     });
     // (case, what ssh prints, its exit status, what the read answers: None when it failed)
     let table = [
-        ("no marker", String::new(), 0, Some(None)),
+        ("no marker", NO_LISTS.to_owned(), 0, Some(None)),
         (
             "no lock",
             marker(WRITTEN, ""),
@@ -223,7 +226,7 @@ fn a_check_is_the_read_in_one_ssh_call_with_the_recorded_host_key_and_no_op_call
     // Online when the login and the read worked: a server with no toolchain yet is up.
     for (case, out, status, online) in [
         ("with a toolchain", marker(WRITTEN, LOCK), 0, true),
-        ("with none yet", String::new(), 0, true),
+        ("with none yet", NO_LISTS.to_owned(), 0, true),
         ("not reached", String::new(), 255, false),
     ] {
         let server = Server::new();
@@ -234,7 +237,7 @@ fn a_check_is_the_read_in_one_ssh_call_with_the_recorded_host_key_and_no_op_call
         assert_eq!(answered, online, "{case}");
         let argv = server.recorded("ssh-argv");
         assert_eq!(argv.iter().filter(|a| *a == "call").count(), 1, "{case}");
-        assert_eq!(argv.last().unwrap(), toolchain_installed_cmd().as_str());
+        assert_eq!(argv.last().unwrap(), toolchain_read_cmd().as_str());
         assert!(argv.contains(&"admin@orchard.example-tailnet.ts.net".to_owned()));
         assert!(argv.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
         assert_eq!(op_calls, 0, "{case}");
