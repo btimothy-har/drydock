@@ -51,6 +51,12 @@ fn the_row_says_whether_the_vault_holds_the_token_and_what_cloudflare_last_said(
             "token in 1Password · domains: example.test, other.test",
         ),
         (
+            "domains, the item not in the list read at unlock",
+            false,
+            Some(Cloudflare::Domains(zones(&["example.test", "other.test"]))),
+            "token in 1Password · domains: example.test, other.test",
+        ),
+        (
             "no domains",
             true,
             Some(Cloudflare::Refused(REFUSED.to_owned())),
@@ -79,6 +85,35 @@ fn the_row_says_whether_the_vault_holds_the_token_and_what_cloudflare_last_said(
         assert_eq!(
             row(&screen),
             format!("> CLOUDFLARE        {state}"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_answer_heard_on_another_page_is_on_the_row_when_home_comes_back() {
+    let mut on_the_page = on_the_row(true);
+    on_the_page.key(key(KeyCode::Enter));
+    let mut on_the_form = shown(Home {
+        cloudflare: true,
+        ..Home::default()
+    });
+    on_the_form.key(press('n'));
+    let pages = [
+        ("the Cloudflare page", on_the_page),
+        ("the new server form", on_the_form),
+    ];
+
+    for (case, mut screen) in pages {
+        screen.on(Msg::CloudflareRead {
+            fresh: true,
+            answer: Cloudflare::Domains(zones(&["example.test"])),
+        });
+        screen.key(key(KeyCode::Esc));
+
+        assert_eq!(
+            &row(&screen)[2..],
+            "CLOUDFLARE        token in 1Password · domains: example.test",
             "{case}"
         );
     }
