@@ -5,7 +5,7 @@
 //! lock beside it and main's lock, and says whether the switch would install, change or leave the
 //! toolchain, and from which day's packages; a run writes the record's lists first, then, with the
 //! profile `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The
-//! values, the switch row and `wanted` are shared with `drydock toolchain --mac`.
+//! values, the switch row and `wanted` are shared with `drydock toolchain --local`.
 
 use std::net::Ipv4Addr;
 

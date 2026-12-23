@@ -88,7 +88,7 @@ pub struct MacFile {
     pub port: Option<SshPort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<Forward>,
-    /// Why the item cannot be read, with no field set: `drydock toolchain --mac` raises it.
+    /// Why the item cannot be read, with no field set: `drydock toolchain --local` raises it.
     #[serde(skip)]
     pub refused: Option<String>,
 }

@@ -1,4 +1,4 @@
-//! `drydock toolchain --mac`: the toolchain of the person's own account on this Mac. Its record
+//! `drydock toolchain --local`: the toolchain of the person's own account on this Mac. Its record
 //! is the item `mac <name>`, named by the Mac's local host name; the tree is written to
 //! drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
@@ -36,7 +36,7 @@ const MARKER: &str = "toolchain.applied";
 const OUT: &str = "toolchain.out";
 const ERR: &str = "toolchain.err";
 
-/// `drydock toolchain --mac`: the lists given in place of the item's, and whose Mac it is.
+/// `drydock toolchain --local`: the lists given in place of the item's, and whose Mac it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mac {
     pub profiles: Option<Vec<Profile>>,
@@ -83,21 +83,21 @@ fn require_own_account(runner: &Runner, home: &str) -> Result<()> {
         .map_err(|_| Error::failure("id -u did not say which account runs drydock"))?;
     if uid == 0 {
         return Err(Error::failure(
-            "drydock toolchain --mac switches the toolchain of the account that runs it, never root's: run it as your own account, without sudo",
+            "drydock toolchain --local switches the toolchain of the account that runs it, never root's: run it as your own account, without sudo",
         ));
     }
     if !fs::metadata(home).is_ok_and(|m| m.uid() == uid) {
         return Err(Error::failure(format!(
-            "HOME ({home}) is not a folder of the account running drydock: run drydock toolchain --mac as the account whose home it is"
+            "HOME ({home}) is not a folder of the account running drydock: run drydock toolchain --local as the account whose home it is"
         )));
     }
     Ok(())
 }
 
 impl Engine<'_> {
-    /// What `drydock toolchain --mac` would do. It reads the store, the marker and the tree's lock,
-    /// main's lock (unless the engine's read of it was made already), with the profile `private`
-    /// Tailscale, and with the profile `identity` git's name and email; it writes nothing.
+    /// What `drydock toolchain --local` would do. It reads the store, the marker and the tree's
+    /// lock, main's lock (unless the engine's read of it was made already), with the profile
+    /// `private` Tailscale, and with the profile `identity` git's name and email; it writes nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
@@ -151,7 +151,7 @@ impl Engine<'_> {
             if !went && step.verb != Verb::Record && !record.packages.is_empty() {
                 c.emit(Event::Note {
                     message: format!(
-                        r#"the item mac {name} holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac {name}""#,
+                        r#"the item mac {name} holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --local --package <name>, or edit "packages" in the section "machine" of the item "mac {name}""#,
                         words(record.packages.iter().map(|p| p.as_str()))
                     ),
                 });

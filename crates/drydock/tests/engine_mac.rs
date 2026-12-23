@@ -1,4 +1,4 @@
-//! `drydock toolchain --mac`: the plan read from the item `mac <name>` and the marker in drydock's
+//! `drydock toolchain --local`: the plan read from the item `mac <name>` and the marker in drydock's
 //! folder, the pin read from main, the tree written there with its values and switched by
 //! `toolchain.sh`, the address of the profile `private` read from Tailscale, and git's name and
 //! email the profile `identity` sets in `~/.gitconfig`. Stand-ins for `op`, `curl`, `nix`, `sh`,
@@ -619,7 +619,7 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
 
 #[test]
 fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
-    let hint = r#"the item mac desk1 holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac desk1""#;
+    let hint = r#"the item mac desk1 holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --local --package <name>, or edit "packages" in the section "machine" of the item "mac desk1""#;
     for (packages, said) in [(Some(&["jq"][..]), vec![hint]), (None, vec![])] {
         let rig = rig();
         rig.run(&mac(None, None));
@@ -792,9 +792,9 @@ fn without_a_nix_that_runs_the_plan_and_the_run_are_refused_before_anything_is_r
 #[test]
 fn a_run_as_root_or_with_another_accounts_home_is_refused_before_anything_is_read() {
     let uid = fs::metadata(HOME).unwrap().uid();
-    let as_root = "drydock toolchain --mac switches the toolchain of the account that runs it, never root's: run it as your own account, without sudo";
+    let as_root = "drydock toolchain --local switches the toolchain of the account that runs it, never root's: run it as your own account, without sudo";
     let other = format!(
-        "HOME ({HOME}) is not a folder of the account running drydock: run drydock toolchain --mac as the account whose home it is"
+        "HOME ({HOME}) is not a folder of the account running drydock: run drydock toolchain --local as the account whose home it is"
     );
     for (id, refused) in [("0", as_root.to_owned()), (&(uid + 1).to_string(), other)] {
         let rig = rig();
