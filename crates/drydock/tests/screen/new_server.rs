@@ -515,7 +515,7 @@ fn esc_on_the_list_comes_back_to_the_form_unchanged() {
 }
 
 #[test]
-fn the_form_submits_the_chosen_profiles_and_with_no_choice_none() {
+fn the_form_submits_the_chosen_profiles() {
     let mut screen = on_profiles_row();
     screen.key(key(KeyCode::Enter));
     for _ in 0..3 {
@@ -531,9 +531,15 @@ fn the_form_submits_the_chosen_profiles_and_with_no_choice_none() {
         panic!("{step:?}")
     };
     assert_eq!(profiles, Some(vec![drydock_core::types::Profile::Desk]));
-    let mut untouched = on_profiles_row();
-    untouched.key(key(KeyCode::Tab));
-    let step = untouched.key(key(KeyCode::Enter));
+}
+
+#[test]
+fn a_form_with_no_choice_submits_no_profiles() {
+    let mut screen = on_profiles_row();
+    screen.key(key(KeyCode::Tab));
+
+    let step = screen.key(key(KeyCode::Enter));
+
     assert!(
         matches!(step, Step::PlanServer(asked) if asked == action("orchard", Some("sgp"), None))
     );

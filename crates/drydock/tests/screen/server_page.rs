@@ -573,6 +573,19 @@ fn a_refused_toolchain_plan_from_the_list_comes_back_to_the_page_with_why() {
 }
 
 #[test]
+fn esc_on_the_plan_of_the_list_goes_back_to_the_page_and_reads_the_server_again() {
+    let mut screen = opened(orchard());
+    screen.key(press('p'));
+    screen.key(key(KeyCode::Enter));
+    screen.on(Msg::ServerPlanned(Ok(orchard_plan())));
+
+    let step = screen.key(key(KeyCode::Esc));
+
+    assert!(reads_orchard(&step, 2), "{step:?}");
+    assert_eq!(text(&screen), reading_page());
+}
+
+#[test]
 fn p_does_nothing_on_the_server_row_of_cloud() {
     let mut screen = shown(orchard());
     let before = text(&screen);
