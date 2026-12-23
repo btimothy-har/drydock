@@ -1,5 +1,5 @@
 //! The pin a toolchain is switched with: the lock of nixpkgs and Home Manager on the repository's
-//! main, read once per run of the program and taken only when it pins the same inputs as the lock
+//! main, read once for a plan and its run and taken only when it pins the same inputs as the lock
 //! this program carries, each at a full revision with its hash, and none under 3 days old. Else
 //! the newer of the lock the machine holds and the carried one, with the reason.
 
@@ -157,7 +157,8 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// The read of main that every plan and run of one run of the program shares: clones share it.
+/// One read of main, which a plan and its run share: clones share it (the command line's one
+/// engine for its run, the screen's for a plan and the run that follows it).
 /// A read that did not end (cancelled, or curl that cannot start) is not kept.
 #[derive(Clone, Default)]
 pub struct MainPin(Arc<Mutex<Option<Read>>>);
