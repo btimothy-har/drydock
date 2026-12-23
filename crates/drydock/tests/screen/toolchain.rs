@@ -1,4 +1,4 @@
-//! `t` on Home: the toolchain plan of the marked server, with no lists given, and its run.
+//! `u` on Home: the toolchain plan of the marked server, with no lists given, and its run.
 
 use crossterm::event::KeyCode;
 use drydock::engine::Action;
@@ -13,7 +13,7 @@ use super::new_server::plan_step;
 use super::*;
 
 #[test]
-fn t_asks_for_the_toolchain_plan_of_a_marked_server_and_does_nothing_elsewhere() {
+fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing() {
     let orchard = || {
         home(vec![server(
             "orchard",
@@ -40,7 +40,9 @@ fn t_asks_for_the_toolchain_plan_of_a_marked_server_and_does_nothing_elsewhere()
     for (case, mut screen, wanted) in cases {
         let before = text(&screen);
 
-        let step = screen.key(press('t'));
+        assert!(is_stay(screen.key(press('t'))), "{case}: t");
+        assert_eq!(text(&screen), before, "{case}: t");
+        let step = screen.key(press('u'));
 
         match (step, wanted) {
             (Step::PlanServer(asked), Some(wanted)) => {
@@ -63,7 +65,7 @@ fn t_asks_for_the_toolchain_plan_of_a_marked_server_and_does_nothing_elsewhere()
 #[test]
 fn a_toolchain_run_whose_switch_failed_after_its_record_says_it_saved_so_far() {
     let mut screen = home(vec![server("orchard", "ok", Vec::new())]);
-    screen.key(press('t'));
+    screen.key(press('u'));
     screen.on(Msg::ServerPlanned(Ok(Plan {
         title: "Toolchain of server orchard".to_owned(),
         steps: vec![

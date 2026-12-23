@@ -539,7 +539,7 @@ impl Screen {
                 // The form opens at once: the domains are asked for while it is filled in.
                 Step::ReadCloudflare { fresh: false }
             }
-            (Some('t'), Selected::Server(server)) => {
+            (Some('u'), Selected::Server(server)) => {
                 let action = Action::Toolchain {
                     server,
                     profiles: None,

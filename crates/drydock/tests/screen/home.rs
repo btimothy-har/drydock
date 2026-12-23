@@ -9,7 +9,7 @@ use super::*;
 pub const BAR: &str = "Tab local   n new   q quit";
 /// The bar with the mark on a server.
 pub const BAR_WITH_ROWS: &str =
-    "Tab local   Enter open   n new   a add app   t toolchain   D destroy   q quit";
+    "Tab local   Enter open   n new   a add app   u update   D destroy   q quit";
 pub const HEADER: &str =
     " drydock    [Cloud]   Local                                           vault ops";
 pub const HEAD: &str = "  SERVERS           ADDRESS                               PORT       STATE";

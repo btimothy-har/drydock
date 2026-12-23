@@ -321,7 +321,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
             ],
         ),
         (
-            press('t'),
+            press('u'),
             [
                 Shows(toolchain, 0, " drydock ─ toolchain \"orchard\" ─ plan"),
                 Nothing,

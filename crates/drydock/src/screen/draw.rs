@@ -344,7 +344,7 @@ fn tab_header(tab: Tab, right: &str) -> String {
 fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
     match marked {
         Selected::Server(_) => {
-            "Tab local   Enter open   n new   a add app   t toolchain   D destroy   q quit"
+            "Tab local   Enter open   n new   a add app   u update   D destroy   q quit"
         }
         Selected::App(..) => "Tab local   n new   a add app   x remove app   q quit",
         Selected::NoServer => "Tab local   n new   q quit",

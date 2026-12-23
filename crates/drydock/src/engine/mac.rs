@@ -82,6 +82,8 @@ pub struct ThisMac {
     pub mac: Mac,
     /// The file's lists; the default before the first run.
     pub lists: MacFile,
+    /// Whether the file of lists exists: `lists` are the default when it does not.
+    pub recorded: bool,
     /// None before any switch ended well.
     pub installed: Option<Installed>,
     /// `Name <email>`, when git has both.
@@ -178,7 +180,9 @@ pub(crate) fn local_time(runner: &Runner, at: impl AsRef<OsStr>) -> Option<Strin
 /// `workdir`, git's name and email, and when the marker was written. It takes no lock and writes
 /// nothing.
 pub fn read_mac(runner: &Runner, workdir: &Workdir, mac: Mac) -> Result<ThisMac> {
-    let lists = read_lists(&mac.file)?.unwrap_or_default();
+    let lists = read_lists(&mac.file)?;
+    let recorded = lists.is_some();
+    let lists = lists.unwrap_or_default();
     let root = workdir.root();
     let installed = match read_optional(&root.join(MARKER))? {
         // The lock beside the marker is the one its switch installed: the marker is removed
@@ -196,6 +200,7 @@ pub fn read_mac(runner: &Runner, workdir: &Workdir, mac: Mac) -> Result<ThisMac>
     Ok(ThisMac {
         mac,
         lists,
+        recorded,
         installed,
         git,
     })

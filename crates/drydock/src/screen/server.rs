@@ -41,7 +41,7 @@ pub(super) struct ServerPage {
     scroll: Scroll,
 }
 
-const BAR: &str = "Esc back   a add app   t toolchain   D destroy   q quit";
+const BAR: &str = "Esc back   a add app   u update toolchain   D destroy   q quit";
 
 impl Screen {
     /// Whether Cloud shows the server page.
@@ -96,7 +96,7 @@ impl Screen {
         })
     }
 
-    /// The keys of the bar; `a`, `t` and `D` are the server row's, on which the mark is held.
+    /// The keys of the bar; `a`, `u` and `D` are the server row's, on which the mark is held.
     pub(super) fn server_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
         match (code, letter) {
             (KeyCode::Esc, _) => {
@@ -104,7 +104,7 @@ impl Screen {
                 Step::Stay
             }
             (_, Some('q')) => Step::Quit,
-            (_, Some('a' | 't' | 'D')) => self.home_key(code, letter),
+            (_, Some('a' | 'u' | 'D')) => self.home_key(code, letter),
             _ => {
                 let total = self.server_body().len();
                 if let Some(page) = &mut self.opened {
