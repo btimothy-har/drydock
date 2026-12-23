@@ -176,25 +176,11 @@ pub(super) fn row(account: Account, verb: Verb, target: String) -> Step {
 }
 
 impl<'a> Engine<'a> {
-    /// The toolchain row of a new server's plan. A machine reached before (`known`) may hold a
-    /// toolchain a switch left, which only `drydock toolchain` changes: its row says so, and the
-    /// run reads the marker. The plan logs in nowhere.
-    pub(super) fn toolchain_row(
-        &self,
-        p: &Prepared,
-        name: &ServerName,
-        known: bool,
-    ) -> Result<Step> {
+    /// The toolchain row of a new server's plan. The plan logs in nowhere.
+    pub(super) fn toolchain_row(&self, p: &Prepared) -> Result<Step> {
         let chosen = self.main_pin.chosen(self.runner, None)?;
         let wanted = server_wanted(&p.record, chosen)?;
-        let mut step = switch_row(Account::Server, &Held::default(), &wanted);
-        if known {
-            step.target = format!(
-                "{} (left as it is if the server holds one: drydock toolchain {name} changes it)",
-                step.target
-            );
-        }
-        Ok(step)
+        Ok(switch_row(Account::Server, &Held::default(), &wanted))
     }
 
     /// The toolchain of a new server, over a login that trusts the host key the check before it

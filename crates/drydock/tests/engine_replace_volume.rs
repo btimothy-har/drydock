@@ -311,7 +311,7 @@ fn a_server_new_that_keeps_the_machine_only_mounts_its_volume() {
             (
                 Account::Server,
                 Verb::Install,
-                "toolchain: base, private · versions from 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)",
+                "toolchain: base, private · versions from 17 Dec",
             ),
             (Account::OnePassword, Verb::Record, "server: orchard"),
         ]

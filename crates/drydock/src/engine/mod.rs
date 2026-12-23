@@ -816,7 +816,7 @@ impl<'a> Engine<'a> {
         if !destroy {
             git = GitIdentity::of(self.runner, &toolchain::applied(&p.record))?;
             steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
-            steps.push(self.toolchain_row(p, name, known)?);
+            steps.push(self.toolchain_row(p)?);
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(

@@ -649,7 +649,7 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
             rows[rows.len() - 2],
             switch(
                 Verb::Install,
-                "toolchain: base, private · versions from 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)"
+                "toolchain: base, private · versions from 17 Dec"
             ),
             "{case}"
         );
