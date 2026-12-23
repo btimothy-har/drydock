@@ -1,5 +1,5 @@
-//! The item a person fills in by hand, `mac`, through the stand-in `op`: what the 1Password
-//! store reads of it and writes to it.
+//! The items a person fills in by hand through the stand-in `op`: what the 1Password store reads
+//! of `mac` and writes to it, and that an item `personal` an earlier drydock made is ignored.
 
 mod common;
 mod support;
@@ -12,7 +12,7 @@ use common::FakeOp;
 use drydock::model::MacFile;
 use drydock::store::{OnePasswordStore, Store, Want};
 use drydock_core::types::{Package, Profile};
-use support::{mac_by_hand, settings};
+use support::{mac_by_hand, personal_by_hand, settings};
 use vault::VAULT_OP;
 
 struct Rig {
@@ -54,6 +54,21 @@ impl Rig {
             .load(&Want::default())
             .unwrap()
     }
+}
+
+#[test]
+fn an_item_personal_an_earlier_drydock_made_is_ignored_by_a_full_load() {
+    let rig = rig();
+    rig.by_hand(&personal_by_hand(&[
+        "git.name[text]=Test One",
+        "git.email[text]=test1.example.com",
+    ]));
+    rig.by_hand(&mac_by_hand(&["machine.profiles[text]=identity"]));
+
+    let held = rig.load();
+
+    assert!(held.servers.is_empty());
+    assert_eq!(held.mac.unwrap().profiles, [Profile::Identity]);
 }
 
 #[test]

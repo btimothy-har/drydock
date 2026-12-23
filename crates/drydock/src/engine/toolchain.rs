@@ -2,8 +2,8 @@
 //! the login every server action uses: the tree this program carries goes on standard input with
 //! the values of the server's record in place of its `machine/values.json`, and the switch leaves
 //! a marker that names both. A plan reads the marker and says whether the switch would install,
-//! change or leave the toolchain; a run writes the record's lists first, then switches, then,
-//! with the profile `identity`, sets git's name and email in admin's `~/.gitconfig`. The values,
+//! change or leave the toolchain; a run writes the record's lists first, then, with the profile
+//! `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The values,
 //! the switch row and `wanted` are shared with `drydock toolchain --mac`.
 
 use std::net::Ipv4Addr;
@@ -217,15 +217,15 @@ impl<'a> Engine<'a> {
             })
     }
 
-    /// Sets git's name and email in admin's `~/.gitconfig` on a new server, after its toolchain.
-    pub(super) fn record_git_on_new_server(&self, p: &Prepared, name: &ServerName) -> Result<()> {
-        match GitIdentity::of(self.runner, &applied(&p.record))? {
-            Some(git) => {
-                let login = self.admin_login(p, name)?;
-                git.set_on_server(self.runner, &Remote::new(&login), &self.git_scratch())
-            }
-            None => Ok(()),
-        }
+    /// Sets git's name and email of the shown plan in admin's `~/.gitconfig` on a new server.
+    pub(super) fn record_git_on_new_server(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+        git: &GitIdentity,
+    ) -> Result<()> {
+        let login = self.admin_login(p, name)?;
+        git.set_on_server(self.runner, &Remote::new(&login), &self.git_scratch())
     }
 
     /// The record's lists are written first, so a switch that fails or is stopped leaves them
@@ -301,8 +301,8 @@ impl<'a> Engine<'a> {
                 format!("server: {server}"),
             ));
         }
-        steps.push(switch_row(Account::Server, &marker, &wanted));
         steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
+        steps.push(switch_row(Account::Server, &marker, &wanted));
         let title = format!("Toolchain of server {server}");
         Ok((Plan { title, steps }, login, record, wanted, git))
     }

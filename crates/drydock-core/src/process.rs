@@ -400,7 +400,8 @@ pub fn server_path(path: Option<OsString>) -> OsString {
 type Lookup = Box<dyn Fn(&str) -> Option<OsString>>;
 
 enum Side {
-    // The program is looked up in its `DRYDOCK_*` variable; the child inherits the environment.
+    // The program is looked up in its `DRYDOCK_*` variable; the child inherits the environment
+    // but what `TOFU_DROPPED` and `GIT_DROPPED` name for tofu and git.
     Mac(Lookup),
     // The program is found on the child's PATH; the child's environment is built.
     Server(Lookup),

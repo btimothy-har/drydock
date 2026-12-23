@@ -3,7 +3,7 @@
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
 //! well left. With the profile `private`, the Mac's own address is read from Tailscale at each
 //! plan and never kept in 1Password; with the profile `identity`, git's name and email are set in
-//! the plain `~/.gitconfig` after the switch.
+//! the plain `~/.gitconfig` before the switch.
 
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
@@ -92,8 +92,9 @@ fn require_own_account(runner: &Runner, home: &str) -> Result<()> {
 }
 
 impl Engine<'_> {
-    /// What `drydock toolchain --mac` would do. It reads the store, the marker and, with the
-    /// profile `private`, Tailscale; it writes nothing.
+    /// What `drydock toolchain --mac` would do. It reads the store, the marker, with the profile
+    /// `private` Tailscale, and with the profile `identity` git's name and email; it writes
+    /// nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
@@ -214,8 +215,8 @@ impl Engine<'_> {
             ));
         }
         let marker = read_optional(&self.workdir.root().join(MARKER))?.unwrap_or_default();
-        steps.push(switch_row(Account::Mac, &marker, &wanted));
         steps.extend(git.as_ref().map(|git| git.row(Account::Mac)));
+        steps.push(switch_row(Account::Mac, &marker, &wanted));
         Ok(Planned {
             plan: Plan {
                 title: "Toolchain of this Mac".to_owned(),

@@ -187,7 +187,14 @@ impl FakeOp {
             &["config", "user.name", "Test Repository"],
             &["config", "user.email", "repository@example.test"],
         ] {
-            let done = std::process::Command::new(real)
+            let mut git = std::process::Command::new(real);
+            // As the Runner does, so a GIT_DIR of the test's own shell cannot take the set-up.
+            for (name, _) in std::env::vars_os() {
+                if name.as_encoded_bytes().starts_with(b"GIT_") {
+                    git.env_remove(name);
+                }
+            }
+            let done = git
                 .args(args)
                 .current_dir(&repo)
                 .env("HOME", &home)

@@ -28,7 +28,7 @@ use drydock_core::types::{Package, Profile};
 use engine_rig::vault::VAULT_OP;
 use engine_rig::{operator_item, story, what_failed};
 use serde_json::{Value, json};
-use support::{mac_by_hand, personal_by_hand, settings};
+use support::{mac_by_hand, settings};
 
 // Whose Mac it is: a folder that is there, owned by the account running the tests.
 const HOME: &str = env!("CARGO_MANIFEST_DIR");
@@ -36,13 +36,17 @@ const HOME: &str = env!("CARGO_MANIFEST_DIR");
 const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
 
 // Records each run and the tree's values, fails with the status the knob `sh-fails` holds, and
-// else says what the knob `sh-says` holds on standard error.
+// else says what the knob `sh-says` holds on standard error. As Home Manager does with the links
+// an earlier generation left, it removes the stand-in git's `~/.gitconfig` when that is a link,
+// and what the link points to.
 const SH: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 echo "$@" >>"$d/sh-calls"
 cp "$(dirname "$1")/machine/values.json" "$d/sh-values"
 if [ -f "$d/sh-fails" ]; then echo "error: boom" >&2; exit "$(cat "$d/sh-fails")"; fi
 if [ -f "$d/sh-says" ]; then cat "$d/sh-says" >&2; fi
+g="$d/git-home/.gitconfig"
+if [ -L "$g" ]; then rm -f "$(readlink "$g")" "$g"; fi
 # A detached switch writes to a file beside the tree, which a later run can find locked.
 if [ -f "$(dirname "$(dirname "$1")")/toolchain.out" ]; then echo "$@" >>"$d/sh-detached"; fi
 "#;
@@ -242,7 +246,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 
     assert_eq!(
         text,
-        "Toolchain of this Mac\n1. 1Password record item: mac\n2. this Mac install toolchain: base, desk, private, identity\n3. this Mac record git: Test One <test1@example.com>\n"
+        "Toolchain of this Mac\n1. 1Password record item: mac\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity\n"
     );
     let rows: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][1]["account"], "mac");
@@ -638,18 +642,21 @@ fn a_stop_ends_the_run_where_it_is_heard_and_switches_nothing_after_it() {
 }
 
 #[test]
-fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_after_the_switch_and_keeps_the_rest() {
+fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_before_the_switch_and_keeps_the_rest() {
     // Git's name and email in ~/.config/git/config, where Home Manager writes them, and
     // ~/.gitconfig without them that holds the 1Password app's signing: a plain file, or a link
-    // into the Nix store as an earlier Home Manager setup leaves it, which may hold them already.
-    // An item `personal` the vault may still hold is ignored.
+    // into the Nix store as an earlier Home Manager generation leaves it, which the switch
+    // removes, and which may hold them already; or a plain file that gives the name twice.
     let set = "[gpg]\n\tformat = ssh\n[user]\n\tname = Test One\n\temail = test1@example.com\n";
     let gpg = "[gpg]\n\tformat = ssh\n";
-    for (case, personal, held, link) in [
-        ("a plain file", false, gpg, false),
-        ("a link", false, gpg, true),
-        ("a link and an item personal", true, gpg, true),
-        ("a link that holds them already", false, set, true),
+    let twice = "[gpg]\n\tformat = ssh\n[user]\n\tname = Test One\n[user]\n\tname = Test One\n";
+    let once =
+        "[gpg]\n\tformat = ssh\n[user]\n[user]\n\tname = Test One\n\temail = test1@example.com\n";
+    for (case, held, link, after) in [
+        ("a plain file", gpg, false, set),
+        ("a link", gpg, true, set),
+        ("a link that holds them already", set, true, set),
+        ("a plain file that gives the name twice", twice, false, once),
     ] {
         let rig = rig();
         let identity = rig.mac_with_git(&[Profile::Identity]);
@@ -661,12 +668,6 @@ fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_after_the_switch_and_k
         } else {
             fs::copy(&stored, home.join(".gitconfig")).unwrap();
         }
-        if personal {
-            rig.by_hand(&personal_by_hand(&[
-                "git.name[text]=Test Two",
-                "git.email[text]=test2@example.test",
-            ]));
-        }
 
         let plan = rig.plan(&identity).unwrap();
         let (ending, _) = rig.run(&identity);
@@ -675,12 +676,12 @@ fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_after_the_switch_and_k
             plan.steps,
             [
                 row(Account::OnePassword, Verb::Record, "item: mac"),
-                row(Account::Mac, Verb::Install, "toolchain: base, identity"),
                 row(
                     Account::Mac,
                     Verb::Record,
                     "git: Test One <test1@example.com>"
                 ),
+                row(Account::Mac, Verb::Install, "toolchain: base, identity"),
             ],
             "{case}"
         );
@@ -690,15 +691,19 @@ fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_after_the_switch_and_k
             fs::symlink_metadata(&gitconfig).unwrap().is_file(),
             "{case}"
         );
-        assert_eq!(fs::read_to_string(&gitconfig).unwrap(), set, "{case}");
+        assert_eq!(fs::read_to_string(&gitconfig).unwrap(), after, "{case}");
         assert_eq!(fs::read_to_string(&stored).unwrap(), held, "{case}");
+        assert!(
+            !rig.workdir.root().join("gitconfig.edit").exists(),
+            "{case}"
+        );
         assert_eq!(rig.values()["profiles"], json!(["base"]), "{case}");
         assert_eq!(rig.values().get("identity"), None, "{case}");
     }
 }
 
 #[test]
-fn a_gitconfig_that_holds_gits_name_and_email_is_left_as_it_is() {
+fn a_plain_gitconfig_that_holds_gits_name_and_email_is_left_as_it_is() {
     let rig = rig();
     let identity = rig.mac_with_git(&[Profile::Identity]);
     let gitconfig = rig.fake.git_home().join(".gitconfig");
@@ -710,6 +715,23 @@ fn a_gitconfig_that_holds_gits_name_and_email_is_left_as_it_is() {
     assert_eq!(ending, Ending::Done);
     assert_eq!(fs::metadata(&gitconfig).unwrap().ino(), before);
     assert_eq!(fs::read_to_string(&gitconfig).unwrap(), GIT_SET);
+}
+
+#[test]
+fn what_a_run_cut_short_while_git_edited_left_is_cleared_and_the_run_goes_ahead() {
+    let rig = rig();
+    let identity = rig.mac_with_git(&[Profile::Identity]);
+    let scratch = rig.workdir.root().join("gitconfig.edit");
+    fs::create_dir_all(rig.workdir.root()).unwrap();
+    fs::write(&scratch, "[core]\n\teditor = vi\n").unwrap();
+    fs::write(scratch.with_extension("edit.lock"), "").unwrap();
+
+    let (ending, _) = rig.run(&identity);
+
+    assert_eq!(ending, Ending::Done);
+    let gitconfig = rig.fake.git_home().join(".gitconfig");
+    assert_eq!(fs::read_to_string(gitconfig).unwrap(), GIT_SET);
+    assert!(!scratch.exists() && !scratch.with_extension("edit.lock").exists());
 }
 
 #[test]

@@ -1,5 +1,6 @@
-//! The git name and email of the profile `identity`. They are read from git's global settings on
-//! the Mac drydock runs on, and set in the plain `~/.gitconfig` of the account whose toolchain is
+//! The git name and email of the profile `identity`. They are read from the settings git uses
+//! outside a repository on the Mac drydock runs on (the system's, `~/.gitconfig` and
+//! `~/.config/git/config`), and set in the plain `~/.gitconfig` of the account whose toolchain is
 //! switched, a file no switch writes, so they are never in the Nix store and no switch removes
 //! them. Every other setting of that file stays, such as the 1Password app's commit signing.
 
@@ -83,9 +84,17 @@ impl GitIdentity {
     }
 
     // `config` with the name and email set and every other setting kept: git edits a copy at
-    // `scratch`, which is gone after.
+    // `scratch`, which is gone after, as is a copy or lock a run cut short left there.
     fn set_in(&self, runner: &Runner, config: &[u8], scratch: &Path) -> Result<Vec<u8>> {
+        let lock = scratch.with_extension("edit.lock");
+        remove_optional(&lock)?;
         write_atomic(scratch, config, 0o600, 0o700)?;
+        let set = self.edit(runner, scratch);
+        remove_optional(scratch)?;
+        set
+    }
+
+    fn edit(&self, runner: &Runner, scratch: &Path) -> Result<Vec<u8>> {
         let pairs = [
             ("user.name", self.name.as_str()),
             ("user.email", self.email.as_str()),
@@ -94,7 +103,7 @@ impl GitIdentity {
             let set = Cmd::new(Program::Git)
                 .args(["config", "--file"])
                 .arg(scratch)
-                .args([key, value]);
+                .args(["--replace-all", key, value]);
             let out = runner.run(set)?;
             if out.status != 0 {
                 return Err(said_failed(
@@ -104,15 +113,13 @@ impl GitIdentity {
                 ));
             }
         }
-        let set = fs::read(scratch)
-            .map_err(|e| Error::failure(format!("cannot read {}: {e}", scratch.display())))?;
-        remove_optional(scratch)?;
-        Ok(set)
+        fs::read(scratch)
+            .map_err(|e| Error::failure(format!("cannot read {}: {e}", scratch.display())))
     }
 
     /// Sets them in `home`'s `~/.gitconfig` on this Mac, written only when it changes. A link
-    /// there, such as one an earlier Home Manager setup made into the Nix store, becomes a plain
-    /// file and its target is left as it is.
+    /// there, such as one an earlier Home Manager generation made into the Nix store, is always
+    /// made a plain file, since the switch after may remove it; its target is left as it is.
     pub(super) fn set_on_mac(&self, runner: &Runner, home: &Path, scratch: &Path) -> Result<()> {
         let path = home.join(".gitconfig");
         let config = match fs::read(&path) {

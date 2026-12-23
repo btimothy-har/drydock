@@ -165,6 +165,8 @@ case $last in
 *"build --cores"*)
     echo build >>"$d/install-calls"
     [ -e "$d/build-fails" ] && { cat "$d/build-fails" >&2; exit 1; }
+    # The person changes git's name and email while the server builds.
+    [ -e "$d/build-changes-git" ] && cp "$d/build-changes-git" "$d/git-home/.gitconfig"
     : >"$d/built"; exit 0 ;;
 *"drydock-server apply"*)
     cat >>"$d/server-requests"; echo >>"$d/server-requests"

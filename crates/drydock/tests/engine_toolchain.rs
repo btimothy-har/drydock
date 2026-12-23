@@ -396,7 +396,7 @@ fn a_run_over_what_a_killed_run_left_stores_it_first_then_records_the_lists_and_
 }
 
 #[test]
-fn identity_sets_gits_name_and_email_in_admins_gitconfig_after_the_switch_and_keeps_the_rest() {
+fn identity_sets_gits_name_and_email_in_admins_gitconfig_before_the_switch_and_keeps_the_rest() {
     type Case = (&'static str, fn() -> World, Action);
     let cases: [Case; 2] = [
         (
@@ -421,7 +421,7 @@ fn identity_sets_gits_name_and_email_in_admins_gitconfig_after_the_switch_and_ke
         let rows = &ran.plan.steps;
         let switched = rows.iter().position(Step::applies_the_toolchain).unwrap();
         assert_eq!(
-            rows[switched + 1],
+            rows[switched - 1],
             row(
                 Account::Server,
                 Verb::Record,
@@ -435,17 +435,28 @@ fn identity_sets_gits_name_and_email_in_admins_gitconfig_after_the_switch_and_ke
             "[core]\n\teditor = vi\n[user]\n\tname = Test One\n\temail = test1@example.com\n",
             "{case}"
         );
-        let calls = world.recorded("install-calls");
-        assert!(
-            calls.ends_with("gitconfig\nput-gitconfig\n"),
-            "{case}: {calls}"
-        );
+        assert!(!world.work.join("gitconfig.edit").exists(), "{case}");
         let values = values_in(&world.recorded("toolchain-tar"));
         assert!(
             values.contains(r#""profiles":["base","private"],"#) && !values.contains("identity"),
             "{case}: {values}"
         );
     }
+}
+
+#[test]
+fn a_new_server_gets_the_name_and_email_of_its_shown_plan_though_git_changed_since() {
+    let world = World::in_memory();
+    world.git_has(GIT_SET);
+    world.set(
+        "build-changes-git",
+        "[user]\n\tname = Test Two\n\temail = test2@example.test\n",
+    );
+
+    let ran = world.go_with(&new_with(Some(&["identity"]), None), &|| false);
+
+    assert_eq!(ran.ending, Ending::Done);
+    assert_eq!(world.recorded("server-gitconfig"), GIT_SET);
 }
 
 #[test]
@@ -464,12 +475,27 @@ fn a_gitconfig_that_holds_gits_name_and_email_is_not_written_again() {
 }
 
 #[test]
-fn identity_without_gits_name_and_email_is_refused_and_touches_no_server() {
-    let refused = r#"the profile identity takes the name and email of git on this Mac, and git has none: run git config --global user.name "<your name>" and git config --global user.email <your email>, then run again"#;
-    for (case, git) in [
-        ("no name and no email", ""),
-        ("a name and no email", "[user]\n\tname = Test One\n"),
-        ("an empty email", "[user]\n\tname = Test One\n\temail =\n"),
+fn identity_without_gits_name_and_email_or_with_ones_git_cannot_give_is_refused_and_touches_no_server()
+ {
+    let unset = r#"the profile identity takes the name and email of git on this Mac, and git has none: run git config --global user.name "<your name>" and git config --global user.email <your email>, then run again"#;
+    for (case, git, refused) in [
+        ("no name and no email", "", unset),
+        ("a name and no email", "[user]\n\tname = Test One\n", unset),
+        (
+            "an empty email",
+            "[user]\n\tname = Test One\n\temail =\n",
+            unset,
+        ),
+        (
+            "an email that is not one",
+            "[user]\n\tname = Test One\n\temail = test1.example.com\n",
+            r#"git's email "test1.example.com" must be one @ with text on both sides and no space: correct it with git config --global, then run again"#,
+        ),
+        (
+            "settings git cannot read",
+            "[user\n",
+            "git could not read its settings",
+        ),
     ] {
         let cases: [(fn() -> World, Action); 2] = [
             (World::in_memory, new_with(Some(&["identity"]), None)),
@@ -482,7 +508,8 @@ fn identity_without_gits_name_and_email_is_refused_and_touches_no_server() {
 
             let planned = world.engine().plan(&action);
 
-            assert_eq!(planned.unwrap_err().message, refused, "{case}");
+            let message = planned.unwrap_err().message;
+            assert!(message.starts_with(refused), "{case}: {message}");
             assert_eq!(world.recorded("install-calls"), calls, "{case}");
         }
     }

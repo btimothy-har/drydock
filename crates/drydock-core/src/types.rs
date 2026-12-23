@@ -417,6 +417,7 @@ impl From<SshPort> for u16 {
 #[serde(try_from = "String", into = "String")]
 pub enum Profile {
     Base,
+    /// Set by drydock itself, git's name and email in `~/.gitconfig`: no file of the tree.
     Identity,
     Development,
     Desk,

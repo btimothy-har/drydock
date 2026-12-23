@@ -384,7 +384,7 @@ impl<'a> Engine<'a> {
         let name = action.name();
         let lock = self.workdir.lock()?;
         let mut p = self.prepare(&lock, action)?;
-        let (tofu, renewed) = self.start(&lock, &p, action, shown)?;
+        let (tofu, renewed, git) = self.start(&lock, &p, action, shown)?;
         // A replace makes a new machine over a state that holds the old one.
         let replaces = renewed && p.dir().state()?.is_some_and(|s| s.holds_the_machine());
 
@@ -503,7 +503,9 @@ impl<'a> Engine<'a> {
                 Account::Server if s.applies_the_toolchain() => self
                     .switch_new_server(&p, name)
                     .map(|warnings| notes.extend(warnings)),
-                Account::Server if s.records_git() => self.record_git_on_new_server(&p, name),
+                Account::Server if s.records_git() => git
+                    .as_ref()
+                    .map_or(Ok(()), |git| self.record_git_on_new_server(&p, name, git)),
                 _ => self.log_in_and_record(&mut p, name),
             };
             if let Err(e) = done {
@@ -673,23 +675,23 @@ impl<'a> Engine<'a> {
             .transpose()
     }
 
-    // Reads the plan again, keeping OpenTofu's plan for the apply. It must be the one shown, and
-    // no leftover may have come since.
+    // Reads the plan again, keeping OpenTofu's plan for the apply and git's name and email for
+    // the git row. It must be the one shown, and no leftover may have come since.
     fn start(
         &self,
         lock: &Lock,
         p: &Prepared,
         action: &Action,
         shown: &Plan,
-    ) -> Result<(Tofu<'a>, bool)> {
+    ) -> Result<(Tofu<'a>, bool, Option<GitIdentity>)> {
         let tofu = self.tofu(lock, p, action)?;
-        let (plan, renewed) = self.build(lock, p, &tofu, action, true)?;
+        let (plan, renewed, git) = self.build(lock, p, &tofu, action, true)?;
         if p.left.is_some() || &plan != shown {
             return Err(Error::failure(
                 "the plan changed since it was shown: run the same command again",
             ));
         }
-        Ok((tofu, renewed))
+        Ok((tofu, renewed, git))
     }
 
     fn build(
@@ -699,7 +701,7 @@ impl<'a> Engine<'a> {
         tofu: &Tofu,
         action: &Action,
         save: bool,
-    ) -> Result<(Plan, bool)> {
+    ) -> Result<(Plan, bool, Option<GitIdentity>)> {
         let name = action.name();
         let destroy = matches!(action, Action::Destroy { .. });
         // A destroy lists the vault for the server's login keys, whatever its record holds.
@@ -799,10 +801,11 @@ impl<'a> Engine<'a> {
         }
         steps.extend(attached);
         steps.extend(volume.last);
+        let mut git = None;
         if !destroy {
+            git = GitIdentity::of(self.runner, &toolchain::applied(&p.record))?;
+            steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
             steps.push(self.toolchain_row(p, name, known)?);
-            let git = GitIdentity::of(self.runner, &toolchain::applied(&p.record))?;
-            steps.extend(git.map(|git| git.row(Account::Server)));
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
@@ -811,7 +814,7 @@ impl<'a> Engine<'a> {
             format!("server: {name}"),
             None,
         ));
-        Ok((Plan { title, steps }, changes.machine_made))
+        Ok((Plan { title, steps }, changes.machine_made, git))
     }
 
     // A machine no state holds is one the account may still hold (a creation cut after Vultr made
