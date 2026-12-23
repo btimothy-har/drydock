@@ -114,7 +114,7 @@ fn planning_page() -> String {
     let rule = rule();
     page(
         &[
-            " drydock ─ destroy \"orchard\" ─ plan",
+            &header(" drydock ─ destroy server ─ plan", "orchard"),
             &rule,
             "  Reading 1Password and the accounts, read-only …",
             "",
@@ -191,10 +191,7 @@ fn the_plan_is_shown_with_the_prompt_for_the_name_in_the_bar() {
     let screen = asked();
 
     let rule = rule();
-    let header = format!(
-        " drydock ─ destroy \"orchard\" ─ plan{}2 steps",
-        " ".repeat(37)
-    );
+    let header = header(" drydock ─ destroy server ─ plan, 2 steps", "orchard");
     assert_eq!(
         text(&screen),
         page(
@@ -291,7 +288,7 @@ fn enter_with_the_name_runs_the_plan_shown() {
     };
     assert_eq!((action, plan), (destroy("orchard"), plan_of(2)));
     assert!(
-        text(&screen).starts_with(" drydock ─ destroy \"orchard\" ─ running"),
+        text(&screen).starts_with(&header(" drydock ─ destroy server ─ running", "orchard")),
         "{}",
         text(&screen)
     );
@@ -442,7 +439,7 @@ fn ended(ending: Ending, after: Home) -> Screen {
 #[test]
 fn a_destroy_that_is_done_leaves_for_the_home_without_the_server() {
     let mut screen = ended(Ending::Done, home_of(vec![server("harbor", &[])]));
-    assert!(text(&screen).contains("destroy \"orchard\" ─ done"));
+    assert!(text(&screen).contains(" drydock ─ destroy server ─ done"));
 
     screen.key(key(KeyCode::Enter));
 

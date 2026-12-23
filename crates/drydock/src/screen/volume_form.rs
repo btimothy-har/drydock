@@ -6,7 +6,7 @@ use drydock_core::types::{ServerName, VolumeKind, VolumeName};
 
 use crate::engine::VolumeAction;
 
-use super::draw::kind_word;
+use super::draw::{kind_word, right_aligned};
 use super::new_server::{FIRST_GB, LEAST_GB, MOST_DIGITS};
 use super::{Home, VolumeRow};
 
@@ -108,8 +108,8 @@ impl VolumeForm {
     pub fn header(&self) -> String {
         match &self.shape {
             Shape::New { .. } => " drydock ─ new volume".to_owned(),
-            Shape::Attach { name, .. } => format!(" drydock ─ attach \"{name}\""),
-            Shape::Grow { name, .. } => format!(" drydock ─ grow \"{name}\""),
+            Shape::Attach { name, .. } => right_aligned(" drydock ─ attach volume", name.as_str()),
+            Shape::Grow { name, .. } => right_aligned(" drydock ─ grow volume", name.as_str()),
         }
     }
 

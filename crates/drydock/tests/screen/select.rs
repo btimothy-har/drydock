@@ -279,7 +279,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
     };
     let destroy_volume: fn(&Step) -> bool = |step| matches!(step, Step::PlanVolume(VolumeAction::Destroy { name }) if name.as_str() == "spare");
     let new_server = Shows(stay, 0, " drydock ─ new server");
-    let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
+    let add_app = Shows(read_stale, 0, " drydock ─ add app");
     let new_volume = Shows(stay, 0, " drydock ─ new volume");
     let attach = Shows(stay, 0, " drydock ─ attach \"spare\"");
     let grow_data1 = Shows(stay, 0, " drydock ─ grow \"data1\"");
@@ -323,7 +323,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         (
             press('u'),
             [
-                Shows(toolchain, 0, " drydock ─ toolchain \"orchard\" ─ plan"),
+                Shows(toolchain, 0, " drydock ─ update toolchain ─ plan"),
                 Nothing,
                 Nothing,
                 Nothing,
@@ -342,7 +342,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         (
             press('D'),
             [
-                Shows(destroy, 0, " drydock ─ destroy \"orchard\" ─ plan"),
+                Shows(destroy, 0, " drydock ─ destroy server ─ plan"),
                 Nothing,
                 Nothing,
                 Nothing,

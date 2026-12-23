@@ -25,7 +25,7 @@ const SCROLL: [&str; 3] = [
 ];
 
 // The first row of the screen: the header stays when the help is over the page.
-fn header(screen: &Screen) -> String {
+fn top_row(screen: &Screen) -> String {
     text(screen).lines().next().unwrap().to_owned()
 }
 
@@ -89,7 +89,7 @@ fn a_question_mark_shows_the_keys_of_the_page_it_is_on_and_any_key_closes_them()
             press('?')
         };
         let before = text(&screen);
-        let head = header(&screen);
+        let head = top_row(&screen);
 
         assert!(is_stay(screen.key(question_mark)), "{case}");
         assert_eq!(text(&screen), help_page(&head, &keys, after), "{case}");
@@ -106,7 +106,7 @@ fn tick(seconds: u64) -> Msg {
 
 // The details page of `orchard_plan`: each step's rows with what its state says under them.
 fn details_page(state: &str, marks: [&str; 4], says: [&str; 4], bar: &str) -> String {
-    let header = format!(" drydock ─ new server \"orchard\" ─ {state}");
+    let header = header(&format!(" drydock ─ new server ─ {state}"), "orchard");
     let rule = rule();
     let under = " ".repeat(28);
     let says = says.map(|says| format!("{under}{says}"));
@@ -229,7 +229,7 @@ fn l_shows_what_each_step_said_under_its_row_leaves_out_the_silent_steps_and_ign
 
     assert!(is_stay(screen.key(press('l'))));
 
-    let header = " drydock ─ new server \"orchard\" ─ running";
+    let header = header(" drydock ─ new server ─ running", "orchard");
     let rule = rule();
     let wrapped = format!("    {}", ["word"; 14].join(" "));
     let rest = format!("    {}", ["word"; 6].join(" "));
@@ -237,7 +237,7 @@ fn l_shows_what_each_step_said_under_its_row_leaves_out_the_silent_steps_and_ign
         text(&screen),
         page(
             &[
-                header,
+                &header,
                 &rule,
                 "  1  Vultr create server orchard (add 2, change 0, destroy 0)",
                 "    … 3 earlier lines",

@@ -158,8 +158,8 @@ fn place(rows: &[String]) -> Where {
         Where::First
     } else if rows[0] == " drydock ─ new server" {
         Where::Form
-    } else if rows[0].starts_with(" drydock ─ new server \"") {
-        if rows[0].ends_with("─ running") {
+    } else if rows[0].starts_with(" drydock ─ new server ─ ") {
+        if rows[0].contains("─ running") {
             Where::Running
         } else if [
             "─ done",
@@ -169,7 +169,7 @@ fn place(rows: &[String]) -> Where {
             "─ ended",
         ]
         .iter()
-        .any(|state| rows[0].ends_with(state))
+        .any(|state| rows[0].contains(state))
         {
             Where::Ended
         } else if rows[2].starts_with("  Reading") {
@@ -551,7 +551,7 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
             None if run.marks.iter().any(|mark| *mark != '·') => "failed",
             None => "not started",
         };
-        assert!(after_rows[0].ends_with(state), "{events:?}");
+        assert!(after_rows[0].contains(&format!("─ {state}")), "{events:?}");
     }
     // The item is made only after the checks were all ok.
     assert!(

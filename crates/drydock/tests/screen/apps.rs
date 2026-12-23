@@ -231,14 +231,10 @@ fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
     heard(screen, [finished(ending), Msg::Ran(Ok(home))]);
 }
 
-// A header with `count` at the right edge, which ends in column 79.
-fn plan_header(left: &str, count: &str) -> String {
-    format!("{left:<72}{count}")
-}
-
+// A header with the server's name at the right edge, which ends in column 79.
 // The run page of the add: the header's state, a mark for each step, then `tail`.
 fn add_run_page(state: &str, mark: [&str; 3], tail: &[&str], bar: &str) -> String {
-    let head = format!(" drydock ─ add \"loom\" to \"orchard\" ─ {state}");
+    let head = header(&format!(" drydock ─ add app ─ {state}"), "loom");
     let rule = rule();
     let steps = [
         format!(
@@ -309,8 +305,7 @@ fn x_on_an_app_asks_for_its_removal_plan_which_says_what_stays_and_asks_for_no_n
     };
     assert_eq!(action, remove_tally());
     screen.on(Msg::ServerPlanned(Ok(remove_plan())));
-    let left = " drydock ─ remove \"tally\" from \"orchard\" ─ plan";
-    let header = plan_header(left, "2 steps");
+    let header = header(" drydock ─ remove app ─ plan, 2 steps", "tally");
     let top = [
         &header,
         &rule(),
@@ -340,8 +335,7 @@ fn p_on_the_plan_of_a_remove_asks_for_the_plan_of_the_full_removal_and_shows_it_
     assert_eq!(action, purge_tally());
     assert!(text(&screen).contains("Reading 1Password and the accounts"));
     screen.on(Msg::ServerPlanned(Ok(purge_plan())));
-    let left = " drydock ─ remove \"tally\" from \"orchard\" ─ plan";
-    let header = plan_header(left, "4 steps");
+    let header = header(" drydock ─ remove app ─ plan, 4 steps", "tally");
     let top = [
         &header,
         &rule(),
@@ -701,7 +695,7 @@ fn a_refused_field_keeps_the_form_names_the_reason_and_takes_the_focus() {
 
         assert!(is_stay(step), "{case}");
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[0], " drydock ─ add app to \"orchard\"", "{case}");
+        assert_eq!(shown[0], header(" drydock ─ add app", "orchard"), "{case}");
         assert!(shown[2 + focus].ends_with('_'), "{case}: {shown:?}");
         assert!(shown[7].starts_with(&format!("  {reason}")), "{case}: {shown:?}");
     }
@@ -722,7 +716,7 @@ fn the_next_key_clears_the_reason_a_refused_field_was_given() {
 fn the_plan_of_an_add_is_shown_in_rows_of_place_verb_and_target_with_its_undo_once_and_its_foot() {
     let screen = add_planned(Ok(add_plan()));
 
-    let header = plan_header(" drydock ─ add \"loom\" to \"orchard\" ─ plan", "3 steps");
+    let header = header(" drydock ─ add app ─ plan, 3 steps", "loom");
     let (note, undo) = (format!("  {NOT_MADE}"), format!("  Undo: {UNDO}"));
     let top = [
         &header,
@@ -742,7 +736,7 @@ fn the_plan_of_an_add_is_shown_in_rows_of_place_verb_and_target_with_its_undo_on
 }
 
 #[test]
-fn the_header_of_an_add_between_the_longest_names_still_ends_in_its_count() {
+fn the_header_of_an_add_of_the_longest_app_name_fits_beside_its_plan() {
     let mut screen = home::home(vec![home::server(&"s".repeat(31), "ok", vec![])]);
     screen.key(press('a'));
     type_text(&mut screen, &"a".repeat(21));
@@ -774,7 +768,7 @@ fn a_plan_the_engine_refuses_for_an_add_puts_the_form_back_with_the_reason() {
     let screen = add_planned(Err(Error::failure(WHY)));
 
     let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
+    assert_eq!(shown[0], header(" drydock ─ add app", "orchard"));
     assert_eq!(shown[2], "  App name      loom");
     assert_eq!(shown[3], format!("  Port          {}_", offered()));
     assert_eq!(shown[4], "  Private       [x]  loom");
@@ -824,7 +818,7 @@ fn a_done_add_marks_its_steps_and_tells_its_note_and_enter_leaves_for_the_home_r
 fn a_stopped_add_says_so_and_r_plans_it_again() {
     let mut screen = running();
     ran(&mut screen, 1, Ending::Stopped, home_of(&[tally()]));
-    assert!(text(&screen).starts_with(" drydock ─ add \"loom\" to \"orchard\" ─ stopped"));
+    assert!(text(&screen).starts_with(&header(" drydock ─ add app ─ stopped", "loom")));
 
     let step = screen.key(press('r'));
 
@@ -861,7 +855,7 @@ fn an_add_that_fails_its_first_step_without_an_ending_is_failed_and_not_unstarte
 
     screen.on(Msg::Ran(Err(Error::failure("no"))));
 
-    assert!(text(&screen).starts_with(" drydock ─ add \"loom\" to \"orchard\" ─ failed"));
+    assert!(text(&screen).starts_with(&header(" drydock ─ add app ─ failed", "loom")));
 }
 
 #[test]

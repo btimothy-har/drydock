@@ -70,6 +70,11 @@ pub fn rule() -> String {
     "─".repeat(80)
 }
 
+// A header row of 79 columns: the left words, then `right` ending at the last column.
+pub fn header(left: &str, right: &str) -> String {
+    format!("{left:<width$}{right}", width = 79 - right.chars().count())
+}
+
 // A page of 80 by 24: `top` from row 0, blank rows, the rule on row 22, the key bar on row 23.
 pub fn page(top: &[&str], bar: &str) -> String {
     let mut rows: Vec<String> = top.iter().map(|row| (*row).to_owned()).collect();

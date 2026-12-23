@@ -49,7 +49,7 @@ fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing(
                 assert_eq!(asked, wanted, "{case}");
                 assert_eq!(
                     rows(&screen, 80, 24)[0],
-                    " drydock ─ toolchain \"orchard\" ─ plan",
+                    header(" drydock ─ update toolchain ─ plan", "orchard"),
                     "{case}"
                 );
             }

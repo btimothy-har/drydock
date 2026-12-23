@@ -8,7 +8,7 @@ use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
 use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, kind_word, right_aligned, rule, wrapped};
-use super::plan_run::{Asked, HAND, Mark, Over, Review, Run, Stop, View, heading};
+use super::plan_run::{Asked, HAND, Mark, Over, Review, Run, Stop, View, action, subject};
 use super::{Page, VolumeRow};
 
 // The step rows: a number (on a run, after its mark), the place, the verb, then the target wrapped
@@ -78,14 +78,15 @@ fn run_label(run: &Run, step: usize) -> String {
 }
 
 pub fn review_header(review: &Review) -> String {
-    let left = format!(" drydock ─ {} ─ plan", heading(&review.asked));
-    match &review.shown {
+    let steps = match &review.shown {
         Some(shown) => match shown.plan.steps.len() {
-            1 => right_aligned(&left, "1 step"),
-            count => right_aligned(&left, &format!("{count} steps")),
+            1 => ", 1 step".to_owned(),
+            count => format!(", {count} steps"),
         },
-        None => left,
-    }
+        None => String::new(),
+    };
+    let left = format!(" drydock ─ {} ─ plan{steps}", action(&review.asked));
+    right_aligned(&left, &subject(&review.asked))
 }
 
 pub fn review_bar(review: &Review) -> String {
@@ -368,7 +369,8 @@ pub fn run_header(run: &Run) -> String {
             Ending::Failed => "failed",
         },
     };
-    format!(" drydock ─ {} ─ {state}", heading(&run.asked))
+    let left = format!(" drydock ─ {} ─ {state}", action(&run.asked));
+    right_aligned(&left, &subject(&run.asked))
 }
 
 pub fn run_bar(run: &Run) -> String {

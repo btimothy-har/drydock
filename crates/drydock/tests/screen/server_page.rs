@@ -387,21 +387,20 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
             "add form",
             'a',
             add,
-            " drydock ─ add app to \"orchard\"",
             vec![esc],
         ),
         (
             "toolchain plan",
             'u',
             toolchain,
-            " drydock ─ toolchain \"orchard\" ─ plan",
+            " drydock ─ update toolchain ─ plan",
             vec![planned(), Press(key(KeyCode::Esc))],
         ),
         (
             "toolchain run",
             'u',
             toolchain,
-            " drydock ─ toolchain \"orchard\" ─ plan",
+            " drydock ─ update toolchain ─ plan",
             vec![
                 planned(),
                 Press(press('y')),
@@ -414,7 +413,7 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
             "destroy plan",
             'D',
             destroy,
-            " drydock ─ destroy \"orchard\" ─ plan",
+            " drydock ─ destroy server ─ plan",
             vec![planned(), Press(key(KeyCode::Esc))],
         ),
     ];
@@ -489,8 +488,9 @@ fn profile_list(at: usize, on: [bool; 7]) -> String {
         })
         .collect();
     let rule = rule();
+    let header = header(" drydock ─ profiles", "orchard");
     let mut top = vec![
-        " drydock ─ profiles of server \"orchard\"",
+        &header,
         &rule,
         "  Space turns a profile on or off; Enter plans the toolchain with them.",
         "",
@@ -542,7 +542,7 @@ fn enter_on_the_list_asks_the_plan_of_the_toolchain_with_exactly_the_marked_prof
     );
     assert_eq!(
         rows(&screen, 80, 24)[0],
-        " drydock ─ toolchain \"orchard\" ─ plan"
+        header(" drydock ─ update toolchain ─ plan", "orchard")
     );
 }
 

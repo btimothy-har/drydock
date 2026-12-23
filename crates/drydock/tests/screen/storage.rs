@@ -129,15 +129,9 @@ fn destroy_review(home: Home) -> Screen {
 fn destroy_page(purged: bool, note: &[&str], bar: &str) -> String {
     let rule = rule();
     let header = if purged {
-        format!(
-            " drydock ─ destroy \"orchard\" ─ plan{}2 steps",
-            " ".repeat(37)
-        )
+        header(" drydock ─ destroy server ─ plan, 2 steps", "orchard")
     } else {
-        format!(
-            " drydock ─ destroy \"orchard\" ─ plan{}1 step",
-            " ".repeat(38)
-        )
+        header(" drydock ─ destroy server ─ plan, 1 step", "orchard")
     };
     let mut top = vec![
         header.as_str(),

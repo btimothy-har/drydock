@@ -386,7 +386,7 @@ fn enter_on_a_filled_form_asks_for_the_plan_of_the_new_volume() {
     );
     let shown = rows(&screen, 80, 24);
     assert!(
-        shown[0].starts_with(" drydock ─ new volume \"data2\" ─ plan"),
+        shown[0].starts_with(" drydock ─ new volume ─ plan"),
         "{}",
         shown[0]
     );
@@ -450,7 +450,7 @@ fn a_on_a_free_volume_opens_the_attach_form_on_the_first_server_without_a_volume
         text(&screen),
         page(
             &[
-                " drydock ─ attach \"data1\"",
+                &header(" drydock ─ attach volume", "data1"),
                 &rule,
                 "  Volume    data1 (40 GB, performance, sgp)",
                 "  Server    harbor",
@@ -506,7 +506,7 @@ fn enter_on_the_attach_form_asks_for_the_plan_of_the_attach_shown() {
     );
     let header = &rows(&screen, 80, 24)[0];
     assert!(
-        header.starts_with(" drydock ─ attach \"data1\" to \"willow\" ─ plan"),
+        header.starts_with(" drydock ─ attach volume ─ plan"),
         "{header}"
     );
 }
@@ -524,7 +524,7 @@ fn an_attach_plan_refused_goes_back_to_the_attach_form_on_the_server_picked_and_
         text(&screen),
         page(
             &[
-                " drydock ─ attach \"data1\"",
+                &header(" drydock ─ attach volume", "data1"),
                 &rule,
                 "  Volume    data1 (40 GB, performance, sgp)",
                 "  Server    harbor",
@@ -550,7 +550,7 @@ fn the_plan_of_a_new_volume_is_shown_and_y_runs_that_plan() {
         shown,
         page(
             &[
-                " drydock ─ new volume \"data2\" ─ plan                                    2 steps",
+                &header(" drydock ─ new volume ─ plan, 2 steps", "data2"),
                 &rule,
                 "  New volume data2 (60 GB, standard)",
                 "",
@@ -570,7 +570,7 @@ fn the_plan_of_a_new_volume_is_shown_and_y_runs_that_plan() {
     );
     let header = &rows(&screen, 80, 24)[0];
     assert!(
-        header.starts_with(" drydock ─ new volume \"data2\" ─ running"),
+        header.starts_with(" drydock ─ new volume ─ running"),
         "{header}"
     );
 }
@@ -648,7 +648,7 @@ fn the_server_row_of_an_attach_plan_is_placed_on_the_server_with_its_footnote() 
         text(&screen),
         page(
             &[
-                " drydock ─ attach \"data1\" to \"harbor\" ─ plan                            3 steps",
+                &header(" drydock ─ attach volume ─ plan, 3 steps", "data1"),
                 &rule,
                 "  Attach volume data1 to harbor",
                 "",
@@ -720,7 +720,7 @@ fn g_opens_the_grow_form_saying_where_the_volume_is_and_takes_the_new_size() {
         type_text(&mut screen, "80");
 
         let rule = rule();
-        let header = format!(" drydock ─ grow \"{volume}\"");
+        let header = header(" drydock ─ grow volume", volume);
         let described = format!("  Volume    {volume} (40 GB, performance, {place})");
         assert_eq!(
             shown,
@@ -787,7 +787,7 @@ fn enter_on_the_grow_form_asks_for_the_plan_of_the_new_size() {
     );
     let header = &rows(&screen, 80, 24)[0];
     assert!(
-        header.starts_with(" drydock ─ grow \"pgdata\" to 80 GB ─ plan"),
+        header.starts_with(" drydock ─ grow volume ─ plan"),
         "{header}"
     );
 }
@@ -807,7 +807,7 @@ fn a_grow_plan_refused_goes_back_to_the_grow_form_with_the_size_typed_and_why() 
         text(&screen),
         page(
             &[
-                " drydock ─ grow \"pgdata\"",
+                &header(" drydock ─ grow volume", "pgdata"),
                 &rule,
                 "  Volume    pgdata (40 GB, performance, on orchard)",
                 "  New size  30_ GB",
@@ -835,7 +835,7 @@ fn the_destroy_of_a_free_volume_says_its_data_goes_and_asks_for_its_name() {
         text(&screen),
         page(
             &[
-                " drydock ─ destroy volume \"data1\" ─ plan                                2 steps",
+                &header(" drydock ─ destroy volume ─ plan, 2 steps", "data1"),
                 &rule,
                 "  Remove volume data1 (40 GB, performance)",
                 "",
