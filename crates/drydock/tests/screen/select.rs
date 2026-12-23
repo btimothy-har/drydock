@@ -5,9 +5,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock::engine::Action;
 use drydock::screen::{AppRow, Home, Msg, Screen, Selected, ServerRow, Step};
 use drydock_core::types::Port;
+use drydock_core::types::VolumeKind::Performance;
 use drydock_core::types::{AppName, ServerName, VolumeName};
 
-use super::home::{BAR, BAR_WITH_ROWS, HEAD, orchard, shown};
+use super::home::{self, BAR, BAR_WITH_ROWS, HEAD, orchard, shown};
 use super::*;
 
 // A server and the names of its apps, in order.
@@ -66,6 +67,27 @@ fn volume(name: &str) -> Option<Selected> {
     ))
 }
 
+/// `orchard()` with the free volume spare: every server Home lists holds a volume.
+fn spare() -> Home {
+    let mut home = orchard();
+    (home.volumes).push(home::volume("spare", 40, Performance, None));
+    home
+}
+
+/// `orchard()` with the server harbor, which holds no volume, the free volume spare, and two
+/// volumes no server Home lists holds: lost, recorded on an instance only, and old, whose server
+/// is gone.
+fn harbor() -> Home {
+    let mut home = orchard();
+    (home.servers).push(home::server("harbor", "machine ok", Vec::new()));
+    (home.volumes).extend([
+        home::volume("lost", 40, Performance, Some("instance inst-1")),
+        home::volume("old", 40, Performance, Some("gone")),
+        home::volume("spare", 40, Performance, None),
+    ]);
+    home
+}
+
 #[test]
 fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_in_the_order_drawn()
 {
@@ -102,6 +124,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
     let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
     let app_bar = "Tab local   n new   a add app   x remove app   q quit";
     let volume_bar = "Tab local   n new volume   q quit";
+    let attach_bar = "Tab local   n new volume   a attach   q quit";
     let cloudflare = Some(Selected::Cloudflare);
     // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
     let table = [
@@ -135,6 +158,38 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
             3,
             volume("data1"),
             "> data1             40 GB     ",
+            volume_bar,
+        ),
+        (
+            "free volume, a server without one",
+            harbor(),
+            7,
+            volume("spare"),
+            "> spare             40 GB     ",
+            attach_bar,
+        ),
+        (
+            "volume on an instance only",
+            harbor(),
+            5,
+            volume("lost"),
+            "> lost              40 GB     ",
+            attach_bar,
+        ),
+        (
+            "volume on a server gone",
+            harbor(),
+            6,
+            volume("old"),
+            "> old               40 GB     ",
+            attach_bar,
+        ),
+        (
+            "free volume, every server holds one",
+            spare(),
+            4,
+            volume("spare"),
+            "> spare             40 GB     ",
             volume_bar,
         ),
         (
@@ -223,6 +278,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
     let new_server = Shows(stay, 0, " drydock ─ new server");
     let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
     let new_volume = Shows(stay, 0, " drydock ─ new volume");
+    let attach = Shows(stay, 0, " drydock ─ attach \"spare\"");
     let read_mac: fn(&Step) -> bool = |step| matches!(step, Step::ReadMac);
     let local = Shows(read_mac, 0, " drydock     Cloud   [Local]");
     // The marked rows, in the order of the columns below: (case, the Home, the Downs to the row).
@@ -233,25 +289,33 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         ("app", orchard, 1),
         ("no server", empty, 0),
         ("volume", orchard, 3),
+        ("free volume", harbor, 7),
+        ("free volume, no server without one", spare, 4),
         ("no volume", empty, 1),
         ("cloudflare", orchard, 4),
     ];
-    // (key, what it does on: server, app, no server, volume, no volume, cloudflare)
-    let table: [(KeyEvent, [Then; 6]); 11] = [
+    // (key, what it does on: server, app, no server, volume, free volume, free volume with no
+    // server to attach it to, no volume, cloudflare)
+    let table: [(KeyEvent, [Then; 8]); 11] = [
         (
             press('n'),
             [
-                new_server, new_server, new_server, new_volume, new_volume, Nothing,
+                new_server, new_server, new_server, new_volume, new_volume, new_volume, new_volume,
+                Nothing,
             ],
         ),
         (
             press('a'),
-            [add_app, add_app, Nothing, Nothing, Nothing, Nothing],
+            [
+                add_app, add_app, Nothing, Nothing, attach, Nothing, Nothing, Nothing,
+            ],
         ),
         (
             press('t'),
             [
                 Shows(toolchain, 0, " drydock ─ toolchain \"orchard\" ─ plan"),
+                Nothing,
+                Nothing,
                 Nothing,
                 Nothing,
                 Nothing,
@@ -263,6 +327,8 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
             press('D'),
             [
                 Shows(destroy, 0, " drydock ─ destroy \"orchard\" ─ plan"),
+                Nothing,
+                Nothing,
                 Nothing,
                 Nothing,
                 Nothing,
@@ -283,12 +349,16 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
                 Nothing,
                 Nothing,
                 Nothing,
+                Nothing,
+                Nothing,
             ],
         ),
         (
             key(KeyCode::Enter),
             [
                 Shows(stay, 0, " drydock ─ server \"orchard\""),
+                Nothing,
+                Nothing,
                 Nothing,
                 Nothing,
                 Nothing,
@@ -304,6 +374,8 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
                 Nothing,
                 Nothing,
                 Nothing,
+                Nothing,
+                Nothing,
                 Shows(
                     read_fresh,
                     11,
@@ -311,10 +383,10 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
                 ),
             ],
         ),
-        (press('c'), [Nothing; 6]),
-        (press('q'), [Quit; 6]),
-        (ctrl('c'), [Quit; 6]),
-        (key(KeyCode::Tab), [local; 6]),
+        (press('c'), [Nothing; 8]),
+        (press('q'), [Quit; 8]),
+        (ctrl('c'), [Quit; 8]),
+        (key(KeyCode::Tab), [local; 8]),
     ];
 
     for (event, thens) in table {

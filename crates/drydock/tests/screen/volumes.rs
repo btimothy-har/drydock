@@ -1,5 +1,5 @@
-//! A volume's actions from its row on Home: the form of a new volume, and the plan and run pages
-//! that follow it.
+//! A volume's actions from its row on Home: the form of a new volume and of an attach, and the
+//! plan and run pages that follow them.
 
 use crossterm::event::KeyCode;
 use drydock::engine::VolumeAction;
@@ -8,7 +8,7 @@ use drydock::model::Defaults;
 use drydock::screen::{Home, Msg, Screen, Selected, Step};
 use drydock_core::error::Error;
 use drydock_core::types::VolumeKind::{Performance, Standard};
-use drydock_core::types::{VendorWord, VolumeName};
+use drydock_core::types::{ServerName, VendorWord, VolumeName};
 
 use super::home::{server, shown, volume};
 use super::new_run::{preparing, started};
@@ -18,6 +18,7 @@ use super::*;
 const NEW_BAR: &str = "Tab next field   Enter review   Esc cancel";
 const SIZE_BAR: &str = "Tab next field   0-9 size in GB   Enter review   Esc cancel";
 const KIND_BAR: &str = "Tab next field   Space/←/→ pick   Enter review   Esc cancel";
+const ATTACH_BAR: &str = "Space/←/→ pick   Enter review   Esc cancel";
 
 /// orchard holding pgdata, harbor and willow holding none, data1 free; the settings say sgp.
 fn harbor() -> Home {
@@ -99,6 +100,12 @@ fn new_plan() -> Plan {
             plan_step(Account::OnePassword, Verb::Record, "volume: data2", None),
         ],
     }
+}
+
+fn attach_form() -> Screen {
+    let mut screen = on_data1(harbor());
+    assert!(is_stay(screen.key(press('a'))));
+    screen
 }
 
 #[test]
@@ -304,17 +311,115 @@ fn a_plan_refused_goes_back_to_the_form_with_what_was_filled_in_and_why() {
 }
 
 #[test]
-fn esc_on_the_form_goes_back_to_home_with_the_mark_where_it_was() {
-    let mut screen = new_form();
+fn esc_on_a_form_goes_back_to_home_with_the_mark_where_it_was() {
+    for form in [new_form, attach_form] {
+        let mut screen = form();
 
-    let step = screen.key(key(KeyCode::Esc));
+        let step = screen.key(key(KeyCode::Esc));
 
-    assert!(is_stay(step));
+        assert!(is_stay(step));
+        assert_eq!(
+            screen.selected(),
+            Some(Selected::Volume(name("data1"))),
+            "{}",
+            text(&screen)
+        );
+    }
+}
+
+#[test]
+fn a_on_a_free_volume_opens_the_attach_form_on_the_first_server_without_a_volume() {
+    let screen = attach_form();
+
+    let rule = rule();
     assert_eq!(
-        screen.selected(),
-        Some(Selected::Volume(name("data1"))),
-        "{}",
-        text(&screen)
+        text(&screen),
+        page(
+            &[
+                " drydock ─ attach \"data1\"",
+                &rule,
+                "  Volume    data1 (40 GB, performance, sgp)",
+                "  Server    harbor",
+            ],
+            ATTACH_BAR
+        )
+    );
+}
+
+#[test]
+fn space_and_the_arrows_pick_round_the_servers_without_a_volume() {
+    let table = [
+        (vec![press(' ')], "willow"),
+        (vec![key(KeyCode::Right)], "willow"),
+        (vec![press(' '), press(' ')], "yarrow"),
+        (vec![press(' '), press(' '), press(' ')], "harbor"),
+        (vec![key(KeyCode::Left)], "yarrow"),
+        (vec![key(KeyCode::Right), key(KeyCode::Left)], "harbor"),
+    ];
+    for (keys, picked) in table {
+        // A third server without a volume, so that back and forward land apart.
+        let mut home = harbor();
+        (home.servers).push(server("yarrow", "machine ok", Vec::new()));
+        let mut screen = on_data1(home);
+        screen.key(press('a'));
+
+        for key in &keys {
+            screen.key(*key);
+        }
+
+        assert_eq!(
+            rows(&screen, 80, 24)[3],
+            format!("  Server    {picked}"),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn enter_on_the_attach_form_asks_for_the_plan_of_the_attach_shown() {
+    let mut screen = attach_form();
+    screen.key(press(' '));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    let attach = VolumeAction::Attach {
+        name: name("data1"),
+        server: ServerName::try_from("willow".to_owned()).unwrap(),
+    };
+    assert!(
+        matches!(&step, Step::PlanVolume(asked) if *asked == attach),
+        "{step:?}"
+    );
+    let header = &rows(&screen, 80, 24)[0];
+    assert!(
+        header.starts_with(" drydock ─ attach \"data1\" to \"willow\" ─ plan"),
+        "{header}"
+    );
+}
+
+#[test]
+fn an_attach_plan_refused_goes_back_to_the_attach_form_on_the_server_picked_and_why() {
+    let why = "volume data1 is in sgp and harbor in ewr: a volume attaches only to a server of its own region";
+    let mut screen = attach_form();
+    screen.key(key(KeyCode::Enter));
+
+    screen.on(Msg::ServerPlanned(Err(Error::failure(why))));
+
+    let rule = rule();
+    assert_eq!(
+        text(&screen),
+        page(
+            &[
+                " drydock ─ attach \"data1\"",
+                &rule,
+                "  Volume    data1 (40 GB, performance, sgp)",
+                "  Server    harbor",
+                "",
+                "  The plan could not be made: volume data1 is in sgp and harbor in ewr: a",
+                "  volume attaches only to a server of its own region",
+            ],
+            ATTACH_BAR
+        )
     );
 }
 
@@ -369,6 +474,48 @@ fn n_on_the_plan_of_a_new_volume_goes_back_to_home_with_the_mark_where_it_was() 
         Some(Selected::Volume(name("data1"))),
         "{}",
         text(&screen)
+    );
+}
+
+#[test]
+fn the_server_row_of_an_attach_plan_is_placed_on_the_server_with_its_footnote() {
+    let mut screen = attach_form();
+    screen.key(key(KeyCode::Enter));
+    let harbor = ServerName::try_from("harbor".to_owned()).unwrap();
+
+    screen.on(Msg::ServerPlanned(Ok(Plan {
+        title: "Attach volume data1 to harbor".to_owned(),
+        steps: vec![
+            plan_step(
+                Account::Vultr,
+                Verb::Change,
+                "volume: data1 (attach to harbor)",
+                None,
+            ),
+            plan_step(Account::OnePassword, Verb::Record, "volume: data1", None),
+            PlanStep::mount(&name("data1")).on(&harbor),
+        ],
+    })));
+
+    let rule = rule();
+    assert_eq!(
+        text(&screen),
+        page(
+            &[
+                " drydock ─ attach \"data1\" to \"harbor\" ─ plan                            3 steps",
+                &rule,
+                "  Attach volume data1 to harbor",
+                "",
+                "  1.  Vultr      change   volume: data1 (attach to harbor)",
+                "  2.  1Password  record   volume: data1",
+                "  3.  harbor     mount    volume: data1  *",
+                "",
+                "  * step 3: formats it first when it shows no data at all",
+                "",
+                "  Writes to 1Password: 1",
+            ],
+            "y do it   n cancel   ? help"
+        )
     );
 }
 
