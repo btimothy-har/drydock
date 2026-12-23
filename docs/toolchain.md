@@ -72,7 +72,7 @@ drydock toolchain test1 --profile development
 
 The toolchain goes on the `admin` account only, without sudo. It doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
 
-If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. A `server new` gives the server the lists of its own flags, and only until its toolchain is first switched: run again after that, it leaves the toolchain as it is, whatever lists you give. Change them with `drydock toolchain`.
+If `server new` fails at the toolchain, run `drydock toolchain <name>`, then the same `server new` again, to finish it. A `server new` gives the server the lists of its own flags, which are kept nowhere before its toolchain step, so give the same flags when you run it again. Once the toolchain is switched, a run again leaves it as it is, whatever lists you give. Change them with `drydock toolchain`.
 
 ## Your Mac
 
