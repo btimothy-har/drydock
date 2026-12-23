@@ -62,6 +62,10 @@ impl Home {
                         .iter()
                         .map(|(app, details)| app_row(app, details, tailnet))
                         .collect(),
+                    region: record.region.to_string(),
+                    size: record.size.to_string(),
+                    packages: words(record.packages.iter().map(|p| p.as_str())),
+                    host_key: record.host_key.clone(),
                 }
             })
             .collect();

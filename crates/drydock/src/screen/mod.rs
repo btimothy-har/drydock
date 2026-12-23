@@ -18,6 +18,7 @@ mod plan_run;
 mod run;
 mod scroll;
 mod select;
+mod server;
 mod volume_form;
 mod work;
 mod workers;
@@ -27,14 +28,14 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{Hostname, Port, VolumeKind, Zone};
+use drydock_core::types::{DeployKey, Hostname, Port, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
 use crate::cloudflare::Outcome;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Mac, ThisMac, VolumeAction};
+use crate::engine::{Action, Installed, Mac, ThisMac, VolumeAction};
 use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
@@ -49,10 +50,12 @@ use pick::Pick;
 use plan_run::{Asked, Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
+pub use server::ServerLogin;
+use server::ServerPage;
 use volume_form::VolumeForm;
 pub use work::{
     create_action, create_worker, keep_action, list_action, plan_action, plan_server,
-    read_cloudflare_action, run_action, run_server, unlock_action,
+    read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
 };
 pub use workers::Workers;
 
@@ -88,7 +91,7 @@ pub enum Cloudflare {
     Refused(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ServerRow {
     pub name: String,
     pub address: String,
@@ -97,6 +100,13 @@ pub struct ServerRow {
     pub profiles: String,
     pub state: String,
     pub apps: Vec<AppRow>,
+    /// The region and the plan the server was made with.
+    pub region: String,
+    pub size: String,
+    /// The record's extra packages, as Home says them; empty when there are none.
+    pub packages: String,
+    /// The host key the record holds, which a login to the server trusts.
+    pub host_key: Option<DeployKey>,
 }
 
 /// A block-storage volume as Home lists it: what the store holds of it, with no call.
@@ -166,6 +176,9 @@ pub enum Msg {
     /// How the run of this Mac's plan ended: this Mac read again, or why the run was refused
     /// before any step started, or why this Mac could not be read back (after `Finished`).
     MacRan(Result<ThisMac>),
+    /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`):
+    /// `None` when no switch ended well there.
+    ServerRead(u64, Result<Option<Installed>>),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
@@ -215,6 +228,9 @@ pub enum Step {
     /// The caller runs this plan of this Mac, the one the page showed: `Msg::Progress` events,
     /// then exactly one `Msg::MacRan`.
     RunMac(Mac, Plan),
+    /// The caller reads the toolchain of this server over its admin login, and answers with
+    /// exactly one `Msg::ServerRead` for it.
+    ReadServer(ServerLogin),
 }
 
 /// The tab shown: Cloud's page and Local's page are each kept while the other is shown.
@@ -284,6 +300,10 @@ pub struct Screen {
     cloudflare: Option<Cloudflare>,
     /// `r` on the Cloudflare row asked again and no answer came yet.
     cloudflare_reading: bool,
+    /// The server page open over Cloud's Home, which shows it in place of the list.
+    opened: Option<ServerPage>,
+    /// How many reads of a server were asked; the last one's number is the open page's.
+    server_reads: u64,
 }
 
 impl Screen {
@@ -300,6 +320,8 @@ impl Screen {
             mark: select::Mark::default(),
             cloudflare: None,
             cloudflare_reading: false,
+            opened: None,
+            server_reads: 0,
         }
     }
 
@@ -319,7 +341,7 @@ impl Screen {
             }
             _ => {}
         }
-        let Some(msg) = self.local_on(msg) else {
+        let Some(msg) = self.local_on(msg).and_then(|msg| self.server_on(msg)) else {
             return;
         };
         match (&mut self.page, msg) {
@@ -403,6 +425,7 @@ impl Screen {
             }
             _ => {}
         }
+        self.close_gone();
     }
 
     /// What a quit waits for, when a worker is at work: the first start or the Cloudflare worker.
@@ -546,6 +569,10 @@ impl Screen {
                 self.page = Page::Volume(VolumeForm::new_volume(region));
                 Step::Stay
             }
+            (None, Selected::Server(name)) if code == KeyCode::Enter => {
+                self.open_server(name);
+                Step::Stay
+            }
             (None, Selected::Cloudflare) if code == KeyCode::Enter => {
                 self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
                 Step::ReadCloudflare { fresh: true }
@@ -558,7 +585,18 @@ impl Screen {
         }
     }
 
+    /// A key that brings the server page into view also asks for a new read of its server.
     pub fn key(&mut self, key: KeyEvent) -> Step {
+        let shown = self.server_shown();
+        let step = self.page_key(key);
+        self.close_gone();
+        match step {
+            Step::Stay if !shown && self.server_shown() => self.read_server(),
+            step => step,
+        }
+    }
+
+    fn page_key(&mut self, key: KeyEvent) -> Step {
         let helped = std::mem::take(&mut self.help);
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return match self.shown_mut() {
@@ -583,6 +621,9 @@ impl Screen {
         };
         if self.tab == Tab::Local {
             return self.local_key(key.code, letter);
+        }
+        if self.server_shown() {
+            return self.server_key(key.code, letter);
         }
         // Tab leaves for Local only where the tabs are drawn; elsewhere it is the page's own key.
         if key.code == KeyCode::Tab && matches!(self.page, Page::Unlock(_) | Page::Home) {

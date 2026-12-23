@@ -2,6 +2,7 @@
 //! that run them, so a test calls them as the terminal does.
 
 use std::path::Path;
+use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
@@ -11,12 +12,43 @@ use crate::cloudflare::{Outcome, Zones, keep};
 use crate::commands::server::Order;
 use crate::engine::Engine;
 use crate::engine::plan::Plan;
+use crate::engine::{Installed, local_time};
 use crate::op::{Item, OpClient};
 use crate::operator::{FirstStart, first_start, read_item};
+use crate::remote::Remote;
+use crate::ssh::Login;
 use crate::store::Store;
+use crate::toolchain_pin::date;
 use crate::vendor::{Listed, Vendors};
 
-use super::{Cloudflare, HeldItem, Home, Msg, Wanted, read_home};
+use super::{Cloudflare, HeldItem, Home, Msg, ServerLogin, Wanted, read_home};
+
+// How long the read's login holds the admin key: one call.
+const READ_WINDOW: Duration = Duration::from_secs(60);
+
+/// Reads the toolchain of `login`'s server over its admin login, and says when it was installed
+/// in this Mac's time: exactly one `Msg::ServerRead`.
+pub fn read_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
+    let read = item
+        .field("admin key")
+        .and_then(|key| {
+            let admin = Login::start(
+                runner,
+                key,
+                &login.host,
+                login.host_key.as_ref(),
+                READ_WINDOW,
+            )?;
+            Remote::new(&admin).toolchain_installed()
+        })
+        .map(|found| {
+            found.map(|switched| Installed {
+                at: local_time(runner, switched.at.to_string()),
+                nixpkgs_date: switched.lock.as_deref().and_then(date),
+            })
+        });
+    Msg::ServerRead(login.read, read)
+}
 
 /// The rows of `wanted`, read from Vultr with the operator item's key.
 pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<Listed>> {

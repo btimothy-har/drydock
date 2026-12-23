@@ -30,6 +30,7 @@ fn home_of(servers: Servers) -> Home {
                 state: "ok".to_owned(),
             })
             .collect(),
+        ..ServerRow::default()
     };
     Home {
         vault: VAULT.to_owned(),
@@ -99,8 +100,8 @@ fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_i
 fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_its_bar() {
     let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
     let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
-    let app_bar = "Tab local   n new server   a add app   x remove app   q quit";
-    let volume_bar = "Tab local   n new volume   q quit";
+    let app_bar = "Tab local   n new   a add app   x remove app   q quit";
+    let volume_bar = "Tab local   n new   q quit";
     let cloudflare = Some(Selected::Cloudflare);
     // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
     let table = [
@@ -287,7 +288,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         (
             key(KeyCode::Enter),
             [
-                Nothing,
+                Shows(stay, 0, " drydock ─ server \"orchard\""),
                 Nothing,
                 Nothing,
                 Nothing,

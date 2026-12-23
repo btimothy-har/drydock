@@ -6,10 +6,10 @@ use drydock_core::types::VolumeKind::{self, Performance, Standard};
 use super::*;
 
 /// The bar with the mark on the empty servers section.
-pub const BAR: &str = "Tab local   n new server   q quit";
+pub const BAR: &str = "Tab local   n new   q quit";
 /// The bar with the mark on a server.
 pub const BAR_WITH_ROWS: &str =
-    "Tab local   n new server   a add app   t toolchain   D destroy   q quit";
+    "Tab local   Enter open   n new   a add app   t toolchain   D destroy   q quit";
 pub const HEADER: &str =
     " drydock    [Cloud]   Local                                           vault ops";
 pub const HEAD: &str = "  SERVERS           ADDRESS                               PORT       STATE";
@@ -39,6 +39,9 @@ pub(super) fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
         profiles: "base, private".to_owned(),
         state: state.to_owned(),
         apps,
+        region: "sgp".to_owned(),
+        size: "vc2-1c-2gb".to_owned(),
+        ..ServerRow::default()
     }
 }
 

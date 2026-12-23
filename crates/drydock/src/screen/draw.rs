@@ -118,14 +118,14 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             creating_rows(form, &screen.home.vault),
             "Ctrl-c quit".to_owned(),
         ),
-        Page::Home => {
+        Page::Home => screen.server_page().unwrap_or_else(|| {
             let marked = screen.marked();
             (
                 tab_header(Tab::Cloud, &vault),
                 home_rows(screen, &marked, usize::from(height)),
                 cloud_bar(screen, &marked).to_owned(),
             )
-        }
+        }),
         Page::New(form) => (
             " drydock ─ new server".to_owned(),
             draw_server::form_rows(form),
@@ -344,11 +344,11 @@ fn tab_header(tab: Tab, right: &str) -> String {
 fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
     match marked {
         Selected::Server(_) => {
-            "Tab local   n new server   a add app   t toolchain   D destroy   q quit"
+            "Tab local   Enter open   n new   a add app   t toolchain   D destroy   q quit"
         }
-        Selected::App(..) => "Tab local   n new server   a add app   x remove app   q quit",
-        Selected::NoServer => "Tab local   n new server   q quit",
-        Selected::Volume(_) | Selected::NoVolume => "Tab local   n new volume   q quit",
+        Selected::App(..) => "Tab local   n new   a add app   x remove app   q quit",
+        Selected::NoServer => "Tab local   n new   q quit",
+        Selected::Volume(_) | Selected::NoVolume => "Tab local   n new   q quit",
         Selected::Cloudflare if token_kept(screen) => {
             "Tab local   Enter open   r read domains again   q quit"
         }
@@ -442,7 +442,7 @@ fn cloudflare_state(screen: &Screen) -> String {
     }
 }
 
-fn table_row(name: &str, address: &str, port: &str, state: &str) -> String {
+pub(super) fn table_row(name: &str, address: &str, port: &str, state: &str) -> String {
     format!(
         "  {}{}{}{}",
         cell(name, 18),
