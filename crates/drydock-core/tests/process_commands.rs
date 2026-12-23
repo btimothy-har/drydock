@@ -87,6 +87,7 @@ fn the_account_service_and_key_programs_run_under_their_own_name_and_variable() 
         (Program::Chown, "chown", "DRYDOCK_CHOWN"),
         (Program::Chmod, "chmod", "DRYDOCK_CHMOD"),
         (Program::Git, "git", "DRYDOCK_GIT"),
+        (Program::Scutil, "scutil", "DRYDOCK_SCUTIL"),
     ];
     for (program, name, var) in rows {
         assert_eq!((program.name(), program.env_var()), (name, var));

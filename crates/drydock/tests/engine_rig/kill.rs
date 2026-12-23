@@ -85,9 +85,13 @@ impl Store for Refusing {
         self.inner.forget_volume(volume)
     }
 
-    fn write_mac(&self, record: &drydock::model::MacFile) -> Result<()> {
+    fn write_mac(
+        &self,
+        name: &drydock_core::types::MacName,
+        record: &drydock::model::MacFile,
+    ) -> Result<()> {
         self.refused()?;
-        self.inner.write_mac(record)
+        self.inner.write_mac(name, record)
     }
 }
 

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use common::FakeOp;
 use drydock::model::{MacFile, VolumeFile};
 use drydock::store::{MemoryStore, OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
-use drydock_core::types::{Forward, Package, Profile, ServerName, SshPort, VolumeName};
+use drydock_core::types::{Forward, MacName, Package, Profile, ServerName, SshPort, VolumeName};
 use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
@@ -342,9 +342,14 @@ fn forgetting_a_server_that_is_not_there_is_no_error() {
 }
 
 #[test]
-fn the_macs_record_loads_as_written_and_a_second_write_replaces_it() {
+fn each_macs_record_loads_as_written_and_a_second_write_replaces_it() {
+    let mac = |n: &str| MacName::try_from(n.to_owned()).unwrap();
+    let wanting_mac = |n: &str| Want {
+        mac: Some(mac(n)),
+        ..Want::default()
+    };
     each_store(|store| {
-        assert_eq!(store.load(&wanting(&[])).unwrap().mac, None);
+        assert_eq!(store.load(&wanting_mac("desk1")).unwrap().mac, None);
         let first = MacFile {
             profiles: vec![Profile::Identity, Profile::Private],
             packages: vec![Package::try_from("tlaplus".to_owned()).unwrap()],
@@ -356,12 +361,14 @@ fn the_macs_record_loads_as_written_and_a_second_write_replaces_it() {
             profiles: vec![Profile::Desk],
             ..first.clone()
         };
+        store.write_mac(&mac("desk2"), &first).unwrap();
 
-        for record in [first, second] {
-            store.write_mac(&record).unwrap();
+        for record in [first.clone(), second] {
+            store.write_mac(&mac("desk1"), &record).unwrap();
 
-            assert_eq!(store.load(&wanting(&[])).unwrap().mac, Some(record));
+            assert_eq!(store.load(&wanting_mac("desk1")).unwrap().mac, Some(record));
         }
+        assert_eq!(store.load(&wanting_mac("desk2")).unwrap().mac, Some(first));
     });
 }
 
@@ -382,7 +389,12 @@ fn nothing_is_written_before_the_store_is_loaded() {
                 .write_volume(volume_write(volume(), Some(volume_state(1, "abc"))))
                 .unwrap_err(),
             store.forget_volume(&volume_name("pgdata")).unwrap_err(),
-            store.write_mac(&MacFile::default()).unwrap_err(),
+            store
+                .write_mac(
+                    &MacName::try_from("desk1".to_owned()).unwrap(),
+                    &MacFile::default(),
+                )
+                .unwrap_err(),
         ];
 
         for refusal in refused {

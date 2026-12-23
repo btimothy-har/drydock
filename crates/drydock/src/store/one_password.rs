@@ -1,15 +1,15 @@
 //! The store in 1Password: one Secure Note `settings`, one Server item per server and one Secure
 //! Note `volume <name>` per volume, each holding its record as text fields and its state as the
-//! attachment `state`, and the Secure Note `mac`, the record of the Mac's own toolchain. Every
-//! item carries the tag `drydock`; a load is two calls (a list, then the items the list names)
-//! and a third when a state is wanted.
+//! attachment `state`, and one Secure Note `mac <name>` per Mac, the record of that Mac's own
+//! toolchain. Every item carries the tag `drydock`; a load is two calls (a list, then the items
+//! the list names) and a third when a state is wanted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::{MacName, ServerName, VolumeName};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ use crate::op::items::{Assign, is_tagged};
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
 const VOLUME_PREFIX: &str = "volume ";
-const MAC_TITLE: &str = "mac";
+const MAC_PREFIX: &str = "mac ";
 const MACHINE: &str = "machine";
 const PRIVATE: &str = "private";
 const VOLUME: &str = "volume";
@@ -270,9 +270,9 @@ fn is_mark(title: &str, (section, label): &(String, String)) -> bool {
 fn owned(title: &str, section: &str, label: &str) -> bool {
     let rows: &[Row] = if title == SETTINGS_TITLE && section == SETTINGS_TITLE {
         &SETTINGS
-    } else if title == MAC_TITLE && section == MACHINE {
+    } else if title.starts_with(MAC_PREFIX) && section == MACHINE {
         &MAC_ROWS
-    } else if title == MAC_TITLE && section == PRIVATE {
+    } else if title.starts_with(MAC_PREFIX) && section == PRIVATE {
         &PRIVATE_ROWS
     } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
         &VOLUME_ROWS
@@ -406,7 +406,7 @@ fn ours(listed: &Value) -> bool {
     let title = listed["title"].as_str().unwrap_or_default();
     is_tagged(listed)
         && (title == SETTINGS_TITLE
-            || title == MAC_TITLE
+            || title.starts_with(MAC_PREFIX)
             || title.starts_with(SERVER_PREFIX)
             || title.starts_with(VOLUME_PREFIX))
 }
@@ -519,8 +519,16 @@ fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
 
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
+        let mac_title = want.mac.as_ref().map(|name| format!("{MAC_PREFIX}{name}"));
         let listed: Vec<Value> = (self.op.list_own_items()?.into_iter())
-            .filter(|v| ours(v) && (!want.mac_only || v["title"] == MAC_TITLE))
+            .filter(|v| {
+                let title = v["title"].as_str().unwrap_or_default();
+                ours(v)
+                    && match &mac_title {
+                        Some(own) => title == own,
+                        None => !title.starts_with(MAC_PREFIX),
+                    }
+            })
             .collect();
         let items = if listed.is_empty() {
             Vec::new()
@@ -559,7 +567,7 @@ impl Store for OnePasswordStore {
                 known.settings = Some(settings_of(&item)?);
                 continue;
             }
-            if item.title == MAC_TITLE {
+            if item.title.starts_with(MAC_PREFIX) {
                 mac = Some(mac_of(&item));
                 continue;
             }
@@ -749,7 +757,7 @@ impl Store for OnePasswordStore {
         self.remove(&format!("{VOLUME_PREFIX}{volume}"))
     }
 
-    fn write_mac(&self, record: &MacFile) -> Result<()> {
+    fn write_mac(&self, name: &MacName, record: &MacFile) -> Result<()> {
         let mut guard = self.known();
         let known = guard
             .as_mut()
@@ -757,7 +765,7 @@ impl Store for OnePasswordStore {
         self.put(
             known,
             Put {
-                title: MAC_TITLE,
+                title: &format!("{MAC_PREFIX}{name}"),
                 category: "Secure Note",
                 fields: &mac_fields(record),
                 url: None,

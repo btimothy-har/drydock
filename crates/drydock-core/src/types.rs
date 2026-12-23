@@ -160,6 +160,14 @@ string_type!(
     "must match [a-z][a-z0-9-]{0,30}",
     |s: &str| slug(s, 31)
 );
+// The local host name of a Mac, in lowercase: one label of a hostname, as the item
+// `mac <name>` is titled.
+string_type!(
+    MacName,
+    "Mac name",
+    "must be lowercase letters, digits and dashes, no dash at either end, 63 at most",
+    |s: &str| s.len() <= 63 && dns_label(s)
+);
 string_type!(
     ServiceName,
     "service name",
