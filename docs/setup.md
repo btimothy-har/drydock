@@ -59,14 +59,14 @@ A policy narrower than this has not been tried.
 You only need this for public apps.
 
 1. Make an API token for your domains with these permissions: Account · Cloudflare Tunnel · Edit, Zone · Zone · Read, and Zone · DNS · Edit. They are the ones tried and found enough to make a public app. All the domains the token sees must be in one Cloudflare account.
-2. Give drydock the token at the first start, or later with `c` on Home.
+2. Give drydock the token at the first start, or later with Enter on the Cloudflare row of the screen's Cloud tab.
 
 drydock asks Cloudflare for the domains when it needs them, and uses every domain the token can see.
 
-- The token is kept in the 1Password item `cloudflare`, in the field `cloudflare api token`. The domains are not kept anywhere: drydock holds Cloudflare's answer in memory for five minutes, and `c` on Home always asks again.
+- The token is kept in the 1Password item `cloudflare`, in the field `cloudflare api token`. The domains are not kept anywhere: drydock holds Cloudflare's answer in memory for five minutes, and Enter or `r` on the Cloudflare row always asks again.
 - Until the item exists, you can't make an app public.
 - Reading the domains needs only Zone Read, so a token without the other two permissions passes the first start's check and fails at your first public add.
-- To change the token, delete the item in 1Password and press `c`.
+- To change the token, delete the item in 1Password, then press Enter on the Cloudflare row.
 - An add with `--public`, a remove of a public app and a destroy of a server with a public app all stop, with nothing changed, when Cloudflare doesn't answer or refuses the token. A private add through the command doesn't ask Cloudflare. The screen's add form does ask for the domains as it opens, but a private add is never held up by it.
 
 ## OpenTofu
