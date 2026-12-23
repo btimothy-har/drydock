@@ -35,7 +35,7 @@ Then run the same command again.
 
 The plan shows the step as the row `git: <name> <<email>>`, just before the toolchain is switched. drydock writes `~/.gitconfig` only when a value changes. On your Mac, if `~/.gitconfig` is a link, as an earlier Home Manager setup leaves it, drydock first replaces it with a plain file with the same settings.
 
-No profile sets up commit signing. To sign your commits on your Mac, set it up in the 1Password app, which adds its own settings to your `~/.gitconfig`; drydock keeps them. Servers don't sign.
+No profile sets up commit signing. To sign your commits on your Mac, set it up in the 1Password app, but don't use its "Edit Automatically": that writes to `~/.config/git/config`, which the toolchain keeps read-only, and it fails. Copy the app's snippet into your `~/.gitconfig` instead; drydock keeps what is in it. To have git check signatures locally, set `gpg.ssh.allowedSignersFile` there to a file of your own. Servers don't sign.
 
 ## The packages' versions
 
