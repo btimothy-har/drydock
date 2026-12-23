@@ -129,11 +129,13 @@ fn choose(main: &Read, held: Option<&[u8]>, now: u64) -> Chosen {
     }
 }
 
+/// The month names, from January.
+pub(crate) const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 /// The day and month of `seconds` since 1970 in UTC, as "17 Dec".
 pub fn date_of(seconds: u64) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     // Days to a civil date, with years starting in March so the leap day ends one
     // (https://howardhinnant.github.io/date_algorithms.html, civil_from_days).
     let z = seconds / 86400 + 719_468;

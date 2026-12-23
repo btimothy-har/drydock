@@ -48,7 +48,7 @@ pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
 use git::GitIdentity;
-pub use mac::Mac;
+pub use mac::{Installed, Mac, ThisMac, read_mac};
 use new_volume::{Chosen, chosen_volume};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
 use record::{Left, record_of, settle, unreadable};
