@@ -8,7 +8,7 @@ Every command shows its plan, then asks before it changes anything. Answer `y`, 
 | `--yes` | answers the question for you. With no terminal and no `--yes`, nothing happens |
 | `--json` | prints the plan, then one JSON line per event. It never asks, so add `--yes` to change anything |
 
-You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version` and `drydock storage list` work without it.
+You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version`, `drydock storage list` and `drydock toolchain --local` work without it.
 
 If a run stops or fails, run the same command again. It carries on where it left off. A plain command ends with `finished: done`, `failed` or `stopped`. If drydock can't reach a server, it says `No response from <server>. Check it is online, then run again`.
 
@@ -17,15 +17,21 @@ If a run stops or fails, run the same command again. It carries on where it left
 Makes a server.
 
 ```sh
-drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]]
+drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]...
 drydock server new test1 --region sgp --size vc2-1c-2gb
 ```
 
-It creates the machine at Vultr, on your private network only, waits for it to join your tailnet, installs drydock's server program on it and records the server in 1Password. Region and size default to the ones in your `settings` item. When it's done, log in with `ssh admin@test1`.
+It creates the machine at Vultr, on your private network only, waits for it to join your tailnet, installs drydock's server program on it, gives its `admin` account a [toolchain](toolchain.md) and records the server in 1Password. Region and size default to the ones in your `settings` item. When it's done, log in with `ssh admin@test1`.
 
 If it fails after the machine exists, run the same command again. It won't make a second machine: it waits for the server to join, logs in and installs.
 
 The install depends on how you got drydock. An installed release has the server download a program, checked against a hash built into drydock. A build from a clone has the server build the program, which takes several minutes on a small server. See [setup](setup.md#the-server-program).
+
+Every new server's toolchain has the profiles `base` and `private`. `--profile` and `--package` add more:
+
+```sh
+drydock server new test1 --profile development
+```
 
 `--storage` gives the server a volume:
 
@@ -134,3 +140,14 @@ A destroyed server's volume stays in your account, free. Put it on another serve
 `server destroy --purge` and `storage destroy` ask you to type the volume's name. `--yes` doesn't answer that, so they need a terminal.
 
 `app remove --purge` deletes `/data/<app>` only if `/data` is mounted from that volume's disk. If it isn't, the purge fails and says so. Fix that and run the purge again.
+
+## toolchain
+
+Gives a server's `admin` account, or your own account on your Mac, its tools.
+
+```sh
+drydock toolchain <server> [--profile <profile>]... [--package <name>]...
+drydock toolchain --local [--profile <profile>]... [--package <name>]...
+```
+
+Each profile and package takes its own flag. The lists you give replace the recorded ones, and the ones you leave out stay. What the profiles hold, and what each run changes, is in [toolchain](toolchain.md).

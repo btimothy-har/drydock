@@ -16,7 +16,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 | Cloudflare Tunnels | public access to an app |
 | 1Password | secrets, server configuration and infrastructure state |
 | OpenTofu | infrastructure as code |
-| Nix | replicable base server configuration |
+| Nix | replicable server configuration, and the tools on each machine |
 | Podman | containerisation |
 
 ## Requirements
@@ -25,6 +25,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 - the 1Password app and its command-line client
 - ssh (with ssh-agent, ssh-add and ssh-keygen) and curl
 - Rust 1.89 or newer, only to build from source
+- Nix, only to give your Mac a toolchain
 
 ## Install
 
@@ -57,6 +58,7 @@ More in [docs/setup.md](docs/setup.md).
 
 - [Setup](docs/setup.md): what each account needs, and the first start
 - [Commands](docs/commands.md): every command and flag, including storage
+- [Toolchain](docs/toolchain.md): the tools drydock puts on your servers and your Mac
 
 ## Licence
 
