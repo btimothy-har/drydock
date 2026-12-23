@@ -24,10 +24,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-        with:
-          tofu_version: 1.13.10
-          tofu_wrapper: false
+      # Only GitHub's own actions are allowed here, so tofu comes from its release, checked against
+      # the hash of that release's SHA256SUMS (1.13.10, released 2026-11-23).
+      - name: Install OpenTofu
+        run: |
+          version=1.13.10
+          sha256=c1f0d6b34d8328f963d3b1ad10896fae30a6c6890596190ffef477dab991090f
+          curl -fsSL -o /tmp/tofu.zip "https://github.com/opentofu/opentofu/releases/download/v$version/tofu_${version}_linux_amd64.zip"
+          echo "$sha256  /tmp/tofu.zip" | sha256sum -c -
+          sudo unzip -q /tmp/tofu.zip tofu -d /usr/local/bin
       - name: Install cloud-init
         run: sudo apt-get install -y --no-install-recommends cloud-init
       - run: recipe/check.sh
