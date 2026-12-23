@@ -254,8 +254,9 @@ fn is_mark(title: &str, (section, label): &(String, String)) -> bool {
     section == at && (label == SERIAL || label == LINEAGE)
 }
 
-// The fields drydock writes: only these are deleted from an item, whatever an owner added. Which
-// rows an item has depends on its kind, so a section of another kind's name on it is the owner's.
+// The fields drydock writes, and the retired ones it deletes: only these are deleted from an item,
+// whatever an owner added. Which rows an item has depends on its kind, so a section of another
+// kind's name on it is the owner's.
 fn owned(title: &str, section: &str, label: &str) -> bool {
     let rows: &[Row] = if title == SETTINGS_TITLE && section == SETTINGS_TITLE {
         &SETTINGS
@@ -391,17 +392,11 @@ fn unreadable(title: &str, why: impl std::fmt::Display) -> Error {
 fn read_item<T: DeserializeOwned>(item: &Item, what: &str, value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|refused| {
         let message = refused.to_string();
-        // A list field's value is quoted one word at a time.
-        let quotes = |text: &str| {
-            message.contains(&format!("{text:?}"))
-                || (text.split(',').map(str::trim))
-                    .any(|word| !word.is_empty() && message.contains(&format!("{word:?}")))
-        };
         let field = item
             .fields
             .iter()
             .filter(|((section, label), _)| owned(&item.title, section, label))
-            .find(|(_, text)| quotes(text));
+            .find(|(_, text)| message.contains(&format!("{text:?}")));
         match field {
             Some(((section, label), _)) => unreadable(
                 &item.title,

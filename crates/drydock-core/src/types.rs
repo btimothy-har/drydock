@@ -412,7 +412,7 @@ impl From<SshPort> for u16 {
 
 /// One self-contained piece of a machine's toolchain.
 // Read through `TryFrom<String>` rather than serde's own words, so a refused profile quotes its
-// text as the other values do, which is how a 1Password item's field is found.
+// text as the other values do, which is how a person finds it in a lists file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Profile {

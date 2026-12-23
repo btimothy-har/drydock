@@ -206,12 +206,12 @@ fn the_read_gives_the_markers_time_and_the_lock_after_the_lists_nothing_where_no
 }
 
 #[test]
-fn the_read_gives_the_lists_file_byte_for_byte_else_the_installed_trees_values_once_a_switch_ended_well_and_fails_where_the_file_cannot_be_read()
+fn the_read_gives_the_lists_file_byte_for_byte_else_the_installed_trees_values_once_a_switch_ended_well_and_says_where_the_file_cannot_be_read()
  {
     const FILE: &str = "{\n  \"profiles\": [\"desk\"], \"note\": \"é\"\n}\n\n";
     const VALUES: &str = r#"{"version":1,"profiles":["base","private"],"packages":[]}"#;
-    // (case, the lists file (`None`: a folder in its place), the tree's values, the marker,
-    // what the lists part reads: `None` when the read fails)
+    // (case, the lists file (`None`: a folder in its place; `Some("->")`: a link to nothing), the
+    // tree's values, the marker, what the lists part reads: `None` when the read fails)
     for (case, file, values, marker, lists) in [
         (
             "a file, with line breaks and a byte that is no letter of ASCII",
@@ -235,7 +235,20 @@ fn the_read_gives_the_lists_file_byte_for_byte_else_the_installed_trees_values_o
             Some("none 0\n".to_owned()),
         ),
         ("neither", Some(""), "", false, Some("none 0\n".to_owned())),
-        ("a file that cannot be read", None, VALUES, true, None),
+        (
+            "a file that cannot be read",
+            None,
+            VALUES,
+            true,
+            Some("unreadable 0\n".to_owned()),
+        ),
+        (
+            "a link to nothing",
+            Some("->"),
+            VALUES,
+            true,
+            Some("unreadable 0\n".to_owned()),
+        ),
     ] {
         let standins = Standins::new();
         let state = standins.dir.join(".local/state/drydock");
@@ -244,6 +257,9 @@ fn the_read_gives_the_lists_file_byte_for_byte_else_the_installed_trees_values_o
         fs::create_dir_all(&config).unwrap();
         match file {
             Some("") => {}
+            Some("->") => {
+                std::os::unix::fs::symlink("gone", config.join("toolchain.json")).unwrap()
+            }
             Some(text) => fs::write(config.join("toolchain.json"), text).unwrap(),
             None => fs::create_dir_all(config.join("toolchain.json/folder")).unwrap(),
         }

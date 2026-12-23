@@ -104,7 +104,8 @@ pub enum HeldLists {
     Installed(ServerLists),
     /// No file and no switch that ended well.
     Absent,
-    /// The file, or the installed tree's values, is not valid: which file, and what and where.
+    /// The file, or the installed tree's values, is not valid, or the file cannot be read: which
+    /// file, and what and where.
     Invalid(String),
 }
 
@@ -260,6 +261,9 @@ impl<'a> Remote<'a> {
         };
         let lists = match source {
             "none" => HeldLists::Absent,
+            "unreadable" => {
+                HeldLists::Invalid(format!("{}:{LISTS_FILE}: cannot be read", self.server()))
+            }
             "file" => match serde_json::from_slice::<ServerLists>(text) {
                 Ok(file) => HeldLists::Recorded(kept(&file.profiles, &file.packages)),
                 Err(e) => invalid(LISTS_FILE, e),

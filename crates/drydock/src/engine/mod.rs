@@ -60,8 +60,9 @@ pub use volume::VolumeAction;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// `region` and `size` are what a person asked for. `None` takes the server's row, or the
-    /// settings' default for a new server; a value that differs from a row is refused. So are
-    /// `profiles` and `packages`, the server's toolchain.
+    /// settings' default for a new server; a value that differs from a row is refused.
+    /// `profiles` and `packages` are the lists a new server's first toolchain switch is given; a
+    /// server that already holds a switched toolchain keeps its own.
     New {
         name: ServerName,
         region: Option<VendorWord>,
@@ -93,7 +94,7 @@ pub enum Action {
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
     /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
-    /// given, replace the record's.
+    /// given, replace the lists kept on the server.
     Toolchain {
         server: ServerName,
         profiles: Option<Vec<Profile>>,
