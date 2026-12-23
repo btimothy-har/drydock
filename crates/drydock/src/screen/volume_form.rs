@@ -1,13 +1,14 @@
-//! The small forms of a volume's action. Each ends in the `VolumeAction` the `drydock storage`
-//! command of that name takes.
+//! The small forms of a volume's action: a new volume, and the server a free one is attached to.
+//! Each ends in the `VolumeAction` the `drydock storage` command of that name takes.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock_core::types::{VolumeKind, VolumeName};
+use drydock_core::types::{ServerName, VolumeKind, VolumeName};
 
 use crate::engine::VolumeAction;
 
 use super::draw::kind_word;
 use super::new_server::{FIRST_GB, LEAST_GB, MOST_DIGITS};
+use super::{Home, VolumeRow};
 
 pub enum Shape {
     New {
@@ -16,6 +17,13 @@ pub enum Shape {
         kind: VolumeKind,
         /// Where `storage new` makes it: the settings' default region, when known.
         region: Option<String>,
+    },
+    /// `servers` are those Home lists with no volume, never empty; `at` is the one shown.
+    Attach {
+        name: VolumeName,
+        volume: VolumeRow,
+        servers: Vec<ServerName>,
+        at: usize,
     },
 }
 
@@ -31,6 +39,31 @@ const NAME: usize = 0;
 const SIZE: usize = 1;
 const KIND: usize = 2;
 
+impl Home {
+    /// The volume row of `name`, when the mark is on a volume no server Home lists holds: a free
+    /// one, or one whose record names a server or an instance Home does not know. Vultr is read
+    /// again before a run acts on it.
+    pub(super) fn unheld(&self, name: &VolumeName) -> Option<&VolumeRow> {
+        let volume = self.volumes.iter().find(|v| v.name == name.as_str())?;
+        let held = (volume.server.as_ref())
+            .is_some_and(|server| self.servers.iter().any(|row| row.name == *server));
+        (!held).then_some(volume)
+    }
+
+    /// The servers Home lists that hold no volume: those a volume can be attached to.
+    pub(super) fn servers_without_volume(&self) -> Vec<ServerName> {
+        (self.servers.iter())
+            .filter(|row| {
+                !self
+                    .volumes
+                    .iter()
+                    .any(|v| v.server.as_ref() == Some(&row.name))
+            })
+            .filter_map(|row| ServerName::try_from(row.name.clone()).ok())
+            .collect()
+    }
+}
+
 impl VolumeForm {
     pub fn new_volume(region: Option<String>) -> VolumeForm {
         VolumeForm::of(Shape::New {
@@ -38,6 +71,15 @@ impl VolumeForm {
             gb: FIRST_GB.to_owned(),
             kind: VolumeKind::Performance,
             region,
+        })
+    }
+
+    pub fn attach(name: VolumeName, volume: VolumeRow, servers: Vec<ServerName>) -> VolumeForm {
+        VolumeForm::of(Shape::Attach {
+            name,
+            volume,
+            servers,
+            at: 0,
         })
     }
 
@@ -52,6 +94,7 @@ impl VolumeForm {
     pub fn header(&self) -> String {
         match &self.shape {
             Shape::New { .. } => " drydock ─ new volume".to_owned(),
+            Shape::Attach { name, .. } => format!(" drydock ─ attach \"{name}\""),
         }
     }
 
@@ -63,6 +106,24 @@ impl VolumeForm {
                 ("Name", format!("{name}{}", cursor(NAME))),
                 ("Size", format!("{gb}{} GB", cursor(SIZE))),
                 ("Kind", kind_word(*kind).to_owned()),
+            ],
+            Shape::Attach {
+                volume,
+                servers,
+                at,
+                ..
+            } => vec![
+                (
+                    "Volume",
+                    format!(
+                        "{} ({} GB, {}, {})",
+                        volume.name,
+                        volume.size_gb,
+                        kind_word(volume.kind),
+                        volume.region
+                    ),
+                ),
+                ("Server", servers[*at].to_string()),
             ],
         }
     }
@@ -77,6 +138,7 @@ impl VolumeForm {
                 "Tab next field   Space/←/→ pick   Enter review   Esc cancel"
             }
             (Shape::New { .. }, _) => "Tab next field   Enter review   Esc cancel",
+            (Shape::Attach { .. }, _) => "Space/←/→ pick   Enter review   Esc cancel",
         }
     }
 
@@ -88,11 +150,13 @@ impl VolumeForm {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let fields = match self.shape {
             Shape::New { .. } => 3,
+            Shape::Attach { .. } => 1,
         };
         let pick = matches!(
             key.code,
             KeyCode::Right | KeyCode::Left | KeyCode::Char(' ')
         ) && !held;
+        let forward = key.code != KeyCode::Left;
         match (&mut self.shape, key.code) {
             (_, KeyCode::Enter) => return self.submit(),
             (_, KeyCode::Tab | KeyCode::Down) => self.focus = (self.focus + 1) % fields,
@@ -119,6 +183,10 @@ impl VolumeForm {
             {
                 name.push(c);
             }
+            (Shape::Attach { servers, at, .. }, _) if pick => {
+                let step = if forward { 1 } else { servers.len() - 1 };
+                *at = (*at + step) % servers.len();
+            }
             _ => {}
         }
         None
@@ -137,6 +205,12 @@ impl VolumeForm {
                     }),
                     _ => Err((SIZE, format!("Size: a new volume is {LEAST_GB} GB or more"))),
                 }),
+            Shape::Attach {
+                name, servers, at, ..
+            } => Ok(VolumeAction::Attach {
+                name: name.clone(),
+                server: servers[*at].clone(),
+            }),
         };
         match made {
             Ok(action) => Some(action),

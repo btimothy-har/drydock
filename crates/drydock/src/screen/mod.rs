@@ -573,6 +573,15 @@ impl Screen {
                 self.open_server(name);
                 Step::Stay
             }
+            (Some('a'), Selected::Volume(name)) => {
+                let servers = self.home.servers_without_volume();
+                if let Some(volume) = self.home.unheld(&name)
+                    && !servers.is_empty()
+                {
+                    self.page = Page::Volume(VolumeForm::attach(name, volume.clone(), servers));
+                }
+                Step::Stay
+            }
             (None, Selected::Cloudflare) if code == KeyCode::Enter => {
                 self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
                 Step::ReadCloudflare { fresh: true }
