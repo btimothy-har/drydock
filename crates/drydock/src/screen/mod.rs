@@ -28,7 +28,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{DeployKey, Hostname, Port, VolumeKind, Zone};
+use drydock_core::types::{DeployKey, Hostname, Port, Profile, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
@@ -43,7 +43,7 @@ use agent::Agent;
 use cloudflare_page::{CloudflarePage, Heard};
 use form::Form;
 pub use load::{HeldItem, read_home};
-use local::Profiles;
+use local::{Profiles, Purpose};
 use new_app::NewApp;
 use new_server::NewServer;
 use pick::Pick;
@@ -97,7 +97,7 @@ pub struct ServerRow {
     pub address: String,
     /// The profiles the server's record asks its toolchain to have (`base`, `private`, then the
     /// record's), as Home says them.
-    pub profiles: String,
+    pub profiles: Vec<Profile>,
     pub state: String,
     pub apps: Vec<AppRow>,
     /// The region and the plan the server was made with.
@@ -270,7 +270,7 @@ enum Page {
     Cloudflare(Box<CloudflarePage>),
     /// Local's rows: this Mac's toolchain.
     Local,
-    /// The profiles of this Mac to plan with, picked from a list.
+    /// The profiles of this Mac, of a server or of the new-server form, picked from a list.
     Profiles(Profiles),
 }
 
@@ -698,6 +698,13 @@ impl Screen {
                 self.page = Page::home();
                 Step::Stay
             }
+            (Page::New(form), _) if form.opens_profiles(&key) => {
+                let held = form.profiles.clone().unwrap_or_default();
+                let purpose = Purpose::New(Box::new(std::mem::take(form)));
+                self.page = Page::Profiles(Profiles::new(purpose, &held));
+                Step::Stay
+            }
+            (Page::Profiles(_), _) => self.profiles_key(key.code, letter),
             (Page::New(form), _) => {
                 let step = form.key(&key);
                 match &step {

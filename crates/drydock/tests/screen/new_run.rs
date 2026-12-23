@@ -365,7 +365,7 @@ pub(super) fn with_orchard() -> Home {
         servers: vec![ServerRow {
             name: "orchard".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
-            profiles: "base, private".to_owned(),
+            profiles: profiles(&["base", "private"]),
             state: "not checked".to_owned(),
             apps: Vec::new(),
             ..ServerRow::default()

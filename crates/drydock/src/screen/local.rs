@@ -2,20 +2,31 @@
 //! what Local hears of its workers. Its plan and run are the pages Cloud's actions use.
 
 use crossterm::event::KeyCode;
-use drydock_core::types::Profile;
+use drydock_core::types::{Profile, ServerName};
 
-use crate::engine::{Mac, ThisMac};
+use crate::engine::{Action, Mac, ThisMac};
 use crate::toolchain_pin::date_of;
 
 use super::draw::{TEXT_WIDTH, broken, rule, wrapped};
 use super::draw_plan_run::indented;
+use super::new_server::NewServer;
 use super::plan_run::{Asked, Kept, Review, Shown};
 use super::{Msg, Page, Screen, Step, Tab};
 
-/// The profiles of `Profile::ALL`, each on or off, and the one marked, for the Mac the list was
-/// opened with: a read heard while it is open changes nothing of it.
+/// What a profile list is for, and what it is told to give back to.
+pub enum Purpose {
+    /// The toolchain of this Mac, as the Mac was read when the list opened: a read heard while it
+    /// is open changes nothing of it.
+    Mac(Mac),
+    /// The toolchain of a server's page.
+    Server(ServerName),
+    /// The new-server form, kept behind the list.
+    New(Box<NewServer>),
+}
+
+/// The profiles of `Profile::ALL`, each on or off, and the one marked.
 pub struct Profiles {
-    mac: Mac,
+    purpose: Purpose,
     on: Vec<bool>,
     at: usize,
 }
@@ -24,21 +35,43 @@ pub struct Profiles {
 enum Picked {
     Nothing,
     Back,
-    Plan(Mac),
+    /// The marked profiles, but those that are always on.
+    Chosen(Vec<Profile>),
 }
 
 impl Profiles {
-    pub const BAR: &'static str = "Up/Down move   Space on/off   Enter plan   Esc back";
-
-    // `base` is always on.
-    fn new(this: &ThisMac) -> Profiles {
-        let on = (Profile::ALL.iter())
-            .map(|p| *p == Profile::Base || this.lists.profiles.contains(p))
-            .collect();
-        Profiles {
-            mac: this.mac.clone(),
-            on,
+    // `held` are the profiles the list opens with marked, besides those that are always on.
+    pub fn new(purpose: Purpose, held: &[Profile]) -> Profiles {
+        let mut list = Profiles {
+            purpose,
+            on: Vec::new(),
             at: 0,
+        };
+        let on = (Profile::ALL.iter())
+            .map(|p| list.fixed(*p) || held.contains(p))
+            .collect();
+        list.on = on;
+        list
+    }
+
+    // `base` is always on; so is `private`, on a server.
+    fn fixed(&self, profile: Profile) -> bool {
+        profile == Profile::Base
+            || (profile == Profile::Private && !matches!(self.purpose, Purpose::Mac(_)))
+    }
+
+    pub fn header(&self) -> String {
+        match &self.purpose {
+            Purpose::Mac(_) => " drydock ─ profiles of this Mac".to_owned(),
+            Purpose::Server(name) => format!(" drydock ─ profiles of server \"{name}\""),
+            Purpose::New(_) => " drydock ─ profiles of the new server".to_owned(),
+        }
+    }
+
+    pub fn bar(&self) -> &'static str {
+        match self.purpose {
+            Purpose::New(_) => "Up/Down move   Space on/off   Enter keep   Esc back",
+            _ => "Up/Down move   Space on/off   Enter plan   Esc back",
         }
     }
 
@@ -47,19 +80,16 @@ impl Profiles {
         match (code, letter) {
             (KeyCode::Up, _) | (_, Some('k')) => self.at = self.at.saturating_sub(1),
             (KeyCode::Down, _) | (_, Some('j')) => self.at = (self.at + 1).min(last),
-            (_, Some(' ')) if Profile::ALL[self.at] != Profile::Base => {
+            (_, Some(' ')) if !self.fixed(Profile::ALL[self.at]) => {
                 self.on[self.at] = !self.on[self.at];
             }
             (KeyCode::Esc, _) => return Picked::Back,
             (KeyCode::Enter, _) => {
                 let marked = (Profile::ALL.iter().zip(&self.on))
-                    .filter(|(p, on)| **on && **p != Profile::Base)
+                    .filter(|(p, on)| **on && !self.fixed(**p))
                     .map(|(p, _)| *p)
                     .collect();
-                return Picked::Plan(Mac {
-                    profiles: Some(marked),
-                    ..self.mac.clone()
-                });
+                return Picked::Chosen(marked);
             }
             _ => {}
         }
@@ -67,15 +97,19 @@ impl Profiles {
     }
 
     pub fn rows(&self) -> Vec<String> {
+        let enter = match self.purpose {
+            Purpose::New(_) => "keeps them for the new server",
+            _ => "plans the toolchain with them",
+        };
         let mut rows = vec![
             rule(),
-            "  Space turns a profile on or off; Enter plans the toolchain with them.".to_owned(),
+            format!("  Space turns a profile on or off; Enter {enter}."),
             String::new(),
         ];
         for (i, (profile, on)) in Profile::ALL.iter().zip(&self.on).enumerate() {
             let lead = if i == self.at { ">" } else { " " };
             let mark = if *on { "x" } else { " " };
-            let note = if *profile == Profile::Base {
+            let note = if self.fixed(*profile) {
                 "always on"
             } else {
                 ""
@@ -201,17 +235,11 @@ impl Screen {
                 self.plan_mac(this.mac.clone())
             }
             (Page::Local, Some('p'), Some(this)) => {
-                self.local = Page::Profiles(Profiles::new(this));
+                let purpose = Purpose::Mac(this.mac.clone());
+                self.local = Page::Profiles(Profiles::new(purpose, &this.lists.profiles));
                 Step::Stay
             }
-            (Page::Profiles(list), _, _) => match list.key(code, letter) {
-                Picked::Nothing => Step::Stay,
-                Picked::Back => {
-                    self.local = Page::Local;
-                    Step::Stay
-                }
-                Picked::Plan(mac) => self.plan_mac(mac),
-            },
+            (Page::Profiles(_), _, _) => self.profiles_key(code, letter),
             (Page::Review(_) | Page::Run(_), _, _) => self.plan_run_key(code, letter),
             _ => Step::Stay,
         }
@@ -223,6 +251,50 @@ impl Screen {
         let step = asked.plan_step();
         self.local = Page::Review(Box::new(Review::new(Kept::Home, asked)));
         step
+    }
+
+    // A key on the profile list of either tab: it ends with the marks given to what the list was
+    // opened for, or goes back to what it was opened from.
+    pub(super) fn profiles_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let Page::Profiles(list) = self.shown_mut() else {
+            return Step::Stay;
+        };
+        let picked = list.key(code, letter);
+        if matches!(picked, Picked::Nothing) {
+            return Step::Stay;
+        }
+        let back = match self.tab {
+            Tab::Cloud => Page::Home,
+            Tab::Local => Page::Local,
+        };
+        let Page::Profiles(list) = std::mem::replace(self.shown_mut(), back) else {
+            return Step::Stay;
+        };
+        match (list.purpose, picked) {
+            (Purpose::New(form), Picked::Back) => {
+                self.page = Page::New(*form);
+                Step::Stay
+            }
+            (Purpose::New(mut form), Picked::Chosen(profiles)) => {
+                form.profiles = Some(profiles);
+                self.page = Page::New(*form);
+                Step::Stay
+            }
+            (Purpose::Mac(mac), Picked::Chosen(profiles)) => self.plan_mac(Mac {
+                profiles: Some(profiles),
+                ..mac
+            }),
+            (Purpose::Server(server), Picked::Chosen(profiles)) => {
+                let action = Action::Toolchain {
+                    server,
+                    profiles: Some(profiles),
+                    packages: None,
+                };
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                Step::PlanServer(action)
+            }
+            _ => Step::Stay,
+        }
     }
 
     /// What Local hears of its workers, on either tab; the message back when it is not Local's.

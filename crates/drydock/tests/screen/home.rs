@@ -36,7 +36,7 @@ pub(super) fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
-        profiles: "base, private".to_owned(),
+        profiles: profiles(&["base", "private"]),
         state: state.to_owned(),
         apps,
         region: "sgp".to_owned(),

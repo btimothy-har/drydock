@@ -13,7 +13,8 @@ use super::home::{HEADER, app, server, shown, volume};
 use super::new_server::orchard_plan;
 use super::*;
 
-const PAGE_BAR: &str = "Esc back   a add app   u update toolchain   D destroy   q quit";
+const PAGE_BAR: &str =
+    "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
 const SCROLL_KEYS: &str = "Up/Down or j/k, PgUp/PgDn scroll";
@@ -56,7 +57,7 @@ fn orchard() -> Home {
             app("lantern", "public   lantern.example.test", 18081),
         ],
     );
-    orchard.profiles = "base, private, runtime".to_owned();
+    orchard.profiles = profiles(&["base", "private", "runtime"]);
     orchard.host_key = Some(DeployKey::try_from(KEY.to_owned()).unwrap());
     Home {
         servers: vec![orchard],
@@ -465,6 +466,131 @@ fn t_does_nothing_on_the_page() {
     let before = text(&screen);
 
     assert!(is_stay(screen.key(press('t'))));
+
+    assert_eq!(text(&screen), before);
+}
+
+// The profile list of orchard, the cursor on `at`, with these marks in the order of `Profile::ALL`.
+fn profile_list(at: usize, on: [bool; 7]) -> String {
+    let names = [
+        "base          always on",
+        "identity",
+        "development",
+        "desk",
+        "private       always on",
+        "runtime",
+        "agents",
+    ];
+    let list: Vec<String> = (names.iter().zip(on).enumerate())
+        .map(|(i, (name, on))| {
+            let lead = if i == at { ">" } else { " " };
+            let mark = if on { "x" } else { " " };
+            format!("{lead} [{mark}] {name}")
+        })
+        .collect();
+    let rule = rule();
+    let mut top = vec![
+        " drydock ─ profiles of server \"orchard\"",
+        &rule,
+        "  Space turns a profile on or off; Enter plans the toolchain with them.",
+        "",
+    ];
+    top.extend(list.iter().map(String::as_str));
+    page(&top, "Up/Down move   Space on/off   Enter plan   Esc back")
+}
+
+const RECORDED: [bool; 7] = [true, false, false, false, true, true, false];
+
+#[test]
+fn p_lists_the_profiles_the_record_holds_and_base_and_private_do_not_switch() {
+    let mut screen = opened(orchard());
+
+    assert!(is_stay(screen.key(press('p'))));
+
+    assert_eq!(text(&screen), profile_list(0, RECORDED));
+    screen.key(press(' '));
+    for _ in 0..4 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+    assert_eq!(text(&screen), profile_list(4, RECORDED));
+}
+
+#[test]
+fn enter_on_the_list_asks_the_plan_of_the_toolchain_with_exactly_the_marked_profiles() {
+    let mut screen = opened(orchard());
+    screen.key(press('p'));
+    for _ in 0..5 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+    screen.key(key(KeyCode::Down));
+    screen.key(press(' '));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    let Step::PlanServer(asked) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(
+        asked,
+        Action::Toolchain {
+            server: name("orchard"),
+            profiles: Some(profiles(&["agents"])),
+            packages: None,
+        }
+    );
+    assert_eq!(
+        rows(&screen, 80, 24)[0],
+        " drydock ─ toolchain \"orchard\" ─ plan"
+    );
+}
+
+#[test]
+fn esc_on_the_list_goes_back_to_the_page_and_reads_the_server_again() {
+    let mut screen = opened(orchard());
+    screen.key(press('p'));
+
+    let step = screen.key(key(KeyCode::Esc));
+
+    assert!(reads_orchard(&step, 2), "{step:?}");
+    assert_eq!(text(&screen), reading_page());
+}
+
+#[test]
+fn a_refused_toolchain_plan_from_the_list_comes_back_to_the_page_with_why() {
+    let mut screen = opened(orchard());
+    screen.on(installed(Some("23 Dec 15:27"), Some(PINNED)));
+    let read = rows(&screen, 80, 24);
+    screen.key(press('p'));
+    screen.key(key(KeyCode::Enter));
+
+    screen.on(Msg::ServerPlanned(Err(Error::failure("boom"))));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[..14], read[..14]);
+    assert_eq!(shown[14..16], ["", "  The plan could not be made: boom"]);
+}
+
+#[test]
+fn esc_on_the_plan_of_the_list_goes_back_to_the_page_and_reads_the_server_again() {
+    let mut screen = opened(orchard());
+    screen.key(press('p'));
+    screen.key(key(KeyCode::Enter));
+    screen.on(Msg::ServerPlanned(Ok(orchard_plan())));
+
+    let step = screen.key(key(KeyCode::Esc));
+
+    assert!(reads_orchard(&step, 2), "{step:?}");
+    assert_eq!(text(&screen), reading_page());
+}
+
+#[test]
+fn p_does_nothing_on_the_server_row_of_cloud() {
+    let mut screen = shown(orchard());
+    let before = text(&screen);
+
+    assert!(is_stay(screen.key(press('p'))));
 
     assert_eq!(text(&screen), before);
 }

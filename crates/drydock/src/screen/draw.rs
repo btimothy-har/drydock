@@ -10,14 +10,15 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
 use crate::cloudflare;
+use crate::engine::toolchain::words;
 use crate::op::SSH_KEY_ITEM;
 use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
 
 use super::form::{CLOUDFLARE, Form, HINTS, LABELS, MASKED};
 use super::{
-    Agent, Cloudflare, Home, Page, Profiles, Screen, Selected, Tab, Unlock, VolumeRow,
-    draw_plan_run, draw_server,
+    Agent, Cloudflare, Home, Page, Screen, Selected, Tab, Unlock, VolumeRow, draw_plan_run,
+    draw_server,
 };
 
 const WIDTH: u16 = 80;
@@ -98,11 +99,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             screen.local_rows(),
             screen.local_bar().to_owned(),
         ),
-        Page::Profiles(list) => (
-            " drydock ─ profiles of this Mac".to_owned(),
-            list.rows(),
-            Profiles::BAR.to_owned(),
-        ),
+        Page::Profiles(list) => (list.header(), list.rows(), list.bar().to_owned()),
         Page::Unlock(unlock) => (
             tab_header(Tab::Cloud, &vault),
             unlock_rows(unlock),
@@ -527,7 +524,7 @@ fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
         table.push(format!(
             "  {}{}",
             " ".repeat(18),
-            clipped(&server.profiles, 58)
+            clipped(&words(server.profiles.iter().map(|p| p.as_str())), 58)
         ));
         for (i, app) in server.apps.iter().enumerate() {
             let branch = if i + 1 == server.apps.len() {

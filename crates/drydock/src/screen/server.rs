@@ -7,10 +7,11 @@ use drydock_core::paths::ADMIN_USER;
 use drydock_core::types::{DeployKey, ServerName};
 
 use crate::engine::Installed;
+use crate::engine::toolchain::words;
 use crate::toolchain_pin::date_of;
 
 use super::draw::{TEXT_WIDTH, broken, kind_word, right_aligned, rule, table_row, wrapped};
-use super::local::row;
+use super::local::{Profiles, Purpose, row};
 use super::scroll::Scroll;
 use super::{Msg, Page, Screen, Step, Tab};
 
@@ -41,7 +42,7 @@ pub(super) struct ServerPage {
     scroll: Scroll,
 }
 
-const BAR: &str = "Esc back   a add app   u update toolchain   D destroy   q quit";
+const BAR: &str = "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
 
 impl Screen {
     /// Whether Cloud shows the server page.
@@ -104,6 +105,16 @@ impl Screen {
                 Step::Stay
             }
             (_, Some('q')) => Step::Quit,
+            (_, Some('p')) => {
+                if let Some(page) = &self.opened
+                    && let Some(row) =
+                        (self.home.servers.iter()).find(|s| s.name == page.name.as_str())
+                {
+                    let purpose = Purpose::Server(page.name.clone());
+                    self.page = Page::Profiles(Profiles::new(purpose, &row.profiles));
+                }
+                Step::Stay
+            }
             (_, Some('a' | 'u' | 'D')) => self.home_key(code, letter),
             _ => {
                 let total = self.server_body().len();
@@ -178,7 +189,10 @@ impl Screen {
             ),
         };
         rows.extend(row("TOOLCHAIN", &head));
-        rows.extend(row("profiles", &server.profiles));
+        rows.extend(row(
+            "profiles",
+            &words(server.profiles.iter().map(|p| p.as_str())),
+        ));
         let packages = match server.packages.as_str() {
             "" => "none",
             listed => listed,

@@ -55,7 +55,7 @@ impl Home {
                 ServerRow {
                     name: name.to_string(),
                     address: format!("region {}, size {}", record.region, record.size),
-                    profiles: words(applied(record).iter().map(|p| p.as_str())),
+                    profiles: applied(record),
                     state: NOT_CHECKED.to_owned(),
                     apps: record
                         .apps

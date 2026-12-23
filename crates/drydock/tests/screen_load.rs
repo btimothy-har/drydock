@@ -55,7 +55,15 @@ fn rows(home: &Home) -> Vec<String> {
     for server in &home.servers {
         rows.push(format!(
             "{}|{}|{}|{}",
-            server.name, server.address, server.profiles, server.state
+            server.name,
+            server.address,
+            server
+                .profiles
+                .iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            server.state
         ));
         for app in &server.apps {
             rows.push(format!(

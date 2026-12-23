@@ -60,6 +60,7 @@ pub fn form_page(name: &str, region: &str, size: &str, tail: &[&str]) -> String 
         format!("  Region    {region}"),
         format!("  Size      {size}"),
         "  Storage   off".to_owned(),
+        "  Profiles  base, private".to_owned(),
     ];
     top.extend(tail.iter().map(|row| (*row).to_owned()));
     let top: Vec<&str> = top.iter().map(String::as_str).collect();
@@ -294,13 +295,16 @@ fn typing_goes_to_the_focused_field_and_the_arrow_and_tab_keys_move_the_focus_ro
     assert_eq!(text(&screen), form_page("orchard", "sgp", "_", &[]));
     screen.key(key(KeyCode::Tab));
     screen.key(key(KeyCode::Tab));
+    screen.key(key(KeyCode::Tab));
     assert_eq!(text(&screen), form_page("orchard_", "sgp", HINT, &[]));
+    screen.key(key(KeyCode::BackTab));
     screen.key(key(KeyCode::BackTab));
     screen.key(key(KeyCode::BackTab));
     assert_eq!(text(&screen), form_page("orchard", "sgp", "_", &[]));
     screen.key(key(KeyCode::Up));
     screen.key(key(KeyCode::Backspace));
     assert_eq!(text(&screen), form_page("orchard", "sg_", HINT, &[]));
+    screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
@@ -367,11 +371,11 @@ fn a_value_the_types_refuse_shows_their_message_on_the_field_and_the_next_key_cl
 
         assert!(is_stay(step), "{case}");
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[6], "", "{case}");
-        assert_eq!(shown[7], format!("  {message}"), "{case}");
+        assert_eq!(shown[7], "", "{case}");
+        assert_eq!(shown[8], format!("  {message}"), "{case}");
         screen.key(press('x'));
         let after = rows(&screen, 80, 24);
-        assert_eq!(after[7], "", "{case}");
+        assert_eq!(after[8], "", "{case}");
         assert!(after[2 + focus].ends_with("x_"), "{case}: {after:?}");
     }
 }
@@ -431,6 +435,113 @@ fn a_plan_that_cannot_be_made_returns_to_the_form_with_its_values_and_the_messag
                 "  The plan could not be made: 1Password refused the read (op exit 1)"
             ]
         )
+    );
+}
+
+// The form of orchard with the focus on the Profiles row.
+fn on_profiles_row() -> Screen {
+    let mut screen = form();
+    type_in(&mut screen, ["orchard", "sgp", ""]);
+    screen.key(key(KeyCode::Tab));
+    screen.key(key(KeyCode::Tab));
+    screen
+}
+
+const CHOOSE_BAR: &str = "Tab next field   Enter/Space choose profiles   Esc cancel";
+
+#[test]
+fn the_profiles_row_starts_as_base_and_private_and_its_bar_names_the_key() {
+    let screen = on_profiles_row();
+
+    let shown = rows(&screen, 80, 24);
+
+    assert_eq!(shown[6], "  Profiles  base, private");
+    assert_eq!(shown[23], format!("  {CHOOSE_BAR}"));
+}
+
+#[test]
+fn enter_or_space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
+    for opener in [key(KeyCode::Enter), press(' ')] {
+        let mut screen = on_profiles_row();
+
+        assert!(is_stay(screen.key(opener)), "{opener:?}");
+
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(shown[0], " drydock ─ profiles of the new server");
+        assert_eq!(
+            shown[2],
+            "  Space turns a profile on or off; Enter keeps them for the new server."
+        );
+        assert_eq!(shown[4], "> [x] base          always on");
+        assert_eq!(shown[8], "  [x] private       always on");
+        assert_eq!(
+            shown[23],
+            "  Up/Down move   Space on/off   Enter keep   Esc back"
+        );
+        screen.key(press(' '));
+        assert_eq!(rows(&screen, 80, 24)[4], shown[4]);
+    }
+}
+
+#[test]
+fn enter_on_the_list_comes_back_to_the_form_with_the_row_showing_the_choice() {
+    let mut screen = on_profiles_row();
+    screen.key(key(KeyCode::Enter));
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+
+    assert!(is_stay(screen.key(key(KeyCode::Enter))));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[0], " drydock ─ new server");
+    assert_eq!(shown[6], "  Profiles  base, private, desk");
+}
+
+#[test]
+fn esc_on_the_list_comes_back_to_the_form_unchanged() {
+    let mut screen = on_profiles_row();
+    let before = text(&screen);
+    screen.key(key(KeyCode::Enter));
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+
+    assert!(is_stay(screen.key(key(KeyCode::Esc))));
+
+    assert_eq!(text(&screen), before);
+}
+
+#[test]
+fn the_form_submits_the_chosen_profiles() {
+    let mut screen = on_profiles_row();
+    screen.key(key(KeyCode::Enter));
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+    screen.key(key(KeyCode::Enter));
+    screen.key(key(KeyCode::Tab));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    let Step::PlanServer(Action::New { profiles, .. }) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(profiles, Some(vec![drydock_core::types::Profile::Desk]));
+}
+
+#[test]
+fn a_form_with_no_choice_submits_no_profiles() {
+    let mut screen = on_profiles_row();
+    screen.key(key(KeyCode::Tab));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    assert!(
+        matches!(step, Step::PlanServer(asked) if asked == action("orchard", Some("sgp"), None))
     );
 }
 

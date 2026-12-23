@@ -72,8 +72,6 @@ The toolchain goes on the `admin` account only, without sudo. It doesn't touch t
 
 If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. Run again, `server new` refuses lists other than the ones it recorded and tells you to use `drydock toolchain`.
 
-A server made from drydock's screen gets `base` and `private` only: add profiles with `drydock toolchain`.
-
 ## Your Mac
 
 Before the first run:

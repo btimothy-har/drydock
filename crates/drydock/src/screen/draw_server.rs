@@ -3,7 +3,7 @@
 use super::draw::{VALUE_WIDTH, chars, clipped, rule};
 use super::draw_plan_run::indented;
 use super::new_app::{self, LABEL_WIDTH, NewApp};
-use super::new_server::{LABELS, NewServer, STORAGE};
+use super::new_server::{LABELS, NewServer, PROFILES, STORAGE};
 use super::pick::Pick;
 use super::volume_form::{Shape, VolumeForm};
 
@@ -12,6 +12,7 @@ pub fn form_rows(form: &NewServer) -> Vec<String> {
     for (i, label) in LABELS.iter().enumerate() {
         let shown = match i {
             STORAGE => form.storage_shown(),
+            PROFILES => form.profiles_shown(),
             _ => {
                 let value = &form.values[i];
                 let skip = chars(value).saturating_sub(VALUE_WIDTH);
@@ -42,6 +43,7 @@ pub fn form_bar(form: &NewServer) -> &'static str {
         (STORAGE, true) => {
             "Tab next field   Space/←/→ pick   0-9 size in GB   Enter review   Esc cancel"
         }
+        (PROFILES, _) => "Tab next field   Enter/Space choose profiles   Esc cancel",
         _ => "Tab next field   Ctrl-l Vultr's list   Enter review   Esc cancel",
     }
 }
