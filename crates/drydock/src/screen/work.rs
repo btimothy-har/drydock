@@ -40,12 +40,12 @@ pub fn read_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> 
             Remote::new(&admin).toolchain_installed()
         })
         .map(|found| {
-            found.map(|(seconds, lock)| Installed {
-                at: local_time(runner, seconds.to_string()),
-                nixpkgs_date: lock.as_deref().and_then(date),
+            found.map(|switched| Installed {
+                at: local_time(runner, switched.at.to_string()),
+                nixpkgs_date: switched.lock.as_deref().and_then(date),
             })
         });
-    Msg::ServerRead(login.server.clone(), read)
+    Msg::ServerRead(login.read, read)
 }
 
 /// The rows of `wanted`, read from Vultr with the operator item's key.

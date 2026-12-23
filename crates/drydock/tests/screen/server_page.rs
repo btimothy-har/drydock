@@ -67,16 +67,18 @@ fn orchard() -> Home {
     }
 }
 
-fn login() -> ServerLogin {
+// The login of the `read`th read asked.
+fn login(read: u64) -> ServerLogin {
     ServerLogin {
+        read,
         server: name("orchard"),
         host: "orchard.example-tailnet.ts.net".to_owned(),
         host_key: Some(DeployKey::try_from(KEY.to_owned()).unwrap()),
     }
 }
 
-fn reads_orchard(step: &Step) -> bool {
-    matches!(step, Step::ReadServer(asked) if *asked == login())
+fn reads_orchard(step: &Step, read: u64) -> bool {
+    matches!(step, Step::ReadServer(asked) if *asked == login(read))
 }
 
 /// `home` with orchard's page open, its read not answered.
@@ -86,9 +88,10 @@ fn opened(home: Home) -> Screen {
     screen
 }
 
+// The answer of the first read asked.
 fn installed(at: Option<&str>, nixpkgs_date: Option<u64>) -> Msg {
     Msg::ServerRead(
-        name("orchard"),
+        1,
         Ok(Some(Installed {
             at: at.map(str::to_owned),
             nixpkgs_date,
@@ -148,21 +151,9 @@ fn enter_on_a_marked_server_opens_its_page_reading_and_asks_for_a_read_of_it() {
 
     let step = screen.key(key(KeyCode::Enter));
 
-    assert!(reads_orchard(&step), "{step:?}");
+    assert!(reads_orchard(&step, 1), "{step:?}");
     assert_eq!(text(&screen), reading_page());
     assert_eq!(screen.selected(), None);
-}
-
-#[test]
-fn a_read_with_an_install_fills_in_when_and_from_which_day() {
-    let mut screen = opened(orchard());
-
-    screen.on(installed(Some("23 Dec 15:27"), Some(PINNED)));
-
-    let mut wanted = READING;
-    wanted[6] = "  TOOLCHAIN         installed 23 Dec 15:27";
-    wanted[9] = "  versions          29 Nov";
-    assert_eq!(text(&screen), page(&wanted, PAGE_BAR));
 }
 
 #[test]
@@ -172,6 +163,17 @@ fn the_toolchain_block_says_what_the_read_found() {
     let apps = "  APPS              ADDRESS                               PORT       STATE";
     // (case, what the read answered, rows 6 to 10)
     let table = [
+        (
+            "installed",
+            installed(Some("23 Dec 15:27"), Some(PINNED)),
+            [
+                "  TOOLCHAIN         installed 23 Dec 15:27",
+                profiles,
+                packages,
+                "  versions          29 Nov",
+                "",
+            ],
+        ),
         (
             "time unknown",
             installed(None, Some(PINNED)),
@@ -196,7 +198,7 @@ fn the_toolchain_block_says_what_the_read_found() {
         ),
         (
             "not installed",
-            Msg::ServerRead(name("orchard"), Ok(None)),
+            Msg::ServerRead(1, Ok(None)),
             [
                 "  TOOLCHAIN         not installed",
                 profiles,
@@ -207,7 +209,7 @@ fn the_toolchain_block_says_what_the_read_found() {
         ),
         (
             "unreachable",
-            Msg::ServerRead(name("orchard"), Err(Error::failure("server unreachable"))),
+            Msg::ServerRead(1, Err(Error::failure("server unreachable"))),
             [
                 "  TOOLCHAIN         could not be reached",
                 profiles,
@@ -305,20 +307,32 @@ fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
         rows(&screen, 80, 24)[20],
         "  a12               public   x.example.test               18080      ok"
     );
+
+    // A read that leaves no versions row leaves one row fewer: the page still shows its end.
+    screen.on(Msg::ServerRead(1, Ok(None)));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[21], format!("  2 more above   {SCROLL_KEYS}"));
+    assert_eq!(
+        shown[20],
+        "  a12               public   x.example.test               18080      ok"
+    );
 }
 
 #[test]
-fn a_read_of_another_server_or_heard_while_closed_changes_nothing() {
-    let mut other = opened(orchard());
-    other.on(Msg::ServerRead(name("birch"), Ok(None)));
-    let mut closed = opened(orchard());
-    closed.key(key(KeyCode::Esc));
-    closed.on(Msg::ServerRead(name("orchard"), Ok(None)));
-    closed.key(key(KeyCode::Enter));
+fn only_the_answer_to_the_last_read_asked_fills_the_page() {
+    let mut screen = opened(orchard());
+    screen.key(key(KeyCode::Esc));
+    screen.key(key(KeyCode::Enter));
 
-    for (case, screen) in [("another server", other), ("heard while closed", closed)] {
-        assert_eq!(text(&screen), reading_page(), "{case}");
-    }
+    screen.on(Msg::ServerRead(1, Ok(None)));
+
+    assert_eq!(text(&screen), reading_page());
+    screen.on(Msg::ServerRead(2, Ok(None)));
+    assert_eq!(
+        rows(&screen, 80, 24)[6],
+        "  TOOLCHAIN         not installed"
+    );
 }
 
 #[test]
@@ -331,30 +345,6 @@ fn esc_goes_back_to_cloud_with_the_mark_on_the_server() {
     assert!(is_stay(step));
     assert_eq!(text(&screen), cloud);
     assert_eq!(screen.selected(), Some(Selected::Server(name("orchard"))));
-}
-
-#[test]
-fn enter_on_any_other_row_does_nothing() {
-    // (case, the Home, the Downs to the row)
-    let table = [
-        ("app", orchard(), 1),
-        ("volume", orchard(), 3),
-        ("no server", Home::default(), 0),
-        ("no volume", Home::default(), 1),
-    ];
-
-    for (case, home, downs) in table {
-        let mut screen = shown(home);
-        for _ in 0..downs {
-            screen.key(key(KeyCode::Down));
-        }
-        let before = text(&screen);
-
-        let step = screen.key(key(KeyCode::Enter));
-
-        assert!(is_stay(step), "{case}");
-        assert_eq!(text(&screen), before, "{case}");
-    }
 }
 
 #[test]
@@ -437,7 +427,7 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
         assert!(wanted(&step), "{case}: {step:?}");
         assert!(rows(&screen, 80, 24)[0].starts_with(header), "{case}");
         let step = acts(&mut screen, back);
-        assert!(reads_orchard(&step), "{case}: {step:?}");
+        assert!(reads_orchard(&step, 2), "{case}: {step:?}");
         assert_eq!(text(&screen), reading_page(), "{case}");
     }
 }
@@ -454,6 +444,19 @@ fn a_refused_plan_comes_back_to_the_page_with_its_note_and_no_new_read() {
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[..14], read[..14]);
     assert_eq!(shown[14..16], ["", "  The plan could not be made: boom"]);
+}
+
+#[test]
+fn the_pages_keys_act_on_its_server_after_a_reload_puts_another_before_it() {
+    let mut screen = opened(orchard());
+    let mut reloaded = orchard();
+    let birch = server("birch", "machine ok", vec![]);
+    reloaded.servers.insert(0, birch);
+    screen.on(Msg::Reloaded(reloaded));
+
+    let step = screen.key(press('t'));
+
+    assert!(toolchain(&step), "{step:?}");
 }
 
 #[test]

@@ -15,7 +15,7 @@ use drydock::op::Approvals;
 use drydock::operator::read_item;
 use drydock::screen::{Home, read_home};
 use drydock::store::{ServerRow, Snapshot, VolumeRow, Want};
-use drydock_core::types::{Profile, VolumeName};
+use drydock_core::types::{DeployKey, Package, Profile, VolumeName};
 use serde_json::json;
 
 use screen_rig::{
@@ -104,6 +104,29 @@ fn home_lists_each_server_with_the_region_size_and_profiles_it_was_made_with_in_
 
         assert_eq!(rows(&home), expected, "{case}");
     }
+}
+
+#[test]
+fn a_servers_row_carries_its_region_size_packages_and_host_key_for_its_page() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
+    let mut orchard = bare();
+    orchard.packages = ["git", "ripgrep"]
+        .map(|p| Package::try_from(p.to_owned()).unwrap())
+        .to_vec();
+    orchard.host_key = Some(DeployKey::try_from(key.to_owned()).unwrap());
+
+    let home = Home::from_snapshot(&snapshot(true, &[("orchard", orchard)]), "drydock");
+
+    let row = &home.servers[0];
+    assert_eq!(
+        (
+            row.region.as_str(),
+            row.size.as_str(),
+            row.packages.as_str()
+        ),
+        ("sgp", "vc2-1c-2gb", "git, ripgrep")
+    );
+    assert_eq!(row.host_key.as_ref().map(|k| k.as_str()), Some(key));
 }
 
 #[test]

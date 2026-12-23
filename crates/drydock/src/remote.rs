@@ -70,6 +70,17 @@ impl Held {
     }
 }
 
+/// When the last toolchain switch that ended well on a machine wrote its marker, and the lock
+/// beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switched {
+    /// Seconds since 1970.
+    pub at: u64,
+    /// The lock of the tree it installed. As on this Mac, it is not checked against the
+    /// marker's name, which another drydock's tree changes.
+    pub lock: Option<Vec<u8>>,
+}
+
 pub struct Remote<'a> {
     login: &'a Login<'a>,
     release: Option<ServerRelease>,
@@ -155,24 +166,24 @@ impl<'a> Remote<'a> {
         Ok(Held::of(out.stdout))
     }
 
-    /// When the last toolchain switch that ended well for the login's account wrote its marker
-    /// (seconds since 1970), with the lock beside the marker; `None` when none has. The lock is
-    /// the one that switch installed, as on this Mac: it is not checked against the marker's
-    /// name, which another drydock's tree changes.
-    pub fn toolchain_installed(&self) -> Result<Option<(u64, Option<Vec<u8>>)>> {
+    /// When the last toolchain switch that ended well for the login's account wrote its marker,
+    /// and the lock beside it; `None` when none has.
+    pub fn toolchain_installed(&self) -> Result<Option<Switched>> {
         const UNREAD: &str = "the toolchain marker could not be read";
         let out = self.login.run(&toolchain_installed_cmd())?;
         self.step(&out, UNREAD)?;
         if out.stdout.is_empty() {
             return Ok(None);
         }
-        // The time, the marker's two lines, then the lock.
-        let mut lines = out.stdout.splitn(4, |b| *b == b'\n');
-        let seconds = (lines.next())
+        let mut lines = out.stdout.splitn(2, |b| *b == b'\n');
+        let at = (lines.next())
             .and_then(|time| std::str::from_utf8(time).ok()?.trim().parse().ok())
             .ok_or_else(|| Error::failure(UNREAD))?;
-        let lock = lines.nth(2).filter(|lock| !lock.is_empty());
-        Ok(Some((seconds, lock.map(<[u8]>::to_vec))))
+        let lock = lines.next().filter(|lock| !lock.is_empty());
+        Ok(Some(Switched {
+            at,
+            lock: lock.map(<[u8]>::to_vec),
+        }))
     }
 
     /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds

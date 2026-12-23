@@ -12,11 +12,13 @@ use crate::toolchain_pin::date_of;
 use super::draw::{TEXT_WIDTH, broken, kind_word, right_aligned, rule, table_row, wrapped};
 use super::local::row;
 use super::scroll::Scroll;
-use super::{Msg, Page, Screen, Selected, Step, Tab};
+use super::{Msg, Page, Screen, Step, Tab};
 
 /// What the read of a server's toolchain logs in to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerLogin {
+    /// The number of this read, which its answer carries: only the last one asked is heard.
+    pub read: u64,
     pub server: ServerName,
     /// `<name>.<tailnet>`.
     pub host: String,
@@ -34,6 +36,8 @@ enum Read {
 pub(super) struct ServerPage {
     name: ServerName,
     read: Read,
+    /// The number of the last read asked for the page; 0 before any.
+    asked: u64,
     scroll: Scroll,
 }
 
@@ -45,10 +49,13 @@ impl Screen {
         self.tab == Tab::Cloud && matches!(self.page, Page::Home) && self.opened.is_some()
     }
 
+    /// Opens the page of the marked server; the mark is held on it while the page is open.
     pub(super) fn open_server(&mut self, name: ServerName) {
+        self.hold_mark();
         self.opened = Some(ServerPage {
             name,
             read: Read::Reading,
+            asked: 0,
             scroll: Scroll::default(),
         });
     }
@@ -79,27 +86,25 @@ impl Screen {
             return Step::Stay;
         };
         page.read = Read::Reading;
+        self.server_reads += 1;
+        page.asked = self.server_reads;
         Step::ReadServer(ServerLogin {
+            read: page.asked,
             server: page.name.clone(),
             host: format!("{}.{tailnet}", page.name),
             host_key: row.host_key.clone(),
         })
     }
 
-    /// The keys of the bar; `a`, `t` and `D` are the server row's, on which the mark stays.
+    /// The keys of the bar; `a`, `t` and `D` are the server row's, on which the mark is held.
     pub(super) fn server_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
-        let Some(page) = &self.opened else {
-            return Step::Stay;
-        };
         match (code, letter) {
             (KeyCode::Esc, _) => {
                 self.opened = None;
                 Step::Stay
             }
             (_, Some('q')) => Step::Quit,
-            (_, Some('a' | 't' | 'D')) if self.marked() == Selected::Server(page.name.clone()) => {
-                self.home_key(code, letter)
-            }
+            (_, Some('a' | 't' | 'D')) => self.home_key(code, letter),
             _ => {
                 let total = self.server_body().len();
                 if let Some(page) = &mut self.opened {
@@ -110,12 +115,12 @@ impl Screen {
         }
     }
 
-    /// A read of the open server is heard; any other message goes on.
+    /// The answer of the last read asked for the open page is heard; any other message goes on.
     pub(super) fn server_on(&mut self, msg: Msg) -> Option<Msg> {
-        let Msg::ServerRead(name, read) = msg else {
+        let Msg::ServerRead(asked, read) = msg else {
             return Some(msg);
         };
-        if let Some(page) = self.opened.as_mut().filter(|page| page.name == name) {
+        if let Some(page) = self.opened.as_mut().filter(|page| page.asked == asked) {
             page.read = match read {
                 Ok(found) => Read::Done(found),
                 Err(_) => Read::Unreachable,

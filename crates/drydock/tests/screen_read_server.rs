@@ -81,10 +81,10 @@ impl Server {
             ("DRYDOCK_DATE", date.as_path()),
         ]);
         let before = op_calls(&self.fake);
-        let Msg::ServerRead(name, read) = read_server_action(&runner, &item, &login()) else {
+        let Msg::ServerRead(asked, read) = read_server_action(&runner, &item, &login()) else {
             panic!("the read answers with anything but its read");
         };
-        assert_eq!(name.as_str(), "orchard");
+        assert_eq!(asked, 7);
         (read, op_calls(&self.fake) - before)
     }
 
@@ -96,6 +96,7 @@ impl Server {
 
 fn login() -> ServerLogin {
     ServerLogin {
+        read: 7,
         server: ServerName::try_from("orchard".to_owned()).unwrap(),
         host: "orchard.example-tailnet.ts.net".to_owned(),
         host_key: Some(
@@ -108,9 +109,9 @@ fn login() -> ServerLogin {
     }
 }
 
-// What a server prints with `lock` beside its marker.
+// What a server prints: when its marker was written, then the lock beside it.
 fn marker(written: &str, lock: &str) -> String {
-    format!("{written}\n{}\n{}\n{lock}", "f".repeat(40), "a".repeat(64))
+    format!("{written}\n{lock}")
 }
 
 #[test]
@@ -131,6 +132,8 @@ fn a_server_with_a_toolchain_answers_when_in_this_macs_time_and_from_which_day_o
     assert_eq!(argv.iter().filter(|a| *a == "call").count(), 1);
     assert_eq!(argv.last().unwrap(), toolchain_installed_cmd().as_str());
     assert!(argv.contains(&"admin@orchard.example-tailnet.ts.net".to_owned()));
+    // The host key the record holds is the one ssh trusts.
+    assert!(argv.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
     assert_eq!(
         server.recorded("date-argv"),
         ["-r", WRITTEN, "+%d %m %H:%M"]

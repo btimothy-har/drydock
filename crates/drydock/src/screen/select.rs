@@ -71,7 +71,7 @@ impl Mark {
 }
 
 impl Screen {
-    /// The row the mark is on, when the Cloud tab shows Home.
+    /// The row the mark is on, when the Cloud tab shows Home's list (no server page over it).
     pub fn selected(&self) -> Option<Selected> {
         (matches!(self.page, Page::Home) && self.tab == Tab::Cloud && self.opened.is_none())
             .then(|| self.marked())
@@ -94,6 +94,16 @@ impl Screen {
         self.mark = Mark {
             at: Some(rows[to].clone()),
             position: to,
+        };
+    }
+
+    /// Keeps the mark on the row it is on by its name, so a reload leaves it there.
+    pub(super) fn hold_mark(&mut self) {
+        let rows = self.home.selectable();
+        let at = self.mark.index(&rows);
+        self.mark = Mark {
+            at: Some(rows[at].clone()),
+            position: at,
         };
     }
 }

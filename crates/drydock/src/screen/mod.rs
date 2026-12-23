@@ -27,7 +27,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{DeployKey, Hostname, Port, ServerName, VolumeKind, Zone};
+use drydock_core::types::{DeployKey, Hostname, Port, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
@@ -172,8 +172,9 @@ pub enum Msg {
     /// How the run of this Mac's plan ended: this Mac read again, or why the run was refused
     /// before any step started, or why this Mac could not be read back (after `Finished`).
     MacRan(Result<ThisMac>),
-    /// What the read of a server found of its toolchain: `None` when no switch ended well there.
-    ServerRead(ServerName, Result<Option<Installed>>),
+    /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`):
+    /// `None` when no switch ended well there.
+    ServerRead(u64, Result<Option<Installed>>),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
@@ -290,6 +291,8 @@ pub struct Screen {
     cloudflare_reading: bool,
     /// The server page open over Cloud's Home, which shows it in place of the list.
     opened: Option<ServerPage>,
+    /// How many reads of a server were asked; the last one's number is the open page's.
+    server_reads: u64,
 }
 
 impl Screen {
@@ -307,6 +310,7 @@ impl Screen {
             cloudflare: None,
             cloudflare_reading: false,
             opened: None,
+            server_reads: 0,
         }
     }
 

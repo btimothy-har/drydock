@@ -256,7 +256,7 @@ fn start_read_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, log
     workers.spawn(move |cancel| {
         let msg = match held.get(|| read_item(&client(&approvals, Some(&cancel)))) {
             Ok(item) => read_server_action(&Runner::mac().with_cancel(&cancel), &item, &login),
-            Err(error) => Msg::ServerRead(login.server, Err(error)),
+            Err(error) => Msg::ServerRead(login.read, Err(error)),
         };
         let _ = tx.send(msg);
     });

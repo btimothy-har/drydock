@@ -174,12 +174,12 @@ pub fn toolchain_marker_cmd() -> RemoteCmd {
 }
 
 /// The remote text that prints, when a toolchain switch has ended well for the login's account,
-/// the time its marker was written (seconds since 1970) on a line, then what
-/// `toolchain_marker_cmd` prints; nothing when none has. A marker that is there and cannot be
-/// read fails it, so it is never taken for no toolchain.
+/// the time its marker was written (seconds since 1970) on a line, then the lock of the tree it
+/// installed; nothing when none has. A marker that is there and cannot be read fails it, so it
+/// is never taken for no toolchain.
 pub fn toolchain_installed_cmd() -> RemoteCmd {
     RemoteCmd::literal(
-        "sh -c 'd=\"$HOME/.local/state/drydock\"; f=\"$d/toolchain.applied\"; [ -s \"$f\" ] || exit 0; { stat -c %Y \"$f\" && cat \"$f\"; } || exit 1; cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
+        "sh -c 'd=\"$HOME/.local/state/drydock\"; f=\"$d/toolchain.applied\"; [ -s \"$f\" ] || exit 0; { stat -c %Y \"$f\" && cat \"$f\" >/dev/null; } || exit 1; cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
     )
 }
 
