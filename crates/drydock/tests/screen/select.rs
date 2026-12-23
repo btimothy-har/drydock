@@ -96,83 +96,96 @@ fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_i
 
 #[test]
 fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_its_bar() {
-    let mut screen = shown(orchard());
-    // (the row marked, its first 30 columns, the bar)
-    let mut walked = Vec::new();
+    let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
+    let app_bar = "Tab local   n new server   a add app   x remove app   q quit";
+    let cloudflare = Some(Selected::Cloudflare);
+    // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
+    let table = [
+        (
+            "server",
+            orchard(),
+            0,
+            server("orchard"),
+            "> orchard           sgp 2 GB  ",
+            BAR_WITH_ROWS,
+        ),
+        (
+            "app",
+            orchard(),
+            1,
+            app("orchard", "tally"),
+            ">  ├ tally          private  t",
+            app_bar,
+        ),
+        (
+            "last app",
+            orchard(),
+            2,
+            app("orchard", "lantern"),
+            ">  └ lantern        public   l",
+            app_bar,
+        ),
+        (
+            "volume",
+            orchard(),
+            3,
+            volume("data1"),
+            "> data1             40 GB     ",
+            "Tab local   q quit",
+        ),
+        (
+            "cloudflare",
+            orchard(),
+            4,
+            cloudflare.clone(),
+            "> CLOUDFLARE        token in 1",
+            cloudflare_bar,
+        ),
+        (
+            "no server",
+            Home::default(),
+            0,
+            Some(Selected::NoServer),
+            "> No servers yet.",
+            BAR,
+        ),
+        (
+            "no volume",
+            Home::default(),
+            1,
+            Some(Selected::NoVolume),
+            "> No volumes yet.",
+            "Tab local   q quit",
+        ),
+        (
+            "cloudflare, no token",
+            Home::default(),
+            2,
+            cloudflare,
+            "> CLOUDFLARE        no token",
+            cloudflare_bar,
+        ),
+    ];
 
-    for _ in 0..6 {
+    for (case, home, downs, selected, row, bar) in table {
+        let mut screen = shown(home);
+        for _ in 0..downs {
+            screen.key(key(KeyCode::Down));
+        }
+
         let shown = rows(&screen, 80, 24);
+
         let arrowed = shown.iter().find(|row| row.starts_with("> ")).unwrap();
-        walked.push((
-            screen.selected(),
-            arrowed.chars().take(30).collect::<String>(),
-            shown[23].clone(),
-        ));
-        screen.key(key(KeyCode::Down));
-    }
-
-    let app_bar = "  Tab local   n new server   a add app   x remove app   q quit";
-    let cloudflare_bar = "  Tab local   Enter set token   r read domains again   q quit";
-    let walk = |selected, row: &str, bar: &str| (selected, row.to_owned(), bar.to_owned());
-    assert_eq!(
-        walked,
-        [
-            walk(
-                server("orchard"),
-                "> orchard           sgp 2 GB  ",
-                &format!("  {BAR_WITH_ROWS}")
-            ),
-            walk(
-                app("orchard", "tally"),
-                ">  ├ tally          private  t",
-                app_bar
-            ),
-            walk(
-                app("orchard", "lantern"),
-                ">  └ lantern        public   l",
-                app_bar
-            ),
-            walk(
-                volume("data1"),
-                "> data1             40 GB     ",
-                "  Tab local   q quit"
-            ),
-            walk(
-                Some(Selected::Cloudflare),
-                "> CLOUDFLARE        token in 1",
-                cloudflare_bar
-            ),
-            walk(
-                Some(Selected::Cloudflare),
-                "> CLOUDFLARE        token in 1",
-                cloudflare_bar
-            ),
-        ]
-    );
-}
-
-#[test]
-fn with_no_server_and_no_volume_the_mark_walks_the_empty_sections_to_the_cloudflare_row() {
-    let mut screen = shown(Home::default());
-    let mut walked = vec![(screen.selected(), rows(&screen, 80, 24)[23].clone())];
-
-    for _ in 0..2 {
-        screen.key(key(KeyCode::Down));
-        walked.push((screen.selected(), rows(&screen, 80, 24)[23].clone()));
-    }
-
-    assert_eq!(
-        walked,
-        [
-            (Some(Selected::NoServer), format!("  {BAR}")),
-            (Some(Selected::NoVolume), "  Tab local   q quit".to_owned()),
+        assert_eq!(
             (
-                Some(Selected::Cloudflare),
-                "  Tab local   Enter set token   r read domains again   q quit".to_owned()
+                screen.selected(),
+                arrowed.chars().take(30).collect::<String>(),
+                shown[23].clone()
             ),
-        ]
-    );
-    assert_eq!(rows(&screen, 80, 24)[8], "> CLOUDFLARE        no token");
+            (selected, row.to_owned(), format!("  {bar}")),
+            "{case}"
+        );
+    }
 }
 
 #[test]

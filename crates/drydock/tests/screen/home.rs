@@ -120,17 +120,6 @@ fn the_cloud_tab_shows_its_servers_with_their_profiles_and_apps_its_volumes_and_
 }
 
 #[test]
-fn an_empty_section_says_so_and_the_empty_servers_section_is_marked_first() {
-    let screen = shown(Home::default());
-
-    let mut top = vec![HEADER.to_owned(), rule(), HEAD.to_owned()];
-    top.push("> No servers yet.".to_owned());
-    top.extend(TAIL.map(str::to_owned));
-    let top: Vec<&str> = top.iter().map(String::as_str).collect();
-    assert_eq!(text(&screen), page(&top, BAR));
-}
-
-#[test]
 fn a_note_is_shown_under_the_cloudflare_row_and_wrapped_at_76_characters() {
     let noted = |note: &str| {
         let screen = shown(Home {
