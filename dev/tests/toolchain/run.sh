@@ -15,7 +15,8 @@ mkdir -p "$dir/bin" "$dir/nix"
 # with no referrers file is its own referrers closure. A step prints the file says-<step> to
 # standard error, when the case writes one. The switch writes the nix that Home Manager's own calls
 # find on PATH, and the NIX_CONFIG they get, to switch-env; the expiry writes the links of the
-# account's own folder it would remove, older than 30 days, to expired.
+# account's own folder it would remove, older than 30 days, to expired, and removes the links the
+# file removes names.
 cat >"$dir/nix/nix" <<'EOF'
 #!/bin/sh
 d=${0%/*}/..
@@ -26,6 +27,7 @@ case "$*" in
   *" -- expire-generations "*)
     p=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles
     [ ! -d "$p" ] || find "$p" -name 'home-manager-*-link' -mmin +43200 -exec basename {} \; | sort >"$d/expired"
+    [ ! -f "$d/removes" ] || (cd "$p" && xargs rm <"$d/removes")
     say expire
     exit "${FAKE_EXPIRE:-0}" ;;
   *" store delete "*) say delete; exit "${FAKE_DELETE:-0}" ;;
@@ -77,7 +79,8 @@ delete() { printf '%s' "$dir/nix/nix $nix_flags [store] [delete] [--stdin]"; pri
 
 # A fresh home with no profile folder, nothing dead, and every step succeeding.
 fresh() {
-  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/referrers" "$dir/switch-env" "$dir/expired" "$dir"/says-*
+  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/referrers" "$dir/switch-env" "$dir/expired" \
+    "$dir/removes" "$dir"/says-*
   mkdir -p "$home" "$dir/closures" "$dir/referrers"
   : >"$dir/dead"
   unset FAKE_SWITCH FAKE_EXPIRE FAKE_DELETE FAKE_DEAD FAKE_REFERRERS FAKE_QUERY_FAILS xdg nixstate
@@ -189,7 +192,7 @@ expect_calls "every candidate kept" "$(query 1)" "$(query 2)" "$(switch x86_64-l
   "$(referrers /nix/store/b)" "$(closure /nix/store/x)"
 
 # After the expiry, the old generation links Home Manager skips because their store paths are gone
-# are removed: only those, and never the link current until the switch.
+# are removed: only those, never the link current until the switch, and none it removed itself.
 fresh
 mkdir -p "$nix_profiles"
 : >"$dir/target"
@@ -198,12 +201,16 @@ ln -s "$dir/target" "$nix_profiles/home-manager-2-link"
 ln -s /nix/store/gone3 "$nix_profiles/home-manager-3-link"
 ln -s /nix/store/gone4 "$nix_profiles/home-manager-4-link"
 ln -s /nix/store/gone5 "$nix_profiles/profile-1-link"
+ln -s "$dir/target" "$nix_profiles/home-manager-5-link"
 ln -s home-manager-3-link "$nix_profiles/home-manager"
-age 40 "$nix_profiles/home-manager-1-link" "$nix_profiles/home-manager-2-link" "$nix_profiles/profile-1-link"
+echo home-manager-5-link >"$dir/removes"
+age 40 "$nix_profiles/home-manager-1-link" "$nix_profiles/home-manager-2-link" "$nix_profiles/profile-1-link" \
+  "$nix_profiles/home-manager-5-link"
 age 50 "$nix_profiles/home-manager-3-link"
 age 29.9 "$nix_profiles/home-manager-4-link"
 : >"$dir/closures/home-manager-1-link"
 : >"$dir/closures/home-manager-2-link"
+: >"$dir/closures/home-manager-5-link"
 run
 [ "$code" = 0 ] || fail "dangling old links exit 0, not $code: $output"
 expect_quiet "dangling old links"
