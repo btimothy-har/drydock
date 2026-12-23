@@ -95,9 +95,9 @@ fn require_own_account(runner: &Runner, home: &str) -> Result<()> {
 }
 
 impl Engine<'_> {
-    /// What `drydock toolchain --mac` would do. It reads the store, the marker, with the profile
-    /// `private` Tailscale, and with the profile `identity` git's name and email; it writes
-    /// nothing.
+    /// What `drydock toolchain --mac` would do. It reads the store, the marker and the tree's lock,
+    /// main's lock (once per run of the program), with the profile `private` Tailscale, and with
+    /// the profile `identity` git's name and email; it writes nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
@@ -209,10 +209,10 @@ impl Engine<'_> {
             private,
         };
         let applied = match read_optional(&self.workdir.root().join(MARKER))? {
-            Some(marker) => Held {
-                marker,
-                lock: fs::read(self.workdir.root().join(TREE).join(toolchain_tree::LOCK)).ok(),
-            },
+            Some(marker) => {
+                let lock = self.workdir.root().join(TREE).join(toolchain_tree::LOCK);
+                Held::new(marker, read_optional(&lock)?.map(String::into_bytes))
+            }
             None => Held::default(),
         };
         let chosen = self.main_pin.chosen(self.runner, applied.lock.as_deref())?;

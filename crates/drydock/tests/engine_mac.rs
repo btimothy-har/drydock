@@ -70,10 +70,10 @@ if [ -f "$d/scutil-fails" ]; then exit 1; fi
 "#;
 
 // Main's lock: prints the knob `lock-out` and exits with `lock-status` (0 when absent); each read
-// is a line of `lock-reads`.
+// is a line of `lock-reads`, its arguments.
 const CURL: &str = r#"#!/bin/sh
 d=$(dirname "$0")
-echo read >>"$d/lock-reads"
+echo "$*" >>"$d/lock-reads"
 cat "$d/lock-out" 2>/dev/null
 exit "$(cat "$d/lock-status" 2>/dev/null || echo 0)"
 "#;
@@ -344,14 +344,12 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
     assert_eq!(verbs[1].1, Verb::Change);
 }
 
-// The day of the carried lock's packages, which moves with every update of the pins.
-fn carried_date() -> String {
+// When the carried lock's packages were committed, which moves with every update of the pins.
+fn carried() -> u64 {
     let lock: Value = serde_json::from_slice(drydock::toolchain_tree::lock()).unwrap();
-    date_of(
-        lock["nodes"]["nixpkgs"]["locked"]["lastModified"]
-            .as_u64()
-            .unwrap(),
-    )
+    lock["nodes"]["nixpkgs"]["locked"]["lastModified"]
+        .as_u64()
+        .unwrap()
 }
 
 fn now() -> u64 {
@@ -361,20 +359,28 @@ fn now() -> u64 {
         .as_secs()
 }
 
+// Main's lock with `edit` made to it.
+fn edited(edit: impl Fn(&mut Value)) -> String {
+    let mut lock: Value = serde_json::from_str(&main_lock(MAIN_DATE)).unwrap();
+    edit(&mut lock);
+    lock.to_string()
+}
+
 #[test]
 fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_one() {
-    let main = main_lock(MAIN_DATE);
     let kept = |why: &str| {
         format!(
             "toolchain: base · packages of {} ({why}: kept the newest known)",
-            carried_date()
+            date_of(carried())
         )
     };
     let refused = |reason: &str| kept(&format!("main's pin was refused ({reason})"));
+    let incomplete = refused("an input lacks a full revision, hash or date");
+    let hm = |field: &str| format!("/nodes/home-manager/locked/{field}");
     for (case, served, status, target) in [
         (
             "main's lock",
-            main.clone(),
+            main_lock(MAIN_DATE),
             "0",
             "toolchain: base · packages of 17 Dec".to_owned(),
         ),
@@ -385,26 +391,38 @@ fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_o
             refused("it is not a lock"),
         ),
         (
-            "another owner's nixpkgs",
-            main.replace(r#""NixOS""#, r#""someone""#),
+            "another owner in nixpkgs' locked",
+            edited(|l| l["nodes"]["nixpkgs"]["locked"]["owner"] = "someone".into()),
             "0",
             refused("its inputs are not drydock's"),
         ),
         (
             "a short revision",
-            main.replace(&format!("{MAIN_DATE:040x}"), "abc123"),
+            edited(|l| *l.pointer_mut(&hm("rev")).unwrap() = "abc123".into()),
             "0",
-            refused("a revision or hash is missing"),
+            incomplete.clone(),
         ),
         (
             "a hash of another kind",
-            main.replace("sha256-", "md5-"),
+            edited(|l| *l.pointer_mut(&hm("narHash")).unwrap() = "md5-AAAA".into()),
             "0",
-            refused("a revision or hash is missing"),
+            incomplete.clone(),
         ),
         (
-            "a lock a day old",
-            main_lock(now() - 86_400),
+            "no date",
+            edited(|l| {
+                l.pointer_mut("/nodes/home-manager/locked")
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("lastModified");
+            }),
+            "0",
+            incomplete,
+        ),
+        (
+            "a lock not quite 3 days old",
+            main_lock(now() - 3 * 86_400 + 600),
             "0",
             refused("it is under 3 days old"),
         ),
@@ -430,30 +448,39 @@ fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_o
 }
 
 #[test]
-fn out_of_reach_of_main_a_mac_keeps_the_newer_pin_it_holds_over_the_carried_one() {
-    let rig = rig();
-    let held = now() - 3 * 86_400 - 60;
-    rig.knob("lock-out", &main_lock(held));
-    rig.run(&mac(None, None));
-    rig.knob("lock-status", "6");
+fn out_of_reach_of_main_a_mac_switches_to_the_newer_of_the_pin_it_switched_to_and_the_carried_one()
+{
+    let carried_lock = String::from_utf8(drydock::toolchain_tree::lock().to_vec()).unwrap();
+    let newer = main_lock(now() - 3 * 86_400 - 60);
+    // (case, the lock the last switch was given, what the tree holds of it after, what is switched
+    // to)
+    let older = main_lock(carried() - 86_400);
+    let edited = main_lock(now() - 3 * 86_400 - 120);
+    for (case, switched, held, wanted) in [
+        ("a newer pin", &newer, &newer, &newer),
+        ("an older pin", &older, &older, &carried_lock),
+        (
+            "a lock edited after the switch",
+            &newer,
+            &edited,
+            &carried_lock,
+        ),
+    ] {
+        let rig = rig();
+        rig.knob("lock-out", switched);
+        rig.run(&mac(None, None));
+        let lock = rig.workdir.root().join("toolchain/flake.lock");
+        fs::write(&lock, held).unwrap();
+        rig.knob("lock-status", "6");
 
-    let plan = rig.plan(&mac(None, None)).unwrap();
+        rig.run(&mac(None, None));
 
-    assert_eq!(
-        plan.steps,
-        [row(
-            Account::Mac,
-            Verb::Check,
-            &format!(
-                "toolchain: base · packages of {} (unchanged; main could not be reached: kept the newest known)",
-                date_of(held)
-            )
-        )]
-    );
+        assert_eq!(&fs::read_to_string(&lock).unwrap(), wanted, "{case}");
+    }
 }
 
 #[test]
-fn a_plan_and_its_run_on_one_engine_read_main_once() {
+fn a_plan_and_its_run_on_one_engine_read_main_once_over_https_alone() {
     let rig = rig();
     let engine = rig.engine();
     let plan = engine.plan_mac(&mac(None, None)).unwrap();
@@ -463,7 +490,33 @@ fn a_plan_and_its_run_on_one_engine_read_main_once() {
         .unwrap();
 
     assert_eq!(ending, Ending::Done);
-    assert_eq!(rig.recorded("lock-reads"), "read\n");
+    assert_eq!(
+        rig.recorded("lock-reads"),
+        "--disable --silent --fail --proto =https --max-time 20 --max-filesize 1000000 \
+         https://raw.githubusercontent.com/btimothy-har/drydock/main/toolchain/flake.lock\n"
+    );
+}
+
+#[test]
+fn a_curl_that_cannot_start_fails_the_plan_and_the_next_plan_reads_main_again() {
+    let rig = rig();
+    let engine = rig.engine();
+    let curl = rig.fake.path().with_file_name("curl");
+    fs::remove_file(&curl).unwrap();
+
+    let failed = engine.plan_mac(&mac(None, None)).unwrap_err();
+    rig.fake.script("curl", CURL);
+    let plan = engine.plan_mac(&mac(None, None)).unwrap();
+
+    assert_eq!(failed.to_string(), "cannot run curl");
+    assert_eq!(
+        plan.steps[1],
+        row(
+            Account::Mac,
+            Verb::Install,
+            "toolchain: base · packages of 17 Dec"
+        )
+    );
 }
 
 #[test]

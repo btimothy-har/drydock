@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use crate::toolchain_tree;
 
-/// Where main's lock is read.
-pub const MAIN_LOCK: &str =
+// Where main's lock is read.
+const MAIN_LOCK: &str =
     "https://raw.githubusercontent.com/btimothy-har/drydock/main/toolchain/flake.lock";
 
 const HOLD: u64 = 3 * 86400;
@@ -30,7 +30,7 @@ pub(crate) struct Pin {
 
 /// What the read of main found.
 #[derive(Debug, Clone)]
-pub(crate) enum Read {
+enum Read {
     Accepted(Pin),
     Unreachable,
     Refused(&'static str),
@@ -63,7 +63,7 @@ fn nixpkgs_date(lock: &Value) -> Option<u64> {
 
 /// `candidate` as a pin when it locks the inputs of `carried`, each at a full revision with its
 /// hash and committed at least 3 days before `now`; else why not.
-pub(crate) fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, &'static str> {
+fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, &'static str> {
     let lock: Value = serde_json::from_slice(candidate)
         .ok()
         .filter(Value::is_object)
@@ -88,7 +88,7 @@ pub(crate) fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, 
             && locked["lastModified"].is_u64()
     };
     if !pinned.iter().all(full) {
-        return Err("a revision or hash is missing");
+        return Err("an input lacks a full revision, hash or date");
     }
     if (pinned.iter())
         .any(|locked| locked["lastModified"].as_u64() > Some(now.saturating_sub(HOLD)))
@@ -103,7 +103,7 @@ pub(crate) fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, 
 
 /// Main's pin when it was accepted; else the newer of the machine's `held` lock, when it would be
 /// accepted, and the carried one, the held one on a tie.
-pub(crate) fn choose(main: &Read, held: Option<&[u8]>, now: u64) -> Chosen {
+fn choose(main: &Read, held: Option<&[u8]>, now: u64) -> Chosen {
     let why = match main {
         Read::Accepted(pin) => {
             return Chosen {
@@ -117,11 +117,7 @@ pub(crate) fn choose(main: &Read, held: Option<&[u8]>, now: u64) -> Chosen {
     let carried = toolchain_tree::lock();
     let carried = Pin {
         bytes: carried.to_vec(),
-        date: serde_json::from_slice(carried)
-            .ok()
-            .as_ref()
-            .and_then(nixpkgs_date)
-            .expect("the carried lock pins nixpkgs"),
+        date: date(carried).expect("the carried lock pins nixpkgs"),
     };
     let pin = match held.and_then(|held| accept(held, &carried.bytes, now).ok()) {
         Some(held) if held.date >= carried.date => held,

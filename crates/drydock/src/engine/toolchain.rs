@@ -1,11 +1,11 @@
 //! `Toolchain`, and the toolchain row of a new server. The toolchain is switched as `admin`, over
 //! the login every server action uses: the tree this program carries goes on standard input with
 //! the values of the server's record in place of its `machine/values.json` and the chosen pin in
-//! place of its lock, and the switch leaves a marker that names both. A plan reads the marker and
-//! the lock beside it, and says whether the switch would install, change or leave the toolchain,
-//! and from which day's packages; a run writes the record's lists first, then, with the profile
-//! `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The values,
-//! the switch row and `wanted` are shared with `drydock toolchain --mac`.
+//! place of its lock, and the switch leaves a marker that names both. A plan reads the marker, the
+//! lock beside it and main's lock, and says whether the switch would install, change or leave the
+//! toolchain, and from which day's packages; a run writes the record's lists first, then, with the
+//! profile `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The
+//! values, the switch row and `wanted` are shared with `drydock toolchain --mac`.
 
 use std::net::Ipv4Addr;
 
@@ -320,9 +320,16 @@ impl<'a> Engine<'a> {
     }
 }
 
+// The first 8 hex digits of the SHA-256 of a marker: one short name that moves with the tree (and
+// so with the pin) and with the values.
+fn short(marker: &str) -> String {
+    sha256_hex(marker.as_bytes())[..8].to_owned()
+}
+
 /// The row of the switch on `account`: install where no switch ended well, unchanged where the
-/// marker is the one this switch leaves, else a change, from the day of the packages `held` when
-/// that is another day. It says why the pin is not main's when it is not.
+/// marker is the one this switch leaves, else a change from the marker held to the one it leaves,
+/// and from the day of the packages `held` when that is another day. It says why the pin is not
+/// main's when it is not.
 pub(super) fn switch_row(account: Account, held: &Held, wanted: &Wanted) -> Step {
     let mut said = Vec::new();
     let verb = if held.marker == wanted.marker() {
@@ -331,6 +338,11 @@ pub(super) fn switch_row(account: Account, held: &Held, wanted: &Wanted) -> Step
     } else if held.marker.is_empty() {
         Verb::Install
     } else {
+        said.push(format!(
+            "{} → {}",
+            short(&held.marker),
+            short(&wanted.marker())
+        ));
         let was = (held.lock.as_deref()).and_then(date).map(date_of);
         if let Some(was) = was.filter(|was| *was != date_of(wanted.pin.date)) {
             said.push(format!("now {was}"));

@@ -23,6 +23,7 @@ use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256}
 
 use crate::server_tree;
 use crate::ssh::Login;
+use crate::toolchain_tree;
 
 /// Starts the message of a call in which `ssh` failed or the program exited non-zero.
 pub const UNREACHABLE: &str = "server unreachable";
@@ -39,7 +40,9 @@ pub enum Planned {
 }
 
 /// What the last toolchain switch that ended well on a machine left: its marker (empty when
-/// none did) and the lock of the tree it was given.
+/// none did) and the lock of the tree it was given, kept only when the tree the marker names is
+/// this program's tree with that lock: a lock edited after the switch, or one a switch running
+/// beside the read left, is not one any switch ended well with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held {
     pub marker: String,
@@ -47,6 +50,12 @@ pub struct Held {
 }
 
 impl Held {
+    pub(crate) fn new(marker: String, lock: Option<Vec<u8>>) -> Held {
+        let tree = marker.lines().next();
+        let lock = lock.filter(|lock| tree == Some(toolchain_tree::name_with(lock).as_str()));
+        Held { marker, lock }
+    }
+
     /// The two lines of the marker and, after them, the lock, as the marker's read prints them.
     pub(crate) fn of(printed: Vec<u8>) -> Held {
         let split = (printed.iter().enumerate())
@@ -54,10 +63,10 @@ impl Held {
             .nth(1)
             .map_or(printed.len(), |(at, _)| at + 1);
         let (marker, lock) = printed.split_at(split);
-        Held {
-            marker: String::from_utf8_lossy(marker).into_owned(),
-            lock: (!lock.is_empty()).then(|| lock.to_vec()),
-        }
+        Held::new(
+            String::from_utf8_lossy(marker).into_owned(),
+            (!lock.is_empty()).then(|| lock.to_vec()),
+        )
     }
 }
 
