@@ -273,7 +273,7 @@ impl Engine<'_> {
             .runner
             .run(Cmd::new(Program::Scutil).args(["--get", "LocalHostName"]))?;
         let said = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
-        if out.status != 0 || said.is_empty() {
+        if said.is_empty() {
             return Err(Error::failure(
                 "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again",
             ));

@@ -227,6 +227,18 @@ fn the_item_mac_loads_as_the_macs_record_and_never_as_a_server() {
 }
 
 #[test]
+fn a_load_that_wants_no_mac_reads_no_mac_item_and_takes_none_for_a_server() {
+    let rig = rig();
+    rig.by_hand(&mac_by_hand("mac desk1", &["private.port[text]=70000"]));
+    rig.by_hand(&mac_by_hand("mac", &["machine.profiles[text]=desk"]));
+
+    let held = rig.store.load(&Want::default()).unwrap();
+
+    assert_eq!(held.mac, None);
+    assert!(held.servers.is_empty());
+}
+
+#[test]
 fn the_macs_record_makes_the_item_mac_once_and_then_edits_it_keeping_the_persons_fields() {
     let rig = rig();
     let made = rig.calls() + 1;
