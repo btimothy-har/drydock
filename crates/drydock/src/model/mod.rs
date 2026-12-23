@@ -63,6 +63,10 @@ pub struct ServerFile {
     /// machine went, or after an apply cut once the outputs were gone, binds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<SeenVolume>,
+    /// Set from the server's first write until the `server new` that makes it ends done; a
+    /// record without it is a made server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub making: bool,
     #[serde(deserialize_with = "apps")]
     pub apps: BTreeMap<AppName, App>,
 }

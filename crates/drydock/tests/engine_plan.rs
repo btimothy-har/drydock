@@ -74,7 +74,7 @@ fn a_plan_changes_nothing_and_holds_nothing() {
 #[test]
 fn a_plan_of_a_server_the_store_holds_reads_the_vault_in_three_calls_one_of_them_for_its_state() {
     let world = World::over_vault();
-    world.go(&|| false);
+    world.go_half_way();
     let before = world.op_calls();
 
     world.engine().plan(&orchard()).unwrap();
@@ -85,7 +85,7 @@ fn a_plan_of_a_server_the_store_holds_reads_the_vault_in_three_calls_one_of_them
 #[test]
 fn a_server_the_store_holds_is_changed_and_not_undone_by_destroying_it() {
     let world = World::in_memory();
-    world.go(&|| false);
+    world.go_half_way();
     world.set("plan-summary", ONE_CHANGE);
 
     let plan = world.engine().plan(&orchard()).unwrap();

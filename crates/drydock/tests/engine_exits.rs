@@ -15,7 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use drydock::engine::Action;
 use drydock::engine::event::Event;
 use engine_rig::outputs::CREATING;
-use engine_rig::{NEW_DONE as DONE, ONE_CHANGE, World, orchard, orchard_in, story};
+use engine_rig::{NEW_DONE as DONE, ONE_CHANGE, World, half_made, orchard, orchard_in, story};
 
 type Way = fn(&World) -> String;
 type Make = fn() -> World;
@@ -25,12 +25,10 @@ const STOPPED: &str = "start 0, done 0, start 5, done 5, Stopped";
 const NEVER_JOINS: &str = "start 0, done 0, start 1, failed 1, start 5, done 5, Failed";
 const NO_DEVICE: &str = r#"{"devices":[]}"#;
 
-// A server the store holds, whose run changes nothing: it only waits, logs in, finds its build and
-// records.
+// A server the store holds, whose first run stopped after its install, so that a run changes
+// nothing: it only waits, logs in, finds its build and records.
 fn idle_server() -> World {
-    let world = World::in_memory();
-    world.go(&|| false);
-    world
+    half_made(World::in_memory()).0
 }
 
 // A server the store holds, whose plan finds one change: its run applies, as a new one's does.

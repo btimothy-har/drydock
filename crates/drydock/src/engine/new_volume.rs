@@ -191,7 +191,7 @@ impl Chosen {
                 size_gb: *size_gb,
                 kind: *kind,
             },
-            How::Read { .. } => VolumeAction::Free { name, then: None },
+            How::Read { .. } => VolumeAction::Free { name },
         }
     }
 

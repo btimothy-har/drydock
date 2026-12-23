@@ -48,12 +48,8 @@ pub enum VolumeAction {
     Grow { name: VolumeName, size_gb: u32 },
     /// Removes a free volume and all data on it.
     Destroy { name: VolumeName },
-    /// Waits for Vultr to show the volume free after its server's machine went, and records it;
-    /// `then` is the server a replace attaches it to next.
-    Free {
-        name: VolumeName,
-        then: Option<ServerName>,
-    },
+    /// Waits for Vultr to show the volume free after its server's machine went, and records it.
+    Free { name: VolumeName },
 }
 
 impl VolumeAction {
@@ -264,7 +260,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(Ending, bool)> {
         let mut held = self.prepare_volume(lock, action)?;
         let planned = self.volume_plan(&held, action)?.steps;
-        // A server's replace runs an attach's mount row itself, after the server's install.
+        // A new server mounts the volume itself, after its install.
         let (head, mounts) = planned.split_at(rows.len().min(planned.len()));
         if head != rows || !mounts.iter().all(Step::mounts_a_volume) {
             return Err(Error::failure(
@@ -751,7 +747,7 @@ impl<'a> Engine<'a> {
             }
             // A give-up leaves the item as it was, attached: the next flow reads Vultr again. A
             // volume Vultr no longer lists ends the wait: the server's destroy goes on.
-            VolumeAction::Free { then, .. } => {
+            VolumeAction::Free { .. } => {
                 let record = held.record.clone().expect("a wait has a record");
                 let tofu = tofu_of(held, &volume_of(name, &record, None))?;
                 for tried in 1..=FREE_TRIES {
@@ -768,14 +764,9 @@ impl<'a> Engine<'a> {
                         std::thread::sleep(self.volume_pause);
                     }
                 }
-                Err(Error::failure(match then {
-                    Some(server) => format!(
-                        "volume {name} is still attached to the old instance: run storage attach {name} {server} later"
-                    ),
-                    None => format!(
-                        "Vultr still shows volume {name} attached after {FREE_TRIES} tries: it stays recorded as attached, and the next flow reads Vultr again"
-                    ),
-                }))
+                Err(Error::failure(format!(
+                    "Vultr still shows volume {name} attached after {FREE_TRIES} tries: it stays recorded as attached, and the next flow reads Vultr again"
+                )))
             }
         }
     }

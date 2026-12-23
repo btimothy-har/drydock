@@ -30,11 +30,9 @@ impl Engine<'_> {
 
     /// A machine of the name with the server `tag` that is on the tailnet before the new one
     /// is made would answer the wait for it (`appear` counts by host name and tag), and the
-    /// login would go to that machine: a creation with no state holding a machine is refused.
-    ///
-    /// A replace is not asked: its state holds the machine, and its apply removes the old
-    /// machine's device from the tailnet first, so the new machine joins under the name and the
-    /// wait finds it.
+    /// login would go to that machine: a creation with no state holding a machine is refused,
+    /// and so is the re-creation of a machine no login reached, which may have joined before
+    /// the creation was cut.
     pub(super) fn refuse_a_device_the_tailnet_holds(
         &self,
         name: &ServerName,

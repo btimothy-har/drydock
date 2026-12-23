@@ -29,12 +29,12 @@ use std::collections::BTreeSet;
 use drydock::engine::VolumeAction;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::Plan;
-use drydock::model::VolumeFile;
+use drydock::model::{ServerFile, VolumeFile};
 use drydock::store::{StateFile, VolumeRow, Want, Write};
 use drydock_core::error::Error;
 use drydock_core::types::{ServerName, VolumeKind, VolumeName};
 
-use super::{World, made, orchard_name};
+use super::{World, half_made, made, orchard_name};
 
 pub const TOFU_VOLUME: &str = r#"#!/bin/sh
 d=${0%/*}
@@ -151,7 +151,16 @@ pub fn with_orchard() -> World {
 
 /// `world` once its server orchard was made on the instance `inst-orchard`.
 pub fn orchard_on_its_instance(world: World) -> World {
-    let (world, record, lineage) = made(world);
+    on_its_instance(made(world))
+}
+
+/// `with_orchard` for a server whose first run stopped after its install, so that `server new`
+/// finishes it.
+pub fn with_half_made_orchard() -> World {
+    on_its_instance(half_made(World::in_memory()))
+}
+
+fn on_its_instance((world, record, lineage): (World, ServerFile, String)) -> World {
     let serial = world.row().unwrap().state_serial + 1;
     let state = format!(
         r#"{{"serial":{serial},"lineage":"{lineage}","outputs":{{"instance_id":{{"value":"inst-orchard"}}}},"resources":[{{"mode":"managed","type":"vultr_instance","name":"server","instances":[{{}}]}}]}}"#
@@ -170,7 +179,11 @@ pub fn orchard_on_its_instance(world: World) -> World {
 /// orchard holding the volume `data`, ready to be destroyed; Vultr shows the volume free once the
 /// machine is gone.
 pub fn holding_data() -> World {
-    let world = with_orchard();
+    holding_data_on(with_orchard())
+}
+
+/// `world`, the one of a server orchard on `inst-orchard`, once it holds the volume `data`.
+pub fn holding_data_on(world: World) -> World {
     world.volume(&new_data(40)).unwrap();
     world.volume(&attach_data_to("orchard")).unwrap();
     world.set("attached-at-vultr", "");

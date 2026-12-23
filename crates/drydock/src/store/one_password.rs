@@ -51,7 +51,7 @@ const SETTINGS: [Row; 7] = [
     ("default size", &["defaults", "size"], Kind::Text),
 ];
 
-const MACHINE_ROWS: [Row; 8] = [
+const MACHINE_ROWS: [Row; 9] = [
     ("region", &["region"], Kind::Text),
     ("size", &["size"], Kind::Text),
     ("image", &["image"], Kind::Text),
@@ -60,6 +60,7 @@ const MACHINE_ROWS: [Row; 8] = [
     ("tailnet device", &["device_id"], Kind::Text),
     ("volume", &["volume", "name"], Kind::Text),
     ("volume instance", &["volume", "instance"], Kind::Text),
+    ("making", &["making"], Kind::Json),
 ];
 
 // Fields of the section machine drydock deletes at a write and never writes: an item may hold a

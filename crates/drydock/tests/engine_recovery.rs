@@ -10,10 +10,11 @@ use std::fs;
 
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Verb};
+use drydock::model::ServerFile;
 use drydock::store::Write;
 use engine_rig::{
-    EDIT_MARKS, NEW_DONE as DONE, ONE_CHANGE, World, made, orchard, orchard_name, state_text,
-    story, what_failed,
+    EDIT_MARKS, NEW_DONE as DONE, ONE_CHANGE, REPLACE_MACHINE, World, half_made, orchard,
+    orchard_name, state_text, story, what_failed,
 };
 
 const LEFT_BEHIND: &str = "server: orchard (left by an earlier run)";
@@ -59,7 +60,7 @@ fn a_folder_left_before_the_apply_with_no_state_is_planned_afresh_and_removed() 
 fn a_state_left_after_the_apply_is_stored_by_the_rerun_when_the_store_holds_nothing_or_an_older_row()
  {
     for (case, forgotten) in [("nothing", true), ("an older row", false)] {
-        let (world, record, _) = made(World::in_memory());
+        let (world, record, _) = half_made(World::in_memory());
         let left = world.leave_next_state();
         if forgotten {
             world.store().forget(&orchard_name()).unwrap();
@@ -77,7 +78,11 @@ fn a_state_left_after_the_apply_is_stored_by_the_rerun_when_the_store_holds_noth
         assert_eq!(story(&ran.events), DONE, "{case}");
         let row = world.row().unwrap();
         assert_eq!(row.state.unwrap().bytes(), left.as_bytes(), "{case}");
-        assert_eq!(row.record, record, "{case}");
+        let made = ServerFile {
+            making: false,
+            ..record
+        };
+        assert_eq!(row.record, made, "{case}");
         assert_eq!(world.state_like_files(), Vec::<String>::new(), "{case}");
     }
 }
@@ -111,7 +116,7 @@ fn a_state_with_the_key_and_no_instance_is_refused_while_vultr_holds_a_server_of
         ),
     ];
     for (case, resources, refused) in rows {
-        let (world, _, _) = made(World::in_memory());
+        let (world, _, _) = half_made(World::in_memory());
         world.store_state_of(resources);
         world.set(
             "curl-out.instances",
@@ -129,11 +134,10 @@ fn a_state_with_the_key_and_no_instance_is_refused_while_vultr_holds_a_server_of
 }
 
 // A machine of the name that is on the tailnet before the new one is made would answer the wait
-// for it: a creation is refused unless a state holds the machine, which a rerun and a replace do.
+// for it: a creation is refused unless a state holds the machine, which a rerun does.
 #[test]
 fn a_creation_is_refused_while_the_tailnet_lists_a_machine_of_the_name_no_state_holds() {
     const KEY_ONLY: &str = r#"[{"type":"tailscale_tailnet_key","name":"join"}]"#;
-    const REPLACE: &str = r#"{"type":"change_summary","changes":{"add":1,"change":0,"remove":1}}"#;
     const LISTED: &str =
         r#"{"devices":[{"nodeId":"n1","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
     // (case, the world, the verb of the plan's first step, or None when it is refused)
@@ -151,21 +155,26 @@ fn a_creation_is_refused_while_the_tailnet_lists_a_machine_of_the_name_no_state_
         (
             "a key and no instance",
             || {
-                let (world, _, _) = made(World::in_memory());
+                let (world, _, _) = half_made(World::in_memory());
                 world.store_state_of(KEY_ONLY);
                 world
             },
             None,
         ),
-        ("a rerun", || made(World::in_memory()).0, Some(Verb::Wait)),
         (
-            "a replace",
+            "a rerun",
+            || half_made(World::in_memory()).0,
+            Some(Verb::Wait),
+        ),
+        (
+            "a re-creation of a machine no login reached",
             || {
-                let (world, _, _) = made(World::in_memory());
-                world.set("plan-summary", REPLACE);
+                let world = World::in_memory();
+                world.go_asking_during(0);
+                world.set("plan-summary", REPLACE_MACHINE);
                 world
             },
-            Some(Verb::Replace),
+            None,
         ),
     ];
     for (case, world, first) in rows {
@@ -188,7 +197,7 @@ fn a_creation_is_refused_while_the_tailnet_lists_a_machine_of_the_name_no_state_
 // state the row does not hold; it is stored, and the folder ends, so the rerun finds one state.
 #[test]
 fn a_failed_apply_that_rewrote_the_state_under_the_same_serial_stores_it() {
-    let (world, _, _) = made(World::in_memory());
+    let (world, _, _) = half_made(World::in_memory());
     world.set("plan-summary", ONE_CHANGE);
     world.set("apply-rewrites", "");
     world.set("apply-fails", "the vendor said no");
@@ -309,7 +318,7 @@ fn a_folder_with_no_mark_or_with_nothing_in_it_is_taken_by_the_run_of_any_vault(
             Some("elsewhere"),
         ),
     ] {
-        let (world, _, _) = made(World::in_memory());
+        let (world, _, _) = half_made(World::in_memory());
         if state {
             world.leave_next_state();
         } else {
@@ -329,7 +338,7 @@ fn a_folder_with_no_mark_or_with_nothing_in_it_is_taken_by_the_run_of_any_vault(
 // store's, and the folder must not stay behind as if it held something the store lacks.
 #[test]
 fn a_folder_left_holding_an_older_state_than_the_stores_is_given_the_stores_and_removed() {
-    let (world, record, lineage) = made(World::in_memory());
+    let (world, record, lineage) = half_made(World::in_memory());
     world.leave(&state_text(0, &lineage, "stale"), &record);
 
     world.engine().plan(&orchard()).unwrap();
@@ -379,7 +388,7 @@ fn the_rerun_after_a_write_the_store_refused_goes_on_to_the_changes_opentofu_sti
 
 #[test]
 fn a_folder_left_holding_the_state_the_store_holds_is_no_leftover_and_is_removed() {
-    let (world, record, _) = made(World::in_memory());
+    let (world, record, _) = half_made(World::in_memory());
     let held = world.row().unwrap().state.unwrap();
     world.leave(std::str::from_utf8(held.bytes()).unwrap(), &record);
 
@@ -391,7 +400,7 @@ fn a_folder_left_holding_the_state_the_store_holds_is_no_leftover_and_is_removed
 
 #[test]
 fn a_rerun_of_a_server_stored_without_its_host_key_waits_logs_in_and_writes_the_key() {
-    let (world, mut record, _) = made(World::in_memory());
+    let (world, mut record, _) = half_made(World::in_memory());
     record.host_key = None;
     let write = Write {
         server: orchard_name(),
@@ -411,7 +420,7 @@ fn a_rerun_of_a_server_stored_without_its_host_key_waits_logs_in_and_writes_the_
 
 #[test]
 fn a_run_stores_the_folders_state_in_an_item_whose_marks_and_attachment_disagree_and_repairs_it() {
-    let (world, record, lineage) = made(World::over_vault());
+    let (world, record, lineage) = half_made(World::over_vault());
     world.by_hand(&EDIT_MARKS);
     let left = state_text(9, &lineage, "left");
     world.leave(&left, &record);
@@ -439,7 +448,7 @@ fn a_repair_never_replaces_an_attachment_of_the_lineage_that_is_newer_than_the_f
         ("one that is no state", None, false),
     ];
     for (case, attachment, refused) in rows {
-        let (world, record, lineage) = made(World::over_vault());
+        let (world, record, lineage) = half_made(World::over_vault());
         let left = state_text(6, &lineage, "left");
         world.leave(&left, &record);
         let text = match attachment {

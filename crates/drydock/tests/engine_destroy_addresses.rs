@@ -14,6 +14,7 @@ use common::runner_of;
 use drydock::commands::server::{drive, parse};
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Step, Verb};
+use drydock::model::ServerFile;
 use drydock_core::error::Error;
 use drydock_core::types::AppName;
 use engine_rig::destroy::{CLOUDFLARE_TOKEN, NOTHING_LEFT, destroy_orchard, step};
@@ -61,6 +62,17 @@ fn world() -> World {
         world.put_item(title, tag);
     }
     world.set("plan-summary", THE_APPS_AND_THE_MACHINE);
+    world
+}
+
+// `world` for a server whose first run did not end, which a `server new` plans over.
+fn being_made() -> World {
+    let world = world();
+    let record = world.row().unwrap().record;
+    world.give_record(ServerFile {
+        making: true,
+        ..record
+    });
     world
 }
 
@@ -252,7 +264,7 @@ fn the_cloudflare_token_reaches_only_opentofus_environment() {
 
 #[test]
 fn a_plan_of_new_over_a_server_with_apps_gives_opentofu_their_addresses() {
-    let world = world();
+    let world = being_made();
     let seen = world.recorded("tofu-env").len();
 
     world.engine().plan(&orchard()).unwrap();
@@ -264,7 +276,7 @@ fn a_plan_of_new_over_a_server_with_apps_gives_opentofu_their_addresses() {
 
 #[test]
 fn a_plan_of_new_that_replaces_the_tunnel_has_no_connector_row() {
-    let world = world();
+    let world = being_made();
     world.set("plan-summary", REPLACES_THE_TUNNEL);
 
     let plan = world.engine().plan(&orchard()).unwrap();

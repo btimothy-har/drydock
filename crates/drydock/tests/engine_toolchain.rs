@@ -711,39 +711,26 @@ fn a_new_server_gets_its_lists_written_and_its_toolchain_switched_before_the_rec
 }
 
 #[test]
-fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
+fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is_and_says_so() {
     let identity = new_with(Some(&["identity"]), None);
     let other = new_with(Some(&["desk"]), Some(&["jq"]));
-    for (case, held, action, target) in [
+    for (case, action, target) in [
         (
             "the toolchain it would switch to",
-            None,
-            &identity,
-            "toolchain: base, private, identity · versions from 17 Dec",
-        ),
-        (
-            "another, an older drydock's",
-            Some("another switch\n"),
             &identity,
             "toolchain: base, private, identity · versions from 17 Dec",
         ),
         (
             "other lists given",
-            None,
             &other,
             "toolchain: base, private, desk · versions from 17 Dec",
         ),
     ] {
         let world = World::in_memory();
         world.git_has(GIT_SET);
-        world.go_with(&identity, &|| false);
-        if let Some(marker) = held {
-            world.set("marker", marker);
-        }
-        let marker = world.recorded("marker");
-        let lists = world.recorded("server-lists");
-        // git's name and email changed since, so a sent identity would be a second put.
-        world.git_has("[user]\n\tname = Test Two\n\temail = test2@example.test\n");
+        world.go_half_way();
+        // A run killed after its switch left the marker, and had no time to end its making.
+        world.set("marker", "a switch\n");
 
         let again = world.go_with(action, &|| false);
 
@@ -756,10 +743,17 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
         );
         let calls = world.recorded("install-calls");
         for sent in ["\ntoolchain\n", "put-lists", "put-gitconfig"] {
-            assert_eq!(calls.matches(sent).count(), 1, "{case}: {calls}");
+            assert!(!calls.contains(sent), "{case}: {calls}");
         }
-        assert_eq!(world.recorded("marker"), marker, "{case}");
-        assert_eq!(world.recorded("server-lists"), lists, "{case}");
+        assert_eq!(world.recorded("marker"), "a switch\n", "{case}");
+        assert_eq!(
+            notes(&again.events),
+            [
+                "orchard already holds a toolchain: it is left as it is; drydock toolchain orchard changes it",
+                "to log in, run ssh admin@orchard"
+            ],
+            "{case}"
+        );
     }
 }
 
@@ -783,7 +777,7 @@ fn a_new_whose_toolchain_fails_keeps_the_server_and_says_how_to_finish_it() {
     assert!(
         said.starts_with("the toolchain switch on the server failed")
             && said.ends_with(
-                "; run drydock toolchain orchard or the same server new again to finish it"
+                "; run drydock toolchain orchard, then the same server new again, to finish it"
             ),
         "{said}"
     );

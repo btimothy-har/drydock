@@ -237,8 +237,8 @@ fn a_confirmed_new_records_the_server_and_leaves_no_state_in_the_state_folder() 
     assert_eq!(code, Some(0), "{err}");
     let ends = "note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert!(out.ends_with(ends), "{out}");
-    // The operator item in two calls, the plan in two, the run in five.
-    assert_eq!(err, "1Password approvals expected: 1 (9 op calls)\n");
+    // The operator item in two calls, the plan in two, the run in six.
+    assert_eq!(err, "1Password approvals expected: 1 (10 op calls)\n");
     assert!(rig.world.row().is_some());
     assert_eq!(rig.server_folders(), 0);
 }

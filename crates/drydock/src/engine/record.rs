@@ -19,7 +19,8 @@ pub(super) struct Left {
 // The record of the server the action makes: the known one (the folder's when a leftover is
 // stored first, else the row's), which what a person gave may not change, or a new one made of
 // what they gave and the settings' defaults. A destroy's is the known one. The record holds no
-// toolchain lists: they are kept on the server.
+// toolchain lists: they are kept on the server. A new server's record is marked as being made:
+// `prepare` has refused a made one, so what is known here is half-made or not known at all.
 pub(super) fn record_of(
     known: Option<&ServerFile>,
     settings: &Settings,
@@ -60,6 +61,7 @@ pub(super) fn record_of(
             host_key: None,
             device_id: None,
             volume: None,
+            making: true,
             apps: BTreeMap::new(),
         });
     };
@@ -72,7 +74,10 @@ pub(super) fn record_of(
             known.region, known.size
         )));
     }
-    Ok(known.clone())
+    Ok(ServerFile {
+        making: true,
+        ..known.clone()
+    })
 }
 
 // A file of the server's or volume's folder that cannot be read: the folder is named and the way

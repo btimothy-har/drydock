@@ -128,12 +128,11 @@ impl World {
     }
 
     /// Tailscale removes a device when asked (`device-removed` holds the address of each
-    /// removal), and is then empty until the next apply, after which it lists what the file
-    /// `devices-after-removal` holds, when there is one.
+    /// removal), and is then empty until the next apply.
     pub fn tailscale_removes_devices(self) -> World {
         let curl = self.recorded("curl").replace(
             "*/devices) k=devices ;;",
-            "*/devices) k=devices ;;\n*/v2/device/*) k=remove; echo \"$url\" >>\"$d/device-removed\"; rm -f \"$d/applied\"; [ ! -e \"$d/devices-after-removal\" ] || cp \"$d/devices-after-removal\" \"$d/curl-out.devices\" ;;",
+            "*/devices) k=devices ;;\n*/v2/device/*) k=remove; echo \"$url\" >>\"$d/device-removed\"; rm -f \"$d/applied\" ;;",
         );
         self.fake.script("curl", &curl);
         self.set("curl-out.remove", "{}");
@@ -146,6 +145,7 @@ impl World {
         let record = ServerFile {
             host_key: None,
             apps: BTreeMap::new(),
+            making: true,
             ..server()
         };
         fs::create_dir_all(self.server_folder()).unwrap();

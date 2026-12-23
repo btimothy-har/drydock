@@ -72,7 +72,7 @@ fn a_plan_that_can_be_made_is_sent_once_as_the_engines_plan_at_the_engines_cost_
         panic!("expected one plan, got {} messages", sent.len());
     };
     assert_eq!(plan, &world.engine().plan(&orchard()).unwrap());
-    world.go(&|| false);
+    world.go_half_way();
     let before = world.op_calls();
     planned(&world);
     // The state is fetched only of a server the store holds.
@@ -103,13 +103,13 @@ fn a_run_sends_each_event_in_order_and_then_the_home_read_back_from_the_store() 
     let before = world.op_calls();
 
     let (events, ran) = run(&world, world.store(), &plan, None);
-    // The run's five calls and the two of the read back.
+    // The run's six calls and the two of the read back.
     let calls = world.op_calls() - before;
 
     let home = ran.unwrap();
     let row = world.row().unwrap().record;
     assert_eq!(story(&events), DONE);
-    assert_eq!(calls, 7);
+    assert_eq!(calls, 8);
     assert_eq!(home.vault, "drydock");
     assert_eq!(home.note, None);
     let [server] = &home.servers[..] else {
