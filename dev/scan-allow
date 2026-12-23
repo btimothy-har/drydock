@@ -40,8 +40,7 @@ email crates/drydock-server/tests/storage.rs user@20002.service
 # The first line of the key pair a test has an add make.
 key crates/drydock/tests/engine_app_run.rs BEGIN OPENSSH PRIVATE KEY
 
-# The dummy name and email of the item `personal` in the tests.
-email crates/drydock/tests/one_password_by_hand.rs test1@example.com
+# The dummy name and email of git in the engine's tests.
 email crates/drydock/tests/engine_ test1@example.com
 
 # Tailscale's own range, which the Mac's private address must be in, and dummy addresses

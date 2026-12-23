@@ -32,6 +32,7 @@ pub enum Program {
     Stat,
     Chown,
     Chmod,
+    Git,
     Scutil,
 }
 
@@ -69,6 +70,7 @@ impl Program {
             Program::Stat => "stat",
             Program::Chown => "chown",
             Program::Chmod => "chmod",
+            Program::Git => "git",
             Program::Scutil => "scutil",
         }
     }
@@ -106,6 +108,7 @@ impl Program {
             Program::Stat => "DRYDOCK_STAT",
             Program::Chown => "DRYDOCK_CHOWN",
             Program::Chmod => "DRYDOCK_CHMOD",
+            Program::Git => "DRYDOCK_GIT",
             Program::Scutil => "DRYDOCK_SCUTIL",
         }
     }

@@ -176,6 +176,7 @@ fn a_token_for_any_program_but_op_is_refused() {
         Program::Stat,
         Program::Chown,
         Program::Chmod,
+        Program::Git,
         Program::Scutil,
     ];
     for program in others {

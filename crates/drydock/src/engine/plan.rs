@@ -25,8 +25,8 @@ pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
 /// What the target of the step that switches a server's toolchain starts with.
 pub const TOOLCHAIN: &str = "toolchain: ";
 
-/// The target of the step that makes the empty item `personal` the profile `identity` reads.
-pub const PERSONAL: &str = "item: personal (empty: fill in name and email in its section git)";
+/// What the target of the step that records git's name and email on a machine starts with.
+pub const GIT: &str = "git: ";
 
 /// The volume a person asked a new server to have: a new one of this size and kind, named
 /// `<server>-data`, or a free one drydock already holds.
@@ -166,9 +166,9 @@ impl Step {
         self.account == Account::Server && self.target.starts_with(TOOLCHAIN)
     }
 
-    /// The one step of a plan that makes the empty item `personal`.
-    pub fn makes_personal(&self) -> bool {
-        self.account == Account::OnePassword && self.target == PERSONAL
+    /// The step that records git's name and email on the machine.
+    pub fn records_git(&self) -> bool {
+        matches!(self.account, Account::Server | Account::Mac) && self.target.starts_with(GIT)
     }
 
     /// The step that takes the server's machine out of Tailscale.

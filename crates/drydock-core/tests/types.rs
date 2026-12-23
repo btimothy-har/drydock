@@ -4,7 +4,7 @@ use drydock_core::paths::Paths;
 use drydock_core::state::State;
 use drydock_core::types::{
     AdminUser, DiskSerial, Email, Forward, HostAddress, Package, PersonName, Profile,
-    ReleaseVersion, Sha256, SigningKey, SshPort, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
+    ReleaseVersion, Sha256, SshPort, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
 };
 use serde_json::{Value, json};
 
@@ -350,20 +350,6 @@ fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
             "a name with a newline",
             check(PersonName::try_from("Test\nOne".to_owned()).map(drop)),
             Some(r#"name "Test\nOne" must not be empty or hold a control character"#),
-        ),
-        (
-            "a signing key that is no SSH public key",
-            check(SigningKey::try_from("AAAAC3Nza test1".to_owned()).map(drop)),
-            Some(
-                r#"signing key "AAAAC3Nza test1" must be an SSH public key, starting ssh-, with no control character"#,
-            ),
-        ),
-        (
-            "a signing key with a newline",
-            check(SigningKey::try_from("ssh-ed25519 AAAA\nx".to_owned()).map(drop)),
-            Some(
-                r#"signing key "ssh-ed25519 AAAA\nx" must be an SSH public key, starting ssh-, with no control character"#,
-            ),
         ),
         (
             "a forward without a port",

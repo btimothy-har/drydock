@@ -373,17 +373,6 @@ string_type!(
     plain_text
 );
 
-fn signing_key(s: &str) -> bool {
-    s.starts_with("ssh-") && plain_text(s)
-}
-
-string_type!(
-    SigningKey,
-    "signing key",
-    "must be an SSH public key, starting ssh-, with no control character",
-    signing_key
-);
-
 // A literal host and a port or `*`, as sshd's PermitOpen takes them; the port in digits only, as
 // the profile `private` checks it (a `+` that Rust's parse takes would fail the switch).
 fn forward(s: &str) -> bool {
@@ -436,6 +425,7 @@ impl From<SshPort> for u16 {
 #[serde(try_from = "String", into = "String")]
 pub enum Profile {
     Base,
+    /// Set by drydock itself, git's name and email in `~/.gitconfig`: no file of the tree.
     Identity,
     Development,
     Desk,

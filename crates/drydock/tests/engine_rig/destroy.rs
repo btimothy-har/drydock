@@ -102,10 +102,6 @@ impl Store for BeforeForget {
         self.inner.forget_volume(volume)
     }
 
-    fn make_personal(&self) -> Result<()> {
-        self.inner.make_personal()
-    }
-
     fn write_mac(
         &self,
         name: &drydock_core::types::MacName,

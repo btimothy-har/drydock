@@ -207,11 +207,6 @@ impl Store for CountingStore<'_> {
         self.inner.forget_volume(volume)
     }
 
-    fn make_personal(&self) -> Result<()> {
-        self.calls.borrow_mut().push("make_personal");
-        self.inner.make_personal()
-    }
-
     fn write_mac(
         &self,
         name: &drydock_core::types::MacName,

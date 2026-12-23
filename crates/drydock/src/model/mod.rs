@@ -74,26 +74,6 @@ pub struct ServerFile {
     pub apps: BTreeMap<AppName, App>,
 }
 
-/// What the person is, the same on every machine: the item `personal`, filled in by hand.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Personal {
-    #[serde(default)]
-    pub name: Option<PersonName>,
-    #[serde(default)]
-    pub email: Option<Email>,
-    /// The public key 1Password signs commits with on a Mac; servers never sign.
-    #[serde(default)]
-    pub signing_key: Option<SigningKey>,
-    /// Why the item cannot be read, with no field set: the profile `identity` raises it.
-    #[serde(skip)]
-    pub refused: Option<String>,
-    /// Why the signing key cannot be read, with the name and email kept: only a Mac, which
-    /// signs, raises it.
-    #[serde(skip)]
-    pub signing_refused: Option<String>,
-}
-
 /// The Mac's own record: the item `mac <name>`. drydock writes its lists; the person may edit them,
 /// and sets the port and forwards of the profile `private`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

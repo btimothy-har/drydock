@@ -168,6 +168,55 @@ impl FakeOp {
         self.script("tofu", "#!/bin/sh\nexit 0\n")
     }
 
+    /// A stand-in `git`: the real one with the folder `git-home` beside the stand-ins as its
+    /// home, so a test reads and writes the global settings of that folder, never the person's.
+    /// It runs inside a repository of its own whose settings name someone else, as when drydock
+    /// is started in a repository.
+    pub fn git(&self) -> std::path::PathBuf {
+        let home = self.git_home();
+        let repo = home.join("repository");
+        fs::create_dir_all(&repo).unwrap();
+        let found = std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8(found.stdout).unwrap();
+        let real = real.trim();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "Test Repository"],
+            &["config", "user.email", "repository@example.test"],
+        ] {
+            let mut git = std::process::Command::new(real);
+            // As the Runner does, so a GIT_DIR of the test's own shell cannot take the set-up.
+            for (name, _) in std::env::vars_os() {
+                if name.as_encoded_bytes().starts_with(b"GIT_") {
+                    git.env_remove(name);
+                }
+            }
+            let done = git
+                .args(args)
+                .current_dir(&repo)
+                .env("HOME", &home)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+        let (home, repo) = (home.display(), repo.display());
+        self.script(
+            "git",
+            &format!(
+                "#!/bin/sh\ncd '{repo}' || exit 2\nHOME='{home}' XDG_CONFIG_HOME='{home}/.config' GIT_CONFIG_NOSYSTEM=1 exec '{real}' \"$@\"\n"
+            ),
+        )
+    }
+
+    /// The home of the stand-in `git`.
+    pub fn git_home(&self) -> std::path::PathBuf {
+        self.standins.dir.join("git-home")
+    }
+
     /// The arguments and the standard input of curl run `n` (from 1); `None` when there was no such run.
     pub fn curl_run(&self, n: u32) -> Option<(Vec<String>, String)> {
         let argv = self.standins.recorded(&format!("curl-argv.{n}"))?;

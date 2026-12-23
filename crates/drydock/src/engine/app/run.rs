@@ -64,13 +64,6 @@ impl<'r> Course<'r> {
         self.ending == Ending::Done
     }
 
-    // Ends the run stopped where nobody asked it to: the person must act before it goes on.
-    pub(in crate::engine) fn stop_here(&mut self) {
-        if self.ending == Ending::Done {
-            self.ending = Ending::Stopped;
-        }
-    }
-
     // Sends the start of `step`, unless the entry write already sent it.
     fn start(&mut self, step: usize) {
         if self.started != Some(step) {

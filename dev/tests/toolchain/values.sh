@@ -68,8 +68,7 @@ for s in x86_64-linux aarch64-linux aarch64-darwin; do
 done
 
 # Every profile, on every system: it evaluates, and no activation entry fetches anything.
-all='{"profiles":["base","identity","development","desk","private"],
-  "identity":{"name":"Test One","email":"test1@example.test","signing_key":"ssh-ed25519 AAAAexample"},
+all='{"profiles":["base","development","desk","private"],
   "private":{"address":"192.0.2.1","port":2222,"forwards":[]}}'
 values "$all"
 for s in x86_64-linux aarch64-linux aarch64-darwin; do
@@ -87,8 +86,6 @@ done <<'EOF'
 an unknown profile|x86_64-linux|{"profiles":["base","fancy"]}|unknown profile "fancy"
 a package nixpkgs lacks|x86_64-linux|{"packages":["no-such-package-x"]}|package "no-such-package-x" is not in nixpkgs
 an unfree package not on the list|x86_64-linux|{"packages":["vscode"]}|unfree license
-identity without its values|x86_64-linux|{"profiles":["base","identity"]}|the profile identity needs a name and an email
-identity without an email|x86_64-linux|{"profiles":["base","identity"],"identity":{"name":"Test One","email":"","signing_key":null}}|the profile identity needs a name and an email
 a later values version|x86_64-linux|{"version":2}|values.json version 2: only 1 is known
 private on 0.0.0.0|aarch64-darwin|{"profiles":["private"],"private":{"address":"0.0.0.0"}}|private.address must be one specific IP address
 private on ::|aarch64-darwin|{"profiles":["private"],"private":{"address":"::"}}|private.address must be one specific IP address
@@ -111,30 +108,14 @@ case " $(cfg x86_64-linux config.home.packages 'map (p: p.pname or p.name)' | jq
   *) fail "a named package and base's git are in the packages" ;;
 esac
 
-# identity: a Mac signs with the key, Linux only names the author.
+# No profile names the author or signs: git's name and email live in the machine's own
+# ~/.gitconfig, which no switch writes.
 values "$all"
-[ "$(git_config aarch64-darwin user.name),$(git_config aarch64-darwin user.email)" = "Test One,test1@example.test" ] ||
-  fail "the Mac's git names the author"
-[ "$(git_config aarch64-darwin user.signingkey)" = "ssh-ed25519 AAAAexample" ] || fail "the Mac signs with the key"
-[ "$(git_config aarch64-darwin gpg.format),$(git_config aarch64-darwin commit.gpgsign)" = "ssh,true" ] ||
-  fail "the Mac signs every commit with ssh"
-case $(git_config aarch64-darwin gpg.ssh.program) in
-  */1Password.app/Contents/MacOS/op-ssh-sign) ;;
-  *) fail "the Mac signs through 1Password" ;;
-esac
-[ "$(cfg aarch64-darwin 'config.xdg.configFile."git/allowed_signers".text')" = 'test1@example.test namespaces="git" ssh-ed25519 AAAAexample' ] ||
-  fail "the allowed signers name the email and the key"
-[ "$(git_config aarch64-darwin gpg.ssh.allowedSignersFile)" = /home/check/.config/git/allowed_signers ] ||
-  fail "git reads the allowed signers"
-[ "$(git_config x86_64-linux user.name),$(git_config x86_64-linux user.email)" = "Test One,test1@example.test" ] ||
-  fail "Linux's git names the author"
-[ -z "$(git_config x86_64-linux user.signingkey)$(git_config x86_64-linux commit.gpgsign)" ] ||
-  fail "Linux has no signing key and signs no commit"
-values '{"profiles":["base","identity"],"identity":{"name":"Test One","email":"test1@example.test","signing_key":null}}'
-[ "$(git_config aarch64-darwin user.name),$(git_config aarch64-darwin user.email)" = "Test One,test1@example.test" ] ||
-  fail "a Mac with no key names the author: $(tail -5 "$dir/err")"
-[ -z "$(git_config aarch64-darwin user.signingkey)$(git_config aarch64-darwin commit.gpgsign)" ] ||
-  fail "a Mac with no key signs no commit"
+for s in x86_64-linux aarch64-darwin; do
+  for key in user.name user.email user.signingkey gpg.format commit.gpgsign; do
+    [ -z "$(git_config "$s" "$key")" ] || fail "every profile leaves $key unset on $s"
+  done
+done
 
 # private: the Mac's sshd, with its defaults and with forwards.
 values "$mac_private"

@@ -12,8 +12,8 @@
 
   # Pure: every value comes from machine/values.json, which whoever runs toolchain.sh writes over
   # the default. Version 1 holds: version, user, home, profiles (names of files in profiles/),
-  # packages (nixpkgs attribute paths), identity ({name, email, signing_key or null} or null) and
-  # private ({address, port (2222 if left out), forwards ([] if left out)} or null).
+  # packages (nixpkgs attribute paths) and private ({address, port (2222 if left out), forwards
+  # ([] if left out)} or null).
   outputs =
     { nixpkgs, home-manager, ... }:
     let

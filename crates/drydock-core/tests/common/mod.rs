@@ -161,9 +161,11 @@ pub fn gone(pid: &str) -> bool {
         .success()
 }
 
-// A name no file has: the rig answers it for `op` unless a test gives a stand-in, so a child
-// the rig starts never resolves the real `op` on the PATH.
+// Names no file has: the rig answers them for `op` and `git` unless a test gives a stand-in, so a
+// child the rig starts never resolves the real `op`, nor a `git` that reads the person's own
+// settings, on the PATH.
 const NO_OP: &str = "/nonexistent/the-rig-never-runs-the-real-op";
+const NO_GIT: &str = "/nonexistent/the-rig-never-runs-the-real-git";
 
 pub fn mac_running(var: &'static str, script: PathBuf) -> Runner {
     mac_running_all(&[(var, script)])
@@ -177,5 +179,6 @@ pub fn mac_running_all(programs: &[(&'static str, PathBuf)]) -> Runner {
             .find(|(var, _)| *var == name)
             .map(|(_, script)| OsString::from(script))
             .or_else(|| (name == Program::Op.env_var()).then(|| OsString::from(NO_OP)))
+            .or_else(|| (name == Program::Git.env_var()).then(|| OsString::from(NO_GIT)))
     })
 }
