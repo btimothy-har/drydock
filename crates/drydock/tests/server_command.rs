@@ -229,6 +229,7 @@ fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
                 packages: None,
                 user: "test1".to_owned(),
                 home: "/home/test1".to_owned(),
+                file: "/home/test1/.config/drydock/toolchain.json".into(),
             },
             dry_run,
             yes,
@@ -304,6 +305,48 @@ fn the_mac_is_refused_when_the_environment_does_not_say_whose_it_is() {
 
         assert_eq!(parsed, Err(Error::failure(refused)), "{user:?} {home:?}");
     }
+}
+
+#[test]
+fn the_mac_keeps_its_lists_under_an_absolute_xdg_config_home_else_under_dot_config_of_home() {
+    for (xdg, file) in [
+        (Some("/x/cfg"), "/x/cfg/drydock/toolchain.json"),
+        (None, "/home/test1/.config/drydock/toolchain.json"),
+        (Some(""), "/home/test1/.config/drydock/toolchain.json"),
+        (Some("rel"), "/home/test1/.config/drydock/toolchain.json"),
+    ] {
+        let env = |name: &str| match name {
+            "USER" => Some("test1".into()),
+            "HOME" => Some("/home/test1".into()),
+            "XDG_CONFIG_HOME" => xdg.map(Into::into),
+            _ => None,
+        };
+
+        let Ok(Toolchain::Mac(request)) = toolchain::parse(&words("--local"), env) else {
+            panic!("a Mac's toolchain was asked: {xdg:?}");
+        };
+
+        assert_eq!(request.action.file, std::path::Path::new(file), "{xdg:?}");
+    }
+}
+
+#[test]
+fn an_absolute_xdg_config_home_that_is_not_utf8_is_still_where_the_lists_are_kept() {
+    use std::os::unix::ffi::OsStringExt;
+    let dir = std::ffi::OsString::from_vec(b"/x/cfg\xff".to_vec());
+    let env = |name: &str| match name {
+        "USER" => Some("test1".into()),
+        "HOME" => Some("/home/test1".into()),
+        "XDG_CONFIG_HOME" => Some(dir.clone()),
+        _ => None,
+    };
+
+    let Ok(Toolchain::Mac(request)) = toolchain::parse(&words("--local"), env) else {
+        panic!("a Mac's toolchain was asked");
+    };
+
+    let wanted = std::path::Path::new(&dir).join("drydock/toolchain.json");
+    assert_eq!(request.action.file, wanted);
 }
 
 #[test]

@@ -160,14 +160,6 @@ string_type!(
     "must match [a-z][a-z0-9-]{0,30}",
     |s: &str| slug(s, 31)
 );
-// The local host name of a Mac, in lowercase: one label of a hostname, as the item
-// `mac <name>` is titled.
-string_type!(
-    MacName,
-    "Mac name",
-    "must be lowercase letters, digits and dashes, no dash at either end, 63 at most",
-    |s: &str| s.len() <= 63 && dns_label(s)
-);
 string_type!(
     ServiceName,
     "service name",
@@ -394,19 +386,19 @@ string_type!(
     forward
 );
 
-/// The port of the Mac's own sshd. Kept as text in 1Password, so a refused one is quoted.
+/// The port of the Mac's own sshd, a number in the file of the Mac's lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "u16")]
+#[serde(try_from = "u32", into = "u16")]
 pub struct SshPort(u16);
 
-impl TryFrom<String> for SshPort {
+impl TryFrom<u32> for SshPort {
     type Error = String;
 
-    fn try_from(value: String) -> Result<Self, String> {
-        match value.parse::<u16>() {
+    fn try_from(value: u32) -> Result<Self, String> {
+        match u16::try_from(value) {
             Ok(port) if port > 0 => Ok(SshPort(port)),
             _ => Err(format!(
-                "port {value:?} must be a whole number from 1 to 65535"
+                "port {value} must be a whole number from 1 to 65535"
             )),
         }
     }

@@ -1,5 +1,5 @@
-//! `drydock toolchain --local`: the toolchain of the person's own account on this Mac. Its record
-//! is the item `mac <name>`, named by the Mac's local host name; the tree is written to
+//! `drydock toolchain --local`: the toolchain of the person's own account on this Mac. Its lists
+//! are kept in a file on the Mac, never in 1Password; the tree is written to
 //! drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
 //! well left, with the tree's lock. With the profile `private`, the Mac's own address is read
@@ -10,13 +10,13 @@ use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::files::{read_optional, remove_optional, write_atomic};
 use drydock_core::paths::NIX_BIN;
 use drydock_core::process::{Cmd, Program, Runner};
-use drydock_core::types::{MacName, Package, Profile};
+use drydock_core::types::{Package, Profile};
 
 use super::Engine;
 use super::app::run::Course;
@@ -24,9 +24,8 @@ use super::event::{Ending, Event};
 use super::git::GitIdentity;
 use super::plan::{Account, Plan, Verb};
 use super::toolchain::{Machine, Private, Wanted, row, switch_row, unique, wanted, words};
-use crate::model::MacFile;
+use crate::model::{MacFile, pretty};
 use crate::remote::{Held, said_failed, toolchain_warnings};
-use crate::store::Want;
 use crate::toolchain_tree;
 
 const TREE: &str = "toolchain";
@@ -36,18 +35,19 @@ const MARKER: &str = "toolchain.applied";
 const OUT: &str = "toolchain.out";
 const ERR: &str = "toolchain.err";
 
-/// `drydock toolchain --local`: the lists given in place of the item's, and whose Mac it is.
+/// `drydock toolchain --local`: the lists given in place of the file's, whose Mac it is, and the
+/// file the lists are kept in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mac {
     pub profiles: Option<Vec<Profile>>,
     pub packages: Option<Vec<Package>>,
     pub user: String,
     pub home: String,
+    pub file: PathBuf,
 }
 
 struct Planned {
     plan: Plan,
-    name: MacName,
     record: MacFile,
     wanted: Wanted,
     git: Option<GitIdentity>,
@@ -94,9 +94,25 @@ fn require_own_account(runner: &Runner, home: &str) -> Result<()> {
     Ok(())
 }
 
+// The lists kept on this Mac; `None` before the first run. The error says which file and where
+// in it, and an unknown field is refused, not dropped.
+fn read_lists(file: &Path) -> Result<Option<MacFile>> {
+    (read_optional(file)?)
+        .map(|text| {
+            serde_json::from_str(&text)
+                .map_err(|e| Error::failure(format!("{}: {e}", file.display())))
+        })
+        .transpose()
+}
+
+// Written whole and readable by the person only: it is a setting they may edit.
+fn write_lists(file: &Path, record: &MacFile) -> Result<()> {
+    write_atomic(file, pretty(record).as_bytes(), 0o600, 0o700)
+}
+
 impl Engine<'_> {
-    /// What `drydock toolchain --local` would do. It reads the store, the marker and the tree's
-    /// lock, main's lock (unless the engine's read of it was made already), with the profile
+    /// What `drydock toolchain --local` would do. It reads the file of lists, the marker and the
+    /// tree's lock, main's lock (unless the engine's read of it was made already), with the profile
     /// `private` Tailscale, and with the profile `identity` git's name and email; it writes nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
         require_own_account(self.runner, &mac.home)?;
@@ -105,7 +121,7 @@ impl Engine<'_> {
         Ok(self.mac_plan(mac)?.plan)
     }
 
-    /// Runs the plan made again under the lock when it is the one shown. The item's lists are
+    /// Runs the plan made again under the lock when it is the one shown. The file's lists are
     /// written first, so a switch that fails leaves them, and the same command finishes it.
     pub fn run_mac(
         &self,
@@ -120,7 +136,6 @@ impl Engine<'_> {
         let _lock = self.workdir.lock()?;
         let Planned {
             plan,
-            name,
             record,
             wanted,
             git,
@@ -141,7 +156,7 @@ impl Engine<'_> {
                 (_, Some(git)) if step.records_git() => {
                     git.set_on_mac(self.runner, Path::new(&mac.home), &self.git_scratch())
                 }
-                (Verb::Record, _) => self.store.write_mac(&name, &record),
+                (Verb::Record, _) => write_lists(&mac.file, &record),
                 (Verb::Check, _) => Ok(()),
                 _ => self.switch_mac(&wanted).map(|said| warnings = said),
             });
@@ -151,7 +166,8 @@ impl Engine<'_> {
             if !went && step.verb != Verb::Record && !record.packages.is_empty() {
                 c.emit(Event::Note {
                     message: format!(
-                        r#"the item mac {name} holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --local --package <name>, or edit "packages" in the section "machine" of the item "mac {name}""#,
+                        r#"{} holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --local --package <name>, or edit "packages" in that file"#,
+                        mac.file.display(),
                         words(record.packages.iter().map(|p| p.as_str()))
                     ),
                 });
@@ -168,21 +184,8 @@ impl Engine<'_> {
                 "a toolchain switch an earlier drydock started is still running on this Mac: run the same command again when it ends",
             ));
         }
-        let name = self.mac_name()?;
-        let held = self.store.load(&Want {
-            mac: Some(name.clone()),
-            ..Want::default()
-        })?;
-        if let Some(MacFile {
-            refused: Some(refused),
-            ..
-        }) = &held.mac
-        {
-            return Err(Error::failure(format!(
-                "{refused}: correct the field in 1Password and run again"
-            )));
-        }
-        let mut record = held.mac.clone().unwrap_or_default();
+        let held = read_lists(&mac.file)?;
+        let mut record = held.clone().unwrap_or_default();
         if let Some(given) = &mac.profiles {
             record.profiles = unique(given)
                 .into_iter()
@@ -218,45 +221,23 @@ impl Engine<'_> {
         let chosen = self.main_pin.chosen(self.runner, applied.lock.as_deref())?;
         let wanted = wanted(profiles, &record.packages, &machine, chosen)?;
         let mut steps = Vec::new();
-        if (held.mac.as_ref())
-            .is_none_or(|h| (&h.profiles, &h.packages) != (&record.profiles, &record.packages))
-        {
+        if held.as_ref() != Some(&record) {
             steps.push(row(
-                Account::OnePassword,
+                Account::Mac,
                 Verb::Record,
-                format!("item: mac {name}"),
+                format!("lists: {}", mac.file.display()),
             ));
         }
         steps.extend(git.as_ref().map(|git| git.row(Account::Mac)));
         steps.push(switch_row(Account::Mac, &applied, &wanted));
         Ok(Planned {
             plan: Plan {
-                title: format!("Toolchain of the Mac {name}"),
+                title: "Toolchain of this Mac".to_owned(),
                 steps,
             },
-            name,
             record,
             wanted,
             git,
-        })
-    }
-
-    // The Mac's local host name, which titles its item: lowercase, so a change of capitals is no
-    // other Mac.
-    fn mac_name(&self) -> Result<MacName> {
-        let out = self
-            .runner
-            .run(Cmd::new(Program::Scutil).args(["--get", "LocalHostName"]))?;
-        let said = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
-        if out.status != 0 || said.is_empty() {
-            return Err(Error::failure(
-                "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again",
-            ));
-        }
-        MacName::try_from(said).map_err(|why| {
-            Error::failure(format!(
-                "{why}: change this Mac's local host name in System Settings, General, Sharing, then run again"
-            ))
         })
     }
 
