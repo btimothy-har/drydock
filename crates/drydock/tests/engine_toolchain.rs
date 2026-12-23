@@ -739,6 +739,8 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
         }
         let marker = world.recorded("marker");
         let lists = world.recorded("server-lists");
+        // git's name and email changed since, so a sent identity would be a second put.
+        world.git_has("[user]\n\tname = Test Two\n\temail = test2@example.test\n");
 
         let again = world.go_with(action, &|| false);
 
