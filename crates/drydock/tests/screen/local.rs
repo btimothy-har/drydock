@@ -19,7 +19,8 @@ use super::*;
 
 pub(super) const HEADER: &str =
     " drydock     Cloud   [Local]                                           this Mac";
-pub(super) const BAR: &str = "Tab cloud   t switch toolchain   p profiles   q quit";
+pub(super) const BAR: &str = "Tab cloud   u update toolchain   p profiles   q quit";
+const BAR_NO_FILE: &str = "Tab cloud   p profiles   q quit";
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
 const RUN_DONE_BAR: &str = "Enter or q back to Local   d details   l output   ? help";
 
@@ -42,6 +43,7 @@ pub(super) fn this_mac() -> ThisMac {
     ThisMac {
         mac: mac(),
         lists: lists(r#"{"profiles":["identity","development","desk","private"]}"#),
+        recorded: true,
         installed: Some(Installed {
             at: Some("23 Dec 15:27".to_owned()),
             nixpkgs_date: Some(1_795_910_400),
@@ -81,10 +83,10 @@ fn mac_plan() -> Plan {
     }
 }
 
-// Local's rows of M over `cloud`, `t` pressed and the plan heard.
+// Local's rows of M over `cloud`, `u` pressed and the plan heard.
 fn planned_mac(cloud: Screen) -> Screen {
     let mut screen = on_local(cloud, this_mac());
-    screen.key(press('t'));
+    screen.key(press('u'));
     screen.on(Msg::MacPlanned(Ok(mac_plan())));
     screen
 }
@@ -213,7 +215,7 @@ fn the_rows_say_what_this_mac_holds() {
 }
 
 #[test]
-fn a_failed_read_says_why_and_t_and_p_do_nothing() {
+fn a_failed_read_says_why_and_u_and_p_do_nothing() {
     let mut screen = shown(orchard());
     screen.key(key(KeyCode::Tab));
     screen.on(Msg::MacRead(Err(Error::failure(
@@ -231,17 +233,20 @@ fn a_failed_read_says_why_and_t_and_p_do_nothing() {
     );
     assert_eq!(text(&screen), expected);
 
-    for c in ['t', 'p'] {
+    for c in ['u', 'p'] {
         assert!(is_stay(screen.key(press(c))), "{c}");
         assert_eq!(text(&screen), expected, "{c}");
     }
 }
 
 #[test]
-fn t_plans_this_mac_with_its_lists() {
+fn u_plans_this_mac_with_its_lists_and_t_does_nothing() {
     let mut screen = on_local(shown(orchard()), this_mac());
+    let before = text(&screen);
+    assert!(is_stay(screen.key(press('t'))));
+    assert_eq!(text(&screen), before);
 
-    let step = screen.key(press('t'));
+    let step = screen.key(press('u'));
 
     let Step::PlanMac(asked) = step else {
         panic!("{step:?}")
@@ -251,6 +256,36 @@ fn t_plans_this_mac_with_its_lists() {
     // Tab is the tab key only on Local's rows.
     assert!(is_stay(screen.key(key(KeyCode::Tab))));
     assert_eq!(text(&screen), waiting_plan_page());
+}
+
+#[test]
+fn without_the_lists_file_u_is_absent_and_inert_and_the_rows_say_not_recorded_yet() {
+    let mut this = this_mac();
+    this.recorded = false;
+    this.lists = MacFile::default();
+    let mut screen = on_local(shown(orchard()), this);
+    let rule = rule();
+    let expected = page(
+        &[
+            HEADER,
+            &rule,
+            "  TOOLCHAIN         installed 23 Dec 15:27",
+            "  profiles          not recorded yet",
+            "  extra packages    not recorded yet",
+            "  versions          29 Nov",
+            "",
+            "  GIT               Test One <test1@example.test>",
+            "  SSH SERVER        off",
+        ],
+        BAR_NO_FILE,
+    );
+    assert_eq!(text(&screen), expected);
+
+    assert!(is_stay(screen.key(press('u'))));
+    assert_eq!(text(&screen), expected);
+
+    screen.key(press('p'));
+    assert_eq!(top(&screen), " drydock ─ profiles of this Mac");
 }
 
 #[test]
@@ -375,7 +410,7 @@ fn help_on_local_plan_and_run_pages_names_local() {
 #[test]
 fn a_refused_plan_goes_back_to_local_with_why() {
     let mut screen = on_local(shown(orchard()), this_mac());
-    screen.key(press('t'));
+    screen.key(press('u'));
 
     screen.on(Msg::MacPlanned(Err(Error::failure(
         "Nix is not installed at …",
@@ -390,7 +425,7 @@ fn a_refused_plan_goes_back_to_local_with_why() {
 fn the_note_of_a_refused_plan_stays_until_local_opens_again_or_a_plan_is_asked() {
     let refused = || {
         let mut screen = on_local(shown(orchard()), this_mac());
-        screen.key(press('t'));
+        screen.key(press('u'));
         screen.on(Msg::MacPlanned(Err(Error::failure("boom"))));
         screen
     };
@@ -407,7 +442,7 @@ fn the_note_of_a_refused_plan_stays_until_local_opens_again_or_a_plan_is_asked()
     assert!(!has_note(&screen), "Local opened again");
 
     let mut screen = refused();
-    screen.key(press('t'));
+    screen.key(press('u'));
     screen.on(Msg::MacPlanned(Ok(mac_plan())));
     screen.key(press('n'));
     assert!(!has_note(&screen), "a plan asked");

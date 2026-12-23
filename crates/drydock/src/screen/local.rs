@@ -126,9 +126,15 @@ fn mac_rows(this: &ThisMac) -> Vec<String> {
                 .map(|p| p.as_str())
                 .collect();
             let versions = (installed.nixpkgs_date).map_or_else(|| "unknown".to_owned(), date_of);
+            // Without the file the lists are only the default, not what the Mac was given.
+            let (profiles, packages) = if this.recorded {
+                (listed(&profiles), listed(&lists.packages))
+            } else {
+                ("not recorded yet".to_owned(), "not recorded yet".to_owned())
+            };
             rows.extend(row("TOOLCHAIN", &at));
-            rows.extend(row("profiles", &listed(&profiles)));
-            rows.extend(row("extra packages", &listed(&lists.packages)));
+            rows.extend(row("profiles", &profiles));
+            rows.extend(row("extra packages", &packages));
             rows.extend(row("versions", &versions));
         }
         None => rows.extend(row("TOOLCHAIN", "not installed")),
@@ -171,7 +177,10 @@ impl Screen {
 
     pub(super) fn local_bar(&self) -> &'static str {
         match &self.this_mac {
-            Some(Ok(_)) => "Tab cloud   t switch toolchain   p profiles   q quit",
+            Some(Ok(this)) if this.recorded => {
+                "Tab cloud   u update toolchain   p profiles   q quit"
+            }
+            Some(Ok(_)) => "Tab cloud   p profiles   q quit",
             _ => "Tab cloud   q quit",
         }
     }
@@ -188,7 +197,9 @@ impl Screen {
                 Step::Stay
             }
             (Page::Local, Some('q'), _) => Step::Quit,
-            (Page::Local, Some('t'), Some(this)) => self.plan_mac(this.mac.clone()),
+            (Page::Local, Some('u'), Some(this)) if this.recorded => {
+                self.plan_mac(this.mac.clone())
+            }
             (Page::Local, Some('p'), Some(this)) => {
                 self.local = Page::Profiles(Profiles::new(this));
                 Step::Stay

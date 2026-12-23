@@ -165,6 +165,17 @@ fn reads_what_this_mac_holds() {
             true,
         ),
         (
+            "installed before the file of lists existed",
+            &Found {
+                file: None,
+                ..installed
+            },
+            MacFile::default(),
+            at(Some(MAIN_DATE)),
+            Some("Test One <test1@example.test>"),
+            true,
+        ),
+        (
             // As after an upgrade of drydock, whose tree no longer has the name the marker has.
             "another tree's lock",
             &Found {
@@ -218,6 +229,7 @@ fn reads_what_this_mac_holds() {
         let want = ThisMac {
             mac: seen.mac.clone(),
             lists,
+            recorded: held.file.is_some(),
             installed,
             git: git.map(str::to_owned),
         };

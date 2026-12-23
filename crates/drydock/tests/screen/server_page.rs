@@ -13,7 +13,7 @@ use super::home::{HEADER, app, server, shown, volume};
 use super::new_server::orchard_plan;
 use super::*;
 
-const PAGE_BAR: &str = "Esc back   a add app   t toolchain   D destroy   q quit";
+const PAGE_BAR: &str = "Esc back   a add app   u update toolchain   D destroy   q quit";
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
 const SCROLL_KEYS: &str = "Up/Down or j/k, PgUp/PgDn scroll";
@@ -391,14 +391,14 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
         ),
         (
             "toolchain plan",
-            't',
+            'u',
             toolchain,
             " drydock ─ toolchain \"orchard\" ─ plan",
             vec![planned(), Press(key(KeyCode::Esc))],
         ),
         (
             "toolchain run",
-            't',
+            'u',
             toolchain,
             " drydock ─ toolchain \"orchard\" ─ plan",
             vec![
@@ -437,7 +437,7 @@ fn a_refused_plan_comes_back_to_the_page_with_its_note_and_no_new_read() {
     let mut screen = opened(orchard());
     screen.on(installed(Some("23 Dec 15:27"), Some(PINNED)));
     let read = rows(&screen, 80, 24);
-    screen.key(press('t'));
+    screen.key(press('u'));
 
     screen.on(Msg::ServerPlanned(Err(Error::failure("boom"))));
 
@@ -454,9 +454,19 @@ fn the_pages_keys_act_on_its_server_after_a_reload_puts_another_before_it() {
     reloaded.servers.insert(0, birch);
     screen.on(Msg::Reloaded(reloaded));
 
-    let step = screen.key(press('t'));
+    let step = screen.key(press('u'));
 
     assert!(toolchain(&step), "{step:?}");
+}
+
+#[test]
+fn t_does_nothing_on_the_page() {
+    let mut screen = opened(orchard());
+    let before = text(&screen);
+
+    assert!(is_stay(screen.key(press('t'))));
+
+    assert_eq!(text(&screen), before);
 }
 
 #[test]
