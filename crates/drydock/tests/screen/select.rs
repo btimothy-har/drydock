@@ -392,11 +392,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
                 Nothing,
                 Nothing,
                 Nothing,
-                Shows(
-                    read_fresh,
-                    11,
-                    "> CLOUDFLARE        reading the domains from Cloudflare …",
-                ),
+                Shows(read_fresh, 11, "> CLOUDFLARE        token in 1Password"),
             ],
         ),
         (press('c'), [Nothing; 8]),

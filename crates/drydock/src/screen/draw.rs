@@ -364,9 +364,9 @@ fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
     }
 }
 
-// The rows of the Cloud tab besides its tables: the header, the rule under it, the two tables'
-// heads, the blank row after each table, the Cloudflare row, the bottom rule and the key bar.
-const FIXED_ROWS: usize = 9;
+// The rows of the Cloud tab besides its three tables: the header, the rule under it, the heads of
+// the servers and volumes, the blank row after each of those, the bottom rule and the key bar.
+const FIXED_ROWS: usize = 8;
 
 // The volume rows a volumes table keeps however many servers there are, when it has as many.
 const VOLUMES_LEAST: usize = 4;
@@ -387,33 +387,66 @@ fn home_rows(screen: &Screen, marked: &Selected, height: usize) -> Vec<String> {
     }
     let servers = server_table(home, marked);
     let volumes = volume_table(&home.volumes, marked);
+    let cloudflare = cloudflare_table(screen, marked);
     let room = height.saturating_sub(FIXED_ROWS + note.len());
+    // The domains take the rows the two tables leave, and at least three: the tables then share
+    // the rest as they do without Cloudflare.
+    let cloudflare_limit = cloudflare
+        .len()
+        .min(room.saturating_sub(servers.len() + volumes.len()).max(3));
+    let room = room.saturating_sub(cloudflare_limit);
     let volume_limit = volumes
         .len()
         .min(VOLUMES_LEAST.max(room.saturating_sub(servers.len())));
     let server_limit = room.saturating_sub(volume_limit).max(3);
-    let note_room =
-        height.saturating_sub(FIXED_ROWS + servers.len().min(server_limit) + volume_limit);
+    let note_room = height.saturating_sub(
+        FIXED_ROWS + servers.len().min(server_limit) + volume_limit + cloudflare_limit,
+    );
     if note.len() > note_room {
         note.truncate(note_room);
         if let Some(last) = note.last_mut() {
             *last = clipped(&format!("{last} …"), BAR_WIDTH);
         }
     }
-    let cloudflare = format!(
-        "  {}{}",
-        cell("CLOUDFLARE", 18),
-        clipped(&cloudflare_state(screen), 58)
-    );
     let mut rows = vec![rule(), table_row("SERVERS", "ADDRESS", "PORT", "STATE")];
     rows.extend(windowed(servers, server_limit));
     rows.push(String::new());
     rows.push(volume_row("VOLUMES", "SIZE", "KIND", "ATTACHED TO"));
     rows.extend(windowed(volumes, volume_limit));
     rows.push(String::new());
-    rows.push(marked_if(cloudflare, *marked == Selected::Cloudflare));
+    rows.extend(windowed(cloudflare, cloudflare_limit));
     rows.extend(note);
     rows
+}
+
+// Cloudflare as the other sections are drawn: a heading line, which the mark stops on, with
+// the token's state where they have their columns, then what the token sees, a line each.
+fn cloudflare_table(screen: &Screen, marked: &Selected) -> Vec<String> {
+    let kept = token_kept(screen);
+    let state = match &screen.cloudflare {
+        _ if kept => "token in 1Password",
+        Some(Cloudflare::Unreadable(_)) => "no token · 1Password could not be read",
+        _ => "no token",
+    };
+    let heading = format!("  {}{}", cell("CLOUDFLARE", 18), clipped(state, 58));
+    let mut table = vec![marked_if(heading, *marked == Selected::Cloudflare)];
+    let lines: Vec<String> = if screen.cloudflare_reading {
+        vec!["reading the domains from Cloudflare …".to_owned()]
+    } else if !kept {
+        Vec::new()
+    } else {
+        match &screen.cloudflare {
+            Some(Cloudflare::Domains(domains)) if domains.is_empty() => {
+                vec!["No domains.".to_owned()]
+            }
+            Some(Cloudflare::Domains(domains)) => domains.iter().map(ToString::to_string).collect(),
+            Some(Cloudflare::Refused(_)) => vec!["Cloudflare gave no domains".to_owned()],
+            Some(Cloudflare::Unreadable(_)) => vec!["the item cannot be used".to_owned()],
+            Some(Cloudflare::NotSet) | None => Vec::new(),
+        }
+    };
+    table.extend(lines.iter().map(|line| format!("  {}", clipped(line, 76))));
+    table
 }
 
 // Whether the Cloudflare row says the vault holds a token: what Cloudflare said last, else
@@ -424,29 +457,6 @@ fn token_kept(screen: &Screen) -> bool {
         Some(Cloudflare::NotSet) => false,
         Some(Cloudflare::Unreadable(_)) | None => screen.home.cloudflare_item,
         Some(Cloudflare::Domains(_) | Cloudflare::Refused(_)) => true,
-    }
-}
-
-// What the Cloudflare row says of the token: what Cloudflare said last, else whether the vault
-// holds the item.
-fn cloudflare_state(screen: &Screen) -> String {
-    const KEPT: &str = "token in 1Password";
-    if screen.cloudflare_reading {
-        return "reading the domains from Cloudflare …".to_owned();
-    }
-    match &screen.cloudflare {
-        Some(Cloudflare::Domains(domains)) => {
-            let names: Vec<String> = domains.iter().map(ToString::to_string).collect();
-            format!("{KEPT} · domains: {}", names.join(", "))
-        }
-        Some(Cloudflare::Refused(_)) => format!("{KEPT} · Cloudflare gave no domains"),
-        Some(Cloudflare::Unreadable(_)) if token_kept(screen) => {
-            format!("{KEPT} · the item cannot be used")
-        }
-        Some(Cloudflare::Unreadable(_)) => "no token · 1Password could not be read".to_owned(),
-        Some(Cloudflare::NotSet) => "no token".to_owned(),
-        None if token_kept(screen) => KEPT.to_owned(),
-        None => "no token".to_owned(),
     }
 }
 
