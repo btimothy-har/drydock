@@ -1,0 +1,45 @@
+version: 2
+
+# Each entry opens one pull request a week for everything it updates. The 5-day cooldown matches
+# the rule that nothing under 5 days old goes in (dev/check-crate-age.sh), so a pull request
+# passes that check.
+updates:
+  - package-ecosystem: cargo
+    directory: /crates/drydock
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /crates/drydock-core
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /crates/drydock-server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      actions:
+        patterns: ["*"]
