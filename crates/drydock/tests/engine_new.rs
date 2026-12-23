@@ -5,6 +5,10 @@ mod common;
 mod engine_rig;
 mod support;
 
+use std::cell::Cell;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
 use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::Verb;
@@ -200,6 +204,33 @@ fn a_run_whose_last_write_the_store_refuses_fails_its_record_and_leaves_the_serv
     assert!(what_failed(&ran.events).contains("1Password said no"));
     assert!(world.row().unwrap().record.making);
     world.mend();
+    assert_eq!(world.go(&|| false).ending, Ending::Done);
+    assert!(!world.row().unwrap().record.making);
+}
+
+// The rerun the failure asks for must be allowed: the mark that lets it in is cleared only once the
+// folder has ended.
+#[test]
+fn a_run_whose_folder_cannot_end_fails_its_record_and_leaves_the_mark_for_the_rerun() {
+    let (world, _, _) = half_made(World::in_memory());
+    let folder = world.server_folder();
+    let asked = Cell::new(0);
+    // The rerun has four steps before its record, each asking at its top.
+    const LAST_ASK: i32 = 4;
+    let lock_the_folder = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == LAST_ASK {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        false
+    };
+
+    let ran = world.go_with(&orchard(), &lock_the_folder);
+
+    assert_eq!(ran.ending, Ending::Failed);
+    assert!(what_failed(&ran.events).contains("cannot remove"));
+    assert!(world.row().unwrap().record.making);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(world.go(&|| false).ending, Ending::Done);
     assert!(!world.row().unwrap().record.making);
 }

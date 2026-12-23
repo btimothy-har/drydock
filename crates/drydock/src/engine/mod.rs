@@ -176,7 +176,8 @@ impl Prepared<'_> {
 }
 
 // The record step: started, the server's end done by `end` (the rule of the folder's drop, a
-// destroy's forget, or a new server's mark cleared first), and ended `StepDone` or `StepFailed`.
+// destroy's forget, or a new server's mark cleared after the folder ends), and ended `StepDone`
+// or `StepFailed`.
 // Whether the step failed.
 fn finish_record(
     p: Prepared,
@@ -531,10 +532,17 @@ impl<'a> Engine<'a> {
         notes.extend(self.volume_note(&p, action));
         let destroyed = destroy && ending == Ending::Done;
         // The server is made once its first run ended done: the mark that lets a rerun finish it
-        // goes in a write of its own, for the apply took the folder that could have carried it.
+        // goes in a write of its own, for the apply took the folder that could have carried it. It
+        // goes last: a folder that cannot end fails the run, and the rerun that asks for must
+        // still be allowed.
         let made =
             matches!(action, Action::New { .. }) && ending == Ending::Done && p.record.making;
         if finish_record(p, record, emit, |p| {
+            match p.dir {
+                Some(dir) if destroyed => self.forget(dir, name)?,
+                Some(dir) => dir.release()?,
+                None => {}
+            }
             if made {
                 self.store.write(Write {
                     server: name.clone(),
@@ -545,11 +553,7 @@ impl<'a> Engine<'a> {
                     state: None,
                 })?;
             }
-            match p.dir {
-                Some(dir) if destroyed => self.forget(dir, name),
-                Some(dir) => dir.release(),
-                None => Ok(()),
-            }
+            Ok(())
         }) {
             ending = Ending::Failed;
         }
