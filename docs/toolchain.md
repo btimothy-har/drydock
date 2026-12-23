@@ -106,7 +106,7 @@ The file is one JSON object. You can edit it, then run `drydock toolchain --loca
 | `port` | with `private`: the port the ssh server listens on, as a number; `2222` without it |
 | `forwards` | with `private`: the places an ssh login may forward to, as a list of `host:port` or `host:*` with a literal host; none without it |
 
-drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it. An item `mac <name>` that an earlier drydock made in your vault is ignored: delete it by hand.
+drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it.
 
 ## Old versions
 
