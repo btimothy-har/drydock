@@ -45,6 +45,7 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
             })
             .collect(),
         volumes: Default::default(),
+        cloudflare_item: false,
     }
 }
 
@@ -362,4 +363,36 @@ fn the_operator_item_and_the_store_count_their_op_calls_in_one_tally() {
     read_home(&client, &store, |_| {}).unwrap().unwrap();
 
     assert_eq!(approvals.calls() - before, 4);
+}
+
+#[test]
+fn home_says_whether_the_vault_holds_the_cloudflare_item_from_the_same_two_op_calls() {
+    // (op calls of the read, what Home says of the item)
+    fn read_of(with_item: bool) -> (usize, bool) {
+        let fake = FakeOp::new(&[]);
+        let store = vault_store(&fake, vault::VAULT_OP, &Approvals::default());
+        fill(&store, &["orchard"]);
+        if with_item {
+            // An item the owner's first start made: not one of the store's records.
+            let item = fake.path().parent().unwrap().join("vault/vault/cf");
+            std::fs::create_dir_all(&item).unwrap();
+            for (file, text) in [
+                ("title", "cloudflare"),
+                ("category", "API Credential"),
+                ("tags", ""),
+                ("version", "1"),
+                ("fields", ""),
+            ] {
+                std::fs::write(item.join(file), format!("{text}\n")).unwrap();
+            }
+        }
+        let before = vault_op_calls(&fake);
+
+        let home = Home::read(&store, "drydock").unwrap();
+
+        (vault_op_calls(&fake) - before, home.cloudflare_item)
+    }
+
+    assert_eq!(read_of(true), (2, true));
+    assert_eq!(read_of(false), (2, false));
 }

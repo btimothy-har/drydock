@@ -3,7 +3,7 @@ use drydock::screen::{Msg, Step};
 use super::home::{BAR as BAR_OF_HOME, HEADER};
 use super::*;
 
-const BAR: &str = "r try again   q quit";
+const BAR: &str = "Tab local   r try again   q quit";
 const WAITING: &str = "  Waiting for 1Password to approve this Mac …";
 const COUNTDOWN: &str =
     "  Waiting for 1Password to approve this Mac …                       (47 s left)";

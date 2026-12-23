@@ -65,7 +65,7 @@ fn a_submission_tells_its_check_lines_then_how_it_ended_once_and_asks_op_to_make
 fn the_read_of_the_token_sends_what_cloudflare_says_of_it_once() {
     let alpha = Zone::try_from("alpha.test".to_owned()).unwrap();
     let no_token = r#"{"title":"cloudflare","fields":[]}"#;
-    let unusable = r#"the item "cloudflare" has no field "cloudflare api token": edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home"#;
+    let unusable = r#"the item "cloudflare" has no field "cloudflare api token": edit it in the 1Password app, or delete it there and set Cloudflare up again on the drydock screen's Cloudflare row"#;
     // (case, what `op` answers, what curl answers: body and status, what is sent)
     let table = [
         ("an item and the zones", (THERE, "", 0), (ZONE, 0), Cloudflare::Domains(vec![alpha])),

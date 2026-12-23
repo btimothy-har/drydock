@@ -1,6 +1,6 @@
-//! The Cloudflare page, opened by `c` on Home: what Cloudflare says of the token when the item is
-//! kept, and when it is not, the token typed here, which one worker checks against Cloudflare
-//! and keeps in 1Password. The token is never drawn.
+//! The Cloudflare page, opened by Enter on the Cloudflare row: what Cloudflare says of the token
+//! when the item is kept, and when it is not, the token typed here, which one worker checks
+//! against Cloudflare and keeps in 1Password. The token is never drawn.
 
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;

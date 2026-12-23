@@ -1,5 +1,6 @@
-//! What each page looks like: rows of text at fixed places in an 80 by 24 area. Row 0 is the
-//! header, row 22 a rule, row 23 the key bar; a page fills what lies between.
+//! What each page looks like: rows of text in an area 80 wide and as high as the terminal, 24 at
+//! least. Row 0 is the header, the row above the last a rule, the last the key bar; a page fills
+//! what lies between.
 
 use drydock_core::types::VolumeKind;
 use ratatui::Frame;
@@ -14,10 +15,13 @@ use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
 
 use super::form::{CLOUDFLARE, Form, HINTS, LABELS, MASKED};
-use super::{Agent, Home, Page, Screen, Selected, Unlock, VolumeRow, draw_plan_run, draw_server};
+use super::{
+    Agent, Cloudflare, Home, Page, Screen, Selected, Tab, Unlock, VolumeRow, draw_plan_run,
+    draw_server,
+};
 
 const WIDTH: u16 = 80;
-const HEIGHT: u16 = 24;
+const LEAST_HEIGHT: u16 = 24;
 pub(super) const TEXT_WIDTH: usize = 76;
 pub(super) const VALUE_WIDTH: usize = 49;
 pub(super) const BAR_WIDTH: usize = 78;
@@ -73,24 +77,34 @@ fn cell(text: &str, width: usize) -> String {
 
 pub fn screen(screen: &Screen, frame: &mut Frame) {
     let area = frame.area();
-    if area.width < WIDTH || area.height < HEIGHT {
+    if area.width < WIDTH || area.height < LEAST_HEIGHT {
         let text = "drydock needs a terminal of at least 80 by 24";
         let shown: String = text.chars().take(area.width.into()).collect();
         frame.render_widget(Paragraph::new(shown), area);
         return;
     }
+    let height = area.height;
     // The pick list alone uses a terminal wider than 80: its rows and both rules go to the width.
     let width = if matches!(screen.page, Page::Pick(_)) && !screen.help {
         area.width
     } else {
         WIDTH
     };
+    let vault = format!("vault {}", screen.home.vault);
     // The header, what lies between it and the bottom rule, and the key bar.
     let (header, body, bar) = match &screen.page {
+        _ if screen.tab == Tab::Local => (
+            tab_header(Tab::Local, "this Mac"),
+            vec![
+                rule(),
+                "  This Mac's toolchain will be shown here.".to_owned(),
+            ],
+            "Tab cloud   q quit".to_owned(),
+        ),
         Page::Unlock(unlock) => (
-            vault_header(&screen.home),
+            tab_header(Tab::Cloud, &vault),
             unlock_rows(unlock),
-            "r try again   q quit".to_owned(),
+            "Tab local   r try again   q quit".to_owned(),
         ),
         Page::First(form) => (
             " drydock ─ first start".to_owned(),
@@ -103,20 +117,11 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             "Ctrl-c quit".to_owned(),
         ),
         Page::Home => {
-            let marked = screen.selected();
-            let bar = match &marked {
-                Some(Selected::Server(_)) => {
-                    "Up/Down select   a add app   t toolchain   D destroy   c Cloudflare   q quit"
-                }
-                Some(_) => {
-                    "Up/Down select   n new server   a add app   x remove   c Cloudflare   q quit"
-                }
-                None => "n new server   c Cloudflare   q quit",
-            };
+            let marked = screen.marked();
             (
-                vault_header(&screen.home),
-                home_rows(&screen.home, marked.as_ref()),
-                bar.to_owned(),
+                tab_header(Tab::Cloud, &vault),
+                home_rows(screen, &marked, usize::from(height)),
+                cloud_bar(screen, &marked).to_owned(),
             )
         }
         Page::New(form) => (
@@ -167,16 +172,16 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         Style::new().add_modifier(Modifier::BOLD),
     )];
     rows.extend(body.into_iter().map(Line::raw));
-    rows.resize(usize::from(HEIGHT) - 2, Line::raw(""));
+    rows.resize(usize::from(height) - 2, Line::raw(""));
     rows.push(Line::raw("─".repeat(width.into())));
     rows.push(Line::styled(
         format!("  {bar}"),
         Style::new().add_modifier(Modifier::DIM),
     ));
-    // Whatever a row holds, nothing is drawn right of the width or below row 23.
+    // Whatever a row holds, nothing is drawn right of the width or below the bar.
     frame.render_widget(
         Paragraph::new(rows),
-        Rect::new(area.x, area.y, width, HEIGHT),
+        Rect::new(area.x, area.y, width, height),
     );
 }
 
@@ -318,13 +323,44 @@ pub(super) fn check_rows(lines: &[Check]) -> Vec<String> {
     rows
 }
 
-fn vault_header(home: &Home) -> String {
-    right_aligned(" drydock", &format!("vault {}", home.vault))
+// The tabs, the one shown in brackets, and `right` ending at column 78, cut where the tabs leave
+// no room. The tabs' words keep their columns whichever is shown.
+fn tab_header(tab: Tab, right: &str) -> String {
+    let tabs = match tab {
+        Tab::Cloud => " drydock    [Cloud]   Local",
+        Tab::Local => " drydock     Cloud   [Local]",
+    };
+    right_aligned(tabs, &clipped(right, usize::from(WIDTH) - 2 - chars(tabs)))
 }
 
-fn home_rows(home: &Home, marked: Option<&Selected>) -> Vec<String> {
-    let mut rows = vec![rule()];
-    let volumes = volume_rows(&home.volumes);
+// The keys of the marked row: each kind of row has its own.
+fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
+    match marked {
+        Selected::Server(_) => {
+            "Tab local   n new server   a add app   t toolchain   D destroy   q quit"
+        }
+        Selected::App(..) => "Tab local   n new server   a add app   x remove app   q quit",
+        Selected::NoServer => "Tab local   n new server   q quit",
+        Selected::Volume(_) | Selected::NoVolume => "Tab local   q quit",
+        Selected::Cloudflare if token_kept(screen) => {
+            "Tab local   Enter open   r read domains again   q quit"
+        }
+        Selected::Cloudflare => "Tab local   Enter set token   r read domains again   q quit",
+    }
+}
+
+// The rows of the Cloud tab besides its tables: the header, the rule under it, the two tables'
+// heads, the blank row after each table, the Cloudflare row, the bottom rule and the key bar.
+const FIXED_ROWS: usize = 9;
+
+// The volume rows a volumes table keeps however many servers there are, when it has as many.
+const VOLUMES_LEAST: usize = 4;
+
+// The sections under each other, then the note. The servers and the volumes share the rows the
+// height leaves: the volumes take what the servers do not need, and at least VOLUMES_LEAST.
+// A note longer than the rows the tables leave is cut, its last row ending in `…`.
+fn home_rows(screen: &Screen, marked: &Selected, height: usize) -> Vec<String> {
+    let home = &screen.home;
     let mut note = Vec::new();
     if let Some(text) = &home.note {
         note.push(String::new());
@@ -334,21 +370,69 @@ fn home_rows(home: &Home, marked: Option<&Selected>) -> Vec<String> {
                 .map(|row| format!("  {row}")),
         );
     }
-    // The volumes and the note come out of the servers' room, so that neither is cut off the
-    // page; with no volume the table has all its rows, as it always had.
-    let taken = if volumes.is_empty() {
-        0
-    } else {
-        volumes.len() + note.len()
-    };
-    rows.extend(server_rows(
-        home,
-        marked,
-        TABLE_ROWS.saturating_sub(taken).max(3),
-    ));
-    rows.extend(volumes);
+    let servers = server_table(home, marked);
+    let volumes = volume_table(&home.volumes, marked);
+    let room = height.saturating_sub(FIXED_ROWS + note.len());
+    let volume_limit = volumes
+        .len()
+        .min(VOLUMES_LEAST.max(room.saturating_sub(servers.len())));
+    let server_limit = room.saturating_sub(volume_limit).max(3);
+    let note_room =
+        height.saturating_sub(FIXED_ROWS + servers.len().min(server_limit) + volume_limit);
+    if note.len() > note_room {
+        note.truncate(note_room);
+        if let Some(last) = note.last_mut() {
+            *last = clipped(&format!("{last} …"), BAR_WIDTH);
+        }
+    }
+    let cloudflare = format!(
+        "  {}{}",
+        cell("CLOUDFLARE", 18),
+        clipped(&cloudflare_state(screen), 58)
+    );
+    let mut rows = vec![rule(), table_row("SERVERS", "ADDRESS", "PORT", "STATE")];
+    rows.extend(windowed(servers, server_limit));
+    rows.push(String::new());
+    rows.push(volume_row("VOLUMES", "SIZE", "KIND", "ATTACHED TO"));
+    rows.extend(windowed(volumes, volume_limit));
+    rows.push(String::new());
+    rows.push(marked_if(cloudflare, *marked == Selected::Cloudflare));
     rows.extend(note);
     rows
+}
+
+// Whether the Cloudflare row says the vault holds a token: what Cloudflare said last, else
+// whether the listing showed the item. An item that could not be read is not one the listing
+// showed when the read failed in 1Password itself.
+fn token_kept(screen: &Screen) -> bool {
+    match &screen.cloudflare {
+        Some(Cloudflare::NotSet) => false,
+        Some(Cloudflare::Unreadable(_)) | None => screen.home.cloudflare_item,
+        Some(Cloudflare::Domains(_) | Cloudflare::Refused(_)) => true,
+    }
+}
+
+// What the Cloudflare row says of the token: what Cloudflare said last, else whether the vault
+// holds the item.
+fn cloudflare_state(screen: &Screen) -> String {
+    const KEPT: &str = "token in 1Password";
+    if screen.cloudflare_reading {
+        return "reading the domains from Cloudflare …".to_owned();
+    }
+    match &screen.cloudflare {
+        Some(Cloudflare::Domains(domains)) => {
+            let names: Vec<String> = domains.iter().map(ToString::to_string).collect();
+            format!("{KEPT} · domains: {}", names.join(", "))
+        }
+        Some(Cloudflare::Refused(_)) => format!("{KEPT} · Cloudflare gave no domains"),
+        Some(Cloudflare::Unreadable(_)) if token_kept(screen) => {
+            format!("{KEPT} · the item cannot be used")
+        }
+        Some(Cloudflare::Unreadable(_)) => "no token · 1Password could not be read".to_owned(),
+        Some(Cloudflare::NotSet) => "no token".to_owned(),
+        None if token_kept(screen) => KEPT.to_owned(),
+        None => "no token".to_owned(),
+    }
 }
 
 fn table_row(name: &str, address: &str, port: &str, state: &str) -> String {
@@ -360,13 +444,6 @@ fn table_row(name: &str, address: &str, port: &str, state: &str) -> String {
         clipped(state, 11)
     )
 }
-
-// The rows that fit between Home's head row and the rule, shared by the servers table and the
-// volumes table under it.
-const TABLE_ROWS: usize = 19;
-
-// The volumes shown before a row says how many more there are.
-const VOLUMES_SHOWN: usize = 4;
 
 // A volume's kind in the only words it is shown in.
 pub(super) fn kind_word(kind: VolumeKind) -> &'static str {
@@ -381,56 +458,51 @@ fn volume_row(name: &str, size: &str, kind: &str, server: &str) -> String {
         "  {}{}{}{}",
         cell(name, 18),
         cell(size, 10),
-        cell(kind, 13),
-        clipped(server, 37)
+        cell(kind, 14),
+        clipped(server, 36)
     )
 }
 
-// A blank row, the head, a row for each of the first VOLUMES_SHOWN volumes and a row counting the
-// rest; none of them when there is no volume.
-fn volume_rows(volumes: &[VolumeRow]) -> Vec<String> {
+fn volume_table(volumes: &[VolumeRow], marked: &Selected) -> Vec<String> {
     if volumes.is_empty() {
-        return Vec::new();
+        let row = "  No volumes yet.".to_owned();
+        return vec![marked_if(row, *marked == Selected::NoVolume)];
     }
-    let mut rows = vec![
-        String::new(),
-        volume_row("VOLUME", "SIZE", "KIND", "SERVER"),
-    ];
-    for volume in volumes.iter().take(VOLUMES_SHOWN) {
-        let server = volume.server.as_deref().unwrap_or("free");
-        let size = format!("{} GB", volume.size_gb);
-        rows.push(volume_row(
-            &volume.name,
-            &size,
-            kind_word(volume.kind),
-            server,
-        ));
-    }
-    if volumes.len() > VOLUMES_SHOWN {
-        rows.push(format!(
-            "  … {} more volumes",
-            volumes.len() - VOLUMES_SHOWN
-        ));
-    }
-    rows
+    volumes
+        .iter()
+        .map(|volume| {
+            let server = volume.server.as_deref().unwrap_or("free");
+            let size = format!("{} GB", volume.size_gb);
+            let row = volume_row(&volume.name, &size, kind_word(volume.kind), server);
+            let on = matches!(marked, Selected::Volume(name) if name.as_str() == volume.name);
+            marked_if(row, on)
+        })
+        .collect()
 }
 
-// The row with `> ` in its two leading columns.
-fn arrowed(row: String) -> String {
-    format!("> {}", &row[2..])
+// `row` with `> ` in its two leading columns when it is the marked one.
+fn marked_if(row: String, marked: bool) -> String {
+    if marked {
+        format!("> {}", &row[2..])
+    } else {
+        row
+    }
 }
 
-fn server_rows(home: &Home, marked: Option<&Selected>, limit: usize) -> Vec<String> {
+fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
+    if home.servers.is_empty() {
+        let row = "  No servers yet.".to_owned();
+        return vec![marked_if(row, *marked == Selected::NoServer)];
+    }
     let mut table = Vec::new();
     for server in &home.servers {
         let row = table_row(&server.name, &server.address, "", &server.state);
-        let on_server =
-            matches!(marked, Some(Selected::Server(name)) if name.as_str() == server.name);
-        table.push(if on_server { arrowed(row) } else { row });
+        let on_server = matches!(marked, Selected::Server(name) if name.as_str() == server.name);
+        table.push(marked_if(row, on_server));
         table.push(format!(
             "  {}{}",
             " ".repeat(18),
-            clipped(&format!("profiles: {}", server.profiles), 58)
+            clipped(&server.profiles, 58)
         ));
         for (i, app) in server.apps.iter().enumerate() {
             let branch = if i + 1 == server.apps.len() {
@@ -440,29 +512,30 @@ fn server_rows(home: &Home, marked: Option<&Selected>, limit: usize) -> Vec<Stri
             };
             let name = format!(" {branch} {}", app.name);
             let row = table_row(&name, &app.address, &app.port.to_string(), &app.state);
-            let on_app = matches!(marked, Some(Selected::App(owner, this))
+            let on_app = matches!(marked, Selected::App(owner, this)
                 if owner.as_str() == server.name && this.as_str() == app.name);
-            table.push(if on_app { arrowed(row) } else { row });
+            table.push(marked_if(row, on_app));
         }
     }
-    if table.is_empty() {
-        table.push("  No servers yet.".to_owned());
+    table
+}
+
+// `table` in at most `limit` rows: when it has more, the rows drawn run on from the first that
+// keeps the marked one in view, and a last row counts the rest. `limit` is at least 3.
+fn windowed(mut table: Vec<String>, limit: usize) -> Vec<String> {
+    if table.len() <= limit {
+        return table;
     }
-    if table.len() > limit {
-        // The lines drawn run on from the first that keeps the marked one in view.
-        let kept = limit - 1;
-        let marked_at = table.iter().position(|row| row.starts_with("> "));
-        let first = marked_at.map_or(0, |at| at.saturating_sub(kept - 1));
-        let hidden = table.len() - kept;
-        let whereabouts = match first {
-            0 => String::new(),
-            above => format!(" ({above} above, {} below)", hidden - above),
-        };
-        table = table.split_off(first);
-        table.truncate(kept);
-        table.push(format!("  … {hidden} more rows{whereabouts}"));
-    }
-    let mut rows = vec![table_row("SERVER / APP", "ADDRESS", "PORT", "STATE")];
-    rows.extend(table);
-    rows
+    let kept = limit - 1;
+    let marked_at = table.iter().position(|row| row.starts_with("> "));
+    let first = marked_at.map_or(0, |at| at.saturating_sub(kept - 1));
+    let hidden = table.len() - kept;
+    let whereabouts = match first {
+        0 => String::new(),
+        above => format!(" ({above} above, {} below)", hidden - above),
+    };
+    table = table.split_off(first);
+    table.truncate(kept);
+    table.push(format!("  … {hidden} more rows{whereabouts}"));
+    table
 }

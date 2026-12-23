@@ -1,6 +1,7 @@
-//! The screen an owner works in: unlock, first start, Home, and a new server, an app added or
-//! removed, or a destroy, with its plan and run. `Screen` is the state of the pages and what a key
-//! to it; `run` is the terminal around it.
+//! The screen an owner works in, in two tabs. Cloud: unlock, first start, Home in its sections,
+//! and a new server, an app added or removed, or a destroy, with its plan and run. Local: this
+//! Mac. `Screen` is the state of the pages and what a key does to it; `run` is the terminal
+//! around it.
 
 mod agent;
 mod cloudflare_page;
@@ -65,11 +66,14 @@ pub struct Home {
     pub defaults: Option<Defaults>,
     /// The tailnet the apps' private addresses are under, when the settings are known.
     pub tailnet: Option<Hostname>,
+    /// The vault holds the Cloudflare item: as the store's listing showed, or since the Cloudflare
+    /// page kept it. No call of its own.
+    pub cloudflare_item: bool,
 }
 
 /// What Cloudflare says of the token the 1Password item holds: never the token, only what the
 /// Cloudflare page and the add form show.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cloudflare {
     NotSet,
     Domains(Vec<Zone>),
@@ -133,9 +137,9 @@ pub enum Msg {
     /// How the keeping ended, heard once per submission and last: the check failed (its line was
     /// sent before), the item was made or was there, or why it could not be made.
     CloudflareKept(Result<Outcome>),
-    /// What Cloudflare says of the token, asked for when `c` opened the page (`fresh`, of
-    /// Cloudflare itself) or `a` the add form (what it said lately is enough): once, for each of
-    /// those keys.
+    /// What Cloudflare says of the token, asked for when Enter opened the page or `r` read again
+    /// on the Cloudflare row (`fresh`, of Cloudflare itself) or `a` opened the add form (what it
+    /// said lately is enough): once, for each of those keys.
     CloudflareRead { fresh: bool, answer: Cloudflare },
     /// How the run ended: the Home read again from the store, or why the run was refused before
     /// any step started (at most the preparing event came before it) or why the store could not
@@ -185,6 +189,13 @@ pub enum Step {
     },
 }
 
+/// The tab shown: Cloud is the page `Screen` holds, Local is this Mac's page, drawn in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Cloud,
+    Local,
+}
+
 enum Unlock {
     /// The whole seconds left, once the worker has said.
     Waiting(Option<u64>),
@@ -222,26 +233,48 @@ impl Page {
 
 pub struct Screen {
     home: Home,
+    /// Cloud's page, which hears its workers whichever tab is shown.
     page: Page,
+    tab: Tab,
     /// The page's keys are on screen over the page; any key closes them.
     help: bool,
     mark: select::Mark,
+    /// What Cloudflare said last of the token, heard on any page: the Cloudflare row shows it.
+    /// Kept here, not in `home`, which a reload replaces.
+    cloudflare: Option<Cloudflare>,
+    /// `r` on the Cloudflare row asked again and no answer came yet.
+    cloudflare_reading: bool,
 }
 
 impl Screen {
-    /// Starts on the unlock page, waiting.
+    /// Starts on the Cloud tab's unlock page, waiting.
     pub fn new(home: Home) -> Screen {
         Screen {
             home,
             page: Page::Unlock(Unlock::Waiting(None)),
+            tab: Tab::Cloud,
             help: false,
             mark: select::Mark::default(),
+            cloudflare: None,
+            cloudflare_reading: false,
         }
     }
 
-    /// Each page hears only its own worker: an answer to a read or a creation the page is
-    /// not waiting for is ignored.
+    /// Each page hears only its own worker: an answer the page is not waiting for leaves the page
+    /// as it is. The Cloudflare row hears every Cloudflare answer, on any page.
     pub fn on(&mut self, msg: Msg) {
+        // What the Cloudflare row says follows every answer, on whichever page it is heard.
+        match &msg {
+            Msg::CloudflareRead { answer, .. } => {
+                self.cloudflare = Some(answer.clone());
+                self.cloudflare_reading = false;
+            }
+            Msg::CloudflareKept(Ok(Outcome::Made | Outcome::AlreadyThere)) => {
+                self.cloudflare = None;
+                self.home.cloudflare_item = true;
+            }
+            _ => {}
+        }
         match (&mut self.page, msg) {
             (Page::Unlock(Unlock::Waiting(seconds)), Msg::Waiting(left)) => {
                 *seconds = Some(left.as_secs_f64().ceil() as u64);
@@ -347,6 +380,71 @@ impl Screen {
         std::mem::replace(&mut self.page, page)
     }
 
+    // On Local nothing reaches Cloud's page: Tab goes back to it, and only a quit leaves.
+    fn local_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        match (code, letter) {
+            (KeyCode::Tab, _) => {
+                self.tab = Tab::Cloud;
+                Step::Stay
+            }
+            (_, Some('q')) => Step::Quit,
+            _ => Step::Stay,
+        }
+    }
+
+    // A key on Home acts on the marked row, as that row's bar says; elsewhere it does nothing.
+    fn home_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        match (letter, self.marked()) {
+            (Some('n'), Selected::Server(_) | Selected::App(..) | Selected::NoServer) => {
+                let free = (self.home.volumes.iter())
+                    .filter(|volume| volume.server.is_none())
+                    .cloned()
+                    .collect();
+                self.page = Page::New(NewServer::new(self.home.defaults.clone(), free));
+                Step::Stay
+            }
+            (Some('a'), Selected::Server(server) | Selected::App(server, _)) => {
+                let port = new_app::free_port_on(&self.home, &server);
+                let tailnet = self.home.tailnet.clone();
+                self.page = Page::NewApp(NewApp::new(server, port, tailnet));
+                // The form opens at once: the domains are asked for while it is filled in.
+                Step::ReadCloudflare { fresh: false }
+            }
+            (Some('t'), Selected::Server(server)) => {
+                let action = Action::Toolchain {
+                    server,
+                    profiles: None,
+                    packages: None,
+                };
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                Step::PlanServer(action)
+            }
+            (Some('D'), Selected::Server(name)) => {
+                let action = Action::Destroy { name, purge: false };
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                Step::PlanServer(action)
+            }
+            (Some('x'), Selected::App(server, app)) => {
+                let action = Action::RemoveApp {
+                    server,
+                    app,
+                    purge: false,
+                };
+                self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                Step::PlanServer(action)
+            }
+            (None, Selected::Cloudflare) if code == KeyCode::Enter => {
+                self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
+                Step::ReadCloudflare { fresh: true }
+            }
+            (Some('r'), Selected::Cloudflare) if !self.cloudflare_reading => {
+                self.cloudflare_reading = true;
+                Step::ReadCloudflare { fresh: true }
+            }
+            _ => Step::Stay,
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let helped = std::mem::take(&mut self.help);
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -370,6 +468,14 @@ impl Screen {
             KeyCode::Char(c) if plain => Some(c),
             _ => None,
         };
+        if self.tab == Tab::Local {
+            return self.local_key(key.code, letter);
+        }
+        // Tab leaves for Local only where the tabs are drawn; elsewhere it is the page's own key.
+        if key.code == KeyCode::Tab && matches!(self.page, Page::Unlock(_) | Page::Home) {
+            self.tab = Tab::Local;
+            return Step::Stay;
+        }
         match (&mut self.page, letter) {
             (Page::First(form), _) => {
                 let step = form.key(&key);
@@ -383,61 +489,6 @@ impl Screen {
                 *unlock = Unlock::Waiting(None);
                 Step::Retry
             }
-            (Page::Home, Some('n')) => {
-                let free = (self.home.volumes.iter())
-                    .filter(|volume| volume.server.is_none())
-                    .cloned()
-                    .collect();
-                self.page = Page::New(NewServer::new(self.home.defaults.clone(), free));
-                Step::Stay
-            }
-            (Page::Home, Some('t')) => match self.selected() {
-                Some(Selected::Server(server)) => {
-                    let action = Action::Toolchain {
-                        server,
-                        profiles: None,
-                        packages: None,
-                    };
-                    self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
-                    Step::PlanServer(action)
-                }
-                _ => Step::Stay,
-            },
-            (Page::Home, Some('D')) => match self.selected() {
-                Some(Selected::Server(name)) => {
-                    let action = Action::Destroy { name, purge: false };
-                    self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
-                    Step::PlanServer(action)
-                }
-                _ => Step::Stay,
-            },
-            (Page::Home, Some('a')) => match self.selected() {
-                Some(selected) => {
-                    let server = selected.server().clone();
-                    let port = new_app::free_port_on(&self.home, &server);
-                    let tailnet = self.home.tailnet.clone();
-                    self.page = Page::NewApp(NewApp::new(server, port, tailnet));
-                    // The form opens at once: the domains are asked for while it is filled in.
-                    Step::ReadCloudflare { fresh: false }
-                }
-                None => Step::Stay,
-            },
-            (Page::Home, Some('c')) => {
-                self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
-                Step::ReadCloudflare { fresh: true }
-            }
-            (Page::Home, Some('x')) => match self.selected() {
-                Some(Selected::App(server, app)) => {
-                    let action = Action::RemoveApp {
-                        server,
-                        app,
-                        purge: false,
-                    };
-                    self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
-                    Step::PlanServer(action)
-                }
-                _ => Step::Stay,
-            },
             (Page::Home, _)
                 if (plain && matches!(key.code, KeyCode::Up | KeyCode::Down))
                     || matches!(letter, Some('j' | 'k')) =>
@@ -445,6 +496,7 @@ impl Screen {
                 self.move_mark(matches!(key.code, KeyCode::Down) || letter == Some('j'));
                 Step::Stay
             }
+            (Page::Home, _) => self.home_key(key.code, letter),
             (Page::Cloudflare(page), _) => match page.key(key.code, letter) {
                 Heard::Nothing => Step::Stay,
                 Heard::Submit(token) => Step::KeepCloudflare(token),

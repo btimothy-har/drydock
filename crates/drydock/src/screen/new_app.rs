@@ -247,9 +247,11 @@ impl NewApp {
         if domains.is_empty() {
             let why = match &self.cloudflare {
                 None => "asking Cloudflare for the domains …".to_owned(),
-                Some(Cloudflare::NotSet) => "set up Cloudflare: c on Home".to_owned(),
+                Some(Cloudflare::NotSet) => {
+                    "set up Cloudflare: Enter on its row in Cloud".to_owned()
+                }
                 Some(Cloudflare::Unreadable(_)) => {
-                    format!("the item \"{ITEM}\" cannot be used: c on Home")
+                    format!("the item \"{ITEM}\" cannot be used: see Cloud")
                 }
                 Some(Cloudflare::Refused(_) | Cloudflare::Domains(_)) => {
                     "no domains from Cloudflare".to_owned()

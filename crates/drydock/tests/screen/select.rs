@@ -1,12 +1,13 @@
-//! The mark on Home's rows: which row is marked, how a key moves it, what a reader of
-//! `Screen::selected` gets, and how it is drawn.
+//! The mark on the Cloud tab's rows: which row is marked, how a key moves it through the sections,
+//! what a reader of `Screen::selected` gets, the bar of each row, and how it is drawn.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock::screen::{AppRow, Home, Msg, Screen, Selected, ServerRow};
+use drydock::engine::Action;
+use drydock::screen::{AppRow, Home, Msg, Screen, Selected, ServerRow, Step};
 use drydock_core::types::Port;
-use drydock_core::types::{AppName, ServerName};
+use drydock_core::types::{AppName, ServerName, VolumeName};
 
-use super::home::{BAR, BAR_WITH_ROWS, HEAD};
+use super::home::{BAR, BAR_WITH_ROWS, HEAD, orchard, shown};
 use super::*;
 
 // A server and the names of its apps, in order.
@@ -58,6 +59,12 @@ fn app(server: &str, app: &str) -> Option<Selected> {
     ))
 }
 
+fn volume(name: &str) -> Option<Selected> {
+    Some(Selected::Volume(
+        VolumeName::try_from(name.to_owned()).unwrap(),
+    ))
+}
+
 #[test]
 fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_in_the_order_drawn()
 {
@@ -89,16 +96,264 @@ fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_i
 }
 
 #[test]
-fn the_mark_ends_at_the_last_row_and_at_the_first_row() {
+fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_its_bar() {
+    let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
+    let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
+    let app_bar = "Tab local   n new server   a add app   x remove app   q quit";
+    let cloudflare = Some(Selected::Cloudflare);
+    // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
+    let table = [
+        (
+            "server",
+            orchard(),
+            0,
+            server("orchard"),
+            "> orchard           sgp 2 GB  ",
+            BAR_WITH_ROWS,
+        ),
+        (
+            "app",
+            orchard(),
+            1,
+            app("orchard", "tally"),
+            ">  ├ tally          private  t",
+            app_bar,
+        ),
+        (
+            "last app",
+            orchard(),
+            2,
+            app("orchard", "lantern"),
+            ">  └ lantern        public   l",
+            app_bar,
+        ),
+        (
+            "volume",
+            orchard(),
+            3,
+            volume("data1"),
+            "> data1             40 GB     ",
+            "Tab local   q quit",
+        ),
+        (
+            "cloudflare",
+            orchard(),
+            4,
+            cloudflare.clone(),
+            "> CLOUDFLARE        token in 1",
+            cloudflare_open_bar,
+        ),
+        (
+            "no server",
+            Home::default(),
+            0,
+            Some(Selected::NoServer),
+            "> No servers yet.",
+            BAR,
+        ),
+        (
+            "no volume",
+            Home::default(),
+            1,
+            Some(Selected::NoVolume),
+            "> No volumes yet.",
+            "Tab local   q quit",
+        ),
+        (
+            "cloudflare, no token",
+            Home::default(),
+            2,
+            cloudflare,
+            "> CLOUDFLARE        no token",
+            cloudflare_bar,
+        ),
+    ];
+
+    for (case, home, downs, selected, row, bar) in table {
+        let mut screen = shown(home);
+        for _ in 0..downs {
+            screen.key(key(KeyCode::Down));
+        }
+
+        let shown = rows(&screen, 80, 24);
+
+        let arrowed = shown.iter().find(|row| row.starts_with("> ")).unwrap();
+        assert_eq!(
+            (
+                screen.selected(),
+                arrowed.chars().take(30).collect::<String>(),
+                shown[23].clone()
+            ),
+            (selected, row.to_owned(), format!("  {bar}")),
+            "{case}"
+        );
+    }
+}
+
+// What a key does on a marked row: nothing (the step `Stay` and the page unchanged), quit, or the
+// step it gives and how a row of the page it leaves shown begins.
+#[derive(Clone, Copy)]
+enum Then {
+    Nothing,
+    Quit,
+    Shows(fn(&Step) -> bool, usize, &'static str),
+}
+
+#[test]
+fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others() {
+    use Then::{Nothing, Quit, Shows};
+    let stay: fn(&Step) -> bool = |step| matches!(step, Step::Stay);
+    let read_stale: fn(&Step) -> bool =
+        |step| matches!(step, Step::ReadCloudflare { fresh: false });
+    let read_fresh: fn(&Step) -> bool = |step| matches!(step, Step::ReadCloudflare { fresh: true });
+    let toolchain: fn(&Step) -> bool = |step| {
+        matches!(step, Step::PlanServer(Action::Toolchain { server, profiles: None, packages: None })
+            if server.as_str() == "orchard")
+    };
+    let destroy: fn(&Step) -> bool = |step| {
+        matches!(step, Step::PlanServer(Action::Destroy { name, purge: false })
+            if name.as_str() == "orchard")
+    };
+    let remove: fn(&Step) -> bool = |step| {
+        matches!(step, Step::PlanServer(Action::RemoveApp { server, app, purge: false })
+            if server.as_str() == "orchard" && app.as_str() == "tally")
+    };
+    let new_server = Shows(stay, 0, " drydock ─ new server");
+    let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
+    let local = Shows(stay, 0, " drydock     Cloud   [Local]");
+    // The marked rows, in the order of the columns below: (case, the Home, the Downs to the row).
+    let empty: fn() -> Home = Home::default;
+    let orchard: fn() -> Home = orchard;
+    let marked = [
+        ("server", orchard, 0),
+        ("app", orchard, 1),
+        ("no server", empty, 0),
+        ("volume", orchard, 3),
+        ("no volume", empty, 1),
+        ("cloudflare", orchard, 4),
+    ];
+    // (key, what it does on: server, app, no server, volume, no volume, cloudflare)
+    let table: [(KeyEvent, [Then; 6]); 11] = [
+        (
+            press('n'),
+            [
+                new_server, new_server, new_server, Nothing, Nothing, Nothing,
+            ],
+        ),
+        (
+            press('a'),
+            [add_app, add_app, Nothing, Nothing, Nothing, Nothing],
+        ),
+        (
+            press('t'),
+            [
+                Shows(toolchain, 0, " drydock ─ toolchain \"orchard\" ─ plan"),
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+            ],
+        ),
+        (
+            press('D'),
+            [
+                Shows(destroy, 0, " drydock ─ destroy \"orchard\" ─ plan"),
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+            ],
+        ),
+        (
+            press('x'),
+            [
+                Nothing,
+                Shows(
+                    remove,
+                    0,
+                    " drydock ─ remove \"tally\" from \"orchard\" ─ plan",
+                ),
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+            ],
+        ),
+        (
+            key(KeyCode::Enter),
+            [
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Shows(read_fresh, 2, "  Reading the item from 1Password"),
+            ],
+        ),
+        (
+            press('r'),
+            [
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Shows(
+                    read_fresh,
+                    11,
+                    "> CLOUDFLARE        reading the domains from Cloudflare …",
+                ),
+            ],
+        ),
+        (press('c'), [Nothing; 6]),
+        (press('q'), [Quit; 6]),
+        (ctrl('c'), [Quit; 6]),
+        (key(KeyCode::Tab), [local; 6]),
+    ];
+
+    for (event, thens) in table {
+        for ((case, home, downs), then) in marked.iter().zip(thens) {
+            let mut screen = shown(home());
+            for _ in 0..*downs {
+                screen.key(key(KeyCode::Down));
+            }
+            let before = text(&screen);
+
+            let step = screen.key(event);
+
+            let shown = rows(&screen, 80, 24);
+            match then {
+                Nothing => assert!(
+                    is_stay(step) && text(&screen) == before,
+                    "{event:?} on {case}"
+                ),
+                Quit => assert!(is_quit(step), "{event:?} on {case}"),
+                Shows(gives, row, begins) => {
+                    assert!(gives(&step), "{event:?} on {case}");
+                    assert!(
+                        shown[row].starts_with(begins),
+                        "{event:?} on {case}: {}",
+                        shown[row]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_mark_ends_at_the_cloudflare_row_and_at_the_first_row() {
     for (event, ends_on) in [
-        (key(KeyCode::Down), server("orchard")),
-        (press('j'), server("orchard")),
+        (key(KeyCode::Down), Some(Selected::Cloudflare)),
+        (press('j'), Some(Selected::Cloudflare)),
         (key(KeyCode::Up), server("harbor")),
         (press('k'), server("harbor")),
     ] {
         let mut screen = screen_of(HARBOR_AND_ORCHARD);
 
-        for _ in 0..6 {
+        for _ in 0..8 {
             screen.key(event);
         }
 
@@ -107,11 +362,13 @@ fn the_mark_ends_at_the_last_row_and_at_the_first_row() {
 }
 
 #[test]
-fn nothing_is_selected_with_no_servers_or_off_home() {
+fn nothing_is_selected_off_the_cloud_tabs_home() {
     // The unlock page holds the servers its screen was started with.
+    let mut local = screen_of(HARBOR_AND_ORCHARD);
+    local.key(key(KeyCode::Tab));
     let rows = [
-        ("empty", screen_of(&[])),
         ("unlock page", Screen::new(home_of(HARBOR_AND_ORCHARD))),
+        ("local tab", local),
     ];
 
     for (case, mut screen) in rows {
@@ -126,11 +383,11 @@ fn nothing_is_selected_with_no_servers_or_off_home() {
 // The rows of HARBOR_AND_ORCHARD as drawn when the mark is not on them.
 const ROWS: [&str; 6] = [
     "  harbor            sgp 2 GB                                         ok",
-    "                    profiles: base, private",
+    "                    base, private",
     "   ├ lantern        public   x.example.test               18080      ok",
     "   └ tally          public   x.example.test               18080      ok",
     "  orchard           sgp 2 GB                                         ok",
-    "                    profiles: base, private",
+    "                    base, private",
 ];
 
 #[test]
@@ -160,27 +417,6 @@ fn the_marked_row_begins_with_an_arrow_in_the_two_columns_every_other_row_leaves
             (&HEAD.to_owned(), &expected[..]),
             "{downs}"
         );
-    }
-}
-
-#[test]
-fn the_key_bar_names_the_movement_keys_only_where_there_are_rows_to_select() {
-    let on_an_app = || {
-        let mut screen = screen_of(HARBOR_AND_ORCHARD);
-        screen.key(key(KeyCode::Down));
-        screen
-    };
-    let cases = [
-        (screen_of(HARBOR_AND_ORCHARD), BAR_WITH_ROWS),
-        (
-            on_an_app(),
-            "Up/Down select   n new server   a add app   x remove   c Cloudflare   q quit",
-        ),
-        (screen_of(&[]), BAR),
-    ];
-
-    for (screen, bar) in cases {
-        assert_eq!(rows(&screen, 80, 24)[23], format!("  {bar}"));
     }
 }
 
@@ -216,13 +452,20 @@ fn a_reload_keeps_the_mark_on_the_same_row_by_name_else_on_the_row_now_at_its_po
         ),
         (
             "the row is gone and the list is shorter",
-            2,
+            3,
             &[("harbor", &[])],
-            server("harbor"),
-            server("harbor"),
-            Some("harbor"),
+            Some(Selected::Cloudflare),
+            Some(Selected::NoVolume),
+            Some("CLOUDFLARE"),
         ),
-        ("no rows are left", 2, &[], None, None, None),
+        (
+            "no server is left",
+            1,
+            &[],
+            Some(Selected::NoVolume),
+            Some(Selected::NoServer),
+            Some("No volumes yet."),
+        ),
         (
             "no key was pressed, so no row is the marked one yet",
             0,
@@ -243,7 +486,14 @@ fn a_reload_keeps_the_mark_on_the_same_row_by_name_else_on_the_row_now_at_its_po
         let drawn = rows(&screen, 80, 24)[3..21]
             .iter()
             .find(|row| row.starts_with("> "))
-            .map(|row| row[2..20].trim().to_owned());
+            .map(|row| {
+                row.chars()
+                    .skip(2)
+                    .take(18)
+                    .collect::<String>()
+                    .trim()
+                    .to_owned()
+            });
         let selected = screen.selected();
         screen.key(key(KeyCode::Up));
 
@@ -263,7 +513,7 @@ fn a_row_that_comes_back_after_a_reload_without_it_is_marked_again() {
     }
 
     screen.on(Msg::Reloaded(home_of(&[])));
-    assert_eq!(screen.selected(), None);
+    assert_eq!(screen.selected(), Some(Selected::Cloudflare));
     screen.on(Msg::Reloaded(home_of(HARBOR_AND_ORCHARD)));
 
     assert_eq!(screen.selected(), server("orchard"));
@@ -291,17 +541,17 @@ fn a_reload_replaces_the_home_shown_and_changes_nothing_on_the_unlock_page() {
 
 #[test]
 fn the_list_scrolls_so_the_marked_row_is_drawn_and_the_closing_line_counts_the_rest() {
-    // Three servers of seven apps each: 27 lines with their profiles lines, 18 of them drawn.
+    // Three servers of seven apps each: 27 lines with their profiles lines, 13 of them drawn
+    // above the line that counts the rest, at 80 by 24 with no volume.
     let apps: &[&str] = &["a1", "a2", "a3", "a4", "a5", "a6", "a7"];
     let servers: Servers = &[("s1", apps), ("s2", apps), ("s3", apps)];
     // (downs, the first line drawn, the last, the position of the arrow among those drawn, where the
     // rows not drawn are)
     let table = [
-        (0, "s1", "└ a7", 0, ""),
-        (10, "s1", "└ a7", 12, ""),
-        (15, "s1", "└ a7", 17, ""),
-        (17, "├ a2", "├ a1", 17, " (3 above, 6 below)"),
-        (23, "s2", "└ a7", 17, " (9 above, 0 below)"),
+        (0, "s1", "├ a2", 0, ""),
+        (10, "s1", "├ a2", 12, ""),
+        (16, "├ a5", "s3", 12, " (6 above, 8 below)"),
+        (23, "├ a4", "└ a7", 12, " (14 above, 0 below)"),
     ];
 
     for (downs, first, last, arrow, whereabouts) in table {
@@ -312,20 +562,20 @@ fn the_list_scrolls_so_the_marked_row_is_drawn_and_the_closing_line_counts_the_r
 
         let shown = rows(&screen, 80, 24);
 
-        let drawn = &shown[3..21];
+        let drawn = &shown[3..16];
         let name = |row: &String| row[2..20].trim().to_owned();
         assert_eq!(
             (
                 name(&drawn[0]),
-                name(&drawn[17]),
+                name(&drawn[12]),
                 drawn.iter().position(|row| row.starts_with("> ")),
-                shown[21].as_str()
+                shown[16].as_str()
             ),
             (
                 first.to_owned(),
                 last.to_owned(),
                 Some(arrow),
-                format!("  … 9 more rows{whereabouts}").as_str()
+                format!("  … 14 more rows{whereabouts}").as_str()
             ),
             "{downs} downs"
         );

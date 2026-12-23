@@ -289,18 +289,12 @@ fn a_on_a_server_or_an_app_opens_the_add_form_of_that_server_with_a_port_free_of
 }
 
 #[test]
-fn a_and_x_do_nothing_where_no_row_is_under_the_mark() {
-    let cases = [
-        ("no rows", home::home(vec![]), "ax"),
-        ("the unlock page", unlock(), "ax"),
-        ("the mark is on a server", on_home(), "x"),
-    ];
-    for (case, mut screen, letters) in cases {
-        let before = text(&screen);
-        for letter in letters.chars() {
-            assert!(is_stay(screen.key(press(letter))), "{case} {letter}");
-            assert_eq!(text(&screen), before, "{case} {letter}");
-        }
+fn a_and_x_do_nothing_on_the_unlock_page() {
+    let mut screen = unlock();
+    let before = text(&screen);
+    for letter in ['a', 'x'] {
+        assert!(is_stay(screen.key(press(letter))), "{letter}");
+        assert_eq!(text(&screen), before, "{letter}");
     }
 }
 

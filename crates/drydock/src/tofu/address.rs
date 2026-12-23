@@ -63,7 +63,7 @@ impl Addresses {
                 (None, _) => None,
                 (Some(host), None) => {
                     return Err(Error::failure(format!(
-                        "{host} needs Cloudflare, which is not set up: set it up on the drydock screen (key c on Home)"
+                        "{host} needs Cloudflare, which is not set up: set it up on the drydock screen (Enter on the Cloudflare row)"
                     )));
                 }
                 (Some(host), Some(credential)) => {

@@ -1,26 +1,26 @@
-//! The mark on Home's rows: the server rows and app rows in the order drawn, a server and then
-//! its apps. The mark is kept as the row last marked and its position, and read against the rows
-//! Home holds now, so a reload by any means leaves it on the same row when that row is still there,
-//! else at the same position, or on the last row when there are fewer. Before any movement it
-//! holds only the position 0.
+//! The mark on the Cloud tab's rows, in the order drawn: the servers section (each server and then
+//! its apps, or one row saying there are none), the volumes section (each volume, or one row saying
+//! there are none), then the Cloudflare row. A section's rows are its variants of `Selected`; an
+//! empty section keeps one row, so its keys stay reachable. The mark is kept as the row last
+//! marked and its position, and read against the rows Home holds now, so a reload by any means
+//! leaves it on the same row when that row is still there, else at the same position, or on the
+//! last row when there are fewer. Before any movement it holds only the position 0.
 
-use drydock_core::types::{AppName, ServerName};
+use drydock_core::types::{AppName, ServerName, VolumeName};
 
-use super::{Home, Page, Screen};
+use super::{Home, Page, Screen, Tab};
 
-/// What the mark is on: a server, or an app of a server.
+/// What the mark is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selected {
     Server(ServerName),
     App(ServerName, AppName),
-}
-
-impl Selected {
-    pub fn server(&self) -> &ServerName {
-        match self {
-            Selected::Server(server) | Selected::App(server, _) => server,
-        }
-    }
+    /// The servers section, which holds none.
+    NoServer,
+    Volume(VolumeName),
+    /// The volumes section, which holds none.
+    NoVolume,
+    Cloudflare,
 }
 
 #[derive(Debug, Default)]
@@ -30,7 +30,7 @@ pub(super) struct Mark {
 }
 
 impl Home {
-    // A name that is no valid name makes no row; none from the store is.
+    // Never empty. A name that is no valid name makes no row; none from the store is.
     fn selectable(&self) -> Vec<Selected> {
         let mut rows = Vec::new();
         for server in &self.servers {
@@ -44,6 +44,18 @@ impl Home {
                 }
             }
         }
+        if self.servers.is_empty() {
+            rows.push(Selected::NoServer);
+        }
+        rows.extend(
+            (self.volumes.iter())
+                .filter_map(|volume| VolumeName::try_from(volume.name.clone()).ok())
+                .map(Selected::Volume),
+        );
+        if self.volumes.is_empty() {
+            rows.push(Selected::NoVolume);
+        }
+        rows.push(Selected::Cloudflare);
         rows
     }
 }
@@ -59,18 +71,19 @@ impl Mark {
 }
 
 impl Screen {
-    /// The row the mark is on, when Home is shown and has rows.
+    /// The row the mark is on, when the Cloud tab shows Home.
     pub fn selected(&self) -> Option<Selected> {
+        (matches!(self.page, Page::Home) && self.tab == Tab::Cloud).then(|| self.marked())
+    }
+
+    // The row the mark is on among Home's rows, whatever is shown.
+    pub(super) fn marked(&self) -> Selected {
         let rows = self.home.selectable();
-        (matches!(self.page, Page::Home) && !rows.is_empty())
-            .then(|| rows[self.mark.index(&rows)].clone())
+        rows[self.mark.index(&rows)].clone()
     }
 
     pub(super) fn move_mark(&mut self, down: bool) {
         let rows = self.home.selectable();
-        if rows.is_empty() {
-            return;
-        }
         let from = self.mark.index(&rows);
         let to = if down {
             (from + 1).min(rows.len() - 1)

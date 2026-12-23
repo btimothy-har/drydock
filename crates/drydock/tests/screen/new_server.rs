@@ -190,7 +190,7 @@ fn n_on_home_opens_an_empty_form_and_nowhere_else() {
     let mut on_home = unlocked();
     assert_eq!(
         rows(&on_home, 80, 24)[23],
-        "  n new server   c Cloudflare   q quit"
+        "  Tab local   n new server   q quit"
     );
     let mut unlocking = unlock();
     let home = text(&on_home);
@@ -694,12 +694,8 @@ fn whatever_the_text_the_new_pages_keep_to_80_columns_and_the_rule_and_the_key_b
     for (case, screen) in pages {
         let shown = rows(&screen, 100, 30);
 
-        assert!(
-            shown[..24].iter().all(|row| row.chars().count() <= 80),
-            "{case}"
-        );
-        assert_eq!(shown[22], rule(), "{case}");
-        assert!(shown[23].starts_with("  "), "{case}");
-        assert!(shown[24..].iter().all(String::is_empty), "{case}");
+        assert!(shown.iter().all(|row| row.chars().count() <= 80), "{case}");
+        assert_eq!(shown[28], rule(), "{case}");
+        assert!(shown[29].starts_with("  "), "{case}");
     }
 }
