@@ -107,6 +107,7 @@ impl Rig {
         command
             .args(line.split_whitespace())
             .env_remove("DRYDOCK_VAULT")
+            .env_remove("XDG_CONFIG_HOME")
             .env("HOME", &self.dir)
             .env("XDG_STATE_HOME", self.dir.join("state"));
         for (var, file) in [

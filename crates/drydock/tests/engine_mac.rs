@@ -568,6 +568,8 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
     );
     let mode = fs::metadata(rig.file()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+    let folder = fs::metadata(rig.file().parent().unwrap()).unwrap();
+    assert_eq!(folder.permissions().mode() & 0o777, 0o700);
     assert_eq!(rig.recorded("count"), calls);
     let tree = rig.workdir.root().join("toolchain");
     assert!(!stale.exists());
