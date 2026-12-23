@@ -107,7 +107,7 @@ impl Wanted {
 
     fn target(&self) -> String {
         format!(
-            "{TOOLCHAIN}{} · packages of {}",
+            "{TOOLCHAIN}{} · versions from {}",
             words(self.profiles.iter().map(|p| p.as_str())),
             date_of(self.pin.date)
         )
@@ -345,7 +345,7 @@ pub(super) fn switch_row(account: Account, held: &Held, wanted: &Wanted) -> Step
         ));
         let was = (held.lock.as_deref()).and_then(date).map(date_of);
         if let Some(was) = was.filter(|was| *was != date_of(wanted.pin.date)) {
-            said.push(format!("now {was}"));
+            said.push(format!("was {was}"));
         }
         Verb::Change
     };

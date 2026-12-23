@@ -285,7 +285,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
     assert_eq!(
         text,
         format!(
-            "Toolchain of this Mac\n1. this Mac record lists: {}\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity · packages of 17 Dec\n",
+            "Toolchain of this Mac\n1. this Mac record lists: {}\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity · versions from 17 Dec\n",
             rig.file().display()
         )
     );
@@ -341,7 +341,7 @@ fn a_plan_records_the_file_when_its_lists_change_and_says_how_the_switch_moves_t
             row(
                 Account::Mac,
                 Verb::Install,
-                "toolchain: base · packages of 17 Dec"
+                "toolchain: base · versions from 17 Dec"
             )
         ]
     );
@@ -350,7 +350,7 @@ fn a_plan_records_the_file_when_its_lists_change_and_says_how_the_switch_moves_t
         [row(
             Account::Mac,
             Verb::Check,
-            "toolchain: base · packages of 17 Dec (unchanged)"
+            "toolchain: base · versions from 17 Dec (unchanged)"
         )]
     );
     let verbs: Vec<_> = changed.steps.iter().map(|s| (&s.target, s.verb)).collect();
@@ -384,7 +384,7 @@ fn edited(edit: impl Fn(&mut Value)) -> String {
 fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_one() {
     let kept = |why: &str| {
         format!(
-            "toolchain: base · packages of {} ({why}: kept the newest known)",
+            "toolchain: base · versions from {} ({why}: kept the newest known)",
             date_of(carried())
         )
     };
@@ -396,7 +396,7 @@ fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_o
             "main's lock",
             main_lock(MAIN_DATE),
             "0",
-            "toolchain: base · packages of 17 Dec".to_owned(),
+            "toolchain: base · versions from 17 Dec".to_owned(),
         ),
         (
             "a captive portal's page",
@@ -544,7 +544,7 @@ fn a_curl_that_cannot_start_fails_the_plan_and_the_next_plan_reads_main_again() 
         row(
             Account::Mac,
             Verb::Install,
-            "toolchain: base · packages of 17 Dec"
+            "toolchain: base · versions from 17 Dec"
         )
     );
 }
@@ -667,7 +667,7 @@ fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
             [row(
                 Account::Mac,
                 Verb::Install,
-                "toolchain: base, desk · packages of 17 Dec"
+                "toolchain: base, desk · versions from 17 Dec"
             )]
         );
     }
@@ -940,7 +940,7 @@ fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_before_the_switch_and_
                 row(
                     Account::Mac,
                     Verb::Install,
-                    "toolchain: base, identity · packages of 17 Dec"
+                    "toolchain: base, identity · versions from 17 Dec"
                 ),
             ],
             "{case}"

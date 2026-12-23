@@ -143,7 +143,7 @@ fn a_new_volume_is_made_before_the_server_and_attached_and_mounted_after_its_ins
             row(
                 Account::Server,
                 Verb::Install,
-                "toolchain: base, private · packages of 17 Dec"
+                "toolchain: base, private · versions from 17 Dec"
             ),
             row(Account::OnePassword, Verb::Record, "server: orchard"),
         ]
@@ -178,7 +178,7 @@ fn a_free_volume_given_by_name_is_read_at_vultr_first_and_not_made() {
             row(
                 Account::Server,
                 Verb::Install,
-                "toolchain: base, private · packages of 17 Dec"
+                "toolchain: base, private · versions from 17 Dec"
             ),
             row(Account::OnePassword, Verb::Record, "server: orchard"),
         ]
