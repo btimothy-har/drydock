@@ -9,10 +9,12 @@ mod support;
 use std::fs;
 
 use drydock::engine::Installed;
-use drydock::screen::{Msg, ServerLogin, check_server_action, read_server_action};
+use drydock::model::ServerLists;
+use drydock::remote::HeldLists;
+use drydock::screen::{Msg, ServerLogin, Toolchain, check_server_action, read_server_action};
 use drydock_core::error::Result;
 use drydock_core::process::toolchain_read_cmd;
-use drydock_core::types::{DeployKey, ServerName};
+use drydock_core::types::{DeployKey, Package, Profile, ServerName};
 
 use common::{FakeOp, runner_of};
 use screen_rig::{op_calls, operator_item_of, operator_op};
@@ -69,6 +71,12 @@ impl Server {
 
     // What the read answered, and the op calls made during it.
     fn read(&self) -> (Result<Option<Installed>>, usize) {
+        let (read, calls) = self.read_whole();
+        (read.map(|toolchain| toolchain.installed), calls)
+    }
+
+    // The same, with the whole answer.
+    fn read_whole(&self) -> (Result<Toolchain>, usize) {
         let item = operator_item_of(&self.fake);
         let ssh = self.fake.script("ssh", SSH);
         let agent = self.fake.script("ssh-agent", SSH_AGENT);
@@ -85,10 +93,7 @@ impl Server {
             panic!("the read answers with anything but its read");
         };
         assert_eq!(asked, 7);
-        (
-            read.map(|toolchain| toolchain.installed),
-            op_calls(&self.fake) - before,
-        )
+        (read, op_calls(&self.fake) - before)
     }
 
     fn recorded(&self, file: &str) -> Vec<String> {
@@ -245,4 +250,20 @@ fn a_check_is_the_read_in_one_ssh_call_with_the_recorded_host_key_and_no_op_call
         assert!(argv.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
         assert_eq!(op_calls, 0, "{case}");
     }
+}
+
+#[test]
+fn the_lists_the_server_holds_come_through_the_read() {
+    let server = Server::new();
+    let file = r#"{"profiles":["desk"],"packages":["git"]}"#;
+    let out = format!("file {}\n{file}{WRITTEN}\n{LOCK}", file.len());
+    server.answers(&out, 0);
+
+    let (read, _) = server.read_whole();
+
+    let lists = ServerLists {
+        profiles: vec![Profile::Desk],
+        packages: vec![Package::try_from("git".to_owned()).unwrap()],
+    };
+    assert!(matches!(read.unwrap().lists, HeldLists::Recorded(held) if held == lists));
 }
