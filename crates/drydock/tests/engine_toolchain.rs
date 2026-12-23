@@ -563,6 +563,24 @@ fn a_run_over_what_a_killed_run_left_stores_it_first_then_records_the_lists_and_
 }
 
 #[test]
+fn a_new_server_whose_switch_failed_is_finished_by_the_same_command_with_the_lists_it_was_given() {
+    let world = World::in_memory();
+    let action = new_with(Some(&["desk"]), Some(&["jq"]));
+    world.set("toolchain-fails", "error: builder failed\n");
+    let failed = world.go_with(&action, &|| false);
+    assert_eq!(failed.ending, Ending::Failed);
+    world.unset("toolchain-fails");
+
+    let rerun = world.go_with(&action, &|| false);
+
+    assert_eq!(rerun.ending, Ending::Done);
+    assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
+    let calls = world.recorded("install-calls");
+    assert_eq!(calls.matches("toolchain\n").count(), 2, "{calls}");
+    assert!(!world.row().unwrap().record.making);
+}
+
+#[test]
 fn identity_sets_gits_name_and_email_in_admins_gitconfig_before_the_switch_and_keeps_the_rest() {
     type Case = (&'static str, fn() -> World, Action);
     let cases: [Case; 2] = [

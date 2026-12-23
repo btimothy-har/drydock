@@ -413,25 +413,26 @@ fn enter_with_good_values_plans_that_action_and_shows_the_planning_page() {
 
 #[test]
 fn a_plan_that_cannot_be_made_returns_to_the_form_with_its_values_and_the_message() {
-    // (what the engine refused with, the rows of the message under the form)
-    let table: [(&str, &[&str]); 1] = [(
+    let mut screen = form();
+    type_in(&mut screen, ["orchard", "sgp", ""]);
+    screen.key(key(KeyCode::Enter));
+
+    screen.on(Msg::ServerPlanned(Err(Error::failure(
         "1Password refused the read (op exit 1)",
-        &["  The plan could not be made: 1Password refused the read (op exit 1)"],
-    )];
-    for (said, message) in table {
-        let mut screen = form();
-        type_in(&mut screen, ["orchard", "sgp", ""]);
-        screen.key(key(KeyCode::Enter));
+    ))));
 
-        screen.on(Msg::ServerPlanned(Err(Error::failure(said))));
-
-        let tail = [&[""], message].concat();
-        assert_eq!(
-            text(&screen),
-            form_page("orchard", "sgp", "_", &tail),
-            "{said}"
-        );
-    }
+    assert_eq!(
+        text(&screen),
+        form_page(
+            "orchard",
+            "sgp",
+            "_",
+            &[
+                "",
+                "  The plan could not be made: 1Password refused the read (op exit 1)"
+            ]
+        )
+    );
 }
 
 // The form of orchard with the focus on the Profiles row.

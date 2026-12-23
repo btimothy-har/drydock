@@ -10,8 +10,8 @@ use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::Verb;
 use drydock_core::types::{Package, Profile};
 use engine_rig::{
-    NEW_DONE as DONE, REPLACE_MACHINE, World, half_made, orchard, orchard_in, orchard_name, story,
-    what_failed,
+    NEW_DONE as DONE, REPLACE_MACHINE, World, half_made, orchard, orchard_in, orchard_name,
+    state_text, story, what_failed,
 };
 
 const LOGIN_NOTE: &str = "to log in, run ssh admin@orchard";
@@ -106,14 +106,29 @@ fn a_server_new_over_a_made_server_is_refused_before_anything_is_done() {
     }
 }
 
+// The state left is older than the row's: a settle that ran before the refusal would put the
+// row's state over it, and a claim would write the vault mark beside it.
 #[test]
 fn the_refusal_of_a_made_server_leaves_a_folder_another_command_left_as_it_is() {
     let world = World::in_memory();
     world.go(&|| false);
-    world.leave_next_state();
+    let row = world.row().unwrap();
+    world.leave(
+        &state_text(row.state_serial - 1, &row.state_lineage, "older"),
+        &row.record,
+    );
     let folder = world.server_folder();
     let held = || {
-        ["terraform.tfstate", "record.json"].map(|file| std::fs::read(folder.join(file)).unwrap())
+        let mut files: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let text = std::fs::read_to_string(&path).unwrap();
+                (path.file_name().unwrap().to_owned(), text)
+            })
+            .collect();
+        files.sort();
+        files
     };
     let before = held();
 

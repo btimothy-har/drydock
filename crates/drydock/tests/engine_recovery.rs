@@ -193,10 +193,11 @@ fn a_creation_is_refused_while_the_tailnet_lists_a_machine_of_the_name_no_state_
     }
 }
 
-// The key and the device on record belong to the machine the state no longer holds: the run that
-// makes the machine again records the new machine's, not the old ones.
+// The key and the device on record belong to the machine the state no longer holds: the apply that
+// makes the machine again voids them, so a run that stops there stores neither, and the rerun
+// records the new machine's.
 #[test]
-fn a_run_that_makes_the_machine_again_records_the_new_machines_key_and_device() {
+fn a_run_that_makes_the_machine_again_forgets_the_old_key_and_device_then_records_the_new_ones() {
     const KEY_ONLY: &str = r#"[{"type":"tailscale_tailnet_key","name":"join"}]"#;
     const CREATE_MACHINE: &str = concat!(
         r#"{"type":"planned_change","change":{"resource":{"addr":"vultr_instance.server"},"action":"create"}}"#,
@@ -213,10 +214,16 @@ fn a_run_that_makes_the_machine_again_records_the_new_machines_key_and_device() 
     world.set("curl-out.devices", REJOINED);
     world.set("shows", "AAAAC3second");
     world.set("plan-summary", CREATE_MACHINE);
+    world.set("apply-settles", "");
 
-    let ran = world.go(&|| false);
+    world.go_asking_during(0);
 
-    assert_eq!(ran.ending, Ending::Done);
+    let stopped = world.row().unwrap().record;
+    assert_eq!((stopped.host_key, stopped.device_id), (None, None));
+
+    let rerun = world.go(&|| false);
+
+    assert_eq!(rerun.ending, Ending::Done);
     assert_eq!(
         world.host_key().as_deref(),
         Some("ssh-ed25519 AAAAC3second")
