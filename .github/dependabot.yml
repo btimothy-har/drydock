@@ -1,8 +1,8 @@
 version: 2
 
 # Each entry opens one pull request a week for everything it updates. The 5-day cooldown matches
-# the rule that nothing under 5 days old goes in (dev/check-crate-age.sh), so a pull request
-# passes that check.
+# dev/check-crate-age.sh for the crates Dependabot bumps; a newer crate that a bump pulls in can
+# still fail it, and the pull request then waits for the next run.
 updates:
   - package-ecosystem: cargo
     directory: /crates/drydock
