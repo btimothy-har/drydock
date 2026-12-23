@@ -1,11 +1,13 @@
 name: Update Nix pins
 
-# Once a week, moves the pinned Nix packages to the newest revisions at least 5 days old
-# (dev/update-flake-lock.sh) and keeps the branch automation/update-flake-lock at that change. Only
-# a schedule or a person starts it, so nothing a fork sends can.
+# Once a day, moves the pinned Nix packages to the newest revisions at least 3 days old
+# (dev/update-flake-lock.sh), checks the change (dev/check-pin-update.sh) and keeps the branch
+# automation/update-flake-lock at it. Only a schedule or a person starts it, so nothing a fork
+# sends can. It merges the change only when the repository variable UPDATE_FLAKE_LOCK_MERGE is
+# "true", which it is not unless the owner sets it.
 on:
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -24,6 +26,8 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      base: ${{ steps.base.outputs.sha }}
     permissions:
       contents: read
     steps:
@@ -31,6 +35,9 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      # The proposal is built on this commit, so the check and the commit see the same locks.
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
       # Only GitHub's own actions are allowed here, so Nix comes from its release, checked
       # against the hash pinned in recipe/server/pins.json.
       - name: Install Nix
@@ -45,6 +52,10 @@ jobs:
       - run: dev/update-flake-lock.sh
         env:
           GH_TOKEN: ${{ github.token }}
+      - run: dev/check-pin-update.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
       - run: |
           files=(server/flake.lock)
           if [ -f toolchain/flake.lock ]; then files+=(toolchain/flake.lock); fi
@@ -64,6 +75,8 @@ jobs:
     needs: update
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     permissions:
       contents: write
       actions: write
@@ -74,7 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ needs.update.outputs.base }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -91,6 +104,7 @@ jobs:
       # The commit is made first and the branch moved once, to it: a branch reset to the default
       # branch's head in between would show an open pull request as merged.
       - name: Commit the locks to the branch
+        id: commit
         if: steps.changed.outputs.changed == 'true'
         run: |
           base=$(git rev-parse HEAD)
@@ -100,8 +114,9 @@ jobs:
           done | jq -s .)
           tree=$(jq -n --arg base "$(git rev-parse 'HEAD^{tree}')" --argjson tree "$entries" '{base_tree: $base, tree: $tree}' |
             gh api "repos/$GH_REPO/git/trees" --input - --jq .sha)
-          commit=$(gh api "repos/$GH_REPO/git/commits" -f message="Move the pinned Nix packages to revisions at least 5 days old" \
+          commit=$(gh api "repos/$GH_REPO/git/commits" -f message="Move the pinned Nix packages to revisions at least 3 days old" \
             -f tree="$tree" -f "parents[]=$base" --jq .sha)
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
           if gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$BRANCH" -f sha="$commit" -F force=true >/dev/null
           else
@@ -111,3 +126,57 @@ jobs:
           gh workflow run container.yml --ref "$BRANCH"
           gh workflow run toolchain.yml --ref "$BRANCH"
           echo "Open the pull request: https://github.com/$GH_REPO/compare/$DEFAULT...$BRANCH?expand=1" >>"$GITHUB_STEP_SUMMARY"
+
+  # Off unless the owner sets the repository variable UPDATE_FLAKE_LOCK_MERGE to "true". It waits
+  # for the three dispatched runs on the proposed commit, opens the pull request when none is open
+  # and squash merges it only if that commit is still the branch's head and still sits on the
+  # default branch's head. A merge by this token starts no run on the default branch, so it
+  # dispatches them. It needs the setting "Allow GitHub Actions to create and approve pull
+  # requests" and a ruleset on the default branch that lets this token's change in.
+  merge:
+    needs: propose
+    if: needs.propose.outputs.commit != '' && vars.UPDATE_FLAKE_LOCK_MERGE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEFAULT: ${{ github.event.repository.default_branch }}
+      COMMIT: ${{ needs.propose.outputs.commit }}
+    steps:
+      - name: Wait for the checks of the proposed commit
+        run: |
+          deadline=$((SECONDS + 6000))
+          for workflow in ci.yml container.yml toolchain.yml; do
+            while :; do
+              run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event workflow_dispatch --json headSha,status,conclusion \
+                --jq "[.[] | select(.headSha == \"$COMMIT\")] | first // empty | .status + \" \" + .conclusion")
+              case $run in
+                "completed success") break ;;
+                completed*) echo "$workflow failed on $COMMIT: not merging" >&2; exit 1 ;;
+              esac
+              [ "$SECONDS" -lt "$deadline" ] || { echo "$workflow did not finish on $COMMIT in time: not merging" >&2; exit 1; }
+              sleep 30
+            done
+          done
+      - name: Open the pull request and merge it
+        run: |
+          parent=$(gh api "repos/$GH_REPO/commits/$COMMIT" --jq '.parents[0].sha')
+          [ "$parent" = "$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT" --jq .object.sha)" ] ||
+            { echo "$DEFAULT moved since $COMMIT was proposed: not merging" >&2; exit 1; }
+          # Only a pull request from this repository: a fork may use the same branch name.
+          list() { gh pr list --head "$BRANCH" --base "$DEFAULT" --state open --json number,headRepositoryOwner \
+            --jq "[.[] | select(.headRepositoryOwner.login == \"${GH_REPO%%/*}\")][0].number // empty"; }
+          number=$(list)
+          if [ -z "$number" ]; then
+            gh pr create --head "$BRANCH" --base "$DEFAULT" \
+              --title "Move the pinned Nix packages to revisions at least 3 days old" \
+              --body "The daily move of the pinned Nix packages. dev/check-pin-update.sh and the three workflows passed on this commit."
+            number=$(list)
+          fi
+          gh pr merge "$number" --squash --match-head-commit "$COMMIT"
+          for workflow in ci.yml container.yml toolchain.yml; do gh workflow run "$workflow" --ref "$DEFAULT"; done
