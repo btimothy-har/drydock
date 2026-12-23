@@ -20,7 +20,6 @@ fn home_of(servers: Servers) -> Home {
     let row = |name: &str, apps: &[&str]| ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
-        profiles: profiles(&["base", "private"]),
         apps: apps
             .iter()
             .map(|app| AppRow {
@@ -461,11 +460,11 @@ fn nothing_is_selected_off_the_cloud_tabs_home() {
 // The rows of HARBOR_AND_ORCHARD as drawn when the mark is not on them.
 const ROWS: [&str; 6] = [
     "  harbor            sgp 2 GB                                         offline",
-    "                    base, private",
+    "",
     "   ├ lantern        public   x.example.test               18080",
     "   └ tally          public   x.example.test               18080",
     "  orchard           sgp 2 GB                                         offline",
-    "                    base, private",
+    "",
 ];
 
 #[test]

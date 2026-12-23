@@ -368,7 +368,6 @@ pub(super) fn with_orchard() -> Home {
         servers: vec![ServerRow {
             name: "orchard".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
-            profiles: profiles(&["base", "private"]),
             apps: Vec::new(),
             ..ServerRow::default()
         }],
@@ -382,7 +381,7 @@ pub(super) fn with_orchard() -> Home {
 fn home_with_orchard() -> String {
     let rule = rule();
     let server = format!("> {:<18}{:<49}offline", "orchard", "sgp vc2-1c-2gb");
-    let profiles = format!("{:20}base, private", "");
+    let profiles = String::new();
     let mut top = vec![HEADER, &rule, HEAD, &server, &profiles];
     top.extend(TAIL);
     page(&top, BAR_WITH_ROWS)

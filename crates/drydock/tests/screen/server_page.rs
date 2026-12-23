@@ -4,10 +4,12 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::{Action, Installed};
-use drydock::screen::{Home, Msg, Screen, Selected, ServerLogin, Step};
+use drydock::model::ServerLists;
+use drydock::remote::HeldLists;
+use drydock::screen::{Home, Msg, Screen, Selected, ServerLogin, Step, Toolchain};
 use drydock_core::error::Error;
 use drydock_core::types::VolumeKind::Performance;
-use drydock_core::types::{DeployKey, Hostname, ServerName};
+use drydock_core::types::{DeployKey, Hostname, Profile, ServerName};
 
 use super::home::{HEADER, app, server, shown, volume};
 use super::new_server::orchard_plan;
@@ -15,6 +17,8 @@ use super::*;
 
 const PAGE_BAR: &str =
     "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
+// Without the server's lists `u` and `p` do nothing, and the bar does not name them.
+const UNREAD_BAR: &str = "Esc back   a add app   D destroy   q quit";
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
 const SCROLL_KEYS: &str = "Up/Down or j/k, PgUp/PgDn scroll";
@@ -30,8 +34,8 @@ const READING: [&str; 14] = [
     "  volume            data1 · 40 GB · performance",
     "",
     "  TOOLCHAIN         reading …",
-    "  profiles          base, private, runtime",
-    "  extra packages    none",
+    "  profiles          reading …",
+    "  extra packages    reading …",
     "  versions          reading …",
     "",
     "  APPS              ADDRESS                               PORT",
@@ -40,7 +44,7 @@ const READING: [&str; 14] = [
 ];
 
 fn reading_page() -> String {
-    page(&READING, PAGE_BAR)
+    page(&READING, UNREAD_BAR)
 }
 
 fn name(name: &str) -> ServerName {
@@ -56,7 +60,6 @@ fn orchard() -> Home {
             app("lantern", "public   lantern.example.test", 18081),
         ],
     );
-    orchard.profiles = profiles(&["base", "private", "runtime"]);
     orchard.host_key = Some(DeployKey::try_from(KEY.to_owned()).unwrap());
     Home {
         servers: vec![orchard],
@@ -88,15 +91,33 @@ fn opened(home: Home) -> Screen {
     screen
 }
 
-// The answer of the first read asked.
+// The lists file of a server that was given `runtime`.
+fn runtime() -> HeldLists {
+    HeldLists::Recorded(ServerLists {
+        profiles: vec![Profile::Runtime],
+        packages: vec![],
+    })
+}
+
+// The answer of the `read`th read asked.
+fn answer(read: u64, installed: Option<Installed>, lists: HeldLists) -> Msg {
+    Msg::ServerRead(read, Ok(Toolchain { installed, lists }))
+}
+
+// The answer of the first read asked, of a server with a toolchain given `runtime`.
 fn installed(at: Option<&str>, nixpkgs_date: Option<u64>) -> Msg {
-    Msg::ServerRead(
-        1,
-        Ok(Some(Installed {
-            at: at.map(str::to_owned),
-            nixpkgs_date,
-        })),
-    )
+    let switched = Installed {
+        at: at.map(str::to_owned),
+        nixpkgs_date,
+    };
+    answer(1, Some(switched), runtime())
+}
+
+// orchard's page after its first read answered.
+fn read_opened() -> Screen {
+    let mut screen = opened(orchard());
+    screen.on(installed(Some("23 Dec 15:27"), Some(PINNED)));
+    screen
 }
 
 enum Act {
@@ -197,12 +218,48 @@ fn the_toolchain_block_says_what_the_read_found() {
             ],
         ),
         (
+            "installed with packages",
+            answer(
+                1,
+                Some(Installed {
+                    at: None,
+                    nixpkgs_date: Some(PINNED),
+                }),
+                HeldLists::Installed(ServerLists {
+                    profiles: vec![Profile::Desk],
+                    packages: vec!["git".to_owned().try_into().unwrap()],
+                }),
+            ),
+            [
+                "  TOOLCHAIN         installed",
+                "  profiles          base, private, desk",
+                "  extra packages    git",
+                "  versions          29 Nov",
+                "",
+            ],
+        ),
+        (
             "not installed",
-            Msg::ServerRead(1, Ok(None)),
+            answer(1, None, HeldLists::Absent),
             [
                 "  TOOLCHAIN         not installed",
-                profiles,
-                packages,
+                "  profiles          no toolchain",
+                "  extra packages    no toolchain",
+                "",
+                apps,
+            ],
+        ),
+        (
+            "a lists file that is not valid",
+            answer(
+                1,
+                None,
+                HeldLists::Invalid("orchard:toolchain.json: unknown field `x`".to_owned()),
+            ),
+            [
+                "  TOOLCHAIN         not installed",
+                "  profiles          not valid: orchard:toolchain.json: unknown field `x`",
+                "  extra packages    not valid",
                 "",
                 apps,
             ],
@@ -212,8 +269,8 @@ fn the_toolchain_block_says_what_the_read_found() {
             Msg::ServerRead(1, Err(Error::failure("server unreachable"))),
             [
                 "  TOOLCHAIN         could not be reached",
-                profiles,
-                packages,
+                "  profiles          could not be reached",
+                "  extra packages    could not be reached",
                 "  versions          could not be reached",
                 "",
             ],
@@ -230,9 +287,7 @@ fn the_toolchain_block_says_what_the_read_found() {
 }
 
 #[test]
-fn the_page_says_the_records_packages_a_missing_volume_and_no_apps() {
-    let mut packages = orchard();
-    packages.servers[0].packages = "git, ripgrep".to_owned();
+fn the_page_says_a_missing_volume_and_no_apps() {
     let mut free = orchard();
     free.volumes[0].server = None;
     let mut no_apps = orchard();
@@ -240,13 +295,6 @@ fn the_page_says_the_records_packages_a_missing_volume_and_no_apps() {
     // (case, the Home, the row that differs from the reading page, what it says, the rows above
     // the blank ones)
     let table = [
-        (
-            "packages",
-            packages,
-            8,
-            "  extra packages    git, ripgrep",
-            14,
-        ),
         ("no volume", free, 4, "  volume            none", 14),
         ("no apps", no_apps, 12, "  No apps yet.", 13),
     ];
@@ -255,7 +303,7 @@ fn the_page_says_the_records_packages_a_missing_volume_and_no_apps() {
         let mut wanted = READING[..drawn].to_vec();
         wanted[row] = says;
 
-        assert_eq!(text(&opened(home)), page(&wanted, PAGE_BAR), "{case}");
+        assert_eq!(text(&opened(home)), page(&wanted, UNREAD_BAR), "{case}");
     }
 }
 
@@ -309,7 +357,7 @@ fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
     );
 
     // A read that leaves no versions row leaves one row fewer: the page still shows its end.
-    screen.on(Msg::ServerRead(1, Ok(None)));
+    screen.on(answer(1, None, HeldLists::Absent));
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[21], format!("  2 more above   {SCROLL_KEYS}"));
@@ -325,10 +373,10 @@ fn only_the_answer_to_the_last_read_asked_fills_the_page() {
     screen.key(key(KeyCode::Esc));
     screen.key(key(KeyCode::Enter));
 
-    screen.on(Msg::ServerRead(1, Ok(None)));
+    screen.on(answer(1, None, HeldLists::Absent));
 
     assert_eq!(text(&screen), reading_page());
-    screen.on(Msg::ServerRead(2, Ok(None)));
+    screen.on(answer(2, None, HeldLists::Absent));
     assert_eq!(
         rows(&screen, 80, 24)[6],
         "  TOOLCHAIN         not installed"
@@ -442,7 +490,7 @@ fn a_refused_plan_comes_back_to_the_page_with_its_note_and_no_new_read() {
 
 #[test]
 fn the_pages_keys_act_on_its_server_after_a_reload_puts_another_before_it() {
-    let mut screen = opened(orchard());
+    let mut screen = read_opened();
     let mut reloaded = orchard();
     let birch = server("birch", vec![]);
     reloaded.servers.insert(0, birch);
@@ -496,8 +544,8 @@ fn profile_list(at: usize, on: [bool; 7]) -> String {
 const RECORDED: [bool; 7] = [true, false, false, false, true, true, false];
 
 #[test]
-fn p_lists_the_profiles_the_record_holds_and_base_and_private_do_not_switch() {
-    let mut screen = opened(orchard());
+fn p_lists_the_profiles_the_server_holds_and_base_and_private_do_not_switch() {
+    let mut screen = read_opened();
 
     assert!(is_stay(screen.key(press('p'))));
 
@@ -512,7 +560,7 @@ fn p_lists_the_profiles_the_record_holds_and_base_and_private_do_not_switch() {
 
 #[test]
 fn enter_on_the_list_asks_the_plan_of_the_toolchain_with_exactly_the_marked_profiles() {
-    let mut screen = opened(orchard());
+    let mut screen = read_opened();
     screen.key(press('p'));
     for _ in 0..5 {
         screen.key(key(KeyCode::Down));
@@ -542,7 +590,7 @@ fn enter_on_the_list_asks_the_plan_of_the_toolchain_with_exactly_the_marked_prof
 
 #[test]
 fn esc_on_the_list_goes_back_to_the_page_and_reads_the_server_again() {
-    let mut screen = opened(orchard());
+    let mut screen = read_opened();
     screen.key(press('p'));
 
     let step = screen.key(key(KeyCode::Esc));
@@ -568,7 +616,7 @@ fn a_refused_toolchain_plan_from_the_list_comes_back_to_the_page_with_why() {
 
 #[test]
 fn esc_on_the_plan_of_the_list_goes_back_to_the_page_and_reads_the_server_again() {
-    let mut screen = opened(orchard());
+    let mut screen = read_opened();
     screen.key(press('p'));
     screen.key(key(KeyCode::Enter));
     screen.on(Msg::ServerPlanned(Ok(orchard_plan())));
@@ -624,5 +672,39 @@ fn once_the_server_is_gone_the_screen_shows_cloud() {
         assert!(is_stay(step), "{case}");
         assert_eq!(shown[0], HEADER, "{case}");
         assert_eq!(shown[3], "> No servers yet.", "{case}");
+    }
+}
+
+#[test]
+fn p_and_u_do_nothing_and_the_bar_names_them_only_once_the_read_found_lists_it_can_use() {
+    let reading = None;
+    let unreachable = Some(Msg::ServerRead(1, Err(Error::failure("unreachable"))));
+    let invalid = Some(answer(1, None, HeldLists::Invalid("boom".to_owned())));
+    // (case, what the page heard, the bar then)
+    let table = [
+        ("reading", reading, UNREAD_BAR),
+        ("unreachable", unreachable, UNREAD_BAR),
+        ("a lists file that is not valid", invalid, UNREAD_BAR),
+        (
+            "lists",
+            Some(installed(Some("23 Dec 15:27"), Some(PINNED))),
+            PAGE_BAR,
+        ),
+    ];
+
+    for (case, heard, bar) in table {
+        let mut screen = opened(orchard());
+        if let Some(msg) = heard {
+            screen.on(msg);
+        }
+
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(shown[23].trim(), bar, "{case}");
+        if bar == UNREAD_BAR {
+            for letter in ['p', 'u'] {
+                assert!(is_stay(screen.key(press(letter))), "{case}: {letter}");
+                assert_eq!(rows(&screen, 80, 24), shown, "{case}: {letter}");
+            }
+        }
     }
 }

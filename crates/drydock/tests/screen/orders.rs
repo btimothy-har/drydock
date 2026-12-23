@@ -111,7 +111,6 @@ fn orchard() -> Home {
         servers: vec![ServerRow {
             name: "orchard".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
-            profiles: profiles(&["base", "private"]),
             apps: Vec::new(),
             ..ServerRow::default()
         }],
@@ -136,7 +135,6 @@ fn ran_home() -> Home {
     home.servers.push(ServerRow {
         name: "harbor".to_owned(),
         address: "sgp vc2-1c-2gb".to_owned(),
-        profiles: profiles(&["base", "private"]),
         apps: Vec::new(),
         ..ServerRow::default()
     });

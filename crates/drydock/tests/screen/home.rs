@@ -35,7 +35,6 @@ pub(super) fn server(name: &str, apps: Vec<AppRow>) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
-        profiles: profiles(&["base", "private"]),
         apps,
         region: "sgp".to_owned(),
         size: "vc2-1c-2gb".to_owned(),
@@ -100,7 +99,7 @@ pub(super) fn orchard_page() -> String {
             &rule,
             HEAD,
             "> orchard           sgp 2 GB                                         offline",
-            "                    base, private",
+            "",
             "   ├ tally          private  tally.example-tailnet.ts.net 18080",
             "   └ lantern        public   lantern.example.test         18081",
             "",

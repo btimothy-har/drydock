@@ -15,7 +15,7 @@ use drydock::op::Approvals;
 use drydock::operator::read_item;
 use drydock::screen::{Home, read_home};
 use drydock::store::{ServerRow, Snapshot, VolumeRow, Want};
-use drydock_core::types::{DeployKey, Package, Profile, VolumeName};
+use drydock_core::types::{DeployKey, VolumeName};
 use serde_json::json;
 
 use screen_rig::{
@@ -49,21 +49,11 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
     }
 }
 
-// Each server as `name|address|profiles`, its apps after it as `  name|address|port`.
+// Each server as `name|address`, its apps after it as `  name|address|port`.
 fn rows(home: &Home) -> Vec<String> {
     let mut rows = Vec::new();
     for server in &home.servers {
-        rows.push(format!(
-            "{}|{}|{}",
-            server.name,
-            server.address,
-            server
-                .profiles
-                .iter()
-                .map(|p| p.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-        ));
+        rows.push(format!("{}|{}", server.name, server.address));
         for app in &server.apps {
             rows.push(format!("  {}|{}|{}", app.name, app.address, app.port));
         }
@@ -76,28 +66,21 @@ fn bare() -> ServerFile {
 }
 
 #[test]
-fn home_lists_each_server_with_the_region_size_and_profiles_it_was_made_with_in_name_order() {
-    let mut desk = bare();
-    desk.profiles = vec![Profile::Development, Profile::Desk];
+fn home_lists_each_server_with_the_region_and_size_it_was_made_with_in_name_order() {
     let cases = [
         (
             "one server",
             vec![("orchard", bare())],
-            vec!["orchard|region sgp, size vc2-1c-2gb|base, private"],
+            vec!["orchard|region sgp, size vc2-1c-2gb"],
         ),
         ("no servers", vec![], vec![]),
         (
             "servers in the order of their names",
             vec![("orchard", bare()), ("harbor", bare())],
             vec![
-                "harbor|region sgp, size vc2-1c-2gb|base, private",
-                "orchard|region sgp, size vc2-1c-2gb|base, private",
+                "harbor|region sgp, size vc2-1c-2gb",
+                "orchard|region sgp, size vc2-1c-2gb",
             ],
-        ),
-        (
-            "a server with profiles of its own",
-            vec![("orchard", desk)],
-            vec!["orchard|region sgp, size vc2-1c-2gb|base, private, development, desk"],
         ),
     ];
 
@@ -109,24 +92,17 @@ fn home_lists_each_server_with_the_region_size_and_profiles_it_was_made_with_in_
 }
 
 #[test]
-fn a_servers_row_carries_its_region_size_packages_and_host_key_for_its_page() {
+fn a_servers_row_carries_its_region_size_and_host_key_for_its_page() {
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
     let mut orchard = bare();
-    orchard.packages = ["git", "ripgrep"]
-        .map(|p| Package::try_from(p.to_owned()).unwrap())
-        .to_vec();
     orchard.host_key = Some(DeployKey::try_from(key.to_owned()).unwrap());
 
     let home = Home::from_snapshot(&snapshot(true, &[("orchard", orchard)]), "drydock");
 
     let row = &home.servers[0];
     assert_eq!(
-        (
-            row.region.as_str(),
-            row.size.as_str(),
-            row.packages.as_str()
-        ),
-        ("sgp", "vc2-1c-2gb", "git, ripgrep")
+        (row.region.as_str(), row.size.as_str()),
+        ("sgp", "vc2-1c-2gb")
     );
     assert_eq!(row.host_key.as_ref().map(|k| k.as_str()), Some(key));
 }
@@ -251,10 +227,7 @@ fn reading_home_is_one_load_of_what_the_store_holds_and_nothing_else() {
 
     let home = Home::read(&store, "drydock").unwrap();
 
-    assert_eq!(
-        rows(&home),
-        ["orchard|region sgp, size vc2-1c-2gb|base, private"]
-    );
+    assert_eq!(rows(&home), ["orchard|region sgp, size vc2-1c-2gb"]);
     assert_eq!(
         (store.calls(), store.wants()),
         (vec!["load"], vec![Want::default()])
@@ -308,10 +281,7 @@ fn the_operator_item_is_read_before_the_store_and_the_home_names_the_vault_of_th
         .unwrap();
 
     assert_eq!(home.vault, "ops");
-    assert_eq!(
-        rows(&home),
-        ["orchard|region sgp, size vc2-1c-2gb|base, private"]
-    );
+    assert_eq!(rows(&home), ["orchard|region sgp, size vc2-1c-2gb"]);
     assert!(item.field("vultr api key").is_ok());
     assert_eq!((op_calls(&fake), store.loads(), waited), (2, 1, false));
 }

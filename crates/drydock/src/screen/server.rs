@@ -6,14 +6,12 @@ use crossterm::event::KeyCode;
 use drydock_core::paths::ADMIN_USER;
 use drydock_core::types::{DeployKey, ServerName};
 
-use crate::engine::Installed;
-use crate::engine::toolchain::words;
 use crate::toolchain_pin::date_of;
 
 use super::draw::{TEXT_WIDTH, broken, kind_word, right_aligned, rule, table_row, wrapped};
 use super::local::{Profiles, Purpose, row};
 use super::scroll::Scroll;
-use super::{Msg, Page, Screen, Step, Tab};
+use super::{Msg, Page, Screen, Step, Tab, Toolchain};
 
 /// What the read of a server's toolchain logs in to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +28,7 @@ pub struct ServerLogin {
 enum Read {
     Reading,
     Unreachable,
-    /// `None`: no toolchain switch has ended well on the server.
-    Done(Option<Installed>),
+    Done(Toolchain),
 }
 
 pub(super) struct ServerPage {
@@ -43,6 +40,16 @@ pub(super) struct ServerPage {
 }
 
 const BAR: &str = "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
+// While the server's lists are not known, or not valid, `u` and `p` do nothing.
+const BAR_UNREAD: &str = "Esc back   a add app   D destroy   q quit";
+
+impl ServerPage {
+    /// Whether the page's read gives `u` and `p` something to act on: the server answered, and
+    /// what it holds of its lists is valid.
+    fn actable(&self) -> bool {
+        matches!(&self.read, Read::Done(read) if read.usable())
+    }
+}
 
 impl Screen {
     /// Whether Cloud shows the server page.
@@ -105,13 +112,15 @@ impl Screen {
                 Step::Stay
             }
             (_, Some('q')) => Step::Quit,
+            (_, Some('p' | 'u')) if !self.opened.as_ref().is_some_and(ServerPage::actable) => {
+                Step::Stay
+            }
             (_, Some('p')) => {
                 if let Some(page) = &self.opened
-                    && let Some(row) =
-                        (self.home.servers.iter()).find(|s| s.name == page.name.as_str())
+                    && let Read::Done(read) = &page.read
                 {
                     let purpose = Purpose::Server(page.name.clone());
-                    self.page = Page::Profiles(Profiles::new(purpose, &row.profiles));
+                    self.page = Page::Profiles(Profiles::new(purpose, read.held()));
                 }
                 Step::Stay
             }
@@ -146,7 +155,11 @@ impl Screen {
         let header = right_aligned(" drydock ─ cloud server", page.name.as_str());
         let mut rows = vec![rule()];
         rows.extend(page.scroll.window(self.server_body(), true));
-        Some((header, rows, BAR.to_owned()))
+        let bar = match page.actable() {
+            true => BAR,
+            false => BAR_UNREAD,
+        };
+        Some((header, rows, bar.to_owned()))
     }
 
     // What the page holds under its rule, before it is scrolled.
@@ -170,31 +183,36 @@ impl Screen {
         rows.extend(row("login", &format!("ssh {ADMIN_USER}@{}", server.name)));
         rows.extend(row("volume", &volume));
         rows.push(String::new());
-        let (head, versions) = match &page.read {
-            Read::Reading => ("reading …".to_owned(), Some("reading …".to_owned())),
+        let (head, versions, profiles, packages) = match &page.read {
+            Read::Reading => {
+                let said = "reading …".to_owned();
+                (said.clone(), Some(said.clone()), said.clone(), said)
+            }
             Read::Unreachable => {
                 let said = "could not be reached".to_owned();
-                (said.clone(), Some(said))
+                (said.clone(), Some(said.clone()), said.clone(), said)
             }
-            Read::Done(None) => ("not installed".to_owned(), None),
-            Read::Done(Some(installed)) => (
-                installed
-                    .at
-                    .as_ref()
-                    .map_or_else(|| "installed".to_owned(), |at| format!("installed {at}")),
-                Some((installed.nixpkgs_date).map_or_else(|| "unknown".to_owned(), date_of)),
-            ),
+            Read::Done(read) => {
+                let (profiles, packages) = read.lists_words();
+                match &read.installed {
+                    None => ("not installed".to_owned(), None, profiles, packages),
+                    Some(installed) => (
+                        installed
+                            .at
+                            .as_ref()
+                            .map_or_else(|| "installed".to_owned(), |at| format!("installed {at}")),
+                        Some(
+                            (installed.nixpkgs_date).map_or_else(|| "unknown".to_owned(), date_of),
+                        ),
+                        profiles,
+                        packages,
+                    ),
+                }
+            }
         };
         rows.extend(row("TOOLCHAIN", &head));
-        rows.extend(row(
-            "profiles",
-            &words(server.profiles.iter().map(|p| p.as_str())),
-        ));
-        let packages = match server.packages.as_str() {
-            "" => "none",
-            listed => listed,
-        };
-        rows.extend(row("extra packages", packages));
+        rows.extend(row("profiles", &profiles));
+        rows.extend(row("extra packages", &packages));
         if let Some(versions) = versions {
             rows.extend(row("versions", &versions));
         }

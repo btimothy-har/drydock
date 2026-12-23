@@ -10,7 +10,6 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 
 use crate::cloudflare;
-use crate::engine::toolchain::words;
 use crate::op::SSH_KEY_ITEM;
 use crate::operator::{DEFAULT_REGION, DEFAULT_SIZE};
 use crate::vendor::Check;
@@ -528,7 +527,7 @@ fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
         table.push(format!(
             "  {}{}",
             " ".repeat(18),
-            clipped(&words(server.profiles.iter().map(|p| p.as_str())), 58)
+            clipped(&server.profiles_line(), 58)
         ));
         for (i, app) in server.apps.iter().enumerate() {
             let branch = if i + 1 == server.apps.len() {
