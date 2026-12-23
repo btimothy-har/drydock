@@ -2,6 +2,7 @@
 //! then `online` or `offline`.
 
 use drydock::screen::{Home, Msg, Screen, ServerLogin};
+use drydock_core::error::Error;
 use drydock_core::types::{DeployKey, Hostname, ServerName};
 
 use super::home::server;
@@ -35,7 +36,11 @@ fn states(screen: &Screen) -> Vec<String> {
 }
 
 fn answer(login: &ServerLogin, online: bool) -> Msg {
-    Msg::ServerChecked(login.read, login.server.clone(), online)
+    let read = match online {
+        true => Ok(None),
+        false => Err(Error::failure("server unreachable")),
+    };
+    Msg::ServerChecked(login.read, login.server.clone(), read)
 }
 
 #[test]

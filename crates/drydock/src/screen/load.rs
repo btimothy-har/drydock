@@ -54,6 +54,7 @@ impl Home {
                     address: format!("region {}, size {}", record.region, record.size),
                     profiles: applied(record),
                     state: String::new(),
+                    installed: None,
                     apps: record
                         .apps
                         .iter()

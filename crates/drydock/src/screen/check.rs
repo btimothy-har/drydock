@@ -43,13 +43,15 @@ impl Screen {
 
     /// The answer of the newest check of a server is heard; any other message goes on.
     pub(super) fn check_on(&mut self, msg: Msg) -> Option<Msg> {
-        let Msg::ServerChecked(number, server, online) = msg else {
+        let Msg::ServerChecked(number, server, read) = msg else {
             return Some(msg);
         };
         if self.checks.get(server.as_str()) == Some(&number)
             && let Some(row) = (self.home.servers.iter_mut()).find(|s| s.name == server.as_str())
         {
-            row.state = (if online { ONLINE } else { OFFLINE }).to_owned();
+            row.state = (if read.is_ok() { ONLINE } else { OFFLINE }).to_owned();
+            // What the check read stays with the row: the screen learns the toolchain here.
+            row.installed = read.ok();
         }
         None
     }

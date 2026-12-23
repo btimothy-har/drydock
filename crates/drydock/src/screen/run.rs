@@ -275,7 +275,7 @@ fn start_check_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, lo
     workers.spawn(move |cancel| {
         let msg = match held.get(|| read_item(&client(&approvals, Some(&cancel)))) {
             Ok(item) => check_server_action(&Runner::mac().with_cancel(&cancel), &item, &login),
-            Err(_) => Msg::ServerChecked(login.read, login.server, false),
+            Err(error) => Msg::ServerChecked(login.read, login.server, Err(error)),
         };
         let _ = tx.send(msg);
     });

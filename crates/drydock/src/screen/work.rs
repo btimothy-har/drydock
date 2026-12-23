@@ -29,8 +29,21 @@ const READ_WINDOW: Duration = Duration::from_secs(60);
 /// Reads the toolchain of `login`'s server over its admin login, and says when it was installed
 /// in this Mac's time: exactly one `Msg::ServerRead`.
 pub fn read_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
-    let read = item
-        .field("admin key")
+    Msg::ServerRead(login.read, read_installed(runner, item, login))
+}
+
+/// The same read, as the check of the server's row: exactly one `Msg::ServerChecked`. The server
+/// is online when the login and the read worked.
+pub fn check_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
+    Msg::ServerChecked(
+        login.read,
+        login.server.clone(),
+        read_installed(runner, item, login),
+    )
+}
+
+fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<Option<Installed>> {
+    item.field("admin key")
         .and_then(|key| {
             let admin = Login::start(
                 runner,
@@ -46,26 +59,7 @@ pub fn read_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> 
                 at: local_time(runner, switched.at.to_string()),
                 nixpkgs_date: switched.lock.as_deref().and_then(date),
             })
-        });
-    Msg::ServerRead(login.read, read)
-}
-
-/// Whether `login`'s server answers the admin login, with the host key on record: exactly one
-/// `Msg::ServerChecked`, and one ssh call.
-pub fn check_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
-    let online = item
-        .field("admin key")
-        .and_then(|key| {
-            Login::start(
-                runner,
-                key,
-                &login.host,
-                login.host_key.as_ref(),
-                READ_WINDOW,
-            )
         })
-        .is_ok_and(|admin| Remote::new(&admin).answers());
-    Msg::ServerChecked(login.read, login.server.clone(), online)
 }
 
 /// The rows of `wanted`, read from Vultr with the operator item's key.

@@ -101,6 +101,9 @@ pub struct ServerRow {
     /// record's), as Home says them.
     pub profiles: Vec<Profile>,
     pub state: String,
+    /// What the last check of the server read of its toolchain: `None` before an answer or when
+    /// the check failed, `Some(None)` when no switch ended well there.
+    pub installed: Option<Option<Installed>>,
     pub apps: Vec<AppRow>,
     /// The region and the plan the server was made with.
     pub region: String,
@@ -180,9 +183,10 @@ pub enum Msg {
     /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`):
     /// `None` when no switch ended well there.
     ServerRead(u64, Result<Option<Installed>>),
-    /// Whether a server answered a login, with the check's number (`ServerLogin::read`) and the
-    /// server it was for.
-    ServerChecked(u64, ServerName, bool),
+    /// What the check of a server's row read of its toolchain, as `ServerRead` has it, with the
+    /// check's number (`ServerLogin::read`) and the server it was for; a read that failed is an
+    /// offline server.
+    ServerChecked(u64, ServerName, Result<Option<Installed>>),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
