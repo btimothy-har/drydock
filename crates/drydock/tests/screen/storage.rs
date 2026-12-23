@@ -39,7 +39,7 @@ fn home_lists_a_held_and_a_free_volume_under_the_servers_with_size_kind_and_serv
             &rule,
             HEAD,
             "> orchard           sgp 2 GB                                         offline",
-            "                    base, private",
+            "",
             "   └ tally          private  tally.example-tailnet.ts.net 18080",
             "",
             VOLUMES_HEAD,

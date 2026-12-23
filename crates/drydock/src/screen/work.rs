@@ -21,7 +21,7 @@ use crate::store::Store;
 use crate::toolchain_pin::date;
 use crate::vendor::{Listed, Vendors};
 
-use super::{Cloudflare, HeldItem, Home, Msg, ServerLogin, Wanted, read_home};
+use super::{Cloudflare, HeldItem, Home, Msg, ServerLogin, Toolchain, Wanted, read_home};
 
 // How long the read's login holds the admin key: one call.
 const READ_WINDOW: Duration = Duration::from_secs(60);
@@ -42,7 +42,7 @@ pub fn check_server_action(runner: &Runner, item: &Item, login: &ServerLogin) ->
     )
 }
 
-fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<Option<Installed>> {
+fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<Toolchain> {
     item.field("admin key")
         .and_then(|key| {
             let admin = Login::start(
@@ -54,11 +54,12 @@ fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<O
             )?;
             Remote::new(&admin).read_toolchain()
         })
-        .map(|found| {
-            found.switched.map(|switched| Installed {
+        .map(|found| Toolchain {
+            installed: found.switched.map(|switched| Installed {
                 at: local_time(runner, switched.at.to_string()),
                 nixpkgs_date: switched.lock.as_deref().and_then(date),
-            })
+            }),
+            lists: found.lists,
         })
 }
 

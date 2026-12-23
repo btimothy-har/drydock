@@ -1,9 +1,11 @@
 //! The STATE of a server on the Cloud list: `checking …` until the check of its login answers,
 //! then `online` or `offline`.
 
-use drydock::screen::{Home, Msg, Screen, ServerLogin};
+use drydock::model::ServerLists;
+use drydock::remote::HeldLists;
+use drydock::screen::{Home, Msg, Screen, ServerLogin, Toolchain};
 use drydock_core::error::Error;
-use drydock_core::types::{DeployKey, Hostname, ServerName};
+use drydock_core::types::{DeployKey, Hostname, Profile, ServerName};
 
 use super::home::server;
 use super::*;
@@ -37,7 +39,10 @@ fn states(screen: &Screen) -> Vec<String> {
 
 fn answer(login: &ServerLogin, online: bool) -> Msg {
     let read = match online {
-        true => Ok(None),
+        true => Ok(Toolchain {
+            installed: None,
+            lists: HeldLists::Absent,
+        }),
         false => Err(Error::failure("server unreachable")),
     };
     Msg::ServerChecked(login.read, login.server.clone(), read)
@@ -82,4 +87,48 @@ fn a_reload_checks_again_and_an_answer_of_an_older_check_is_not_heard() {
     assert_eq!(states(&screen), ["checking …", "checking …"]);
     screen.on(answer(&second[0], false));
     assert_eq!(states(&screen), ["offline", "checking …"]);
+}
+
+#[test]
+fn the_line_under_a_server_says_what_its_check_read_of_its_profiles() {
+    let desk = HeldLists::Recorded(ServerLists {
+        profiles: vec![Profile::Desk],
+        packages: vec![],
+    });
+    // (case, what the check read, the line under orchard)
+    let table = [
+        ("not answered", None, ""),
+        ("lists", Some(Ok(desk)), "base, private, desk"),
+        ("no toolchain", Some(Ok(HeldLists::Absent)), "no toolchain"),
+        (
+            "a file that is not valid",
+            Some(Ok(HeldLists::Invalid("unknown field `x`".to_owned()))),
+            "not valid: unknown field `x`",
+        ),
+        (
+            "offline",
+            Some(Err(Error::failure("server unreachable"))),
+            "",
+        ),
+    ];
+
+    for (case, read, line) in table {
+        let mut screen = unlock();
+        screen.on(Msg::Unlocked(Ok(Some(fleet()))));
+        let logins = screen.take_checks();
+        if let Some(read) = read {
+            let read = read.map(|lists| Toolchain {
+                installed: None,
+                lists,
+            });
+            screen.on(Msg::ServerChecked(logins[0].read, name("orchard"), read));
+        }
+
+        let shown = rows(&screen, 80, 24);
+        let at = shown
+            .iter()
+            .position(|row| row.contains("orchard"))
+            .unwrap();
+        assert_eq!(shown[at + 1].trim(), line, "{case}");
+    }
 }

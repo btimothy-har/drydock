@@ -9,7 +9,6 @@ use drydock_core::error::Result;
 use drydock_core::process::Runner;
 
 use crate::cloudflare::{self, Zones};
-use crate::engine::toolchain::{applied, words};
 use crate::model::App;
 use crate::op::{Item, OpClient};
 use crate::store::{Snapshot, Store, Want};
@@ -52,9 +51,8 @@ impl Home {
                 ServerRow {
                     name: name.to_string(),
                     address: format!("region {}, size {}", record.region, record.size),
-                    profiles: applied(record),
                     state: String::new(),
-                    installed: None,
+                    toolchain: None,
                     apps: record
                         .apps
                         .iter()
@@ -62,7 +60,6 @@ impl Home {
                         .collect(),
                     region: record.region.to_string(),
                     size: record.size.to_string(),
-                    packages: words(record.packages.iter().map(|p| p.as_str())),
                     host_key: record.host_key.clone(),
                 }
             })

@@ -25,7 +25,6 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
-        profiles: profiles(&["base", "private"]),
         apps: apps
             .iter()
             .map(|app| AppRow {

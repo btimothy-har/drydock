@@ -85,7 +85,10 @@ impl Server {
             panic!("the read answers with anything but its read");
         };
         assert_eq!(asked, 7);
-        (read, op_calls(&self.fake) - before)
+        (
+            read.map(|toolchain| toolchain.installed),
+            op_calls(&self.fake) - before,
+        )
     }
 
     fn recorded(&self, file: &str) -> Vec<String> {

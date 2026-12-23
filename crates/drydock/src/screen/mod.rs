@@ -30,18 +30,19 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{DeployKey, Hostname, Port, Profile, ServerName, VolumeKind, Zone};
+use drydock_core::types::{DeployKey, Hostname, Port, ServerName, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
 use crate::cloudflare::Outcome;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Installed, Mac, ThisMac, VolumeAction};
+use crate::engine::{Action, Mac, ThisMac, VolumeAction};
 use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
 use agent::Agent;
+pub use check::Toolchain;
 use cloudflare_page::{CloudflarePage, Heard};
 use form::Form;
 pub use load::{HeldItem, read_home};
@@ -97,19 +98,14 @@ pub enum Cloudflare {
 pub struct ServerRow {
     pub name: String,
     pub address: String,
-    /// The profiles the server's record asks its toolchain to have (`base`, `private`, then the
-    /// record's), as Home says them.
-    pub profiles: Vec<Profile>,
     pub state: String,
-    /// What the last check of the server read of its toolchain: `None` before an answer or when
-    /// the check failed, `Some(None)` when no switch ended well there.
-    pub installed: Option<Option<Installed>>,
+    /// What the last check of the server read of its toolchain: `None` before an answer and when
+    /// the check failed. The screen knows a server's lists from this alone.
+    pub toolchain: Option<Toolchain>,
     pub apps: Vec<AppRow>,
     /// The region and the plan the server was made with.
     pub region: String,
     pub size: String,
-    /// The record's extra packages, as Home says them; empty when there are none.
-    pub packages: String,
     /// The host key the record holds, which a login to the server trusts.
     pub host_key: Option<DeployKey>,
 }
@@ -180,13 +176,12 @@ pub enum Msg {
     /// How the run of this Mac's plan ended: this Mac read again, or why the run was refused
     /// before any step started, or why this Mac could not be read back (after `Finished`).
     MacRan(Result<ThisMac>),
-    /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`):
-    /// `None` when no switch ended well there.
-    ServerRead(u64, Result<Option<Installed>>),
+    /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`).
+    ServerRead(u64, Result<Toolchain>),
     /// What the check of a server's row read of its toolchain, as `ServerRead` has it, with the
     /// check's number (`ServerLogin::read`) and the server it was for; a read that failed is an
     /// offline server.
-    ServerChecked(u64, ServerName, Result<Option<Installed>>),
+    ServerChecked(u64, ServerName, Result<Toolchain>),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
