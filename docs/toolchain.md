@@ -35,7 +35,7 @@ Then run the same command again.
 
 The plan shows the step as the row `git: <name> <<email>>`, just before the toolchain is switched. drydock writes `~/.gitconfig` only when a value changes. On your Mac, if `~/.gitconfig` is a link, as an earlier Home Manager setup leaves it, drydock first replaces it with a plain file with the same settings.
 
-No profile sets up commit signing. To sign your commits on your Mac, set it up in the 1Password app, which adds its own settings to your `~/.gitconfig`; drydock keeps them. Servers don't sign.
+No profile sets up commit signing. To sign your commits on your Mac, set it up in the 1Password app, but don't use its "Edit Automatically": that writes to `~/.config/git/config`, which the toolchain keeps read-only, and it fails. Copy the app's snippet into your `~/.gitconfig` instead; drydock keeps what is in it. To have git check signatures locally, set `gpg.ssh.allowedSignersFile` there to a file of your own. Servers don't sign.
 
 ## The packages' versions
 
@@ -95,16 +95,18 @@ drydock shows the plan, waits for `y`, and switches your account's Home Manager 
 
 If drydock is stopped during a switch, the switch keeps running. Until it ends, the next run says so and asks you to run the same command again when it ends.
 
-Your Mac's lists are kept in the item `mac <name>`, where `<name>` is your Mac's local host name (System Settings › General › Sharing) in lowercase. drydock makes the item the first time. With no profile given then, the Mac gets `base` only. Each Mac has its own item, so two Macs that share a vault keep their own lists. An item titled `mac` alone, from an earlier drydock, is ignored. If your Mac has no local host name, or one that isn't letters, digits and dashes, 63 at most, the plan stops and says so.
+Your Mac's lists are kept in a file on your Mac, `$XDG_CONFIG_HOME/drydock/toolchain.json`, or `~/.config/drydock/toolchain.json` if `XDG_CONFIG_HOME` isn't set to an absolute path. Nothing of your Mac is kept in 1Password: `drydock toolchain --local` makes no `op` call. drydock makes the file the first time, readable by you only, and writes it whole each time the lists change. With no profile given then, the Mac gets `base` only. The plan row `record lists: <file>` shows when drydock would write it.
 
-The item holds `profiles` and `packages` in its section `machine`, as on a server. For `private`, you can add fields to its section `private`:
+The file is one JSON object. You can edit it, then run `drydock toolchain --local`:
 
 | Field | Value |
 |---|---|
-| `port` | the port the ssh server listens on; `2222` without it |
-| `forwards` | the places an ssh login may forward to, as `host:port` or `host:*` with a literal host, separated by commas; none without it |
+| `profiles` | the profiles besides `base`, as a list of names, such as `["desk"]` |
+| `packages` | the extra packages, as a list of names |
+| `port` | with `private`: the port the ssh server listens on, as a number; `2222` without it |
+| `forwards` | with `private`: the places an ssh login may forward to, as a list of `host:port` or `host:*` with a literal host; none without it |
 
-drydock never makes these fields, and removes one left empty the next time it writes the item.
+drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it.
 
 ## Old versions
 
