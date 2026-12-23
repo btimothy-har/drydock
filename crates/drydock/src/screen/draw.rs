@@ -16,8 +16,8 @@ use crate::vendor::Check;
 
 use super::form::{CLOUDFLARE, Form, HINTS, LABELS, MASKED};
 use super::{
-    Agent, Cloudflare, Home, Page, Screen, Selected, Tab, Unlock, VolumeRow, draw_plan_run,
-    draw_server,
+    Agent, Cloudflare, Home, Page, Profiles, Screen, Selected, Tab, Unlock, VolumeRow,
+    draw_plan_run, draw_server,
 };
 
 const WIDTH: u16 = 80;
@@ -85,21 +85,23 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
     }
     let height = area.height;
     // The pick list alone uses a terminal wider than 80: its rows and both rules go to the width.
-    let width = if matches!(screen.page, Page::Pick(_)) && !screen.help {
+    let width = if matches!(screen.shown(), Page::Pick(_)) && !screen.help {
         area.width
     } else {
         WIDTH
     };
     let vault = format!("vault {}", screen.home.vault);
     // The header, what lies between it and the bottom rule, and the key bar.
-    let (header, body, bar) = match &screen.page {
-        _ if screen.tab == Tab::Local => (
+    let (header, body, bar) = match screen.shown() {
+        Page::Local => (
             tab_header(Tab::Local, "this Mac"),
-            vec![
-                rule(),
-                "  This Mac's toolchain will be shown here.".to_owned(),
-            ],
-            "Tab cloud   q quit".to_owned(),
+            screen.local_rows(),
+            screen.local_bar().to_owned(),
+        ),
+        Page::Profiles(list) => (
+            " drydock ─ profiles of this Mac".to_owned(),
+            list.rows(),
+            Profiles::BAR.to_owned(),
         ),
         Page::Unlock(unlock) => (
             tab_header(Tab::Cloud, &vault),
@@ -147,7 +149,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         Page::Run(run) => (
             draw_plan_run::run_header(run),
             draw_plan_run::run_rows(run),
-            draw_plan_run::run_bar(run).to_owned(),
+            draw_plan_run::run_bar(run),
         ),
         Page::Agent(agent) => (agent.header(), agent.rows(), Agent::BAR.to_owned()),
         Page::Cloudflare(page) => (
@@ -158,7 +160,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
     };
     let (body, bar) = if screen.help {
         (
-            match &screen.page {
+            match screen.shown() {
                 Page::Agent(_) => Agent::help_rows(),
                 page => draw_plan_run::help_rows(page),
             },

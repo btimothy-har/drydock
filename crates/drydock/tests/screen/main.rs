@@ -11,6 +11,7 @@ mod creating;
 mod destroy;
 mod first_start;
 mod home;
+mod local;
 mod new_run;
 mod new_server;
 mod orders;

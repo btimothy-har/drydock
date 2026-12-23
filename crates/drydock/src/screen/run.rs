@@ -14,7 +14,7 @@ use drydock_core::process::{Cancel, Runner, Secret};
 
 use crate::cloudflare::Zones;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Engine};
+use crate::engine::{Action, Engine, Mac, ThisMac, read_mac};
 use crate::op::{Approvals, Item, OpClient};
 use crate::operator::{FirstStart, read_item};
 use crate::store::{OnePasswordStore, Store};
@@ -157,6 +157,68 @@ fn start_run(
     });
 }
 
+// This Mac as Local shows it: the lists, the marker and git, read off the screen's thread, since
+// git takes its time. No 1Password and no network call.
+fn read_this_mac(runner: &Runner) -> Result<ThisMac> {
+    let mac = Mac::from_environment(|name| std::env::var_os(name))?;
+    read_mac(runner, &Workdir::from_environment()?, mac)
+}
+
+// A quit stops it.
+fn start_read_mac(workers: &mut Workers, tx: Sender<Msg>) {
+    workers.spawn(move |cancel| {
+        let _ = tx.send(Msg::MacRead(read_this_mac(
+            &Runner::mac().with_cancel(&cancel),
+        )));
+    });
+}
+
+// This Mac's engine, as `drydock toolchain --local` has it: no operator item, and a store it
+// never calls, so Local plans and runs whatever came of Cloud's unlock. A plan and its run share
+// one read of main's pin in `main_pin`.
+fn with_mac_engine<T>(
+    runner: &Runner,
+    main_pin: &MainPin,
+    work: impl FnOnce(&Engine) -> Result<T>,
+) -> Result<T> {
+    let store = OnePasswordStore::new(OpClient::from_environment());
+    let workdir = Workdir::from_environment()?;
+    let item = Item::default();
+    work(&Engine::new(runner, &store, &workdir, &item).with_main_pin(main_pin.clone()))
+}
+
+// A quit stops it.
+fn start_plan_mac(workers: &mut Workers, tx: Sender<Msg>, mac: Mac) {
+    let main_pin = workers.plan_main_pin();
+    workers.spawn(move |cancel| {
+        let runner = Runner::mac().with_cancel(&cancel);
+        let planned = with_mac_engine(&runner, &main_pin, |engine| engine.plan_mac(&mac));
+        let _ = tx.send(Msg::MacPlanned(planned));
+    });
+}
+
+// The run reads `stop` between its steps; a quit does not cut it. This Mac is read again after.
+fn start_run_mac(
+    workers: &mut Workers,
+    tx: Sender<Msg>,
+    (mac, plan): (Mac, Plan),
+    stop: Arc<AtomicBool>,
+) {
+    let main_pin = workers.main_pin();
+    workers.spawn(move |_| {
+        let runner = Runner::mac();
+        let stopped = || stop.load(Ordering::Relaxed);
+        let mut emit = |event| {
+            let _ = tx.send(Msg::Progress(event));
+        };
+        let ran = with_mac_engine(&runner, &main_pin, |engine| {
+            engine.run_mac(&mac, &plan, &mut emit, &stopped)
+        })
+        .and_then(|_| read_this_mac(&runner));
+        let _ = tx.send(Msg::MacRan(ran));
+    });
+}
+
 // The checks, the settings and the operator item are made off the screen's thread: curl and
 // 1Password take their time, and 1Password may ask for approval. A quit stops it, and a stop at
 // any point leaves a vault the first start can repeat. A failed check is only reported: the
@@ -291,6 +353,12 @@ pub fn run() -> Result<()> {
                 Step::KeepCloudflare(token) => start_cloudflare(&mut workers, tx.clone(), token),
                 Step::ReadCloudflare { fresh } => {
                     start_read_cloudflare(&mut workers, tx.clone(), fresh)
+                }
+                Step::ReadMac => start_read_mac(&mut workers, tx.clone()),
+                Step::PlanMac(mac) => start_plan_mac(&mut workers, tx.clone(), mac),
+                Step::RunMac(mac, plan) => {
+                    stop = Arc::new(AtomicBool::new(false));
+                    start_run_mac(&mut workers, tx.clone(), (mac, plan), stop.clone());
                 }
             }
         }

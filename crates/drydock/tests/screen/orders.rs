@@ -576,6 +576,9 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         Step::KeepCloudflare(_) | Step::ReadCloudflare { .. } => {
             unreachable!("these orders never open the Cloudflare page or the add form")
         }
+        Step::ReadMac | Step::PlanMac(_) | Step::RunMac(..) => {
+            unreachable!("these orders never open Local")
+        }
     }
     // Ctrl-c quits, except on a run that is not over: there the first press asks whether to stop
     // and no press quits, since a step always finishes.

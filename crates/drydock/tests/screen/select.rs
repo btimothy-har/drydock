@@ -220,7 +220,8 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
     };
     let new_server = Shows(stay, 0, " drydock ─ new server");
     let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
-    let local = Shows(stay, 0, " drydock     Cloud   [Local]");
+    let read_mac: fn(&Step) -> bool = |step| matches!(step, Step::ReadMac);
+    let local = Shows(read_mac, 0, " drydock     Cloud   [Local]");
     // The marked rows, in the order of the columns below: (case, the Home, the Downs to the row).
     let empty: fn() -> Home = Home::default;
     let orchard: fn() -> Home = orchard;

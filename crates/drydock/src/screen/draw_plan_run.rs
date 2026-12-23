@@ -1,15 +1,16 @@
-//! What the plan and run pages of a server action look like.
+//! What the plan and run pages of an action look like, a server's or this Mac's.
 
+use std::fmt::Display;
 use std::time::Duration;
-
-use drydock_core::types::ServerName;
 
 use crate::engine::Action;
 use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
 use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, kind_word, right_aligned, rule, wrapped};
-use super::plan_run::{HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing};
+use super::plan_run::{
+    Asked, HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing,
+};
 use super::{Page, VolumeRow};
 
 // The step rows: a number (on a run, after its mark), the place, the verb, then the target wrapped
@@ -23,9 +24,10 @@ const PLAN_LABEL: usize = 4;
 const RUN_LABEL: usize = 6;
 
 // The width of the place column and of what leads a step row (two spaces, a label of `label` wide,
-// the place and the verb), and what is left of the page for the target. A server's name is never cut: a name of 11 letters or more widens the column and the
+// the place and the verb), and what is left of the page for the target. The machine's name (a
+// server's, or "this Mac") is never cut: a name of 11 letters or more widens the column and the
 // target gets that much less.
-fn columns(plan: &Plan, server: &ServerName, label: usize) -> (usize, usize, usize) {
+fn columns(plan: &Plan, server: &dyn Display, label: usize) -> (usize, usize, usize) {
     let longest = plan
         .steps
         .iter()
@@ -78,7 +80,7 @@ fn run_label(run: &Run, step: usize) -> String {
 }
 
 pub fn review_header(review: &Review) -> String {
-    let left = format!(" drydock ─ {} ─ plan", heading(&review.action));
+    let left = format!(" drydock ─ {} ─ plan", heading(&review.asked));
     match &review.shown {
         Some(shown) => match shown.plan.steps.len() {
             1 => right_aligned(&left, "1 step"),
@@ -96,7 +98,7 @@ pub fn review_bar(review: &Review) -> String {
             name_bar(&[ask.clone(), ask], &typed.text, purge_key(review))
         }
         (Some(_), Some(typed)) => name_bar(&review.ask(), &typed.text, purge_key(review)),
-        (Some(_), None) => match removal_words(&review.action) {
+        (Some(_), None) => match removal_words(&review.asked) {
             Some((_, false)) => "y remove   P delete its data too   n cancel   ? help",
             Some((_, true)) => "y delete its data and key   n cancel   ? help",
             None => "y do it   n cancel   ? help",
@@ -126,8 +128,8 @@ fn name_bar(ask: &[String; 2], typed: &str, purge_key: &str) -> String {
 
 // The key that deletes a destroyed server's volume too, or keeps it again, where there is one.
 fn purge_key(review: &Review) -> &'static str {
-    match (review.offers_purge(), &review.action) {
-        (true, Action::Destroy { purge: false, .. }) => "   P delete its volume too",
+    match (review.offers_purge(), &review.asked) {
+        (true, Asked::Server(Action::Destroy { purge: false, .. })) => "   P delete its volume too",
         (true, _) => "   P keep its volume",
         _ => "",
     }
@@ -149,10 +151,17 @@ fn volume_words(name: &str, held: Option<&VolumeRow>) -> String {
 pub fn review_body(review: &Review) -> Vec<String> {
     let mut rows = Vec::new();
     let Some(shown) = &review.shown else {
+        let (reading, changes) = match review.asked {
+            Asked::Server(_) => (
+                "Reading 1Password and the accounts",
+                "of your servers or accounts",
+            ),
+            Asked::Mac(_) => ("Reading this Mac", "on this Mac"),
+        };
         rows.extend([
-            "  Reading 1Password and the accounts, read-only …".to_owned(),
+            format!("  {reading}, read-only …"),
             String::new(),
-            "  Planning changes nothing of your servers or accounts.".to_owned(),
+            format!("  Planning changes nothing {changes}."),
         ]);
         return rows;
     };
@@ -162,7 +171,7 @@ pub fn review_body(review: &Review) -> Vec<String> {
     rows.push(String::new());
     rows.extend(step_rows(
         &shown.plan,
-        review.action.name(),
+        review.asked.name(),
         PLAN_LABEL,
         |i| format!("{}.", i + 1),
         |_| Vec::new(),
@@ -183,7 +192,7 @@ pub fn review_body(review: &Review) -> Vec<String> {
         rows.push(String::new());
         rows.extend(indented(&format!("Undo: {}", undo.join("; "))));
     }
-    if let Some((kept, purge)) = removal_words(&review.action) {
+    if let Some((kept, purge)) = removal_words(&review.asked) {
         rows.push(String::new());
         rows.extend(indented(&if purge {
             format!("{kept}. This cannot be undone.")
@@ -213,8 +222,8 @@ pub fn review_body(review: &Review) -> Vec<String> {
 }
 
 // What a remove of an app leaves or deletes, and whether it deletes.
-fn removal_words(action: &Action) -> Option<(String, bool)> {
-    let Action::RemoveApp { server, purge, .. } = action else {
+fn removal_words(asked: &Asked) -> Option<(String, bool)> {
+    let Asked::Server(Action::RemoveApp { server, purge, .. }) = asked else {
         return None;
     };
     let what = if *purge { "Deleted" } else { "Kept" };
@@ -269,7 +278,7 @@ pub fn indented(text: &str) -> Vec<String> {
 // target.
 fn step_rows(
     plan: &Plan,
-    server: &ServerName,
+    server: &dyn Display,
     label_width: usize,
     label: impl Fn(usize) -> String,
     under: impl Fn(usize) -> Vec<String>,
@@ -316,7 +325,7 @@ fn footnote_space(plan: &Plan) -> Vec<String> {
 // The rows of each step of `step_rows`, one group to a step.
 fn step_row_groups(
     plan: &Plan,
-    server: &ServerName,
+    server: &dyn Display,
     label_width: usize,
     label: impl Fn(usize) -> String,
     under: impl Fn(usize) -> Vec<String>,
@@ -361,11 +370,12 @@ pub fn run_header(run: &Run) -> String {
             Ending::Failed => "failed",
         },
     };
-    format!(" drydock ─ {} ─ {state}", heading(&run.action))
+    format!(" drydock ─ {} ─ {state}", heading(&run.asked))
 }
 
-pub fn run_bar(run: &Run) -> &'static str {
-    match (&run.over, run.view) {
+pub fn run_bar(run: &Run) -> String {
+    let tab = run.asked.tab();
+    let bar = match (&run.over, run.view) {
         (None, _) if preparing(run) && run.stop == Stop::Asking => {
             "Stop before the first step?   y stop   n or Esc go on"
         }
@@ -389,7 +399,7 @@ pub fn run_bar(run: &Run) -> &'static str {
         }
         (None, _) => "Ctrl-c stop after this step   d details   l output   ? help",
         (Some(Over::Refused(_)), _) => {
-            "r plan again   q back to home   d details   l output   ? help"
+            return format!("r plan again   q back to {tab}   d details   l output   ? help");
         }
         (
             Some(Over::Ended {
@@ -397,11 +407,12 @@ pub fn run_bar(run: &Run) -> &'static str {
                 ..
             }),
             _,
-        ) => "Enter or q back to home   d details   l output   ? help",
+        ) => return format!("Enter or q back to {tab}   d details   l output   ? help"),
         (Some(Over::Silent | Over::Ended { .. }), _) => {
-            "r run again   q back to home   d details   l output   ? help"
+            return format!("r run again   q back to {tab}   d details   l output   ? help");
         }
-    }
+    };
+    bar.to_owned()
 }
 
 // No step has started yet and drydock is still getting ready, with nothing recorded. A run with no
@@ -427,7 +438,7 @@ pub fn run_body(run: &Run) -> Vec<String> {
     if run.view == View::Details {
         let mut rows = step_rows(
             &run.plan,
-            run.action.name(),
+            run.asked.name(),
             RUN_LABEL,
             |i| run_label(run, i),
             |i| state_rows(run, i),
@@ -443,7 +454,7 @@ pub fn run_body(run: &Run) -> Vec<String> {
         .collect();
     let mut groups = step_row_groups(
         &run.plan,
-        run.action.name(),
+        run.asked.name(),
         RUN_LABEL,
         |i| run_label(run, i),
         |i| match (&run.marks[i], &run.over) {
@@ -462,9 +473,9 @@ pub fn run_body(run: &Run) -> Vec<String> {
     }
     if !run.notes.is_empty() {
         rows.push(String::new());
-        let counts = format!("{} ran ", run.action.name());
+        let counts = format!("{} ran ", run.asked.name());
         for note in &run.notes {
-            // The server's count is the one note whose lines the output page lists.
+            // The machine's count is the one note whose lines the output page lists.
             if note.starts_with(&counts) && (note.ends_with(" steps") || note.ends_with(" 1 step"))
             {
                 rows.push(format!("  {note}   l lists them"));
@@ -499,6 +510,12 @@ pub fn help_rows(page: &Page) -> Vec<String> {
         ("PgUp/PgDn", "scroll a page"),
         ("?", "this page; any key closes it"),
     ];
+    // The tab the page was asked from, which it goes back to.
+    let (back, run_back) = match page {
+        Page::Review(review) => back_words(&review.asked),
+        Page::Run(run) => back_words(&run.asked),
+        _ => Default::default(),
+    };
     let (keys, after): (Vec<(&str, &str)>, &str) = match page {
         Page::Review(review) if asks_name => {
             let enter = if review.deleted_volume().is_some() {
@@ -506,8 +523,10 @@ pub fn help_rows(page: &Page) -> Vec<String> {
             } else {
                 "do the plan: the server's name"
             };
-            let mut keys = vec![("Enter", enter), ("Esc", "cancel and go back to Home")];
-            if let (true, Action::Destroy { purge, .. }) = (review.offers_purge(), &review.action) {
+            let mut keys = vec![("Enter", enter), ("Esc", back.as_str())];
+            if let (true, Asked::Server(Action::Destroy { purge, .. })) =
+                (review.offers_purge(), &review.asked)
+            {
                 keys.insert(
                     1,
                     (
@@ -536,7 +555,7 @@ pub fn help_rows(page: &Page) -> Vec<String> {
                     "plan the full removal, which deletes its data and login key too",
                 ));
             }
-            keys.push(("n or Esc", "cancel and go back to Home"));
+            keys.push(("n or Esc", back.as_str()));
             (keys, "Nothing is changed before the yes.")
         }
         Page::Run(run) if run.over.is_none() => (
@@ -556,10 +575,7 @@ pub fn help_rows(page: &Page) -> Vec<String> {
                     "r",
                     "plan again, for a new plan and a new yes (not when done)",
                 ),
-                (
-                    "Enter or q",
-                    "back to Home, read again from 1Password (Enter: when done)",
-                ),
+                ("Enter or q", run_back.as_str()),
             ],
             "",
         ),
@@ -611,7 +627,7 @@ fn output_rows(run: &Run) -> Vec<String> {
     let mut rows = Vec::new();
     for (i, lines) in run.output.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
         let step = &run.plan.steps[i];
-        let place = step.place(run.action.name());
+        let place = step.place(run.asked.name());
         let heading = format!("{place} {} {}", step.verb, step.target);
         let heading = wrapped(&broken(&heading, TEXT_WIDTH - 4), TEXT_WIDTH - 4);
         for (n, row) in heading.iter().enumerate() {
@@ -662,7 +678,7 @@ fn state_rows(run: &Run, step: usize) -> Vec<String> {
             format!("failed{after}: {message}")
         }
     };
-    let (.., width) = columns(&run.plan, run.action.name(), RUN_LABEL);
+    let (.., width) = columns(&run.plan, run.asked.name(), RUN_LABEL);
     wrapped(&broken(&state, width), width)
 }
 
@@ -729,7 +745,7 @@ fn outcome_rows(run: &Run) -> Vec<String> {
             ..
         }),
         Some((words, _)),
-    ) = (&run.over, removal_words(&run.action))
+    ) = (&run.over, removal_words(&run.asked))
     {
         rows.extend(indented(&format!("{words}.")));
     }
@@ -739,10 +755,32 @@ fn outcome_rows(run: &Run) -> Vec<String> {
     }) = &run.over
     {
         rows.extend(indented(&format!(
-            "1Password could not be read back: {why}"
+            "{} could not be read back: {why}",
+            read_from(&run.asked)
         )));
     }
     rows
+}
+
+// Where the page of `asked` reads again what its run changed.
+fn read_from(asked: &Asked) -> &'static str {
+    match asked {
+        Asked::Server(_) => "1Password",
+        Asked::Mac(_) => "this Mac",
+    }
+}
+
+// What the keys that leave the plan or run page of `asked` say: the cancel, and the leave after a
+// run.
+fn back_words(asked: &Asked) -> (String, String) {
+    let tab = asked.tab();
+    (
+        format!("cancel and go back to {tab}"),
+        format!(
+            "back to {tab}, read again from {} (Enter: when done)",
+            read_from(asked)
+        ),
+    )
 }
 
 // What the marks say each step came to, as `1-2 done, 3 failed, 4-5 not reached`.
