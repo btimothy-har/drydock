@@ -4,9 +4,11 @@ version: 2
 # dev/check-crate-age.sh for the crates Dependabot bumps; a newer crate that a bump pulls in can
 # still fail it, and the pull request then waits for the next run.
 updates:
-  # serde and serde_json are pinned exactly in drydock-core only; the crates that build on it name
-  # them without a version of their own, so one bump in drydock-core moves all three. The other
-  # crates move together in one pull request for each directory.
+  # serde and serde_json are pinned exactly in drydock-core only; the crates that build on it ask
+  # for them as "1", so drydock-core's pin decides the version. Dependabot resolves each directory
+  # alone: the `shared` group makes one pull request for each of them with the new pin in
+  # drydock-core and the lock moves in all three. The other crates move together in one pull
+  # request for each directory.
   - package-ecosystem: cargo
     directories:
       - /crates/drydock
@@ -17,6 +19,9 @@ updates:
     cooldown:
       default-days: 5
     groups:
+      shared:
+        patterns: ["serde", "serde_json"]
+        group-by: dependency-name
       crates:
         patterns: ["*"]
 
