@@ -1145,6 +1145,20 @@ fn given_lists_replace_the_recorded_ones_and_left_out_ones_stay_in_the_file() {
             "{case}"
         );
         assert_eq!(rig.values()["profiles"], switched, "{case}");
+        let packages = after.get("packages").cloned().unwrap_or(json!([]));
+        assert_eq!(rig.values()["packages"], packages, "{case}");
+        let private = &rig.values()["private"];
+        assert_eq!(
+            private["port"],
+            after.get("port").cloned().unwrap_or(Value::Null),
+            "{case}"
+        );
+        let forwards = after.get("forwards").cloned().unwrap_or(json!([]));
+        assert_eq!(
+            private.get("forwards").cloned().unwrap_or(json!([])),
+            forwards,
+            "{case}"
+        );
         if case == "nothing given" {
             assert_eq!(
                 kept, held,
