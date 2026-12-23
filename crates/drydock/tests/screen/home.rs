@@ -28,16 +28,14 @@ pub(super) fn app(name: &str, address: &str, port: u32) -> AppRow {
         name: name.to_owned(),
         address: address.to_owned(),
         port: Port::try_from(port).unwrap(),
-        state: "ok".to_owned(),
     }
 }
 
-pub(super) fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
+pub(super) fn server(name: &str, apps: Vec<AppRow>) -> ServerRow {
     ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
         profiles: profiles(&["base", "private"]),
-        state: state.to_owned(),
         apps,
         region: "sgp".to_owned(),
         size: "vc2-1c-2gb".to_owned(),
@@ -82,7 +80,6 @@ pub(super) fn orchard() -> Home {
     Home {
         servers: vec![server(
             "orchard",
-            "machine ok",
             vec![
                 app("tally", "private  tally.example-tailnet.ts.net", 18080),
                 app("lantern", "public   lantern.example.test", 18081),
@@ -102,10 +99,10 @@ pub(super) fn orchard_page() -> String {
             HEADER,
             &rule,
             HEAD,
-            "> orchard           sgp 2 GB                                         machine ok",
+            "> orchard           sgp 2 GB                                         offline",
             "                    base, private",
-            "   ├ tally          private  tally.example-tailnet.ts.net 18080      ok",
-            "   └ lantern        public   lantern.example.test         18081      ok",
+            "   ├ tally          private  tally.example-tailnet.ts.net 18080",
+            "   └ lantern        public   lantern.example.test         18081",
             "",
             VOLUMES_HEAD,
             "  data1             40 GB     performance   orchard",
@@ -180,19 +177,12 @@ fn a_note_is_shown_under_the_cloudflare_row_and_wrapped_at_76_characters() {
 }
 
 #[test]
-fn a_cell_wider_than_its_column_is_cut_with_an_ellipsis_and_the_state_is_cut_at_the_edge() {
-    let screen = home(vec![server(
-        "a-very-long-server-name",
-        "abcdefghijklmnop",
-        vec![],
-    )]);
+fn a_cell_wider_than_its_column_is_cut_with_an_ellipsis() {
+    let screen = home(vec![server("a-very-long-server-name", vec![])]);
 
     assert_eq!(
         rows(&screen, 80, 24)[3],
-        format!(
-            "> a-very-long-serv… {:<38}{:<11}abcdefghij…",
-            "sgp 2 GB", ""
-        )
+        format!("> a-very-long-serv… {:<38}{:<11}offline", "sgp 2 GB", "")
     );
 }
 
@@ -276,7 +266,7 @@ fn crowded(apps: u32, volumes: u32, note: Option<&str>) -> Screen {
         .map(|n| app(&format!("a{n:02}"), "public   x.example.test", 18080))
         .collect();
     shown(Home {
-        servers: vec![server("orchard", "ok", apps)],
+        servers: vec![server("orchard", apps)],
         volumes: (1..=volumes)
             .map(|n| volume(&format!("v{n:02}"), 10, Standard, None))
             .collect(),
@@ -318,7 +308,7 @@ fn the_servers_and_the_volumes_share_the_rows_the_height_leaves_and_count_what_d
             10,
             None,
             24,
-            "   └ a01            public   x.example.test               18080      ok",
+            "   └ a01            public   x.example.test               18080",
             "  v10               10 GB     standard      free",
         ),
         (
@@ -354,7 +344,7 @@ fn the_servers_and_the_volumes_share_the_rows_the_height_leaves_and_count_what_d
             10,
             None,
             40,
-            "   └ a13            public   x.example.test               18080      ok",
+            "   └ a13            public   x.example.test               18080",
             "  v10               10 GB     standard      free",
         ),
     ];

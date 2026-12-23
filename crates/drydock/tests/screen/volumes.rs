@@ -27,7 +27,7 @@ fn harbor() -> Home {
     let word = |w: &str| VendorWord::try_from(w.to_owned()).unwrap();
     Home {
         servers: ["orchard", "harbor", "willow"]
-            .map(|name| server(name, "machine ok", Vec::new()))
+            .map(|name| server(name, Vec::new()))
             .into(),
         volumes: vec![
             volume("data1", 40, Performance, None),
@@ -473,7 +473,7 @@ fn space_and_the_arrows_pick_round_the_servers_without_a_volume() {
     for (keys, picked) in table {
         // A third server without a volume, so that back and forward land apart.
         let mut home = harbor();
-        (home.servers).push(server("yarrow", "machine ok", Vec::new()));
+        (home.servers).push(server("yarrow", Vec::new()));
         let mut screen = on_data1(home);
         screen.key(press('a'));
 
@@ -733,7 +733,7 @@ fn g_opens_the_grow_form_saying_where_the_volume_is_and_takes_the_new_size() {
 #[test]
 fn the_volume_row_of_a_form_shows_the_start_of_a_description_too_long_for_its_column() {
     let mut home = harbor();
-    (home.servers).push(server("orchard-production-1", "machine ok", Vec::new()));
+    (home.servers).push(server("orchard-production-1", Vec::new()));
     (home.volumes).push(volume(
         "postgres-data-archive-2026",
         40,

@@ -199,7 +199,7 @@ impl Screen {
             rows.extend(row("versions", &versions));
         }
         rows.push(String::new());
-        rows.push(table_row("APPS", "ADDRESS", "PORT", "STATE"));
+        rows.push(table_row("APPS", "ADDRESS", "PORT", ""));
         if server.apps.is_empty() {
             rows.push("  No apps yet.".to_owned());
         }
@@ -208,7 +208,7 @@ impl Screen {
                 &app.name,
                 &app.address,
                 &app.port.to_string(),
-                &app.state,
+                "",
             ));
         }
         if let Some(note) = &self.home.note {
