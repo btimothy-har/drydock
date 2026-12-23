@@ -7,6 +7,7 @@
 
 mod app;
 mod destroy;
+mod git;
 mod install;
 mod join;
 mod mac;
@@ -22,7 +23,6 @@ pub mod event;
 pub mod plan;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
@@ -33,7 +33,7 @@ use drydock_core::types::{
 };
 
 use crate::cloudflare::{self, Credential, Zones};
-use crate::model::{App, Personal, ServerFile, Settings};
+use crate::model::{App, ServerFile, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
@@ -46,6 +46,7 @@ use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
 use event::{Ending, Event};
+use git::GitIdentity;
 pub use mac::Mac;
 use new_volume::{Chosen, chosen_volume};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
@@ -137,9 +138,6 @@ pub struct Engine<'a> {
     pub service_pause: Duration,
     /// The pause between the reads of Vultr while a destroyed server's volume is freed.
     pub volume_pause: Duration,
-    /// 1Password's signing helper, which git signs with on a Mac whose `personal` has a signing
-    /// key; a test's stand-in.
-    pub signing_helper: PathBuf,
     // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
 }
@@ -162,8 +160,6 @@ struct Prepared<'l> {
     volume: Option<ServerVolume>,
     // The volume a new server is given.
     chosen: Option<Chosen>,
-    // The item `personal`, which the profile `identity` reads.
-    personal: Option<Personal>,
 }
 
 impl Prepared<'_> {
@@ -237,7 +233,6 @@ impl<'a> Engine<'a> {
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
             volume_pause: Duration::from_secs(5),
-            signing_helper: PathBuf::from(mac::SIGNING_HELPER),
             service_check: None,
         }
     }
@@ -267,10 +262,9 @@ impl<'a> Engine<'a> {
         tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
-        let mut plan = match (action, toolchain::personal_plan(&p, action)) {
+        let mut plan = match action {
             _ if action.is_app() => self.plan_app(&lock, &p, action)?,
-            (_, Some(personal)) => personal,
-            (Action::Toolchain { .. }, None) => self.toolchain_plan(&p, action)?.0,
+            Action::Toolchain { .. } => self.toolchain_plan(&p, action)?.0,
             _ => {
                 let tofu = self.tofu(&lock, &p, action)?;
                 self.build(&lock, &p, &tofu, action, false)?.0
@@ -359,9 +353,6 @@ impl<'a> Engine<'a> {
     ) -> Result<Ending> {
         match action {
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
-            _ if shown.steps.first().is_some_and(Step::makes_personal) => {
-                self.run_personal(action, shown, emit, stop)
-            }
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
             _ => self.run_steps(action, shown, emit, stop),
         }
@@ -512,6 +503,7 @@ impl<'a> Engine<'a> {
                 Account::Server if s.applies_the_toolchain() => self
                     .switch_new_server(&p, name)
                     .map(|warnings| notes.extend(warnings)),
+                Account::Server if s.records_git() => self.record_git_on_new_server(&p, name),
                 _ => self.log_in_and_record(&mut p, name),
             };
             if let Err(e) = done {
@@ -633,7 +625,6 @@ impl<'a> Engine<'a> {
             run_token: None,
             volume,
             chosen,
-            personal: snapshot.personal,
         })
     }
 
@@ -810,6 +801,8 @@ impl<'a> Engine<'a> {
         steps.extend(volume.last);
         if !destroy {
             steps.push(self.toolchain_row(p, name, known)?);
+            let git = GitIdentity::of(self.runner, &toolchain::applied(&p.record))?;
+            steps.extend(git.map(|git| git.row(Account::Server)));
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(

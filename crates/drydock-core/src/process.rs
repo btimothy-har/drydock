@@ -41,6 +41,9 @@ pub const INPUT_FILE: &str = "/dev/fd/3";
 // an ambient `TF_CLI_ARGS`, `TF_DATA_DIR` or credential of the owner's shell cannot steer it.
 const TOFU_GIVEN: [&str; 4] = ["TF_VAR_", "VULTR_", "TAILSCALE_", "CLOUDFLARE_"];
 const TOFU_DROPPED: [&str; 4] = ["TF_", "VULTR_", "TAILSCALE_", "CLOUDFLARE_"];
+// A `git` child inherits no `GIT_` variable, so an ambient `GIT_DIR` or `GIT_CONFIG_*` of the
+// owner's shell cannot change which settings it reads.
+const GIT_DROPPED: [&str; 1] = ["GIT_"];
 
 // What a server child inherits from the current process; every other variable is dropped.
 const SERVER_ENV: [&str; 4] = ["PATH", "HOME", "XDG_RUNTIME_DIR", "LANG"];
@@ -622,13 +625,18 @@ impl Runner {
                     }
                     None => Command::new(self.program(c.program)),
                 };
-                if c.program == Program::Tofu {
-                    for (name, _) in std::env::vars_os() {
-                        let bytes = name.as_encoded_bytes();
-                        if TOFU_DROPPED.iter().any(|p| bytes.starts_with(p.as_bytes())) {
-                            command.env_remove(name);
-                        }
+                let dropped: &[&str] = match c.program {
+                    Program::Tofu => &TOFU_DROPPED,
+                    Program::Git => &GIT_DROPPED,
+                    _ => &[],
+                };
+                for (name, _) in std::env::vars_os() {
+                    let bytes = name.as_encoded_bytes();
+                    if dropped.iter().any(|p| bytes.starts_with(p.as_bytes())) {
+                        command.env_remove(name);
                     }
+                }
+                if c.program == Program::Tofu {
                     for (name, value) in &c.env {
                         command.env(name, OsString::from_vec(value.0.clone()));
                     }

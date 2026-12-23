@@ -1,5 +1,5 @@
-//! The items a person fills in by hand, `personal` and `mac`, through the stand-in `op`: what
-//! the 1Password store reads of them and writes to them.
+//! The item a person fills in by hand, `mac`, through the stand-in `op`: what the 1Password
+//! store reads of it and writes to it.
 
 mod common;
 mod support;
@@ -9,13 +9,11 @@ mod vault;
 use std::process::Command;
 
 use common::FakeOp;
-use drydock::model::{MacFile, Personal};
+use drydock::model::MacFile;
 use drydock::store::{OnePasswordStore, Store, Want};
 use drydock_core::types::{Package, Profile};
-use support::{mac_by_hand, personal_by_hand, settings};
+use support::{mac_by_hand, settings};
 use vault::VAULT_OP;
-
-const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest test1";
 
 struct Rig {
     fake: FakeOp,
@@ -56,108 +54,6 @@ impl Rig {
             .load(&Want::default())
             .unwrap()
     }
-}
-
-#[test]
-fn the_item_personal_loads_as_the_person_and_never_as_a_server() {
-    let name = "git.name[text]=Test One";
-    let email = "git.email[text]=test1@example.com";
-    let key = format!("git.signing key[text]={KEY}");
-    let refused = |field: &str| {
-        format!("the item personal cannot be read: the field {field} of git is not valid")
-    };
-    // The refusal of the item, then that of its signing key alone.
-    type Case<'c> = (
-        &'c str,
-        Vec<&'c str>,
-        Option<&'c str>,
-        Option<&'c str>,
-        Option<&'c str>,
-        (Option<String>, Option<String>),
-    );
-    let cases: [Case; 5] = [
-        (
-            "filled in",
-            vec![name, email, &key],
-            Some("Test One"),
-            Some("test1@example.com"),
-            Some(KEY),
-            (None, None),
-        ),
-        (
-            "no signing key",
-            vec![name, email],
-            Some("Test One"),
-            Some("test1@example.com"),
-            None,
-            (None, None),
-        ),
-        (
-            "an email left empty",
-            vec![name, "git.email[text]="],
-            Some("Test One"),
-            None,
-            None,
-            (None, None),
-        ),
-        (
-            "an email mistyped",
-            vec![name, "git.email[text]=test1.example.com", &key],
-            None,
-            None,
-            None,
-            (Some(refused("email")), None),
-        ),
-        (
-            "a signing key mistyped",
-            vec![name, email, "git.signing key[text]=AAAAC3Nza test1"],
-            Some("Test One"),
-            Some("test1@example.com"),
-            None,
-            (None, Some(refused("signing key"))),
-        ),
-    ];
-    for (case, fields, name, email, key, refusal) in cases {
-        let rig = rig();
-        rig.by_hand(&personal_by_hand(&fields));
-
-        let held = rig.store.load(&Want::default()).unwrap();
-
-        let personal = held.personal.unwrap();
-        assert_eq!(personal.name.as_ref().map(|n| n.as_str()), name, "{case}");
-        assert_eq!(personal.email.as_ref().map(|e| e.as_str()), email, "{case}");
-        let signing_key = personal.signing_key.as_ref().map(|k| k.as_str());
-        assert_eq!(signing_key, key, "{case}");
-        assert_eq!(
-            (personal.refused, personal.signing_refused),
-            refusal,
-            "{case}"
-        );
-        assert!(held.servers.is_empty(), "{case}");
-    }
-}
-
-#[test]
-fn the_empty_item_personal_is_made_once() {
-    let rig = rig();
-    let made = rig.calls() + 1;
-
-    rig.store.make_personal().unwrap();
-    rig.store.make_personal().unwrap();
-
-    assert_eq!(rig.calls(), made);
-    assert_eq!(
-        rig.argv(made)[..6],
-        [
-            "item",
-            "create",
-            "--category",
-            "Secure Note",
-            "--title",
-            "personal"
-        ]
-    );
-    assert_eq!(rig.load().personal, Some(Personal::default()));
 }
 
 #[test]

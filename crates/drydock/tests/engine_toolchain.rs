@@ -1,6 +1,7 @@
 //! `drydock toolchain` on a made server, and the toolchain row of `server new`: the plan read from
-//! the server's marker, the switch with the tree and its values, the record's lists, and the item
-//! `personal` the profile `identity` reads. Stand-ins for `op`, `tofu`, `ssh` and `curl`.
+//! the server's marker, the switch with the tree and its values, the record's lists, and git's
+//! name and email the profile `identity` sets in admin's `~/.gitconfig`. Stand-ins for `op`,
+//! `tofu`, `ssh`, `curl` and `git`.
 
 mod app_rig;
 mod common;
@@ -10,13 +11,12 @@ mod support;
 use app_rig::{Apps, Fault, notes, row, stop_from};
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
-use drydock::engine::plan::{Account, PERSONAL, Step, Verb};
+use drydock::engine::plan::{Account, Step, Verb};
 use drydock::toolchain_tree;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{Package, Profile, ServerName};
 use engine_rig::destroy::destroy_orchard;
 use engine_rig::{World, orchard_name, story, what_failed};
-use support::personal_by_hand;
 
 fn profiles(words: &[&str]) -> Vec<Profile> {
     words
@@ -55,12 +55,14 @@ fn switch(verb: Verb, target: &str) -> Step {
     row(Account::Server, verb, target, None)
 }
 
-// A server made with the profile identity and no item `personal`.
-fn made_without_personal() -> (World, Action) {
+// A server made without the profile identity.
+fn made() -> World {
     let world = World::in_memory();
     world.go(&|| false);
-    (world, toolchain(Some(&["identity"]), None))
+    world
 }
+
+const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
 
 // The bytes of `machine/values.json` in a tar the switch was sent: its one JSON object.
 fn values_in(tar: &str) -> String {
@@ -138,7 +140,7 @@ fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values(
     let values = values_in(&tar);
     assert_eq!(
         values,
-        r#"{"version":1,"user":"admin","home":"/home/admin","profiles":["base","private","desk"],"packages":["jq","python3Packages.numpy"],"identity":null,"private":null}"#
+        r#"{"version":1,"user":"admin","home":"/home/admin","profiles":["base","private","desk"],"packages":["jq","python3Packages.numpy"],"private":null}"#
     );
     assert_eq!(
         apps.world.recorded("marker"),
@@ -394,9 +396,7 @@ fn a_run_over_what_a_killed_run_left_stores_it_first_then_records_the_lists_and_
 }
 
 #[test]
-fn identity_without_an_item_personal_plans_only_making_it_empty_and_touches_no_server() {
-    let fill_in = r#"fill in "name" and "email" in the section "git" of the item "personal""#;
-    let made = || made_without_personal().0;
+fn identity_sets_gits_name_and_email_in_admins_gitconfig_after_the_switch_and_keeps_the_rest() {
     type Case = (&'static str, fn() -> World, Action);
     let cases: [Case; 2] = [
         (
@@ -412,102 +412,79 @@ fn identity_without_an_item_personal_plans_only_making_it_empty_and_touches_no_s
     ];
     for (case, world, action) in cases {
         let world = world();
-        let calls = world.recorded("install-calls");
-        let first = world.engine().plan(&action).unwrap();
+        world.git_has(GIT_SET);
+        world.set("server-gitconfig", "[core]\n\teditor = vi\n");
 
         let ran = world.go_with(&action, &|| false);
 
-        assert_eq!(ran.plan, first, "{case}: a plan writes nothing");
+        assert_eq!(ran.ending, Ending::Done, "{case}");
+        let rows = &ran.plan.steps;
+        let switched = rows.iter().position(Step::applies_the_toolchain).unwrap();
         assert_eq!(
-            ran.plan.steps,
-            [row(Account::OnePassword, Verb::Create, PERSONAL, None)],
+            rows[switched + 1],
+            row(
+                Account::Server,
+                Verb::Record,
+                "git: Test One <test1@example.com>",
+                None
+            ),
             "{case}"
         );
-        assert_eq!(ran.ending, Ending::Stopped, "{case}");
         assert_eq!(
-            notes(&ran.events),
-            [format!("{fill_in}, then run the same command again")],
+            world.recorded("server-gitconfig"),
+            "[core]\n\teditor = vi\n[user]\n\tname = Test One\n\temail = test1@example.com\n",
             "{case}"
         );
-        assert_eq!(world.recorded("install-calls"), calls, "{case}");
-        assert_eq!(
-            world.engine().plan(&action).unwrap_err().message,
-            format!("the profile identity needs its name and email: {fill_in} and run again"),
-            "{case}"
+        let calls = world.recorded("install-calls");
+        assert!(
+            calls.ends_with("gitconfig\nput-gitconfig\n"),
+            "{case}: {calls}"
+        );
+        let values = values_in(&world.recorded("toolchain-tar"));
+        assert!(
+            values.contains(r#""profiles":["base","private"],"#) && !values.contains("identity"),
+            "{case}: {values}"
         );
     }
 }
 
 #[test]
-fn a_personal_plan_whose_item_was_made_since_is_refused() {
-    let (world, action) = made_without_personal();
-    let engine = world.engine();
-    let plan = engine.plan(&action).unwrap();
-    world.store().make_personal().unwrap();
+fn a_gitconfig_that_holds_gits_name_and_email_is_not_written_again() {
+    let world = made();
+    world.git_has(GIT_SET);
+    let action = toolchain(Some(&["identity"]), None);
+    world.go_with(&action, &|| false);
 
-    let ran = engine.run(&action, &plan, &mut |_| (), &|| false);
+    let again = world.go_with(&action, &|| false);
 
-    assert_eq!(
-        ran.unwrap_err().message,
-        "the plan changed since it was shown; nothing was done: open it again"
-    );
+    assert_eq!(again.ending, Ending::Done);
+    let calls = world.recorded("install-calls");
+    assert_eq!(calls.matches("put-gitconfig").count(), 1, "{calls}");
+    assert_eq!(calls.matches("\ngitconfig").count(), 2, "{calls}");
 }
 
 #[test]
-fn a_stop_before_the_personal_row_makes_no_item() {
-    let (world, action) = made_without_personal();
-
-    let ran = world.go_with(&action, &|| true);
-
-    assert_eq!(ran.ending, Ending::Stopped);
-    assert_eq!(
-        world.engine().plan(&action).unwrap().steps,
-        [row(Account::OnePassword, Verb::Create, PERSONAL, None)]
-    );
-}
-
-#[test]
-fn a_mistyped_item_personal_refuses_only_a_toolchain_with_identity() {
-    let apps = Apps::new();
-    apps.world.by_hand(&personal_by_hand(&[
-        "git.name[text]=Test One",
-        "git.email[text]=test1.example.com",
-    ]));
-
-    let plain = apps.plan(&toolchain(None, None)).0;
-    let identity = apps.plan(&toolchain(Some(&["identity"]), None)).0;
-
-    assert!(plain.is_ok(), "{plain:?}");
-    assert_eq!(
-        identity.unwrap_err().message,
-        "the item personal cannot be read: the field email of git is not valid; the profile identity reads it: correct the field in 1Password and run again"
-    );
-}
-
-#[test]
-fn identity_gives_the_switch_the_name_and_the_email_of_the_item_personal_and_never_its_signing_key()
-{
-    for key in [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest test1",
-        "AAAAC3Nza mistyped",
+fn identity_without_gits_name_and_email_is_refused_and_touches_no_server() {
+    let refused = r#"the profile identity takes the name and email of git on this Mac, and git has none: run git config --global user.name "<your name>" and git config --global user.email <your email>, then run again"#;
+    for (case, git) in [
+        ("no name and no email", ""),
+        ("a name and no email", "[user]\n\tname = Test One\n"),
+        ("an empty email", "[user]\n\tname = Test One\n\temail =\n"),
     ] {
-        let apps = Apps::new();
-        let key = format!("git.signing key[text]={key}");
-        apps.world.by_hand(&personal_by_hand(&[
-            "git.name[text]=Test One",
-            "git.email[text]=test1@example.com",
-            &key,
-        ]));
+        let cases: [(fn() -> World, Action); 2] = [
+            (World::in_memory, new_with(Some(&["identity"]), None)),
+            (made, toolchain(Some(&["identity"]), None)),
+        ];
+        for (world, action) in cases {
+            let world = world();
+            world.git_has(git);
+            let calls = world.recorded("install-calls");
 
-        let went = apps.add(&toolchain(Some(&["identity"]), None));
+            let planned = world.engine().plan(&action);
 
-        assert_eq!(went.ended.unwrap(), Ending::Done, "{key}");
-        assert!(
-            values_in(&apps.sent("toolchain")).contains(
-                r#""identity":{"name":"Test One","email":"test1@example.com","signing_key":null}"#
-            ),
-            "{key}"
-        );
+            assert_eq!(planned.unwrap_err().message, refused, "{case}");
+            assert_eq!(world.recorded("install-calls"), calls, "{case}");
+        }
     }
 }
 

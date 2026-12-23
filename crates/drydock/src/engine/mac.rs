@@ -2,7 +2,8 @@
 //! is the item `mac`; the tree is written to drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
 //! well left. With the profile `private`, the Mac's own address is read from Tailscale at each
-//! plan and never kept in 1Password.
+//! plan and never kept in 1Password; with the profile `identity`, git's name and email are set in
+//! the plain `~/.gitconfig` after the switch.
 
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
@@ -19,8 +20,9 @@ use drydock_core::types::{Package, Profile};
 use super::Engine;
 use super::app::run::Course;
 use super::event::{Ending, Event};
-use super::plan::{Account, PERSONAL, Plan, Verb};
-use super::toolchain::{FILL_IN, Machine, Private, Wanted, row, switch_row, unique, wanted, words};
+use super::git::GitIdentity;
+use super::plan::{Account, Plan, Verb};
+use super::toolchain::{Machine, Private, Wanted, row, switch_row, unique, wanted, words};
 use crate::model::MacFile;
 use crate::remote::{said_failed, toolchain_warnings};
 use crate::store::Want;
@@ -31,8 +33,6 @@ const MARKER: &str = "toolchain.applied";
 // it runs.
 const OUT: &str = "toolchain.out";
 const ERR: &str = "toolchain.err";
-/// Where the 1Password app keeps the helper identity.nix has git sign commits with.
-pub(super) const SIGNING_HELPER: &str = "/Applications/1Password.app/Contents/MacOS/op-ssh-sign";
 
 /// `drydock toolchain --mac`: the lists given in place of the item's, and whose Mac it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,22 +43,11 @@ pub struct Mac {
     pub home: String,
 }
 
-enum Planned {
-    // The profile `identity` finds no item `personal`: the plan only makes it empty.
-    Personal(Plan),
-    Switch {
-        plan: Plan,
-        record: MacFile,
-        wanted: Wanted,
-    },
-}
-
-impl Planned {
-    fn plan(&self) -> &Plan {
-        match self {
-            Planned::Personal(plan) | Planned::Switch { plan, .. } => plan,
-        }
-    }
+struct Planned {
+    plan: Plan,
+    record: MacFile,
+    wanted: Wanted,
+    git: Option<GitIdentity>,
 }
 
 fn runs(path: &Path) -> bool {
@@ -109,7 +98,7 @@ impl Engine<'_> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
         let _lock = self.workdir.lock()?;
-        Ok(self.mac_plan(mac)?.plan().clone())
+        Ok(self.mac_plan(mac)?.plan)
     }
 
     /// Runs the plan made again under the lock when it is the one shown. The item's lists are
@@ -125,52 +114,42 @@ impl Engine<'_> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
         let _lock = self.workdir.lock()?;
-        let planned = self.mac_plan(mac)?;
-        if planned.plan() != shown {
+        let Planned {
+            plan,
+            record,
+            wanted,
+            git,
+        } = self.mac_plan(mac)?;
+        if plan != *shown {
             return Err(Error::failure(
                 "the plan changed since it was shown; nothing was done: open it again",
             ));
         }
         let mut c = Course::new(emit, stop);
-        match &planned {
-            Planned::Personal(_) => {
-                if c.asked() && c.step(0, || self.store.make_personal()) {
-                    c.emit(Event::Note {
-                        message: format!(
-                            r#"{FILL_IN} (and "signing key", the public key your commits are signed with, to sign them on this Mac), then run the same command again"#
-                        ),
-                    });
-                    c.stop_here();
-                }
+        // `asked` also ends the run once a step failed.
+        for (at, step) in plan.steps.iter().enumerate() {
+            if !c.asked() {
+                break;
             }
-            Planned::Switch {
-                plan,
-                record,
-                wanted,
-            } => {
-                // `asked` also ends the run once a step failed.
-                for (at, step) in plan.steps.iter().enumerate() {
-                    if !c.asked() {
-                        break;
-                    }
-                    let mut warnings = Vec::new();
-                    let went = c.step(at, || match step.verb {
-                        Verb::Record => self.store.write_mac(record),
-                        Verb::Check => Ok(()),
-                        _ => self.switch_mac(wanted).map(|said| warnings = said),
-                    });
-                    for message in warnings {
-                        c.emit(Event::Note { message });
-                    }
-                    if !went && step.verb != Verb::Record && !record.packages.is_empty() {
-                        c.emit(Event::Note {
-                            message: format!(
-                                r#"the item mac holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac""#,
-                                words(record.packages.iter().map(|p| p.as_str()))
-                            ),
-                        });
-                    }
+            let mut warnings = Vec::new();
+            let went = c.step(at, || match (step.verb, &git) {
+                (_, Some(git)) if step.records_git() => {
+                    git.set_on_mac(self.runner, Path::new(&mac.home), &self.git_scratch())
                 }
+                (Verb::Record, _) => self.store.write_mac(&record),
+                (Verb::Check, _) => Ok(()),
+                _ => self.switch_mac(&wanted).map(|said| warnings = said),
+            });
+            for message in warnings {
+                c.emit(Event::Note { message });
+            }
+            if !went && step.verb != Verb::Record && !record.packages.is_empty() {
+                c.emit(Event::Note {
+                    message: format!(
+                        r#"the item mac holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac""#,
+                        words(record.packages.iter().map(|p| p.as_str()))
+                    ),
+                });
             }
         }
         Ok(c.finish())
@@ -208,12 +187,7 @@ impl Engine<'_> {
             record.packages = unique(given);
         }
         let profiles = unique(&[&[Profile::Base][..], &record.profiles].concat());
-        if profiles.contains(&Profile::Identity) && held.personal.is_none() {
-            return Ok(Planned::Personal(Plan {
-                title: "Item personal for this Mac".to_owned(),
-                steps: vec![row(Account::OnePassword, Verb::Create, PERSONAL.to_owned())],
-            }));
-        }
+        let git = GitIdentity::of(self.runner, &profiles)?;
         let private = if profiles.contains(&Profile::Private) {
             Some(Private {
                 address: self.mac_address()?,
@@ -226,19 +200,9 @@ impl Engine<'_> {
         let machine = Machine {
             user: &mac.user,
             home: &mac.home,
-            signs: true,
             private,
         };
-        let signs = profiles.contains(&Profile::Identity)
-            && (held.personal.as_ref()).is_some_and(|p| p.signing_key.is_some());
-        let wanted = wanted(profiles, &record.packages, held.personal.as_ref(), &machine)?;
-        // A switch that turns signing on without the helper ends done, and every commit fails.
-        if signs && !runs(&self.signing_helper) {
-            return Err(Error::failure(format!(
-                r#"commits on this Mac are signed with the 1Password app's helper {}, which is not there: install the 1Password app (https://1password.com/downloads/mac) in /Applications, or remove "signing key" from the item "personal""#,
-                self.signing_helper.display()
-            )));
-        }
+        let wanted = wanted(profiles, &record.packages, &machine)?;
         let mut steps = Vec::new();
         if (held.mac.as_ref())
             .is_none_or(|h| (&h.profiles, &h.packages) != (&record.profiles, &record.packages))
@@ -251,13 +215,15 @@ impl Engine<'_> {
         }
         let marker = read_optional(&self.workdir.root().join(MARKER))?.unwrap_or_default();
         steps.push(switch_row(Account::Mac, &marker, &wanted));
-        Ok(Planned::Switch {
+        steps.extend(git.as_ref().map(|git| git.row(Account::Mac)));
+        Ok(Planned {
             plan: Plan {
                 title: "Toolchain of this Mac".to_owned(),
                 steps,
             },
             record,
             wanted,
+            git,
         })
     }
 

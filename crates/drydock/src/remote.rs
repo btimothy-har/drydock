@@ -14,8 +14,9 @@ use std::time::Duration;
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
-    Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, plan_cmd, probe_cmd, purge_cmd,
-    stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd, toolchain_marker_cmd,
+    Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, gitconfig_cmd, plan_cmd, probe_cmd,
+    purge_cmd, put_gitconfig_cmd, stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd,
+    toolchain_marker_cmd,
 };
 use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256};
@@ -135,6 +136,19 @@ impl<'a> Remote<'a> {
             .run_stdin_bytes(&toolchain_cmd(tree, values), tar)?;
         self.step(&out, "the toolchain switch on the server failed")?;
         Ok(toolchain_warnings(&out.stderr))
+    }
+
+    /// The login account's `~/.gitconfig`: empty when it has none.
+    pub fn gitconfig(&self) -> Result<Vec<u8>> {
+        let out = self.login.run(&gitconfig_cmd())?;
+        self.step(&out, "the server's ~/.gitconfig could not be read")?;
+        Ok(out.stdout)
+    }
+
+    /// Puts `bytes` in place of the login account's `~/.gitconfig`.
+    pub fn put_gitconfig(&self, bytes: Vec<u8>) -> Result<()> {
+        let out = self.login.run_stdin_bytes(&put_gitconfig_cmd(), bytes)?;
+        self.step(&out, "the server's ~/.gitconfig could not be written")
     }
 
     /// Stages and builds the server code, unless the server holds this tree's build.

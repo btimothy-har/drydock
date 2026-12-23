@@ -131,10 +131,16 @@ fi
 # The install: it asks the first setup's status, then the probe answers the staged name once a
 # build followed the stage, and the build fails with what `build-fails` holds. The toolchain
 # switch keeps its tar in `toolchain-tar` and its marker in `marker`, fails with what
-# `toolchain-fails` holds, and else says what `toolchain-says` holds on standard error. Each call
-# is a line of `install-calls`.
+# `toolchain-fails` holds, and else says what `toolchain-says` holds on standard error. admin's
+# `~/.gitconfig` is `server-gitconfig`. Each call is a line of `install-calls`.
 last=; for a in "$@"; do last=$a; done
 case $last in
+*".gitconfig"*"cat >"*)
+    echo put-gitconfig >>"$d/install-calls"
+    cat >"$d/server-gitconfig"; exit 0 ;;
+*".gitconfig"*)
+    echo gitconfig >>"$d/install-calls"
+    cat "$d/server-gitconfig" 2>/dev/null; exit 0 ;;
 *"toolchain.sh"*)
     echo toolchain >>"$d/install-calls"
     cat >"$d/toolchain-tar"
@@ -407,6 +413,7 @@ impl World {
             ("DRYDOCK_SSH_AGENT", &script("ssh-agent", SSH_AGENT)),
             ("DRYDOCK_SSH_ADD", &script("ssh-add", SSH_ADD)),
             ("DRYDOCK_CURL", &script("curl", CURL)),
+            ("DRYDOCK_GIT", &fake.git()),
         ]);
         script("tofu-volume", volume::TOFU_VOLUME);
         let work = dir.join("work");
@@ -458,6 +465,11 @@ impl World {
 
     pub fn set(&self, knob: &str, text: &str) {
         fs::write(self.dir.join(knob), text).unwrap();
+    }
+
+    /// The global settings of the stand-in `git`, as `~/.gitconfig` holds them.
+    pub fn git_has(&self, settings: &str) {
+        fs::write(self.fake.git_home().join(".gitconfig"), settings).unwrap();
     }
 
     /// Vultr sells the regions sgp and ewr, and the sizes vc2-1c-2gb (both) and vc2-2c-4gb (ewr).

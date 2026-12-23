@@ -1,7 +1,8 @@
 //! `drydock toolchain --mac`: the plan read from the item `mac` and the marker in drydock's
-//! folder, the tree written there with its values and switched by `toolchain.sh`, and the
-//! address of the profile `private` read from Tailscale. Stand-ins for `op`, `nix`, `sh` and
-//! `tailscale`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale.
+//! folder, the tree written there with its values and switched by `toolchain.sh`, the address of
+//! the profile `private` read from Tailscale, and git's name and email the profile `identity`
+//! sets in `~/.gitconfig`. Stand-ins for `op`, `nix`, `sh`, `tailscale` and `git`: no test runs
+//! the real `toolchain.sh`, nor Nix, nor Tailscale, nor git on the person's own settings.
 
 mod common;
 mod engine_rig;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use common::{FakeOp, runner_of};
 use drydock::commands::server::{Request, drive};
 use drydock::engine::event::{Ending, Event};
-use drydock::engine::plan::{Account, PERSONAL, Plan, Step, Verb};
+use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Engine, Mac};
 use drydock::op::Item;
 use drydock::store::{OnePasswordStore, Store, Want};
@@ -29,9 +30,10 @@ use engine_rig::{operator_item, story, what_failed};
 use serde_json::{Value, json};
 use support::{mac_by_hand, personal_by_hand, settings};
 
-const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest test1";
 // Whose Mac it is: a folder that is there, owned by the account running the tests.
 const HOME: &str = env!("CARGO_MANIFEST_DIR");
+
+const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
 
 // Records each run and the tree's values, fails with the status the knob `sh-fails` holds, and
 // else says what the knob `sh-says` holds on standard error.
@@ -86,12 +88,12 @@ fn rig_with(nix: Option<&str>, tailscale: bool) -> Rig {
     // Answers with the knob `id-out`, else with the number of the account that owns `HOME`.
     let uid = fs::metadata(HOME).unwrap().uid();
     let id = format!("#!/bin/sh\ncat \"$(dirname \"$0\")/id-out\" 2>/dev/null || echo {uid}\n");
-    fake.script("op-ssh-sign", "#!/bin/sh\nexit 0\n");
     let runner = runner_of(&[
         ("DRYDOCK_SH", &fake.script("sh", SH)),
         ("DRYDOCK_NIX", &nix),
         ("DRYDOCK_TAILSCALE", &tailscale),
         ("DRYDOCK_ID", &fake.script("id", &id)),
+        ("DRYDOCK_GIT", &fake.git()),
     ]);
     let workdir = Workdir::new(fake.path().parent().unwrap().join("work"));
     fs::write(fake.path().with_file_name("tailscale-out"), "100.64.0.1\n").unwrap();
@@ -152,9 +154,19 @@ fn row(account: Account, verb: Verb, target: &str) -> Step {
 
 impl Rig {
     fn engine(&self) -> Engine<'_> {
-        let mut engine = Engine::new(&self.runner, &self.store, &self.workdir, &self.item);
-        engine.signing_helper = self.fake.path().with_file_name("op-ssh-sign");
-        engine
+        Engine::new(&self.runner, &self.store, &self.workdir, &self.item)
+    }
+
+    // The Mac of `profiles` whose home is the stand-in git's, with git's name and email where
+    // Home Manager writes them.
+    fn mac_with_git(&self, profiles: &[Profile]) -> Mac {
+        let home = self.fake.git_home();
+        fs::create_dir_all(home.join(".config/git")).unwrap();
+        fs::write(home.join(".config/git/config"), GIT_SET).unwrap();
+        Mac {
+            home: home.display().to_string(),
+            ..mac(Some(profiles), None)
+        }
     }
 
     fn plan(&self, mac: &Mac) -> Result<Plan> {
@@ -205,9 +217,10 @@ impl Rig {
 #[test]
 fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
     let rig = rig();
+    let action = rig.mac_with_git(&[Profile::Desk, Profile::Private, Profile::Identity]);
     let dry_run = |json| {
         let request = Request {
-            action: mac(Some(&[Profile::Desk, Profile::Private]), None),
+            action: action.clone(),
             dry_run: true,
             yes: true,
             json,
@@ -229,7 +242,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 
     assert_eq!(
         text,
-        "Toolchain of this Mac\n1. 1Password record item: mac\n2. this Mac install toolchain: base, desk, private\n"
+        "Toolchain of this Mac\n1. 1Password record item: mac\n2. this Mac install toolchain: base, desk, private, identity\n3. this Mac record git: Test One <test1@example.com>\n"
     );
     let rows: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][1]["account"], "mac");
@@ -237,6 +250,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
     assert!(!rig.workdir.root().join("toolchain").exists());
     assert_eq!(rig.marker(), None);
     assert_eq!(rig.recorded("sh-calls"), "");
+    assert!(!rig.fake.git_home().join(".gitconfig").exists());
 }
 
 #[test]
@@ -296,26 +310,18 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
 #[test]
 fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the_marker() {
     let rig = rig();
-    rig.by_hand(&personal_by_hand(&[
-        "git.name[text]=Test One",
-        "git.email[text]=test1@example.com",
-        &format!("git.signing key[text]={KEY}"),
-    ]));
     let stale = rig.workdir.root().join("toolchain/profiles/old.nix");
     fs::create_dir_all(stale.parent().unwrap()).unwrap();
     fs::write(&stale, "{ }").unwrap();
 
-    let (ending, events) = rig.run(&mac(
-        Some(&[Profile::Identity, Profile::Base]),
-        Some(&["jq"]),
-    ));
+    let (ending, events) = rig.run(&mac(Some(&[Profile::Desk, Profile::Base]), Some(&["jq"])));
 
     assert_eq!(story(&events), "start 0, done 0, start 1, done 1, Done");
     assert_eq!(ending, Ending::Done);
     let item = rig.mac_item().unwrap();
     assert_eq!(
         (item.profiles, item.packages.len()),
-        (vec![Profile::Identity], 1)
+        (vec![Profile::Desk], 1)
     );
     let tree = rig.workdir.root().join("toolchain");
     assert!(!stale.exists());
@@ -332,9 +338,8 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
             "version": 1,
             "user": "test1",
             "home": HOME,
-            "profiles": ["base", "identity"],
+            "profiles": ["base", "desk"],
             "packages": ["jq"],
-            "identity": {"name": "Test One", "email": "test1@example.com", "signing_key": KEY},
             "private": null,
         })
     );
@@ -633,93 +638,94 @@ fn a_stop_ends_the_run_where_it_is_heard_and_switches_nothing_after_it() {
 }
 
 #[test]
-fn identity_without_an_item_personal_only_makes_it_empty_and_switches_nothing() {
-    let rig = rig();
-    let identity = mac(Some(&[Profile::Identity]), None);
-
-    let plan = rig.plan(&identity).unwrap();
-    let (ending, events) = rig.run(&identity);
-
-    assert_eq!(
-        plan.steps,
-        [row(Account::OnePassword, Verb::Create, PERSONAL)]
-    );
-    assert_eq!(ending, Ending::Stopped);
-    assert!(events.contains(&Event::Note {
-        message: r#"fill in "name" and "email" in the section "git" of the item "personal" (and "signing key", the public key your commits are signed with, to sign them on this Mac), then run the same command again"#.to_owned(),
-    }));
-    let personal = (OnePasswordStore::new(rig.fake.child()).load(&Want::default()))
-        .unwrap()
-        .personal;
-    assert!(personal.is_some());
-    assert_eq!(
-        (rig.mac_item(), rig.recorded("sh-calls")),
-        (None, String::new())
-    );
-}
-
-#[test]
-fn a_mistyped_signing_key_refuses_the_mac_toolchain_with_identity() {
-    let rig = rig();
-    rig.by_hand(&personal_by_hand(&[
-        "git.name[text]=Test One",
-        "git.email[text]=test1@example.com",
-        "git.signing key[text]=AAAAC3Nza mistyped",
-    ]));
-
-    let error = rig
-        .plan(&mac(Some(&[Profile::Identity]), None))
-        .unwrap_err();
-
-    assert_eq!(
-        error.to_string(),
-        "the item personal cannot be read: the field signing key of git is not valid; the profile identity reads it: correct the field in 1Password and run again"
-    );
-}
-
-#[test]
-fn a_signing_key_without_1passwords_signing_helper_that_runs_refuses_the_plan() {
-    // The profiles planned, whether `personal` has a signing key, and what is left of the
-    // stand-in helper. Only identity turns signing on.
-    for (profiles, key, helper) in [
-        (Profile::Identity, true, "missing"),
-        (Profile::Identity, true, "not runnable"),
-        (Profile::Identity, true, "a folder"),
-        (Profile::Identity, false, "missing"),
-        (Profile::Base, true, "missing"),
+fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_after_the_switch_and_keeps_the_rest() {
+    // Git's name and email in ~/.config/git/config, where Home Manager writes them, and
+    // ~/.gitconfig without them that holds the 1Password app's signing: a plain file, or a link
+    // into the Nix store as an earlier Home Manager setup leaves it, which may hold them already.
+    // An item `personal` the vault may still hold is ignored.
+    let set = "[gpg]\n\tformat = ssh\n[user]\n\tname = Test One\n\temail = test1@example.com\n";
+    let gpg = "[gpg]\n\tformat = ssh\n";
+    for (case, personal, held, link) in [
+        ("a plain file", false, gpg, false),
+        ("a link", false, gpg, true),
+        ("a link and an item personal", true, gpg, true),
+        ("a link that holds them already", false, set, true),
     ] {
         let rig = rig();
-        let mut fields = vec![
-            "git.name[text]=Test One".to_owned(),
-            "git.email[text]=test1@example.com".to_owned(),
-        ];
-        if key {
-            fields.push(format!("git.signing key[text]={KEY}"));
+        let identity = rig.mac_with_git(&[Profile::Identity]);
+        let home = rig.fake.git_home();
+        let stored = home.join("store-gitconfig");
+        fs::write(&stored, held).unwrap();
+        if link {
+            std::os::unix::fs::symlink(&stored, home.join(".gitconfig")).unwrap();
+        } else {
+            fs::copy(&stored, home.join(".gitconfig")).unwrap();
         }
-        rig.by_hand(&personal_by_hand(
-            &fields.iter().map(String::as_str).collect::<Vec<_>>(),
-        ));
-        let path = rig.fake.path().with_file_name("op-ssh-sign");
-        match helper {
-            "missing" => fs::remove_file(&path).unwrap(),
-            "a folder" => {
-                fs::remove_file(&path).unwrap();
-                fs::create_dir(&path).unwrap();
-            }
-            _ => fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap(),
+        if personal {
+            rig.by_hand(&personal_by_hand(&[
+                "git.name[text]=Test Two",
+                "git.email[text]=test2@example.test",
+            ]));
         }
 
-        let planned = rig.plan(&mac(Some(&[profiles]), None));
+        let plan = rig.plan(&identity).unwrap();
+        let (ending, _) = rig.run(&identity);
 
-        let refused = format!(
-            r#"commits on this Mac are signed with the 1Password app's helper {}, which is not there: install the 1Password app (https://1password.com/downloads/mac) in /Applications, or remove "signing key" from the item "personal""#,
-            path.display()
+        assert_eq!(
+            plan.steps,
+            [
+                row(Account::OnePassword, Verb::Record, "item: mac"),
+                row(Account::Mac, Verb::Install, "toolchain: base, identity"),
+                row(
+                    Account::Mac,
+                    Verb::Record,
+                    "git: Test One <test1@example.com>"
+                ),
+            ],
+            "{case}"
         );
-        match profiles == Profile::Identity && key {
-            true => assert_eq!(planned.unwrap_err().to_string(), refused, "{helper}"),
-            false => assert!(planned.is_ok(), "{profiles:?}, key {key}: {planned:?}"),
-        }
+        assert_eq!(ending, Ending::Done, "{case}");
+        let gitconfig = home.join(".gitconfig");
+        assert!(
+            fs::symlink_metadata(&gitconfig).unwrap().is_file(),
+            "{case}"
+        );
+        assert_eq!(fs::read_to_string(&gitconfig).unwrap(), set, "{case}");
+        assert_eq!(fs::read_to_string(&stored).unwrap(), held, "{case}");
+        assert_eq!(rig.values()["profiles"], json!(["base"]), "{case}");
+        assert_eq!(rig.values().get("identity"), None, "{case}");
     }
+}
+
+#[test]
+fn a_gitconfig_that_holds_gits_name_and_email_is_left_as_it_is() {
+    let rig = rig();
+    let identity = rig.mac_with_git(&[Profile::Identity]);
+    let gitconfig = rig.fake.git_home().join(".gitconfig");
+    fs::write(&gitconfig, GIT_SET).unwrap();
+    let before = fs::metadata(&gitconfig).unwrap().ino();
+
+    let (ending, _) = rig.run(&identity);
+
+    assert_eq!(ending, Ending::Done);
+    assert_eq!(fs::metadata(&gitconfig).unwrap().ino(), before);
+    assert_eq!(fs::read_to_string(&gitconfig).unwrap(), GIT_SET);
+}
+
+#[test]
+fn identity_without_gits_name_and_email_refuses_the_mac_plan() {
+    let rig = rig();
+    let identity = Mac {
+        home: rig.fake.git_home().display().to_string(),
+        ..mac(Some(&[Profile::Identity]), None)
+    };
+
+    let refused = rig.plan(&identity).unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        r#"the profile identity takes the name and email of git on this Mac, and git has none: run git config --global user.name "<your name>" and git config --global user.email <your email>, then run again"#
+    );
 }
 
 #[test]

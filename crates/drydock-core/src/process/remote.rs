@@ -178,6 +178,19 @@ pub fn toolchain_marker(tree: &CommitSha, values: &Sha256) -> String {
     format!("{}\n{}\n", tree.as_str(), values.as_str())
 }
 
+/// The remote text that prints the login account's `~/.gitconfig`, or nothing when it has none.
+pub fn gitconfig_cmd() -> RemoteCmd {
+    RemoteCmd::literal("sh -c 'cat \"$HOME/.gitconfig\" 2>/dev/null; exit 0'")
+}
+
+/// The remote text that puts standard input in place of the login account's `~/.gitconfig`, a
+/// link there included, so a reader sees the old file or the new one.
+pub fn put_gitconfig_cmd() -> RemoteCmd {
+    RemoteCmd::literal(
+        "sh -c 'set -e; f=\"$HOME/.gitconfig\"; cat >\"$f.new\"; mv -f \"$f.new\" \"$f\"'",
+    )
+}
+
 /// The remote text that unpacks the tar on standard input as the account's toolchain tree and
 /// runs its `toolchain.sh`, as the login's own account, under a lock of that account; exits
 /// `EXIT_LOCK_BUSY` at once when another switch holds it. The marker is removed before the
