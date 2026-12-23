@@ -59,6 +59,13 @@ pub fn text(screen: &Screen) -> String {
     rows(screen, 80, 24).join("\n")
 }
 
+/// The profiles of a server's record, as words.
+pub fn profiles(words: &[&str]) -> Vec<drydock_core::types::Profile> {
+    (words.iter())
+        .map(|word| drydock_core::types::Profile::try_from((*word).to_owned()).unwrap())
+        .collect()
+}
+
 pub fn rule() -> String {
     "─".repeat(80)
 }

@@ -60,6 +60,7 @@ pub fn form_page(name: &str, region: &str, size: &str, tail: &[&str]) -> String 
         format!("  Region    {region}"),
         format!("  Size      {size}"),
         "  Storage   off".to_owned(),
+        "  Profiles  base, private".to_owned(),
     ];
     top.extend(tail.iter().map(|row| (*row).to_owned()));
     let top: Vec<&str> = top.iter().map(String::as_str).collect();
@@ -294,13 +295,16 @@ fn typing_goes_to_the_focused_field_and_the_arrow_and_tab_keys_move_the_focus_ro
     assert_eq!(text(&screen), form_page("orchard", "sgp", "_", &[]));
     screen.key(key(KeyCode::Tab));
     screen.key(key(KeyCode::Tab));
+    screen.key(key(KeyCode::Tab));
     assert_eq!(text(&screen), form_page("orchard_", "sgp", HINT, &[]));
+    screen.key(key(KeyCode::BackTab));
     screen.key(key(KeyCode::BackTab));
     screen.key(key(KeyCode::BackTab));
     assert_eq!(text(&screen), form_page("orchard", "sgp", "_", &[]));
     screen.key(key(KeyCode::Up));
     screen.key(key(KeyCode::Backspace));
     assert_eq!(text(&screen), form_page("orchard", "sg_", HINT, &[]));
+    screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
@@ -367,11 +371,11 @@ fn a_value_the_types_refuse_shows_their_message_on_the_field_and_the_next_key_cl
 
         assert!(is_stay(step), "{case}");
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[6], "", "{case}");
-        assert_eq!(shown[7], format!("  {message}"), "{case}");
+        assert_eq!(shown[7], "", "{case}");
+        assert_eq!(shown[8], format!("  {message}"), "{case}");
         screen.key(press('x'));
         let after = rows(&screen, 80, 24);
-        assert_eq!(after[7], "", "{case}");
+        assert_eq!(after[8], "", "{case}");
         assert!(after[2 + focus].ends_with("x_"), "{case}: {after:?}");
     }
 }
@@ -433,6 +437,17 @@ fn a_plan_that_cannot_be_made_returns_to_the_form_with_its_values_and_the_messag
         )
     );
 }
+
+// The form of orchard with the focus on the Profiles row.
+fn on_profiles_row() -> Screen {
+    let mut screen = form();
+    type_in(&mut screen, ["orchard", "sgp", ""]);
+    screen.key(key(KeyCode::Tab));
+    screen.key(key(KeyCode::Tab));
+    screen
+}
+
+const CHOOSE_BAR: &str = "Tab next field   Enter/Space choose profiles   Esc cancel";
 
 #[test]
 fn the_messages_of_the_unlock_and_creation_workers_change_neither_the_planning_page_nor_the_plan() {

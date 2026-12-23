@@ -1,19 +1,21 @@
 //! The new-server form.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
+use drydock_core::types::{Profile, ServerName, VendorWord, VolumeKind, VolumeName};
 
 use crate::engine::Action;
 use crate::engine::plan::StorageChoice;
+use crate::engine::toolchain::words;
 use crate::model::Defaults;
 
 use super::draw::kind_word;
 use super::{Step, VolumeRow, Wanted};
 
-pub const LABELS: [&str; 4] = ["Name", "Region", "Size", "Storage"];
+pub const LABELS: [&str; 5] = ["Name", "Region", "Size", "Storage", "Profiles"];
 
 // The Storage row is a choice, not text: its keys pick, and digits set a new volume's size.
 pub const STORAGE: usize = 3;
+pub const PROFILES: usize = 4;
 
 // What the first `new:` choice offers, and the least a volume is, in GB (Vultr says the limits
 // of a kind, and the most); and the most digits a size is typed with, so that it is always a number.
@@ -45,6 +47,8 @@ pub struct NewServer {
     // The volumes no server holds, as Home listed them when the form opened.
     free: Vec<VolumeRow>,
     storage: Storage,
+    // The profiles chosen in the list besides those every server has; none until it is used.
+    pub profiles: Option<Vec<Profile>>,
     // The size, in GB, of a new volume: what is typed, kept when its kind changes.
     gb: String,
 }
@@ -139,6 +143,21 @@ impl NewServer {
         self.focus == STORAGE && matches!(self.storage(), Storage::New(_))
     }
 
+    /// Whether `key` opens the profile list: Enter or Space on the Profiles row.
+    pub fn opens_profiles(&self, key: &KeyEvent) -> bool {
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        self.focus == PROFILES && plain && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+    }
+
+    /// The words of the Profiles row: those every server has, then the choice made.
+    pub fn profiles_shown(&self) -> String {
+        let chosen = self.profiles.as_deref().unwrap_or_default();
+        let held = [Profile::Base, Profile::Private];
+        words(held.iter().chain(chosen).map(|p| p.as_str()))
+    }
+
     pub fn key(&mut self, key: &KeyEvent) -> Step {
         self.error = None;
         let held = key
@@ -153,6 +172,8 @@ impl NewServer {
                 self.pick(true);
             }
             KeyCode::Left if self.focus == STORAGE && !held => self.pick(false),
+            // The Profiles row is a choice made in the list; nothing is typed into it.
+            KeyCode::Backspace | KeyCode::Char(_) if self.focus == PROFILES => {}
             KeyCode::Backspace if self.focus == STORAGE => {
                 if self.sizing() {
                     self.gb.pop();
@@ -239,7 +260,7 @@ impl NewServer {
                     region,
                     size,
                     storage,
-                    profiles: None,
+                    profiles: self.profiles.clone(),
                     packages: None,
                 })
             });

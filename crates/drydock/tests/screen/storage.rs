@@ -639,6 +639,7 @@ fn the_form_has_a_storage_row_after_size_that_starts_off() {
                 "  Region    sgp",
                 "  Size      vc2-1c-2gb",
                 "  Storage   off",
+                "  Profiles  base, private",
             ],
             "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
         )
@@ -913,7 +914,7 @@ fn a_new_volume_of_less_than_ten_gb_is_refused_on_the_storage_row() {
         assert!(is_stay(step));
         let shown = rows(&screen, 80, 24);
         assert_eq!(
-            shown[7], "  Storage: a new volume is 10 GB or more",
+            shown[8], "  Storage: a new volume is 10 GB or more",
             "typed {typed:?}"
         );
     }
