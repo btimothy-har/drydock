@@ -372,7 +372,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         (
             key(KeyCode::Enter),
             [
-                Shows(stay, 0, " drydock ─ server \"orchard\""),
+                Shows(stay, 0, " drydock ─ cloud server"),
                 Nothing,
                 Nothing,
                 Nothing,

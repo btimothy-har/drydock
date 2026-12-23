@@ -23,7 +23,7 @@ const PINNED: u64 = 1795932000;
 
 /// The page of orchard right after it opened, before the read answered.
 const READING: [&str; 14] = [
-    " drydock ─ server \"orchard\"                                          machine ok",
+    " drydock ─ cloud server                                                 orchard",
     "────────────────────────────────────────────────────────────────────────────────",
     "  MACHINE           sgp · vc2-1c-2gb",
     "  login             ssh admin@orchard",
