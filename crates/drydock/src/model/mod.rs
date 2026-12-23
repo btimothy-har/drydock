@@ -94,7 +94,7 @@ pub struct Personal {
     pub signing_refused: Option<String>,
 }
 
-/// The Mac's own record: the item `mac`. drydock writes its lists; the person may edit them,
+/// The Mac's own record: the item `mac <name>`. drydock writes its lists; the person may edit them,
 /// and sets the port and forwards of the profile `private`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

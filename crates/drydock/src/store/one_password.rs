@@ -1,7 +1,7 @@
 //! The store in 1Password: one Secure Note `settings`, one Server item per server and one Secure
 //! Note `volume <name>` per volume, each holding its record as text fields and its state as the
-//! attachment `state`, the Secure Note `personal` the person fills in, and the Secure Note `mac`,
-//! the record of the Mac's own toolchain. Every item carries the
+//! attachment `state`, the Secure Note `personal` the person fills in, and one Secure Note
+//! `mac <name>` per Mac, the record of that Mac's own toolchain. Every item carries the
 //! tag `drydock`; a load is two calls (a list, then the items the list names) and a third when a
 //! state is wanted.
 
@@ -10,7 +10,7 @@ use std::fmt::Display;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::{MacName, ServerName, VolumeName};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
 const VOLUME_PREFIX: &str = "volume ";
 const PERSONAL_TITLE: &str = "personal";
-const MAC_TITLE: &str = "mac";
+const MAC_PREFIX: &str = "mac ";
 const GIT: &str = "git";
 const MACHINE: &str = "machine";
 const PRIVATE: &str = "private";
@@ -281,9 +281,9 @@ fn owned(title: &str, section: &str, label: &str) -> bool {
         &SETTINGS
     } else if title == PERSONAL_TITLE && section == GIT {
         &PERSONAL_ROWS
-    } else if title == MAC_TITLE && section == MACHINE {
+    } else if title.starts_with(MAC_PREFIX) && section == MACHINE {
         &MAC_ROWS
-    } else if title == MAC_TITLE && section == PRIVATE {
+    } else if title.starts_with(MAC_PREFIX) && section == PRIVATE {
         &PRIVATE_ROWS
     } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
         &VOLUME_ROWS
@@ -418,7 +418,7 @@ fn ours(listed: &Value) -> bool {
     is_tagged(listed)
         && (title == SETTINGS_TITLE
             || title == PERSONAL_TITLE
-            || title == MAC_TITLE
+            || title.starts_with(MAC_PREFIX)
             || title.starts_with(SERVER_PREFIX)
             || title.starts_with(VOLUME_PREFIX))
 }
@@ -546,11 +546,15 @@ fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
 
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
-        let mac = [PERSONAL_TITLE, MAC_TITLE];
+        let mac_title = want.mac.as_ref().map(|name| format!("{MAC_PREFIX}{name}"));
         let listed: Vec<Value> = (self.op.list_own_items()?.into_iter())
             .filter(|v| {
+                let title = v["title"].as_str().unwrap_or_default();
                 ours(v)
-                    && (!want.mac_only || mac.contains(&v["title"].as_str().unwrap_or_default()))
+                    && match &mac_title {
+                        Some(own) => title == PERSONAL_TITLE || title == own,
+                        None => !title.starts_with(MAC_PREFIX),
+                    }
             })
             .collect();
         let items = if listed.is_empty() {
@@ -595,7 +599,7 @@ impl Store for OnePasswordStore {
                 personal = Some(personal_of(&item));
                 continue;
             }
-            if item.title == MAC_TITLE {
+            if item.title.starts_with(MAC_PREFIX) {
                 mac = Some(mac_of(&item));
                 continue;
             }
@@ -806,7 +810,7 @@ impl Store for OnePasswordStore {
         )
     }
 
-    fn write_mac(&self, record: &MacFile) -> Result<()> {
+    fn write_mac(&self, name: &MacName, record: &MacFile) -> Result<()> {
         let mut guard = self.known();
         let known = guard
             .as_mut()
@@ -814,7 +818,7 @@ impl Store for OnePasswordStore {
         self.put(
             known,
             Put {
-                title: MAC_TITLE,
+                title: &format!("{MAC_PREFIX}{name}"),
                 category: "Secure Note",
                 fields: &mac_fields(record),
                 url: None,

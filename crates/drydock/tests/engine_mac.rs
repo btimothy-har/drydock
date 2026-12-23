@@ -1,7 +1,7 @@
-//! `drydock toolchain --mac`: the plan read from the item `mac` and the marker in drydock's
+//! `drydock toolchain --mac`: the plan read from the item `mac <name>` and the marker in drydock's
 //! folder, the tree written there with its values and switched by `toolchain.sh`, and the
-//! address of the profile `private` read from Tailscale. Stand-ins for `op`, `nix`, `sh` and
-//! `tailscale`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale.
+//! address of the profile `private` read from Tailscale. Stand-ins for `op`, `nix`, `sh`,
+//! `scutil` and `tailscale`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale.
 
 mod common;
 mod engine_rig;
@@ -23,7 +23,7 @@ use drydock::store::{OnePasswordStore, Store, Want};
 use drydock::workdir::Workdir;
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
-use drydock_core::types::{Package, Profile};
+use drydock_core::types::{MacName, Package, Profile};
 use engine_rig::vault::VAULT_OP;
 use engine_rig::{operator_item, story, what_failed};
 use serde_json::{Value, json};
@@ -52,6 +52,17 @@ echo "$@" >>"$d/tailscale-calls"
 cat "$d/tailscale-out" 2>/dev/null
 exit "$(cat "$d/tailscale-status" 2>/dev/null || echo 0)"
 "#;
+
+// Prints the knob `scutil-out` ("Desk1" when absent); fails when the knob `scutil-fails` is there.
+const SCUTIL: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+cat "$d/scutil-out" 2>/dev/null || echo Desk1
+if [ -f "$d/scutil-fails" ]; then exit 1; fi
+"#;
+
+fn desk1() -> MacName {
+    MacName::try_from("desk1".to_owned()).unwrap()
+}
 
 struct Rig {
     fake: FakeOp,
@@ -92,6 +103,7 @@ fn rig_with(nix: Option<&str>, tailscale: bool) -> Rig {
         ("DRYDOCK_NIX", &nix),
         ("DRYDOCK_TAILSCALE", &tailscale),
         ("DRYDOCK_ID", &fake.script("id", &id)),
+        ("DRYDOCK_SCUTIL", &fake.script("scutil", SCUTIL)),
     ]);
     let workdir = Workdir::new(fake.path().parent().unwrap().join("work"));
     fs::write(fake.path().with_file_name("tailscale-out"), "100.64.0.1\n").unwrap();
@@ -192,9 +204,12 @@ impl Rig {
     }
 
     fn mac_item(&self) -> Option<drydock::model::MacFile> {
-        (OnePasswordStore::new(self.fake.child()).load(&Want::default()))
-            .unwrap()
-            .mac
+        (OnePasswordStore::new(self.fake.child()).load(&Want {
+            mac: Some(desk1()),
+            ..Want::default()
+        }))
+        .unwrap()
+        .mac
     }
 
     fn marker(&self) -> Option<String> {
@@ -229,7 +244,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 
     assert_eq!(
         text,
-        "Toolchain of this Mac\n1. 1Password record item: mac\n2. this Mac install toolchain: base, desk, private\n"
+        "Toolchain of the Mac desk1\n1. 1Password record item: mac desk1\n2. this Mac install toolchain: base, desk, private\n"
     );
     let rows: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][1]["account"], "mac");
@@ -271,8 +286,8 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
     let again = rig.plan(&mac(None, None)).unwrap();
     let changed = rig.plan(&mac(None, Some(&["jq"]))).unwrap();
 
-    let record = row(Account::OnePassword, Verb::Record, "item: mac");
-    assert_eq!(first.title, "Toolchain of this Mac");
+    let record = row(Account::OnePassword, Verb::Record, "item: mac desk1");
+    assert_eq!(first.title, "Toolchain of the Mac desk1");
     assert_eq!(
         first.steps,
         [
@@ -378,7 +393,7 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
 
 #[test]
 fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
-    let hint = r#"the item mac holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac""#;
+    let hint = r#"the item mac desk1 holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac desk1""#;
     for (packages, said) in [(Some(&["jq"][..]), vec![hint]), (None, vec![])] {
         let rig = rig();
         rig.run(&mac(None, None));
@@ -410,7 +425,7 @@ fn private_gives_the_switch_the_address_tailscale_gives_and_the_items_port_and_f
     rig.by_hand(&[
         "item",
         "edit",
-        "mac",
+        "mac desk1",
         "--vault",
         "drydock",
         "private.port[text]=2200",
@@ -527,7 +542,7 @@ fn without_a_nix_that_runs_the_plan_and_the_run_are_refused_before_anything_is_r
         let nix = nix.display();
         let calls = rig.recorded("count");
         let shown = Plan {
-            title: "Toolchain of this Mac".to_owned(),
+            title: String::new(),
             steps: Vec::new(),
         };
 
@@ -556,7 +571,7 @@ fn a_run_as_root_or_with_another_accounts_home_is_refused_before_anything_is_rea
         rig.knob("id-out", &format!("{id}\n"));
         let calls = rig.recorded("count");
         let shown = Plan {
-            title: "Toolchain of this Mac".to_owned(),
+            title: String::new(),
             steps: Vec::new(),
         };
 
@@ -744,13 +759,13 @@ fn a_server_item_that_cannot_be_read_leaves_the_mac_plan_alone() {
 #[test]
 fn a_mistyped_item_mac_refuses_the_plan_naming_the_field() {
     let rig = rig();
-    rig.by_hand(&mac_by_hand(&["private.port[text]=70000"]));
+    rig.by_hand(&mac_by_hand("mac desk1", &["private.port[text]=70000"]));
 
     let error = rig.plan(&mac(None, None)).unwrap_err();
 
     assert_eq!(
         error.to_string(),
-        "the item mac cannot be read: the field port of private is not valid: correct the field in 1Password and run again"
+        "the item mac desk1 cannot be read: the field port of private is not valid: correct the field in 1Password and run again"
     );
 }
 
@@ -758,7 +773,7 @@ fn a_mistyped_item_mac_refuses_the_plan_naming_the_field() {
 fn a_plan_that_changed_since_it_was_shown_is_refused_and_nothing_is_done() {
     let rig = rig();
     let shown = rig.plan(&mac(None, None)).unwrap();
-    rig.by_hand(&mac_by_hand(&["machine.profiles[text]=desk"]));
+    rig.by_hand(&mac_by_hand("mac desk1", &["machine.profiles[text]=desk"]));
 
     let refused = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
 
@@ -767,4 +782,90 @@ fn a_plan_that_changed_since_it_was_shown_is_refused_and_nothing_is_done() {
         "the plan changed since it was shown; nothing was done: open it again"
     );
     assert_eq!(rig.recorded("sh-calls"), "");
+}
+
+#[test]
+fn only_this_macs_item_is_read_or_written() {
+    let rig = rig();
+    rig.by_hand(&mac_by_hand("mac desk2", &["machine.profiles[text]=desk"]));
+    rig.by_hand(&mac_by_hand("mac", &["machine.profiles[text]=desk"]));
+
+    let planned = rig.plan(&mac(None, None)).unwrap();
+    rig.run(&mac(Some(&[Profile::Private]), None));
+
+    assert_eq!(
+        planned.steps,
+        [
+            row(Account::OnePassword, Verb::Record, "item: mac desk1"),
+            row(Account::Mac, Verb::Install, "toolchain: base")
+        ]
+    );
+    assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Private]);
+    let other = OnePasswordStore::new(rig.fake.child())
+        .load(&Want {
+            mac: Some(MacName::try_from("desk2".to_owned()).unwrap()),
+            ..Want::default()
+        })
+        .unwrap();
+    assert_eq!(other.mac.unwrap().profiles, [Profile::Desk]);
+}
+
+#[test]
+fn a_local_host_name_that_cannot_be_read_or_is_not_plain_refuses_the_plan_and_nothing_is_written() {
+    let fix =
+        "change this Mac's local host name in System Settings, General, Sharing, then run again";
+    let none = "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again";
+    let rule = "must be lowercase letters, digits and dashes, no dash at either end, 63 at most";
+    let cases = [
+        (
+            "scutil fails",
+            Some("scutil-fails"),
+            "desk1\n",
+            none.to_owned(),
+        ),
+        ("empty", None, "\n", none.to_owned()),
+        (
+            "a space",
+            None,
+            "My Mac\n",
+            format!("Mac name \"my mac\" {rule}: {fix}"),
+        ),
+        (
+            "a dot",
+            None,
+            "desk1.local\n",
+            format!("Mac name \"desk1.local\" {rule}: {fix}"),
+        ),
+        (
+            "a dash at the start",
+            None,
+            "-desk1\n",
+            format!("Mac name \"-desk1\" {rule}: {fix}"),
+        ),
+        (
+            "64 characters",
+            None,
+            &format!("{}\n", "a".repeat(64)),
+            format!("Mac name \"{}\" {rule}: {fix}", "a".repeat(64)),
+        ),
+    ];
+    for (case, knob, said, refusal) in cases {
+        let rig = rig();
+        rig.knob("scutil-out", said);
+        if let Some(knob) = knob {
+            rig.knob(knob, "");
+        }
+        let shown = Plan {
+            title: String::new(),
+            steps: Vec::new(),
+        };
+
+        let planned = rig.plan(&mac(None, None)).unwrap_err();
+        let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+
+        assert_eq!(planned.to_string(), refusal, "{case}");
+        assert_eq!(ran.unwrap_err().to_string(), refusal, "{case}");
+        assert_eq!(rig.mac_item(), None, "{case}");
+        assert_eq!(rig.recorded("sh-calls"), "", "{case}");
+    }
 }
