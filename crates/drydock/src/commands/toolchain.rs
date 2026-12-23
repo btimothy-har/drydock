@@ -14,10 +14,10 @@ use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
 use crate::engine::{Action, Engine, Mac};
 
-const USAGE: &str = "usage: drydock toolchain (<server> | --mac) [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock toolchain (<server> | --local) [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
 
 const OPTIONS: Spec = Spec {
-    flags: &["mac", "dry-run", "yes", "json"],
+    flags: &["local", "dry-run", "yes", "json"],
     valued: &[],
     positionals: 0..=usize::MAX,
 };
@@ -40,7 +40,7 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<OsString>) -> Result<
     let parsed = read(&OPTIONS, rest.into_iter())?;
     let flag = |name| parsed.flags.contains(name);
     let (dry_run, yes, json) = (flag("dry-run"), flag("yes"), flag("json"));
-    match (flag("mac"), parsed.positionals.as_slice()) {
+    match (flag("local"), parsed.positionals.as_slice()) {
         (false, [server]) => Ok(Toolchain::Server(Request {
             action: Action::Toolchain {
                 server: ServerName::try_from(server.clone()).map_err(Error::usage)?,

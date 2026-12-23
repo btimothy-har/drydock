@@ -160,7 +160,7 @@ fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
         ("app", "drydock: usage: drydock app add <server> <app>"),
         (
             "toolchain",
-            "drydock: usage: drydock toolchain (<server> | --mac)",
+            "drydock: usage: drydock toolchain (<server> | --local)",
         ),
         (
             "server new orchard --nope",
@@ -292,7 +292,7 @@ fn a_mac_toolchain_plan_reads_no_operator_item() {
     rig.script("id", &format!("#!/bin/sh\necho {uid}\n"));
     rig.script("scutil", "#!/bin/sh\necho desk1\n");
 
-    let (out, err, code) = rig.drydock("toolchain --mac --dry-run");
+    let (out, err, code) = rig.drydock("toolchain --local --dry-run");
 
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("Toolchain of the Mac desk1\n"), "{out}");
