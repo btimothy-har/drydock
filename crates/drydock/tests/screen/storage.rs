@@ -584,6 +584,8 @@ fn volumes() -> Vec<VolumeRow> {
     vec![
         volume("scratch", 100, Standard, None),
         volume("pgdata", 40, Performance, Some("web")),
+        // Recorded on an instance whose server drydock does not know: not free.
+        volume("data1", 40, Performance, Some("instance inst-1")),
         VolumeRow {
             region: "ewr".to_owned(),
             ..volume("spare", 20, Performance, None)

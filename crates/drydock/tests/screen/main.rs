@@ -24,6 +24,7 @@ mod tabs;
 mod toolchain;
 mod unlock;
 mod views;
+mod volumes;
 
 #[path = "../support/mod.rs"]
 mod support;

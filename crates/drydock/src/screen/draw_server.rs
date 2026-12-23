@@ -1,10 +1,11 @@
-//! What the new-server and add-app forms and the pick list look like.
+//! What the new-server, add-app and volume forms and the pick list look like.
 
 use super::draw::{VALUE_WIDTH, chars, clipped, rule};
 use super::draw_plan_run::indented;
 use super::new_app::{self, LABEL_WIDTH, NewApp};
 use super::new_server::{LABELS, NewServer, STORAGE};
 use super::pick::Pick;
+use super::volume_form::{Shape, VolumeForm};
 
 pub fn form_rows(form: &NewServer) -> Vec<String> {
     let mut rows = vec![rule()];
@@ -83,6 +84,31 @@ pub fn app_form_bar(form: &NewApp) -> &'static str {
         (true, false) => "Tab next field   Space on/off   Enter review   Esc cancel",
         (true, true) => "Tab next field   Space on/off   ←/→ domain   Enter review   Esc cancel",
     }
+}
+
+pub fn volume_form_rows(form: &VolumeForm) -> Vec<String> {
+    let mut rows = vec![rule()];
+    for (label, shown) in form.fields() {
+        // A name typed wider than its column shows its end.
+        let tail: String = shown
+            .chars()
+            .skip(chars(&shown).saturating_sub(VALUE_WIDTH))
+            .collect();
+        rows.push(format!("  {label:<10}{tail}"));
+    }
+    if let Shape::New {
+        region: Some(region),
+        ..
+    } = &form.shape
+    {
+        rows.push(String::new());
+        rows.push(format!("  Made in region {region}, attached to nothing."));
+    }
+    if let Some(error) = &form.error {
+        rows.push(String::new());
+        rows.extend(indented(error));
+    }
+    rows
 }
 
 pub fn pick_header(pick: &Pick) -> String {

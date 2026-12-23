@@ -17,9 +17,10 @@ pub const STORAGE: usize = 3;
 
 // What the first `new:` choice offers, and the least a volume is, in GB (Vultr says the limits
 // of a kind, and the most); and the most digits a size is typed with, so that it is always a number.
-const FIRST_GB: &str = "40";
-const LEAST_GB: u32 = 10;
-const MOST_DIGITS: usize = 9;
+// The new-volume form shares them.
+pub(super) const FIRST_GB: &str = "40";
+pub(super) const LEAST_GB: u32 = 10;
+pub(super) const MOST_DIGITS: usize = 9;
 
 /// What the Storage row holds: no volume, a new one of a kind, or one of the free volumes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

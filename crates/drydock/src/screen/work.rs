@@ -8,8 +8,9 @@ use drydock_core::process::{Runner, Secret};
 
 use crate::agent_file;
 use crate::cloudflare::{Outcome, Zones, keep};
+use crate::commands::server::Order;
+use crate::engine::Engine;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Engine};
 use crate::op::{Item, OpClient};
 use crate::operator::{FirstStart, first_start, read_item};
 use crate::store::Store;
@@ -27,9 +28,10 @@ pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<
     }
 }
 
-/// Asks the engine for its plan and sends the answer: exactly one message.
-pub fn plan_action(engine: &Engine, action: &Action, send: &mut dyn FnMut(Msg)) {
-    send(Msg::ServerPlanned(engine.plan(action)));
+/// Asks the engine for the plan of a server's or a volume's action and sends the answer: exactly
+/// one message.
+pub fn plan_action(engine: &Engine, action: &dyn Order, send: &mut dyn FnMut(Msg)) {
+    send(Msg::ServerPlanned(action.plan(engine)));
 }
 
 /// Runs `plan`, sending each event as it happens, then the Home read again from `store`, or the
@@ -38,13 +40,13 @@ pub fn run_action(
     engine: &Engine,
     store: &dyn Store,
     vault: &str,
-    action: &Action,
+    action: &dyn Order,
     plan: &Plan,
     stop: &dyn Fn() -> bool,
     send: &mut dyn FnMut(Msg),
 ) {
-    let ran = engine
-        .run(action, plan, &mut |event| send(Msg::Progress(event)), stop)
+    let ran = action
+        .run(engine, plan, &mut |event| send(Msg::Progress(event)), stop)
         .and_then(|_| Home::read(store, vault));
     send(Msg::Ran(ran));
 }

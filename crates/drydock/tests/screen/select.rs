@@ -100,6 +100,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
     let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
     let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
     let app_bar = "Tab local   n new server   a add app   x remove app   q quit";
+    let volume_bar = "Tab local   n new volume   q quit";
     let cloudflare = Some(Selected::Cloudflare);
     // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
     let table = [
@@ -133,7 +134,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
             3,
             volume("data1"),
             "> data1             40 GB     ",
-            "Tab local   q quit",
+            volume_bar,
         ),
         (
             "cloudflare",
@@ -157,7 +158,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
             1,
             Some(Selected::NoVolume),
             "> No volumes yet.",
-            "Tab local   q quit",
+            volume_bar,
         ),
         (
             "cloudflare, no token",
@@ -220,6 +221,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
     };
     let new_server = Shows(stay, 0, " drydock ─ new server");
     let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
+    let new_volume = Shows(stay, 0, " drydock ─ new volume");
     let read_mac: fn(&Step) -> bool = |step| matches!(step, Step::ReadMac);
     let local = Shows(read_mac, 0, " drydock     Cloud   [Local]");
     // The marked rows, in the order of the columns below: (case, the Home, the Downs to the row).
@@ -238,7 +240,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         (
             press('n'),
             [
-                new_server, new_server, new_server, Nothing, Nothing, Nothing,
+                new_server, new_server, new_server, new_volume, new_volume, Nothing,
             ],
         ),
         (

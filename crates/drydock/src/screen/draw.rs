@@ -136,6 +136,11 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             draw_server::app_form_rows(form),
             draw_server::app_form_bar(form).to_owned(),
         ),
+        Page::Volume(form) => (
+            form.header(),
+            draw_server::volume_form_rows(form),
+            form.bar().to_owned(),
+        ),
         Page::Pick(pick) => (
             draw_server::pick_header(pick),
             draw_server::pick_rows(pick, usize::from(width)),
@@ -343,7 +348,7 @@ fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
         }
         Selected::App(..) => "Tab local   n new server   a add app   x remove app   q quit",
         Selected::NoServer => "Tab local   n new server   q quit",
-        Selected::Volume(_) | Selected::NoVolume => "Tab local   q quit",
+        Selected::Volume(_) | Selected::NoVolume => "Tab local   n new volume   q quit",
         Selected::Cloudflare if token_kept(screen) => {
             "Tab local   Enter open   r read domains again   q quit"
         }

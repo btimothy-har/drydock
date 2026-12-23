@@ -1,4 +1,5 @@
-//! The plan an action shows, of a server or of this Mac, and the run that follows the person's yes.
+//! The plan an action shows, of a server, a volume or this Mac, and the run that follows the
+//! person's yes.
 
 use std::fmt::Display;
 use std::time::Duration;
@@ -6,26 +7,29 @@ use std::time::Duration;
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
 
+use crate::commands::server::{Order, Yes};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, Step};
-use crate::engine::{Action, Mac};
+use crate::engine::{Action, Mac, VolumeAction};
 
 use super::draw::clipped;
 use super::draw_plan_run::{review_body, run_body};
 use super::new_app::NewApp;
 use super::new_server::NewServer;
 use super::scroll::Scroll;
+use super::volume_form::VolumeForm;
 use super::{Home, Page, VolumeRow};
 
 // What a server's name can be at most, so a name typed past its own length is still the text
 // that was typed and is refused, never cut to the name.
 const LONGEST_NAME: usize = 31;
 
-/// What a plan and its run are for: an action of a server, from Cloud, or this Mac's toolchain,
-/// from Local.
+/// What a plan and its run are for: an action of a server or of a volume, from Cloud, or this
+/// Mac's toolchain, from Local. Each is the `Order` its `drydock` command drives.
 #[derive(Debug, Clone)]
 pub enum Asked {
     Server(Action),
+    Volume(VolumeAction),
     Mac(Mac),
 }
 
@@ -34,6 +38,7 @@ impl Asked {
     pub fn name(&self) -> &dyn Display {
         match self {
             Asked::Server(action) => action.name(),
+            Asked::Volume(action) => action.subject(),
             Asked::Mac(_) => &"this Mac",
         }
     }
@@ -41,7 +46,7 @@ impl Asked {
     /// The tab the plan was asked from, which its pages go back to.
     pub fn tab(&self) -> &'static str {
         match self {
-            Asked::Server(_) => "Cloud",
+            Asked::Server(_) | Asked::Volume(_) => "Cloud",
             Asked::Mac(_) => "Local",
         }
     }
@@ -50,6 +55,7 @@ impl Asked {
     pub fn plan_step(&self) -> super::Step {
         match self {
             Asked::Server(action) => super::Step::PlanServer(action.clone()),
+            Asked::Volume(action) => super::Step::PlanVolume(action.clone()),
             Asked::Mac(mac) => super::Step::PlanMac(mac.clone()),
         }
     }
@@ -58,7 +64,17 @@ impl Asked {
     pub fn run_step(&self, plan: Plan) -> super::Step {
         match self {
             Asked::Server(action) => super::Step::Run(action.clone(), plan),
+            Asked::Volume(action) => super::Step::RunVolume(action.clone(), plan),
             Asked::Mac(mac) => super::Step::RunMac(mac.clone(), plan),
+        }
+    }
+
+    /// The command's own order, whose yes the review asks for as `drydock` does.
+    fn order(&self) -> &dyn Order {
+        match self {
+            Asked::Server(action) => action,
+            Asked::Volume(action) => action,
+            Asked::Mac(mac) => mac,
         }
     }
 }
@@ -68,6 +84,7 @@ impl Asked {
 pub enum Kept {
     New(NewServer),
     App(NewApp),
+    Volume(VolumeForm),
     /// Destroy, remove and a toolchain are asked for by a key on Home or Local: there is nothing
     /// to keep.
     Home,
@@ -96,6 +113,15 @@ pub fn heading(asked: &Asked) -> String {
         }
         Asked::Server(Action::Destroy { name, .. }) => format!("destroy \"{name}\""),
         Asked::Server(Action::Toolchain { server, .. }) => format!("toolchain \"{server}\""),
+        Asked::Volume(VolumeAction::New { name, .. }) => format!("new volume \"{name}\""),
+        Asked::Volume(VolumeAction::Attach { name, server }) => {
+            format!("attach \"{name}\" to \"{server}\"")
+        }
+        Asked::Volume(VolumeAction::Grow { name, size_gb }) => {
+            format!("grow \"{name}\" to {size_gb} GB")
+        }
+        Asked::Volume(VolumeAction::Destroy { name }) => format!("destroy volume \"{name}\""),
+        Asked::Volume(VolumeAction::Free { name, .. }) => format!("free volume \"{name}\""),
         Asked::Mac(_) => "toolchain this Mac".to_owned(),
     };
     clipped(&words, HEADING_WIDTH)
@@ -113,6 +139,10 @@ impl Kept {
                 form.error = Some(why);
                 Page::NewApp(form)
             }
+            Kept::Volume(mut form) => {
+                form.error = Some(why);
+                Page::Volume(form)
+            }
             Kept::Home => {
                 home.note = Some(why);
                 Page::Home
@@ -129,12 +159,11 @@ pub struct Review {
     pub shown: Option<Shown>,
     /// The name typed as the yes, for an action that asks for it.
     pub typed: Option<Typed>,
-    /// The volume of the server a destroy takes down, which the notes name; only a destroy's
-    /// review has one.
+    /// The volume a destroy deletes or frees, which the notes name: a server's, or the one a
+    /// volume's destroy is for.
     pub volume: Option<VolumeRow>,
-    // Whether the server's name was typed, for a destroy that also deletes its volume: the
-    // volume's name is asked next.
-    server_named: bool,
+    // How many of the names to type were typed right: the next one is asked.
+    named: usize,
     scroll: Scroll,
 }
 
@@ -147,14 +176,14 @@ pub struct Typed {
 
 impl Review {
     pub fn new(kept: Kept, asked: Asked) -> Review {
-        let typed = matches!(asked, Asked::Server(Action::Destroy { .. })).then(Typed::default);
+        let typed = (!matches!(asked.order().yes(), Yes::Asked)).then(Typed::default);
         Review {
             kept,
             asked,
             shown: None,
             typed,
             volume: None,
-            server_named: false,
+            named: 0,
             scroll: Scroll::default(),
         }
     }
@@ -177,41 +206,52 @@ impl Review {
     /// Whether the shown plan is a destroy of a server with a volume, which `P` plans again
     /// with the volume deleted, or kept.
     pub fn offers_purge(&self) -> bool {
-        self.shown.is_some() && self.volume.is_some()
+        self.shown.is_some()
+            && self.volume.is_some()
+            && matches!(self.asked, Asked::Server(Action::Destroy { .. }))
     }
 
-    /// The volume the shown plan deletes with its server. The plan names it, so it is the one the
-    /// run deletes; a plan that keeps the volume, or whose volume went free in an earlier run,
-    /// has none.
+    /// The volume the shown plan deletes. The plan names it, so it is the one the run deletes; a
+    /// plan that keeps the volume, or whose volume went free in an earlier run, has none.
     pub fn deleted_volume(&self) -> Option<&str> {
         let shown = self.shown.as_ref()?;
         shown.plan.steps.iter().find_map(Step::deletes_a_volume)
     }
 
+    /// The names the shown plan's yes is typed as, in order, as `drydock` asks them: the order's
+    /// own, then a volume its plan deletes besides. Each says whether it deletes a volume.
+    pub fn names(&self) -> Vec<(&str, bool)> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let order = self.asked.order();
+        let own = match order.yes() {
+            Yes::Asked => None,
+            Yes::Name(name) => Some((name, false)),
+            Yes::NameTyped(name) => Some((name, true)),
+        };
+        own.into_iter()
+            .chain(order.also_typed(&shown.plan).map(|volume| (volume, true)))
+            .collect()
+    }
+
     /// What the typed name is for, in the words the bar asks it in, and in fewer words for a name
     /// too long for the first to leave room for what is typed.
     pub fn ask(&self) -> [String; 2] {
-        match self.deleted_volume() {
-            Some(volume) if self.server_named => [
+        let names = self.names();
+        match names.get(self.named) {
+            Some((volume, true)) => [
                 format!("Type {volume} to delete the volume and all data on it:"),
                 "Type the volume's name:".to_owned(),
             ],
-            Some(_) => [
-                format!("Type {} to remove it:", self.asked.name()),
+            Some((server, false)) if names.len() > 1 => [
+                format!("Type {server} to remove it:"),
                 "Type the server's name:".to_owned(),
             ],
-            None => {
+            _ => {
                 let ask = "Type the name, then Enter:".to_owned();
                 [ask.clone(), ask]
             }
-        }
-    }
-
-    // The name that is the yes now: the server's, or once that was typed on a purge, the volume's.
-    fn expected(&self) -> String {
-        match self.deleted_volume() {
-            Some(volume) if self.server_named => volume.to_owned(),
-            _ => self.asked.name().to_string(),
         }
     }
 
@@ -231,17 +271,20 @@ impl Review {
             self.scrolled(code, letter);
             return None;
         }
-        let server_first = self.deleted_volume().is_some() && !self.server_named;
-        let name = self.expected();
+        let (name, last) = {
+            let names = self.names();
+            let (name, _) = names.get(self.named)?;
+            (name.to_string(), self.named + 1 == names.len())
+        };
         let typed = self.typed.as_mut()?;
         typed.refused = false;
         match (code, letter) {
             (KeyCode::Backspace, _) => {
                 typed.text.pop();
             }
-            (KeyCode::Enter, _) if typed.text == name && server_first => {
+            (KeyCode::Enter, _) if typed.text == name && !last => {
                 typed.text.clear();
-                self.server_named = true;
+                self.named += 1;
             }
             (KeyCode::Enter, _) if typed.text == name => return self.confirm(),
             (KeyCode::Enter, _) => {
@@ -387,11 +430,8 @@ pub struct Run {
     scroll: Scroll,
 }
 
-/// Whether the plan leads with a step done before anything is prepared (what a killed run
-/// left): a stop asked until then, and during the preparation after it, ends the run after a
-/// step.
-pub fn leads_before_preparing(plan: &Plan) -> bool {
-    plan.steps.first().is_some_and(Step::is_left_behind)
+fn leads_before_preparing(asked: &Asked, plan: &Plan) -> bool {
+    matches!(asked, Asked::Server(_)) && plan.steps.first().is_some_and(Step::is_left_behind)
 }
 
 impl Run {
@@ -399,14 +439,15 @@ impl Run {
         let marks = vec![Mark::Waiting; plan.steps.len()];
         let spans = vec![Span::default(); plan.steps.len()];
         let output = vec![Vec::new(); plan.steps.len()];
-        let first = if leads_before_preparing(&plan) {
+        let first = if leads_before_preparing(&asked, &plan) {
             Mark::Waiting
         } else {
             Mark::Started
         };
+        // A volume's run prepares before every step, what a killed run left included.
         let prepare = matches!(
             asked,
-            Asked::Server(Action::New { .. } | Action::Destroy { .. })
+            Asked::Server(Action::New { .. } | Action::Destroy { .. }) | Asked::Volume(_)
         )
         .then_some(first);
         Run {
@@ -430,6 +471,13 @@ impl Run {
     /// Whether the plan leads with the record of what a killed run left.
     pub fn records_what_was_left(&self) -> bool {
         self.plan.steps.first().is_some_and(Step::is_left_behind)
+    }
+
+    /// Whether the run leads with a step done before anything is prepared (what a killed
+    /// server's run left): a stop asked until then, and during the preparation after it, ends the
+    /// run after a step. A volume's run prepares first.
+    pub fn leads_before_preparing(&self) -> bool {
+        leads_before_preparing(&self.asked, &self.plan)
     }
 
     /// The rows of the run that show.

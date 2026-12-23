@@ -120,6 +120,37 @@ fn the_cloud_tab_shows_its_servers_with_their_profiles_and_apps_its_volumes_and_
 }
 
 #[test]
+fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_its_id() {
+    let record = serde_json::json!({"region": "sgp", "size_gb": 40, "kind": "performance",
+                                    "mount_id": "data1", "instance": "inst-1"});
+    let row = drydock::store::VolumeRow {
+        record: serde_json::from_value(record).unwrap(),
+        state_serial: 1,
+        state_lineage: "l".to_owned(),
+        version: 1,
+        state: None,
+        attached_serial: None,
+    };
+    let snapshot = drydock::store::Snapshot {
+        settings: None,
+        servers: Default::default(),
+        volumes: [(
+            drydock_core::types::VolumeName::try_from("data1".to_owned()).unwrap(),
+            row,
+        )]
+        .into(),
+        cloudflare_item: false,
+    };
+
+    let screen = shown(Home::from_snapshot(&snapshot, VAULT));
+
+    assert_eq!(
+        rows(&screen, 80, 24)[6],
+        "  data1             40 GB     performance   instance inst-1"
+    );
+}
+
+#[test]
 fn a_note_is_shown_under_the_cloudflare_row_and_wrapped_at_76_characters() {
     let noted = |note: &str| {
         let screen = shown(Home {
