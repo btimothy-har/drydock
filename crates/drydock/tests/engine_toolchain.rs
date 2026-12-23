@@ -8,6 +8,8 @@ mod common;
 mod engine_rig;
 mod support;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use app_rig::{Apps, Fault, notes, row, stop_from};
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
@@ -16,7 +18,7 @@ use drydock::toolchain_tree;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{Package, Profile, ServerName};
 use engine_rig::destroy::destroy_orchard;
-use engine_rig::{World, orchard_name, story, what_failed};
+use engine_rig::{MAIN_DATE, World, main_lock, orchard_name, story, what_failed};
 
 fn profiles(words: &[&str]) -> Vec<Profile> {
     words
@@ -71,6 +73,12 @@ fn values_in(tar: &str) -> String {
     tar[start..end].to_owned()
 }
 
+// How a change row names the marker held and the one the switch leaves.
+fn ids(before: &str, after: &str) -> String {
+    let short = |marker: &str| sha256_hex(marker.as_bytes())[..8].to_owned();
+    format!("{} → {}", short(before), short(after))
+}
+
 #[test]
 fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
     let apps = Apps::new();
@@ -79,15 +87,22 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
     let first = apps.plan(&plain).0.unwrap();
     apps.add(&plain);
     let again = apps.plan(&plain).0.unwrap();
+    let before = apps.world.recorded("marker");
     let changed = apps.add(&toolchain(Some(&["desk"]), None));
 
     assert_eq!(
         first.steps,
-        [switch(Verb::Install, "toolchain: base, private")]
+        [switch(
+            Verb::Install,
+            "toolchain: base, private · packages of 17 Dec"
+        )]
     );
     assert_eq!(
         again.steps,
-        [switch(Verb::Check, "toolchain: base, private (unchanged)")]
+        [switch(
+            Verb::Check,
+            "toolchain: base, private · packages of 17 Dec (unchanged)"
+        )]
     );
     let [record, change] = changed.plan.steps.as_slice() else {
         panic!("{:?}", changed.plan.steps);
@@ -97,21 +112,83 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
         row(Account::OnePassword, Verb::Record, "server: orchard", None)
     );
     assert_eq!(
-        (change.account, change.verb),
-        (Account::Server, Verb::Change)
+        *change,
+        switch(
+            Verb::Change,
+            &format!(
+                "toolchain: base, private, desk · packages of 17 Dec ({})",
+                ids(&before, &apps.world.recorded("marker"))
+            )
+        )
     );
-    let (from, to) = change
-        .target
-        .strip_prefix("toolchain: base, private, desk (")
-        .and_then(|ids| ids.strip_suffix(')'))
-        .and_then(|ids| ids.split_once(" → "))
-        .unwrap_or_else(|| panic!("{}", change.target));
-    let short_id = |id: &str| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit());
-    assert!(
-        short_id(from) && short_id(to) && from != to,
-        "{}",
-        change.target
-    );
+}
+
+// 29 Nov 2026.
+const NOV_29: u64 = 1_795_910_400;
+
+#[test]
+fn a_server_switches_to_mains_pin_whichever_day_it_holds_and_keeps_its_own_when_main_is_out_of_reach()
+ {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Newer than the carried lock, and old enough to be accepted.
+    let recent = now - 3 * 86_400 - 60;
+    let recent_day = drydock::toolchain_pin::date_of(recent);
+    // (case, the pin the server holds, what main serves after, the row's words after the profiles)
+    let rows = [
+        (
+            "an older pin",
+            NOV_29,
+            Some(MAIN_DATE),
+            "packages of 17 Dec ({ids}; now 29 Nov)".to_owned(),
+        ),
+        (
+            "a newer pin main has since reverted",
+            MAIN_DATE,
+            Some(NOV_29),
+            "packages of 29 Nov ({ids}; now 17 Dec)".to_owned(),
+        ),
+        (
+            "main out of reach",
+            recent,
+            None,
+            format!(
+                "packages of {recent_day} (unchanged; main could not be reached: kept the newest known)"
+            ),
+        ),
+    ];
+    for (case, held, main, said) in rows {
+        let apps = Apps::new();
+        let plain = toolchain(None, None);
+        apps.world.set("curl-out.lock", &main_lock(held));
+        apps.add(&plain);
+        let before = apps.world.recorded("marker");
+        match main {
+            Some(date) => apps.world.set("curl-out.lock", &main_lock(date)),
+            None => apps.world.unset("curl-out.lock"),
+        }
+
+        let went = apps.add(&plain);
+
+        let target = said.replace("{ids}", &ids(&before, &apps.world.recorded("marker")));
+        let verb = if main.is_some() {
+            Verb::Change
+        } else {
+            Verb::Check
+        };
+        assert_eq!(
+            went.plan.steps,
+            [switch(
+                verb,
+                &format!("toolchain: base, private · {target}")
+            )],
+            "{case}"
+        );
+        let sent = main_lock(main.unwrap_or(held));
+        assert!(apps.sent("toolchain").contains(&sent), "{case}");
+    }
 }
 
 #[test]
@@ -146,7 +223,7 @@ fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values(
         apps.world.recorded("marker"),
         format!(
             "{}\n{}\n",
-            toolchain_tree::name().as_str(),
+            toolchain_tree::name_with(main_lock(MAIN_DATE).as_bytes()).as_str(),
             sha256_hex(values.as_bytes())
         )
     );
@@ -322,19 +399,28 @@ fn a_run_ends_at_a_stop_or_a_failed_record_and_switches_nothing_after_it() {
 
 #[test]
 fn a_run_whose_marker_changed_since_its_plan_is_refused_and_sends_nothing() {
-    let apps = Apps::new();
-    let action = toolchain(None, None);
-    let engine = apps.engine();
-    let plan = engine.plan(&action).unwrap();
-    apps.world.set("marker", "another switch\n");
+    for held in [None, Some("one switch\n")] {
+        let apps = Apps::new();
+        if let Some(marker) = held {
+            apps.world.set("marker", marker);
+        }
+        let action = toolchain(None, None);
+        let engine = apps.engine();
+        let plan = engine.plan(&action).unwrap();
+        apps.world.set("marker", "another switch\n");
 
-    let ran = engine.run(&action, &plan, &mut |_| (), &|| false);
+        let ran = engine.run(&action, &plan, &mut |_| (), &|| false);
 
-    assert_eq!(
-        ran.unwrap_err().message,
-        "the plan changed since it was shown; nothing was done: open it again"
-    );
-    assert!(!apps.calls().iter().any(|c| c == "ssh toolchain"));
+        assert_eq!(
+            ran.unwrap_err().message,
+            "the plan changed since it was shown; nothing was done: open it again",
+            "{held:?}"
+        );
+        assert!(
+            !apps.calls().iter().any(|c| c == "ssh toolchain"),
+            "{held:?}"
+        );
+    }
 }
 
 #[test]
@@ -525,7 +611,10 @@ fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record()
     let rows = &ran.plan.steps;
     assert_eq!(
         rows[rows.len() - 2],
-        switch(Verb::Install, "toolchain: base, private, desk")
+        switch(
+            Verb::Install,
+            "toolchain: base, private, desk · packages of 17 Dec"
+        )
     );
     let record = world.row().unwrap().record;
     assert_eq!(record.profiles, profiles(&["desk"]));
@@ -560,7 +649,7 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
             rows[rows.len() - 2],
             switch(
                 Verb::Install,
-                "toolchain: base, private (left as it is if the server holds one: drydock toolchain orchard changes it)"
+                "toolchain: base, private · packages of 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)"
             ),
             "{case}"
         );

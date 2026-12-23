@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use drydock::server_tree::{File, name_of, tar_of};
-use drydock::toolchain_tree::{files, name};
+use drydock::toolchain_tree::{files, lock, name_with};
 use drydock::tree_walk::walk;
 use drydock_core::sha256::sha256_hex;
 use support::Scratch;
@@ -57,7 +57,7 @@ fn the_tar_unpacks_to_the_toolchain_folder_under_the_name_the_program_gives_it()
 
     let folder = name_at(&repository().join("toolchain"));
     assert_eq!(name_at(&out), folder, "the unpacked tar");
-    assert_eq!(name().to_string(), folder, "the program's name");
+    assert_eq!(name_with(lock()).to_string(), folder, "the program's name");
 }
 
 #[test]

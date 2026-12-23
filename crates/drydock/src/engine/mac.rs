@@ -2,9 +2,9 @@
 //! is the item `mac <name>`, named by the Mac's local host name; the tree is written to
 //! drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
-//! well left. With the profile `private`, the Mac's own address is read from Tailscale at each
-//! plan and never kept in 1Password; with the profile `identity`, git's name and email are set in
-//! the plain `~/.gitconfig` before the switch.
+//! well left, with the tree's lock. With the profile `private`, the Mac's own address is read
+//! from Tailscale at each plan and never kept in 1Password; with the profile `identity`, git's
+//! name and email are set in the plain `~/.gitconfig` before the switch.
 
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
@@ -25,8 +25,9 @@ use super::git::GitIdentity;
 use super::plan::{Account, Plan, Verb};
 use super::toolchain::{Machine, Private, Wanted, row, switch_row, unique, wanted, words};
 use crate::model::MacFile;
-use crate::remote::{said_failed, toolchain_warnings};
+use crate::remote::{Held, said_failed, toolchain_warnings};
 use crate::store::Want;
+use crate::toolchain_tree;
 
 const TREE: &str = "toolchain";
 const MARKER: &str = "toolchain.applied";
@@ -94,9 +95,9 @@ fn require_own_account(runner: &Runner, home: &str) -> Result<()> {
 }
 
 impl Engine<'_> {
-    /// What `drydock toolchain --mac` would do. It reads the store, the marker, with the profile
-    /// `private` Tailscale, and with the profile `identity` git's name and email; it writes
-    /// nothing.
+    /// What `drydock toolchain --mac` would do. It reads the store, the marker and the tree's lock,
+    /// main's lock (unless the engine's read of it was made already), with the profile `private`
+    /// Tailscale, and with the profile `identity` git's name and email; it writes nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
@@ -207,7 +208,15 @@ impl Engine<'_> {
             home: &mac.home,
             private,
         };
-        let wanted = wanted(profiles, &record.packages, &machine)?;
+        let applied = match read_optional(&self.workdir.root().join(MARKER))? {
+            Some(marker) => {
+                let lock = self.workdir.root().join(TREE).join(toolchain_tree::LOCK);
+                Held::new(marker, read_optional(&lock)?.map(String::into_bytes))
+            }
+            None => Held::default(),
+        };
+        let chosen = self.main_pin.chosen(self.runner, applied.lock.as_deref())?;
+        let wanted = wanted(profiles, &record.packages, &machine, chosen)?;
         let mut steps = Vec::new();
         if (held.mac.as_ref())
             .is_none_or(|h| (&h.profiles, &h.packages) != (&record.profiles, &record.packages))
@@ -218,9 +227,8 @@ impl Engine<'_> {
                 format!("item: mac {name}"),
             ));
         }
-        let marker = read_optional(&self.workdir.root().join(MARKER))?.unwrap_or_default();
         steps.extend(git.as_ref().map(|git| git.row(Account::Mac)));
-        steps.push(switch_row(Account::Mac, &marker, &wanted));
+        steps.push(switch_row(Account::Mac, &applied, &wanted));
         Ok(Planned {
             plan: Plan {
                 title: format!("Toolchain of the Mac {name}"),

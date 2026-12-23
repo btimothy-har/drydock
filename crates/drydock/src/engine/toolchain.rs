@@ -1,10 +1,11 @@
 //! `Toolchain`, and the toolchain row of a new server. The toolchain is switched as `admin`, over
 //! the login every server action uses: the tree this program carries goes on standard input with
-//! the values of the server's record in place of its `machine/values.json`, and the switch leaves
-//! a marker that names both. A plan reads the marker and says whether the switch would install,
-//! change or leave the toolchain; a run writes the record's lists first, then, with the profile
-//! `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The values,
-//! the switch row and `wanted` are shared with `drydock toolchain --mac`.
+//! the values of the server's record in place of its `machine/values.json` and the chosen pin in
+//! place of its lock, and the switch leaves a marker that names both. A plan reads the marker, the
+//! lock beside it and main's lock, and says whether the switch would install, change or leave the
+//! toolchain, and from which day's packages; a run writes the record's lists first, then, with the
+//! profile `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The
+//! values, the switch row and `wanted` are shared with `drydock toolchain --mac`.
 
 use std::net::Ipv4Addr;
 
@@ -21,10 +22,11 @@ use super::git::GitIdentity;
 use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
 use crate::model::ServerFile;
-use crate::remote::Remote;
+use crate::remote::{Held, Remote};
 use crate::server_tree::{File, tar_of};
 use crate::ssh::Login;
 use crate::store::Write;
+use crate::toolchain_pin::{Chosen, Pin, date, date_of};
 use crate::toolchain_tree;
 
 const VALUES: &str = "machine/values.json";
@@ -87,11 +89,13 @@ pub(crate) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
     list.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-// What the toolchain is switched to: the profiles, the values of the tree, and the names the
-// marker holds once the switch ended well.
+// What the toolchain is switched to: the profiles, the values and the pin of the tree, why the
+// pin is not main's when it is not, and the names the marker holds once the switch ended well.
 pub(super) struct Wanted {
     profiles: Vec<Profile>,
     values_json: Vec<u8>,
+    pin: Pin,
+    note: Option<String>,
     tree: CommitSha,
     values: Sha256,
 }
@@ -103,22 +107,23 @@ impl Wanted {
 
     fn target(&self) -> String {
         format!(
-            "{TOOLCHAIN}{}",
-            words(self.profiles.iter().map(|p| p.as_str()))
+            "{TOOLCHAIN}{} · packages of {}",
+            words(self.profiles.iter().map(|p| p.as_str())),
+            date_of(self.pin.date)
         )
     }
 
-    /// The tree with these values as its `machine/values.json`.
+    /// The tree with the pin as its lock and these values as its `machine/values.json`.
     pub(super) fn files(&self) -> Vec<File<'_>> {
-        toolchain_tree::files()
-            .iter()
+        toolchain_tree::with_lock(&self.pin.bytes)
+            .into_iter()
             .map(|file| File {
                 bytes: if file.path == VALUES {
                     &self.values_json
                 } else {
                     file.bytes
                 },
-                ..*file
+                ..file
             })
             .collect()
     }
@@ -159,12 +164,6 @@ pub(super) struct Machine<'a> {
     pub(super) private: Option<Private>,
 }
 
-// The first 8 hex digits of the SHA-256 of a marker: one short name that moves with the tree and
-// with the values.
-fn short(marker: &str) -> String {
-    sha256_hex(marker.as_bytes())[..8].to_owned()
-}
-
 pub(super) fn row(account: Account, verb: Verb, target: String) -> Step {
     Step {
         account,
@@ -186,16 +185,16 @@ impl<'a> Engine<'a> {
         name: &ServerName,
         known: bool,
     ) -> Result<Step> {
-        let wanted = server_wanted(&p.record)?;
-        let target = if known {
-            format!(
+        let chosen = self.main_pin.chosen(self.runner, None)?;
+        let wanted = server_wanted(&p.record, chosen)?;
+        let mut step = switch_row(Account::Server, &Held::default(), &wanted);
+        if known {
+            step.target = format!(
                 "{} (left as it is if the server holds one: drydock toolchain {name} changes it)",
-                wanted.target()
-            )
-        } else {
-            wanted.target()
-        };
-        Ok(row(Account::Server, Verb::Install, target))
+                step.target
+            );
+        }
+        Ok(step)
     }
 
     /// The toolchain of a new server, over a login that trusts the host key the check before it
@@ -203,10 +202,11 @@ impl<'a> Engine<'a> {
     pub(super) fn switch_new_server(&self, p: &Prepared, name: &ServerName) -> Result<Vec<String>> {
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
-        if !remote.toolchain_marker()?.is_empty() {
+        if !remote.toolchain_marker()?.marker.is_empty() {
             return Ok(Vec::new());
         }
-        let wanted = server_wanted(&p.record)?;
+        let chosen = self.main_pin.chosen(self.runner, None)?;
+        let wanted = server_wanted(&p.record, chosen)?;
         remote
             .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
             .map_err(|e| {
@@ -288,13 +288,14 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, Login<'a>, ServerFile, Wanted, Option<GitIdentity>)> {
         let server = action.name();
         let record = listed(&p.record, action);
-        let wanted = server_wanted(&record)?;
         let git = GitIdentity::of(self.runner, &applied(&record))?;
         let login = self.admin_login(p, server)?;
-        let marker = Remote::new(&login).toolchain_marker()?;
+        let held = Remote::new(&login).toolchain_marker()?;
+        let chosen = self.main_pin.chosen(self.runner, held.lock.as_deref())?;
+        let wanted = server_wanted(&record, chosen)?;
         let mut steps = Vec::new();
-        let held = p.row.as_ref().map(|row| &row.record);
-        if held.is_none_or(|r| (&r.profiles, &r.packages) != (&record.profiles, &record.packages)) {
+        let kept = p.row.as_ref().map(|row| &row.record);
+        if kept.is_none_or(|r| (&r.profiles, &r.packages) != (&record.profiles, &record.packages)) {
             steps.push(row(
                 Account::OnePassword,
                 Verb::Record,
@@ -302,7 +303,7 @@ impl<'a> Engine<'a> {
             ));
         }
         steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
-        steps.push(switch_row(Account::Server, &marker, &wanted));
+        steps.push(switch_row(Account::Server, &held, &wanted));
         let title = format!("Toolchain of server {server}");
         Ok((Plan { title, steps }, login, record, wanted, git))
     }
@@ -319,36 +320,60 @@ impl<'a> Engine<'a> {
     }
 }
 
+// The first 8 hex digits of the SHA-256 of a marker: one short name that moves with the tree (and
+// so with the pin) and with the values.
+fn short(marker: &str) -> String {
+    sha256_hex(marker.as_bytes())[..8].to_owned()
+}
+
 /// The row of the switch on `account`: install where no switch ended well, unchanged where the
-/// marker is the one this switch leaves, else a change from the marker's toolchain to this one.
-pub(super) fn switch_row(account: Account, marker: &str, wanted: &Wanted) -> Step {
-    let target = wanted.target();
-    if marker == wanted.marker() {
-        row(account, Verb::Check, format!("{target} (unchanged)"))
-    } else if marker.is_empty() {
-        row(account, Verb::Install, target)
+/// marker is the one this switch leaves, else a change from the marker held to the one it leaves,
+/// and from the day of the packages `held` when that is another day. It says why the pin is not
+/// main's when it is not.
+pub(super) fn switch_row(account: Account, held: &Held, wanted: &Wanted) -> Step {
+    let mut said = Vec::new();
+    let verb = if held.marker == wanted.marker() {
+        said.push("unchanged".to_owned());
+        Verb::Check
+    } else if held.marker.is_empty() {
+        Verb::Install
     } else {
-        let ids = format!("({} → {})", short(marker), short(&wanted.marker()));
-        row(account, Verb::Change, format!("{target} {ids}"))
-    }
+        said.push(format!(
+            "{} → {}",
+            short(&held.marker),
+            short(&wanted.marker())
+        ));
+        let was = (held.lock.as_deref()).and_then(date).map(date_of);
+        if let Some(was) = was.filter(|was| *was != date_of(wanted.pin.date)) {
+            said.push(format!("now {was}"));
+        }
+        Verb::Change
+    };
+    said.extend(wanted.note.clone());
+    let target = match said.as_slice() {
+        [] => wanted.target(),
+        _ => format!("{} ({})", wanted.target(), said.join("; ")),
+    };
+    row(account, verb, target)
 }
 
 // A server's toolchain is admin's, which has Tailscale from its first boot.
-fn server_wanted(record: &ServerFile) -> Result<Wanted> {
+fn server_wanted(record: &ServerFile, chosen: Chosen) -> Result<Wanted> {
     let home = format!("/home/{ADMIN_USER}");
     let admin = Machine {
         user: ADMIN_USER,
         home: &home,
         private: None,
     };
-    wanted(applied(record), &record.packages, &admin)
+    wanted(applied(record), &record.packages, &admin, chosen)
 }
 
-/// What a switch of `profiles` and `packages` is given on `machine`.
+/// What a switch of `profiles` and `packages` with the `chosen` pin is given on `machine`.
 pub(super) fn wanted(
     profiles: Vec<Profile>,
     packages: &[Package],
     machine: &Machine,
+    chosen: Chosen,
 ) -> Result<Wanted> {
     let tree_profiles: Vec<Profile> = (profiles.iter().copied())
         .filter(|p| *p != Profile::Identity)
@@ -362,9 +387,11 @@ pub(super) fn wanted(
         private: machine.private.as_ref(),
     })?;
     Ok(Wanted {
-        tree: toolchain_tree::name(),
+        tree: toolchain_tree::name_with(&chosen.pin.bytes),
         values: Sha256::try_from(sha256_hex(&values)).map_err(Error::failure)?,
         values_json: values,
+        pin: chosen.pin,
+        note: chosen.note,
         profiles,
     })
 }

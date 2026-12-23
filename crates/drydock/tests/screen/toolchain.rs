@@ -71,7 +71,7 @@ fn a_toolchain_run_whose_switch_failed_after_its_record_says_it_saved_so_far() {
             plan_step(
                 Account::Server,
                 Verb::Change,
-                "toolchain: base, private, desk",
+                "toolchain: base, private, desk · packages of 17 Dec",
                 None,
             ),
         ],

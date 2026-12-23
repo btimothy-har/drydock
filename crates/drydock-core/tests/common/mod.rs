@@ -161,11 +161,12 @@ pub fn gone(pid: &str) -> bool {
         .success()
 }
 
-// Names no file has: the rig answers them for `op` and `git` unless a test gives a stand-in, so a
-// child the rig starts never resolves the real `op`, nor a `git` that reads the person's own
-// settings, on the PATH.
+// Names no file has: the rig answers them for `op`, `git` and `curl` unless a test gives a
+// stand-in, so a child the rig starts never resolves the real `op`, nor a `git` that reads the
+// person's own settings, on the PATH, nor reaches the network.
 const NO_OP: &str = "/nonexistent/the-rig-never-runs-the-real-op";
 const NO_GIT: &str = "/nonexistent/the-rig-never-runs-the-real-git";
+const NO_CURL: &str = "/nonexistent/the-rig-never-runs-the-real-curl";
 
 pub fn mac_running(var: &'static str, script: PathBuf) -> Runner {
     mac_running_all(&[(var, script)])
@@ -180,5 +181,6 @@ pub fn mac_running_all(programs: &[(&'static str, PathBuf)]) -> Runner {
             .map(|(_, script)| OsString::from(script))
             .or_else(|| (name == Program::Op.env_var()).then(|| OsString::from(NO_OP)))
             .or_else(|| (name == Program::Git.env_var()).then(|| OsString::from(NO_GIT)))
+            .or_else(|| (name == Program::Curl.env_var()).then(|| OsString::from(NO_CURL)))
     })
 }

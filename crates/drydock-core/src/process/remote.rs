@@ -164,11 +164,12 @@ pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
     }
 }
 
-/// The remote text that prints the toolchain marker of the login's account, or nothing when
-/// no toolchain switch has ended well there.
+/// The remote text that prints the toolchain marker of the login's account and after it the
+/// lock of the tree that switch was given, or nothing when no toolchain switch has ended well
+/// there.
 pub fn toolchain_marker_cmd() -> RemoteCmd {
     RemoteCmd::literal(
-        "sh -c 'cat \"$HOME/.local/state/drydock/toolchain.applied\" 2>/dev/null; exit 0'",
+        "sh -c 'd=\"$HOME/.local/state/drydock\"; [ -s \"$d/toolchain.applied\" ] && cat \"$d/toolchain.applied\" 2>/dev/null && cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
     )
 }
 

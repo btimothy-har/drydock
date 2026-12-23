@@ -145,8 +145,9 @@ plan|apply)
     else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
 purge) [ "$user" = retired ] && echo purged >"$d/user"; cat "$d/purge-says" 2>/dev/null ;;
 stop) echo "tunnel stopped" ;;
-marker) cat "$d/marker" 2>/dev/null ;;
-toolchain) set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker" ;;
+marker) cat "$d/marker" 2>/dev/null && cat "$d/held-lock" 2>/dev/null ;;
+toolchain) tar -x -O -f "$d/stdin.toolchain" flake.lock >"$d/held-lock"
+    set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker" ;;
 esac
 exit 0
 "#;

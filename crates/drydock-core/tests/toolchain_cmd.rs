@@ -94,13 +94,31 @@ fn the_marker_names_a_switch_only_once_it_ended_well() {
 }
 
 #[test]
-fn the_marker_reads_as_its_text_or_as_nothing_where_none_was_written() {
-    for (case, marker) in [("written", "tree\nvalues\n"), ("never written", "")] {
+fn the_marker_reads_as_its_text_and_its_trees_lock_or_as_nothing_where_none_was_written() {
+    for (case, marker, lock, read) in [
+        (
+            "written",
+            Some("tree\nvalues\n"),
+            "{}\n",
+            "tree\nvalues\n{}\n",
+        ),
+        (
+            "written, no lock",
+            Some("tree\nvalues\n"),
+            "",
+            "tree\nvalues\n",
+        ),
+        ("never written", None, "{}\n", ""),
+        ("written empty", Some(""), "{}\n", ""),
+    ] {
         let standins = Standins::new();
         let state = standins.dir.join(".local/state/drydock");
-        fs::create_dir_all(&state).unwrap();
-        if !marker.is_empty() {
+        fs::create_dir_all(state.join("toolchain")).unwrap();
+        if let Some(marker) = marker {
             fs::write(state.join("toolchain.applied"), marker).unwrap();
+        }
+        if !lock.is_empty() {
+            fs::write(state.join("toolchain/flake.lock"), lock).unwrap();
         }
 
         let out = Command::new("sh")
@@ -110,7 +128,7 @@ fn the_marker_reads_as_its_text_or_as_nothing_where_none_was_written() {
             .unwrap();
 
         assert!(out.status.success(), "{case}: {out:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), marker, "{case}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), read, "{case}");
     }
 }
 
