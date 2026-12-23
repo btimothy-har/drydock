@@ -60,7 +60,7 @@ shellcheck -x -P SCRIPTDIR <each script: install.sh, and those under dev/, recip
 
 Three checks run on changes to what they cover:
 
-- `recipe/check.sh` validates and tests the OpenTofu recipes with mocked providers, and checks the cloud-init template. It needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry. CI only runs shellcheck on it, so run it yourself when you change `recipe/`.
+- `.github/workflows/recipe.yml` runs `recipe/check.sh`, which validates and tests the OpenTofu recipes with mocked providers and checks the cloud-init template. It runs when `recipe/` changes. To run it yourself it needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry.
 - `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). It runs when `crates/`, `server/` or `recipe/server/pins.json` change.
 - `.github/workflows/toolchain.yml` runs `dev/tests/toolchain/values.sh` (needs nix, jq, git and network) and builds `toolchain@x86_64-linux` with base alone and with every profile. It runs when `toolchain/`, `dev/tests/toolchain/` or `recipe/server/pins.json` change, and the daily lock updater starts it on its branch.
 
