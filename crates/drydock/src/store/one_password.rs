@@ -36,8 +36,6 @@ enum Kind {
     Text,
     // A value that is not a string (a number, a list), kept as its JSON text.
     Json,
-    // A list of words, kept as one text of them joined by commas, as a person edits it.
-    List,
 }
 
 // Which field of the model's JSON each labelled field of an item holds.
@@ -53,7 +51,7 @@ const SETTINGS: [Row; 7] = [
     ("default size", &["defaults", "size"], Kind::Text),
 ];
 
-const MACHINE_ROWS: [Row; 10] = [
+const MACHINE_ROWS: [Row; 8] = [
     ("region", &["region"], Kind::Text),
     ("size", &["size"], Kind::Text),
     ("image", &["image"], Kind::Text),
@@ -62,9 +60,12 @@ const MACHINE_ROWS: [Row; 10] = [
     ("tailnet device", &["device_id"], Kind::Text),
     ("volume", &["volume", "name"], Kind::Text),
     ("volume instance", &["volume", "instance"], Kind::Text),
-    ("profiles", &["profiles"], Kind::List),
-    ("packages", &["packages"], Kind::List),
 ];
+
+// Fields of the section machine drydock deletes at a write and never writes: an item may hold a
+// server's lists there, which are kept on the server, and such a field would look as if it set
+// them.
+const MACHINE_RETIRED: [&str; 2] = ["profiles", "packages"];
 
 const VOLUME_ROWS: [Row; 6] = [
     ("region", &["region"], Kind::Text),
@@ -261,6 +262,9 @@ fn owned(title: &str, section: &str, label: &str) -> bool {
     } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
         &VOLUME_ROWS
     } else if title.starts_with(SERVER_PREFIX) && section == MACHINE {
+        if MACHINE_RETIRED.contains(&label) {
+            return true;
+        }
         &MACHINE_ROWS
     } else if title.starts_with(SERVER_PREFIX) && section.starts_with(APP_SECTION) {
         &APP_ROWS
@@ -278,10 +282,6 @@ fn flatten(section: &str, value: &Value, rows: &[Row], out: &mut Fields) {
         };
         let text = match (kind, found.as_str()) {
             (Kind::Text, Some(text)) => text.to_owned(),
-            (Kind::List, _) => (found.as_array().into_iter().flatten())
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
             _ => found.to_string(),
         };
         out.insert((section.to_owned(), (*label).to_owned()), text);
@@ -296,11 +296,6 @@ fn inflate(fields: &Fields, section: &str, rows: &[Row], into: &mut Value) -> Re
         };
         let value = match kind {
             Kind::Text => Value::String(text.clone()),
-            Kind::List => (text.split(','))
-                .map(str::trim)
-                .filter(|word| !word.is_empty())
-                .map(|word| Value::String(word.to_owned()))
-                .collect(),
             Kind::Json => serde_json::from_str(text).map_err(|_| {
                 Error::failure(format!("the field {label} of {section} is not JSON"))
             })?,

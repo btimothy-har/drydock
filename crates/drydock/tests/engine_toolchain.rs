@@ -698,8 +698,6 @@ fn a_new_server_gets_its_lists_written_and_its_toolchain_switched_before_the_rec
         )
     );
     assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
-    let record = world.row().unwrap().record;
-    assert_eq!((record.profiles, record.packages), (vec![], vec![]));
     assert!(
         world
             .recorded("install-calls")

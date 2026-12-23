@@ -23,7 +23,7 @@ use super::event::{Ending, Event};
 use super::git::GitIdentity;
 use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
-use crate::model::{ServerFile, ServerLists};
+use crate::model::ServerLists;
 use crate::remote::{Held, HeldLists, Remote};
 use crate::server_tree::{File, tar_of};
 use crate::ssh::Login;
@@ -50,12 +50,6 @@ pub(crate) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
         }
     }
     kept
-}
-
-/// The profiles of a server's record, as the screen shows them: `base` and `private`, then the
-/// record's.
-pub(crate) fn applied(record: &ServerFile) -> Vec<Profile> {
-    unique(&[&[Profile::Base, Profile::Private][..], &record.profiles].concat())
 }
 
 /// The profiles the server's toolchain is switched to: `base` and `private`, then the lists'.
