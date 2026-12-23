@@ -12,7 +12,6 @@ use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, Step};
 use crate::engine::{Action, Mac, VolumeAction};
 
-use super::draw::clipped;
 use super::draw_plan_run::{review_body, run_body};
 use super::new_app::NewApp;
 use super::new_server::NewServer;
@@ -98,34 +97,31 @@ impl Default for Kept {
     }
 }
 
-// The widest the words after `drydock ─` may be: the header also holds `─ not started` or, at the
-// right edge, `10 steps`, and the whole must fit 80 columns.
-const HEADING_WIDTH: usize = 52;
+/// What the header's left side calls the action. The names go on its right side, in `subject`.
+pub fn action(asked: &Asked) -> &'static str {
+    match asked {
+        Asked::Server(Action::New { .. }) => "new server",
+        Asked::Server(Action::AddApp { .. }) => "add app",
+        Asked::Server(Action::RemoveApp { .. }) => "remove app",
+        Asked::Server(Action::Destroy { .. }) => "destroy server",
+        Asked::Server(Action::Toolchain { .. }) | Asked::Mac(_) => "update toolchain",
+        Asked::Volume(VolumeAction::New { .. }) => "new volume",
+        Asked::Volume(VolumeAction::Attach { .. }) => "attach volume",
+        Asked::Volume(VolumeAction::Grow { .. }) => "grow volume",
+        Asked::Volume(VolumeAction::Destroy { .. }) => "destroy volume",
+        Asked::Volume(VolumeAction::Free { .. }) => "free volume",
+    }
+}
 
-/// What the header calls the action: `drydock ─ <this> ─ plan`.
-pub fn heading(asked: &Asked) -> String {
-    let words = match asked {
-        Asked::Server(Action::New { name, .. }) => format!("new server \"{name}\""),
-        Asked::Server(Action::AddApp { server, app, .. }) => {
-            format!("add \"{app}\" to \"{server}\"")
+/// The thing the action is about, which the header's right side names. An app is named rather
+/// than the server it is on.
+pub fn subject(asked: &Asked) -> String {
+    match asked {
+        Asked::Server(Action::AddApp { app, .. } | Action::RemoveApp { app, .. }) => {
+            app.to_string()
         }
-        Asked::Server(Action::RemoveApp { app, server, .. }) => {
-            format!("remove \"{app}\" from \"{server}\"")
-        }
-        Asked::Server(Action::Destroy { name, .. }) => format!("destroy \"{name}\""),
-        Asked::Server(Action::Toolchain { server, .. }) => format!("toolchain \"{server}\""),
-        Asked::Volume(VolumeAction::New { name, .. }) => format!("new volume \"{name}\""),
-        Asked::Volume(VolumeAction::Attach { name, server }) => {
-            format!("attach \"{name}\" to \"{server}\"")
-        }
-        Asked::Volume(VolumeAction::Grow { name, size_gb }) => {
-            format!("grow \"{name}\" to {size_gb} GB")
-        }
-        Asked::Volume(VolumeAction::Destroy { name }) => format!("destroy volume \"{name}\""),
-        Asked::Volume(VolumeAction::Free { name, .. }) => format!("free volume \"{name}\""),
-        Asked::Mac(_) => "toolchain this Mac".to_owned(),
-    };
-    clipped(&words, HEADING_WIDTH)
+        _ => asked.name().to_string(),
+    }
 }
 
 impl Kept {

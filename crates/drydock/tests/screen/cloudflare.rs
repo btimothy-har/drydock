@@ -320,7 +320,7 @@ fn a_opens_the_add_form_at_once_and_asks_for_the_domains_cloudflare_said_lately(
 
     assert!(matches!(step, Step::ReadCloudflare { fresh: false }));
     let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[0], " drydock ─ add app to \"orchard\"");
+    assert_eq!(shown[0], header(" drydock ─ add app", "orchard"));
     assert_eq!(shown[5], ASKING_ROW);
 }
 

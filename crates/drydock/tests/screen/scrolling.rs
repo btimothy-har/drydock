@@ -49,9 +49,9 @@ fn plan_rows(steps: usize) -> Vec<String> {
 }
 
 fn plan_header(steps: usize) -> String {
-    format!(
-        " drydock ─ new server \"orchard\" ─ plan{}{steps} steps",
-        " ".repeat(33)
+    header(
+        &format!(" drydock ─ new server ─ plan, {steps} steps"),
+        "orchard",
     )
 }
 
@@ -238,7 +238,7 @@ fn a_plan_that_fits_the_page_ignores_the_scroll_keys_and_a_y_runs_it() {
 
 #[test]
 fn a_run_longer_than_the_page_scrolls_with_its_marks() {
-    let run_header = " drydock ─ new server \"orchard\" ─ running";
+    let run_header = header(" drydock ─ new server ─ running", "orchard");
     let mut screen = planned(long_plan());
     pressed(&mut screen, &[key(KeyCode::PageDown)]);
     screen.key(press('y'));
@@ -247,7 +247,7 @@ fn a_run_longer_than_the_page_scrolls_with_its_marks() {
     rows.extend(step_rows(25, 6, |i| format!("· {i}.")));
     let started = |step| Msg::Progress(Event::StepStarted { step });
     let first_page = long_page(
-        run_header,
+        &run_header,
         &rows,
         0,
         &format!("7 more below   {SCROLL}"),
@@ -264,7 +264,7 @@ fn a_run_longer_than_the_page_scrolls_with_its_marks() {
     assert_eq!(
         text(&screen),
         long_page(
-            run_header,
+            &run_header,
             &rows,
             7,
             &format!("7 more above, 1 more below   {SCROLL}"),
@@ -275,7 +275,7 @@ fn a_run_longer_than_the_page_scrolls_with_its_marks() {
 
 #[test]
 fn the_details_of_a_long_run_scroll_from_the_top_and_d_goes_back_to_the_steps_from_the_top() {
-    let header = " drydock ─ new server \"orchard\" ─ running";
+    let header = header(" drydock ─ new server ─ running", "orchard");
     let bar = "d or Esc back to the run   Up/Down j/k scroll   ? help";
     let mut screen = planned(long_plan());
     pressed(&mut screen, &[key(KeyCode::PageDown)]);
@@ -293,7 +293,7 @@ fn the_details_of_a_long_run_scroll_from_the_top_and_d_goes_back_to_the_steps_fr
     assert_eq!(
         first,
         long_page(
-            header,
+            &header,
             &details,
             0,
             &format!("31 more below   {SCROLL}"),
@@ -303,7 +303,7 @@ fn the_details_of_a_long_run_scroll_from_the_top_and_d_goes_back_to_the_steps_fr
     assert_eq!(
         text(&screen),
         long_page(
-            header,
+            &header,
             &details,
             19,
             &format!("19 more above, 12 more below   {SCROLL}"),

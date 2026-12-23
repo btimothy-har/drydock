@@ -151,7 +151,7 @@ pub fn planning_page() -> String {
     let rule = rule();
     page(
         &[
-            " drydock ─ new server \"orchard\" ─ plan",
+            &header(" drydock ─ new server ─ plan", "orchard"),
             &rule,
             "  Reading 1Password and the accounts, read-only …",
             "",
@@ -163,10 +163,7 @@ pub fn planning_page() -> String {
 
 pub fn plan_page(bar: &str) -> String {
     let rule = rule();
-    let header = format!(
-        " drydock ─ new server \"orchard\" ─ plan{}4 steps",
-        " ".repeat(34)
-    );
+    let header = header(" drydock ─ new server ─ plan, 4 steps", "orchard");
     page(
         &[
             &header,
@@ -467,7 +464,7 @@ fn enter_or_space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
         assert!(is_stay(screen.key(opener)), "{opener:?}");
 
         let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[0], " drydock ─ profiles of the new server");
+        assert_eq!(shown[0], header(" drydock ─ profiles", "new server"));
         assert_eq!(
             shown[2],
             "  Space turns a profile on or off; Enter keeps them for the new server."
@@ -636,10 +633,7 @@ fn one_step_is_counted_in_the_singular_and_without_an_undo_none_is_drawn() {
 
     assert_eq!(
         shown[0],
-        format!(
-            " drydock ─ new server \"orchard\" ─ plan{}1 step",
-            " ".repeat(35)
-        )
+        header(" drydock ─ new server ─ plan, 1 step", "orchard")
     );
     assert_eq!(shown[2], "  Make server orchard");
     assert_eq!(

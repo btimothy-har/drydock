@@ -159,7 +159,7 @@ fn a_rerun_that_first_records_what_a_killed_run_left_shows_that_row_first_and_pr
 
     let rule = rule();
     let rows = [
-        " drydock ─ new server \"orchard\" ─ running",
+        &header(" drydock ─ new server ─ running", "orchard"),
         &rule,
         "  ✓ 1.  1Password  record   server: orchard (left by an earlier run)",
         "  … prepare",

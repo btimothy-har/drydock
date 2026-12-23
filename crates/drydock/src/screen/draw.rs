@@ -35,13 +35,17 @@ pub(super) fn rule() -> String {
     "─".repeat(WIDTH.into())
 }
 
-// `left`, then `right` ending at column 78.
+// `left`, then `right` ending at column 78, clipped on the right where it would not fit.
 pub(super) fn right_aligned(left: &str, right: &str) -> String {
     if right.is_empty() {
         return left.to_owned();
     }
+    let right = clipped(
+        right,
+        (usize::from(WIDTH) - 2).saturating_sub(chars(left)).max(1),
+    );
     let gap = (usize::from(WIDTH) - 1)
-        .saturating_sub(chars(left) + chars(right))
+        .saturating_sub(chars(left) + chars(&right))
         .max(1);
     format!("{left}{}{right}", " ".repeat(gap))
 }
@@ -129,7 +133,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             draw_server::form_bar(form).to_owned(),
         ),
         Page::NewApp(form) => (
-            format!(" drydock ─ add app to \"{}\"", form.server),
+            right_aligned(" drydock ─ add app", form.server.as_str()),
             draw_server::app_form_rows(form),
             draw_server::app_form_bar(form).to_owned(),
         ),
@@ -334,7 +338,7 @@ fn tab_header(tab: Tab, right: &str) -> String {
         Tab::Cloud => " drydock    [Cloud]   Local",
         Tab::Local => " drydock     Cloud   [Local]",
     };
-    right_aligned(tabs, &clipped(right, usize::from(WIDTH) - 2 - chars(tabs)))
+    right_aligned(tabs, right)
 }
 
 // The keys of the marked row: each kind of row has its own.

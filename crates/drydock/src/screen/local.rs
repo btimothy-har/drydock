@@ -7,7 +7,7 @@ use drydock_core::types::{Profile, ServerName};
 use crate::engine::{Action, Mac, ThisMac};
 use crate::toolchain_pin::date_of;
 
-use super::draw::{TEXT_WIDTH, broken, rule, wrapped};
+use super::draw::{TEXT_WIDTH, broken, right_aligned, rule, wrapped};
 use super::draw_plan_run::indented;
 use super::new_server::NewServer;
 use super::plan_run::{Asked, Kept, Review, Shown};
@@ -61,11 +61,12 @@ impl Profiles {
     }
 
     pub fn header(&self) -> String {
-        match &self.purpose {
-            Purpose::Mac(_) => " drydock ─ profiles of this Mac".to_owned(),
-            Purpose::Server(name) => format!(" drydock ─ profiles of server \"{name}\""),
-            Purpose::New(_) => " drydock ─ profiles of the new server".to_owned(),
-        }
+        let thing = match &self.purpose {
+            Purpose::Mac(_) => "this Mac",
+            Purpose::Server(name) => name.as_str(),
+            Purpose::New(_) => "new server",
+        };
+        right_aligned(" drydock ─ profiles", thing)
     }
 
     pub fn bar(&self) -> &'static str {

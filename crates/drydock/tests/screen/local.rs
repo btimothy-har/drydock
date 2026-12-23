@@ -102,7 +102,7 @@ fn bar(screen: &Screen) -> String {
 fn waiting_plan_page() -> String {
     page(
         &[
-            " drydock ─ toolchain this Mac ─ plan",
+            &header(" drydock ─ update toolchain ─ plan", "this Mac"),
             &rule(),
             "  Reading this Mac, read-only …",
             "",
@@ -285,7 +285,7 @@ fn without_the_lists_file_u_is_absent_and_inert_and_the_rows_say_not_recorded_ye
     assert_eq!(text(&screen), expected);
 
     screen.key(press('p'));
-    assert_eq!(top(&screen), " drydock ─ profiles of this Mac");
+    assert_eq!(top(&screen), header(" drydock ─ profiles", "this Mac"));
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn the_plan_runs_and_ends_back_on_local() {
     let plan_rows = rows(&screen, 80, 24);
     assert_eq!(
         plan_rows[0],
-        format!("{:<72}2 steps", " drydock ─ toolchain this Mac ─ plan")
+        header(" drydock ─ update toolchain ─ plan, 2 steps", "this Mac")
     );
     assert_eq!(
         plan_rows[4..6],
@@ -310,7 +310,10 @@ fn the_plan_runs_and_ends_back_on_local() {
         panic!("{step:?}")
     };
     assert_eq!((asked, plan), (mac(), mac_plan()));
-    assert_eq!(top(&screen), " drydock ─ toolchain this Mac ─ running");
+    assert_eq!(
+        top(&screen),
+        header(" drydock ─ update toolchain ─ running", "this Mac")
+    );
 
     heard(
         &mut screen,
@@ -330,7 +333,7 @@ fn the_plan_runs_and_ends_back_on_local() {
         ..this_mac()
     };
     screen.on(Msg::MacRan(Ok(after)));
-    assert!(top(&screen).ends_with("─ done"));
+    assert!(top(&screen).starts_with(" drydock ─ update toolchain ─ done"));
     assert_eq!(bar(&screen), RUN_DONE_BAR);
 
     assert!(is_stay(screen.key(key(KeyCode::Enter))));
@@ -492,7 +495,7 @@ fn a_refused_run_plans_again_with_r() {
         "a toolchain switch an earlier drydock started is still running on this Mac: …",
     ))));
 
-    assert!(top(&screen).ends_with("─ not started"));
+    assert!(top(&screen).starts_with(" drydock ─ update toolchain ─ not started"));
     assert!(text(&screen).contains("a toolchain switch an earlier drydock started"));
     assert_eq!(
         bar(&screen),
@@ -537,8 +540,9 @@ fn profile_page(marked: usize, on: [bool; 7]) -> String {
         })
         .collect();
     let rule = rule();
+    let header = header(" drydock ─ profiles", "this Mac");
     let mut top = vec![
-        " drydock ─ profiles of this Mac",
+        &header,
         &rule,
         "  Space turns a profile on or off; Enter plans the toolchain with them.",
         "",

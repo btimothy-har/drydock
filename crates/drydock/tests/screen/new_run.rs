@@ -34,7 +34,10 @@ pub(super) fn prepared_page(
     bar: &str,
 ) -> String {
     let rule = rule();
-    let mut top = vec![format!(" drydock ─ new server \"orchard\" ─ {state}"), rule];
+    let mut top = vec![
+        header(&format!(" drydock ─ new server ─ {state}"), "orchard"),
+        rule,
+    ];
     top.extend(prepare.map(|mark| format!("  {mark} prepare")));
     let rows = [
         format!(
@@ -225,7 +228,7 @@ fn the_footnote_of_a_step_is_marked_on_its_row_and_drawn_below_the_steps() {
     screen.key(press('y'));
 
     let rows = [
-        " drydock ─ new server \"orchard\" ─ running",
+        &header(" drydock ─ new server ─ running", "orchard"),
         &rule(),
         "  … prepare",
         "  · 1.  Vultr      create   server orchard (add 2, change 0, destroy 0)",
@@ -314,7 +317,7 @@ fn no_press_quits_a_run_that_is_not_over_and_the_step_finishes_into_the_stopped_
     }
     heard(&mut screen, [done(1), finished(Ending::Stopped)]);
     screen.on(Msg::Ran(Ok(with_orchard())));
-    assert!(text(&screen).starts_with(" drydock ─ new server \"orchard\" ─ stopped"));
+    assert!(text(&screen).starts_with(&header(" drydock ─ new server ─ stopped", "orchard")));
     assert!(is_quit(screen.key(ctrl('c'))));
 }
 
@@ -998,7 +1001,11 @@ fn whatever_the_text_the_run_pages_keep_to_80_columns_and_the_rule_and_the_key_b
         for (width, height) in [(80, 24), (100, 30)] {
             let shown = rows(&screen, width, height);
 
-            assert!(shown[0].ends_with(state), "{case}: {}", shown[0]);
+            assert!(
+                shown[0].starts_with(&format!(" drydock ─ new server ─ {state}")),
+                "{case}: {}",
+                shown[0]
+            );
             let last = usize::from(height) - 1;
             assert!(shown.iter().all(|row| row.chars().count() <= 80), "{case}");
             assert_eq!(shown[last - 1], rule(), "{case}");
