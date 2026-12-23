@@ -25,6 +25,8 @@ tailnet crates/drydock/tests/screen/ example-tailnet.ts.net
 tailnet crates/drydock/tests/screen_load.rs example-tailnet.ts.net
 key crates/drydock/tests/screen_create.rs tskey-api-tok123
 tailnet crates/drydock/tests/screen_create.rs example-tailnet.ts.net
+email crates/drydock/tests/screen_read_server.rs admin@orchard.example-tailnet.ts.net
+tailnet crates/drydock/tests/screen_read_server.rs example-tailnet.ts.net
 
 # The server's tests: test names that hold `ops_` after `st` (stops_the_apply, ...), which the
 # 1Password token rule cannot tell from a token's prefix (a token's `ops_` is followed by

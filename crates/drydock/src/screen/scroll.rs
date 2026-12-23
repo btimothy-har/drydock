@@ -55,7 +55,9 @@ impl Scroll {
         if page == total {
             return rows;
         }
-        let (above, below) = (self.top, total - self.top - page);
+        // A page whose rows grew fewer since the last key shows its end.
+        let above = self.top.min(total - page);
+        let below = total - above - page;
         let mut out: Vec<String> = rows.drain(above..above + page).collect();
         let place = match (above, below) {
             (0, below) => format!("{below} more below"),

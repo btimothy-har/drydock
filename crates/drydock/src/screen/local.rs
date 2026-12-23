@@ -90,8 +90,8 @@ impl Profiles {
 // The width of a row's label, after its two spaces.
 const LABEL: usize = 18;
 
-// A row of Local: its label, then its value, wrapped under itself.
-fn row(label: &str, value: &str) -> Vec<String> {
+// A row of Local and of a server's page: its label, then its value, wrapped under itself.
+pub(super) fn row(label: &str, value: &str) -> Vec<String> {
     let width = TEXT_WIDTH - LABEL;
     (wrapped(&broken(value, width), width)
         .into_iter()

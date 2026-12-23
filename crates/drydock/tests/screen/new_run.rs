@@ -368,6 +368,7 @@ pub(super) fn with_orchard() -> Home {
             profiles: "base, private".to_owned(),
             state: "not checked".to_owned(),
             apps: Vec::new(),
+            ..ServerRow::default()
         }],
         note: None,
         defaults: None,

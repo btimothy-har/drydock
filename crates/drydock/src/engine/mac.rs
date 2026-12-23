@@ -6,7 +6,7 @@
 //! from Tailscale at each plan and never kept in 1Password; with the profile `identity`, git's
 //! name and email are set in the plain `~/.gitconfig` before the switch.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
@@ -157,12 +157,12 @@ fn read_lists(file: &Path) -> Result<Option<MacFile>> {
         .transpose()
 }
 
-// When the marker was written, as "23 Dec 15:27" in this Mac's time; `None` when `date` cannot
-// say.
-fn written_at(runner: &Runner, marker: &Path) -> Option<String> {
+/// `at` (a file's last change, or seconds since 1970) as "23 Dec 15:27" in this Mac's time;
+/// `None` when `date` cannot say.
+pub(crate) fn local_time(runner: &Runner, at: impl AsRef<OsStr>) -> Option<String> {
     let cmd = Cmd::new(Program::Date)
         .arg("-r")
-        .arg(marker)
+        .arg(at)
         .arg("+%d %m %H:%M");
     let out = runner.run(cmd).ok().filter(|out| out.status == 0)?;
     let said = String::from_utf8_lossy(&out.stdout);
@@ -185,7 +185,7 @@ pub fn read_mac(runner: &Runner, workdir: &Workdir, mac: Mac) -> Result<ThisMac>
         // before the tree is written and written again only after the switch ends well. It is
         // not checked against the marker's name, which a newer drydock's tree changes.
         Some(_) => Some(Installed {
-            at: written_at(runner, &root.join(MARKER)),
+            at: local_time(runner, root.join(MARKER)),
             nixpkgs_date: read_optional(&root.join(TREE).join(toolchain_tree::LOCK))?
                 .and_then(|lock| toolchain_pin::date(lock.as_bytes())),
         }),

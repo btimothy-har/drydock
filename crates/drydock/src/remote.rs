@@ -16,7 +16,7 @@ use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, gitconfig_cmd, plan_cmd, probe_cmd,
     purge_cmd, put_gitconfig_cmd, stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd,
-    toolchain_marker_cmd,
+    toolchain_installed_cmd, toolchain_marker_cmd,
 };
 use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256};
@@ -68,6 +68,17 @@ impl Held {
             (!lock.is_empty()).then(|| lock.to_vec()),
         )
     }
+}
+
+/// When the last toolchain switch that ended well on a machine wrote its marker, and the lock
+/// beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switched {
+    /// Seconds since 1970.
+    pub at: u64,
+    /// The lock of the tree it installed. As on this Mac, it is not checked against the
+    /// marker's name, which another drydock's tree changes.
+    pub lock: Option<Vec<u8>>,
 }
 
 pub struct Remote<'a> {
@@ -153,6 +164,26 @@ impl<'a> Remote<'a> {
         let out = self.login.run(&toolchain_marker_cmd())?;
         self.step(&out, "the toolchain marker could not be read")?;
         Ok(Held::of(out.stdout))
+    }
+
+    /// When the last toolchain switch that ended well for the login's account wrote its marker,
+    /// and the lock beside it; `None` when none has.
+    pub fn toolchain_installed(&self) -> Result<Option<Switched>> {
+        const UNREAD: &str = "the toolchain marker could not be read";
+        let out = self.login.run(&toolchain_installed_cmd())?;
+        self.step(&out, UNREAD)?;
+        if out.stdout.is_empty() {
+            return Ok(None);
+        }
+        let mut lines = out.stdout.splitn(2, |b| *b == b'\n');
+        let at = (lines.next())
+            .and_then(|time| std::str::from_utf8(time).ok()?.trim().parse().ok())
+            .ok_or_else(|| Error::failure(UNREAD))?;
+        let lock = lines.next().filter(|lock| !lock.is_empty());
+        Ok(Some(Switched {
+            at,
+            lock: lock.map(<[u8]>::to_vec),
+        }))
     }
 
     /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds
