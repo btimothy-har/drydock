@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   recipe:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,5 +34,5 @@ jobs:
           echo "$sha256  /tmp/tofu.zip" | sha256sum -c -
           sudo unzip -q /tmp/tofu.zip tofu -d /usr/local/bin
       - name: Install cloud-init
-        run: sudo apt-get install -y --no-install-recommends cloud-init
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cloud-init
       - run: recipe/check.sh
