@@ -97,6 +97,25 @@ fn a_plan_the_engine_refuses_is_sent_once_as_its_error() {
 }
 
 #[test]
+fn a_plan_over_a_made_server_is_sent_as_the_engines_refusal_of_it() {
+    let world = World::in_memory();
+    world.go(&|| false);
+
+    let sent = planned(&world);
+
+    let [Msg::ServerPlanned(Err(refused))] = &sent[..] else {
+        panic!("expected one refusal, got {} messages", sent.len());
+    };
+    let engines = world.engine().plan(&orchard()).unwrap_err();
+    assert!(
+        engines.message.contains("already exists"),
+        "{}",
+        engines.message
+    );
+    assert_eq!(refused.message, engines.message);
+}
+
+#[test]
 fn a_run_sends_each_event_in_order_and_then_the_home_read_back_from_the_store() {
     let world = World::over_vault();
     let plan = world.engine().plan(&orchard()).unwrap();

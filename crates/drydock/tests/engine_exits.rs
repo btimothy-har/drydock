@@ -243,7 +243,7 @@ fn a_refusal_or_a_failure_that_one_kind_of_server_meets_leaves_no_folder() {
                 w.vultr_lists();
                 plan_said(w, &orchard_in(Some("ewr"), None))
             },
-            "already made in region sgp",
+            "was started in region sgp",
         ),
         (
             "a step that fails while the folder holds the state the store holds",

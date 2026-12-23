@@ -521,7 +521,7 @@ fn a_run_stopped_after_the_install_leaves_a_free_volume_and_runs_again_to_the_sa
 #[test]
 fn a_run_that_ends_before_the_volume_is_mounted_and_only_that_says_it_is_not_mounted() {
     let unmounted =
-        "orchard is made and volume data is not mounted on it: run the same command again";
+        "orchard is installed and volume data is not mounted on it: run the same command again";
     let cases = [
         ("stopped before the attach", None, true),
         (

@@ -776,9 +776,7 @@ fn a_new_whose_toolchain_fails_keeps_the_server_and_says_how_to_finish_it() {
     let said = what_failed(&ran.events);
     assert!(
         said.starts_with("the toolchain switch on the server failed")
-            && said.ends_with(
-                "; run drydock toolchain orchard, then the same server new again, to finish it"
-            ),
+            && said.ends_with("; run the same server new again, with the same flags, to finish it"),
         "{said}"
     );
     assert!(world.row().unwrap().record.host_key.is_some());

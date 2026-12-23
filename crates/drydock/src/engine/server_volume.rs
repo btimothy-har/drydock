@@ -314,7 +314,6 @@ impl Engine<'_> {
                     "volume {name} was not deleted: the machine it was on went in an earlier run, so this run only freed it; storage destroy {name} removes it"
                 )
             }
-            (_, Ending::Done) => return (ending, n),
             (VolumeAction::Destroy { .. }, _) => format!(
                 "volume {name} was not deleted, or only at Vultr: storage destroy {name} finishes it"
             ),

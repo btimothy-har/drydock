@@ -42,7 +42,7 @@ impl Engine<'_> {
             return Ok(());
         }
         Err(Error::failure(format!(
-            "Tailscale already lists a machine named {name} with the tag {tag}, and no state holds the machine it belongs to: the new machine would be taken for it when it joins. Remove {name} in Tailscale's console if nothing uses it, then run this again"
+            "Tailscale already lists a machine named {name} with the tag {tag}, and the machine drydock is about to make would be taken for it when it joins. Remove {name} in Tailscale's console if nothing uses it, then run this again"
         )))
     }
 

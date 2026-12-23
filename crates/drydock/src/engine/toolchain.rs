@@ -200,7 +200,7 @@ impl<'a> Engine<'a> {
             .and_then(|()| remote.apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values))
             .map_err(|e| {
                 Error::failure(format!(
-                    "{}; run drydock toolchain {name}, then the same server new again, to finish it",
+                    "{}; run the same server new again, with the same flags, to finish it",
                     e.message
                 ))
             })

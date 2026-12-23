@@ -153,7 +153,7 @@ fn a_server_the_store_holds_costs_no_vultr_call_and_keeps_its_own_refusal() {
     assert_eq!(again, "");
     assert_eq!(
         changed,
-        "orchard is already made in region sgp, size vc2-1c-2gb; its region and size cannot be changed"
+        "orchard was started in region sgp, size vc2-1c-2gb; its region and size cannot be changed"
     );
     // The toolchain row reads main's pin with curl too, which is not this test's.
     assert!(

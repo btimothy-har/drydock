@@ -106,6 +106,23 @@ fn a_server_new_over_a_made_server_is_refused_before_anything_is_done() {
     }
 }
 
+#[test]
+fn the_refusal_of_a_made_server_leaves_a_folder_another_command_left_as_it_is() {
+    let world = World::in_memory();
+    world.go(&|| false);
+    world.leave_next_state();
+    let folder = world.server_folder();
+    let held = || {
+        ["terraform.tfstate", "record.json"].map(|file| std::fs::read(folder.join(file)).unwrap())
+    };
+    let before = held();
+
+    let refused = world.engine().plan(&orchard()).unwrap_err();
+
+    assert_eq!(refused.message, REFUSED);
+    assert_eq!(held(), before);
+}
+
 // A first run that stopped, failed or was killed leaves the server marked as being made, and the
 // same command finishes it; only then is it made.
 #[test]

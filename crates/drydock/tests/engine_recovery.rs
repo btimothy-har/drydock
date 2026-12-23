@@ -193,6 +193,38 @@ fn a_creation_is_refused_while_the_tailnet_lists_a_machine_of_the_name_no_state_
     }
 }
 
+// The key and the device on record belong to the machine the state no longer holds: the run that
+// makes the machine again records the new machine's, not the old ones.
+#[test]
+fn a_run_that_makes_the_machine_again_records_the_new_machines_key_and_device() {
+    const KEY_ONLY: &str = r#"[{"type":"tailscale_tailnet_key","name":"join"}]"#;
+    const CREATE_MACHINE: &str = concat!(
+        r#"{"type":"planned_change","change":{"resource":{"addr":"vultr_instance.server"},"action":"create"}}"#,
+        "\n",
+        r#"{"type":"change_summary","changes":{"add":1,"change":0,"remove":0}}"#,
+    );
+    const REJOINED: &str =
+        r#"{"devices":[{"nodeId":"n2","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
+    let (world, record, _) = half_made(World::in_memory());
+    assert!(record.host_key.is_some() && record.device_id.is_some());
+    world.store_state_of(KEY_ONLY);
+    // The old machine is gone from the tailnet, and the new one shows another key.
+    world.unset("applied");
+    world.set("curl-out.devices", REJOINED);
+    world.set("shows", "AAAAC3second");
+    world.set("plan-summary", CREATE_MACHINE);
+
+    let ran = world.go(&|| false);
+
+    assert_eq!(ran.ending, Ending::Done);
+    assert_eq!(
+        world.host_key().as_deref(),
+        Some("ssh-ed25519 AAAAC3second")
+    );
+    let device = world.row().unwrap().record.device_id;
+    assert_eq!(device.as_ref().map(|d| d.as_str()), Some("n2"));
+}
+
 // An apply that failed after OpenTofu wrote the state again under the serial it was given leaves a
 // state the row does not hold; it is stored, and the folder ends, so the rerun finds one state.
 #[test]

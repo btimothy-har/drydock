@@ -19,8 +19,7 @@ pub(super) struct Left {
 // The record of the server the action makes: the known one (the folder's when a leftover is
 // stored first, else the row's), which what a person gave may not change, or a new one made of
 // what they gave and the settings' defaults. A destroy's is the known one. The record holds no
-// toolchain lists: they are kept on the server. A new server's record is marked as being made:
-// `prepare` has refused a made one, so what is known here is half-made or not known at all.
+// toolchain lists: they are kept on the server. A server not known yet starts marked as being made.
 pub(super) fn record_of(
     known: Option<&ServerFile>,
     settings: &Settings,
@@ -70,14 +69,11 @@ pub(super) fn record_of(
     };
     if differs(region, &known.region) || differs(size, &known.size) {
         return Err(Error::failure(format!(
-            "{name} is already made in region {}, size {}; its region and size cannot be changed",
+            "{name} was started in region {}, size {}; its region and size cannot be changed",
             known.region, known.size
         )));
     }
-    Ok(ServerFile {
-        making: true,
-        ..known.clone()
-    })
+    Ok(known.clone())
 }
 
 // A file of the server's or volume's folder that cannot be read: the folder is named and the way
