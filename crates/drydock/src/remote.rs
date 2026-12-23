@@ -16,11 +16,16 @@ use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, gitconfig_cmd, plan_cmd, probe_cmd,
     purge_cmd, put_gitconfig_cmd, stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd,
-    toolchain_installed_cmd, toolchain_marker_cmd,
+    toolchain_marker_cmd, toolchain_read_cmd,
 };
 use drydock_core::request::{Outcome, Request};
-use drydock_core::types::{AppName, CommitSha, DiskSerial, ServerRelease, Sha256};
+use drydock_core::types::{
+    AppName, CommitSha, DiskSerial, Package, Profile, ServerRelease, Sha256,
+};
+use serde::Deserialize;
 
+use crate::engine::toolchain::{kept_profiles, unique};
+use crate::model::ServerLists;
 use crate::server_tree;
 use crate::ssh::Login;
 use crate::toolchain_tree;
@@ -80,6 +85,38 @@ pub struct Switched {
     /// marker's name, which another drydock's tree changes.
     pub lock: Option<Vec<u8>>,
 }
+
+/// What one read of a server tells of its toolchain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerToolchain {
+    /// `None` when no switch ended well.
+    pub switched: Option<Switched>,
+    pub lists: HeldLists,
+}
+
+/// A server's lists, as its read found them, without `base` and `private`, which every server
+/// has, and without repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldLists {
+    /// The server's lists file.
+    Recorded(ServerLists),
+    /// No file: what the last switch that ended well was given, which never says `identity`.
+    Installed(ServerLists),
+    /// No file and no switch that ended well.
+    Absent,
+    /// The file, or the installed tree's values, is not valid: which file, and what and where.
+    Invalid(String),
+}
+
+// The lists of `machine/values.json`, which holds more than them.
+#[derive(Deserialize)]
+struct TreeLists {
+    profiles: Vec<Profile>,
+    packages: Vec<Package>,
+}
+
+const LISTS_FILE: &str = "~/.config/drydock/toolchain.json";
+const TREE_VALUES: &str = "~/.local/state/drydock/toolchain/machine/values.json";
 
 pub struct Remote<'a> {
     login: &'a Login<'a>,
@@ -167,23 +204,66 @@ impl<'a> Remote<'a> {
     }
 
     /// When the last toolchain switch that ended well for the login's account wrote its marker,
-    /// and the lock beside it; `None` when none has.
-    pub fn toolchain_installed(&self) -> Result<Option<Switched>> {
+    /// the lock beside it, and that account's lists: one call.
+    pub fn read_toolchain(&self) -> Result<ServerToolchain> {
         const UNREAD: &str = "the toolchain marker could not be read";
-        let out = self.login.run(&toolchain_installed_cmd())?;
+        let out = self.login.run(&toolchain_read_cmd())?;
         self.step(&out, UNREAD)?;
-        if out.stdout.is_empty() {
-            return Ok(None);
+        let (lists, rest) = self
+            .held_lists(&out.stdout)
+            .ok_or_else(|| Error::failure(UNREAD))?;
+        if rest.is_empty() {
+            return Ok(ServerToolchain {
+                switched: None,
+                lists,
+            });
         }
-        let mut lines = out.stdout.splitn(2, |b| *b == b'\n');
+        let mut lines = rest.splitn(2, |b| *b == b'\n');
         let at = (lines.next())
             .and_then(|time| std::str::from_utf8(time).ok()?.trim().parse().ok())
             .ok_or_else(|| Error::failure(UNREAD))?;
         let lock = lines.next().filter(|lock| !lock.is_empty());
-        Ok(Some(Switched {
-            at,
-            lock: lock.map(<[u8]>::to_vec),
-        }))
+        Ok(ServerToolchain {
+            switched: Some(Switched {
+                at,
+                lock: lock.map(<[u8]>::to_vec),
+            }),
+            lists,
+        })
+    }
+
+    // The lists part of a toolchain read (`<source> <length>` on a line, then that many bytes),
+    // and what follows it; `None` when it is not one.
+    fn held_lists<'o>(&self, printed: &'o [u8]) -> Option<(HeldLists, &'o [u8])> {
+        let end = printed.iter().position(|b| *b == b'\n')?;
+        let (source, length) = std::str::from_utf8(&printed[..end]).ok()?.split_once(' ')?;
+        let (text, rest) = printed[end + 1..].split_at_checked(length.parse().ok()?)?;
+        let kept = |profiles: &[Profile], packages: &[Package]| ServerLists {
+            profiles: kept_profiles(profiles),
+            packages: unique(packages),
+        };
+        // What the server's file says reaches the person's terminal.
+        let invalid = |file: &str, e: serde_json::Error| {
+            HeldLists::Invalid(plain(&format!("{}:{file}: {e}", self.server())))
+        };
+        let lists = match source {
+            "none" => HeldLists::Absent,
+            "file" => match serde_json::from_slice::<ServerLists>(text) {
+                Ok(file) => HeldLists::Recorded(kept(&file.profiles, &file.packages)),
+                Err(e) => invalid(LISTS_FILE, e),
+            },
+            "tree" => match serde_json::from_slice::<TreeLists>(text) {
+                Ok(tree) => HeldLists::Installed(kept(&tree.profiles, &tree.packages)),
+                Err(e) => invalid(TREE_VALUES, e),
+            },
+            _ => return None,
+        };
+        Some((lists, rest))
+    }
+
+    // The server's name: the first label of the host the login goes to.
+    fn server(&self) -> &str {
+        self.login.host().split('.').next().unwrap_or_default()
     }
 
     /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds
@@ -295,7 +375,7 @@ impl<'a> Remote<'a> {
         if !said.contains("connect to host") && !said.contains("timed out") {
             return failed(UNREACHABLE, out.status, out);
         }
-        let name = self.login.host().split('.').next().unwrap_or_default();
+        let name = self.server();
         Error::failure(format!(
             "No response from {name}. Check it is online, then run again"
         ))

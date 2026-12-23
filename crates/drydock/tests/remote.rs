@@ -8,17 +8,18 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+use drydock::model::ServerLists;
 use drydock::release_input;
-use drydock::remote::{Planned, Remote, UNREACHABLE};
+use drydock::remote::{HeldLists, Planned, Remote, ServerToolchain, Switched, UNREACHABLE};
 use drydock::server_tree::{self, name, tar};
 use drydock::ssh::Login;
 use drydock_core::error::Result;
 use drydock_core::process::{
     Runner, Secret, apply_cmd, build_cmd, fetch_cmd, plan_cmd, probe_cmd, purge_cmd, stage_cmd,
-    stop_tunnel_cmd,
+    stop_tunnel_cmd, toolchain_read_cmd,
 };
 use drydock_core::request::{Outcome, Request};
-use drydock_core::types::{AppName, ReleaseVersion, ServerRelease, Sha256};
+use drydock_core::types::{AppName, Package, Profile, ReleaseVersion, ServerRelease, Sha256};
 use support::{Scratch, mac_with};
 
 const NO_RESPONSE: &str = "No response from orchard. Check it is online, then run again";
@@ -30,7 +31,7 @@ const NO_RESPONSE: &str = "No response from orchard. Check it is online, then ru
 // first); a file `echo` makes a call print its standard input on standard output, a file
 // `hang-<kind>` makes the call outlast any wait. A call's standard input is kept
 // as `stdin.<kind>`, its arguments in `argv`, its remote text in `texts`, and what the server
-// held when the program ran in `ran`.
+// held when the program ran in `ran`. The read of the toolchain prints `toolchain-read`.
 const SSH: &str = r#"#!/bin/sh
 d=${0%/*}
 for a; do last=$a; done
@@ -44,6 +45,7 @@ case $last in
   *"drydock-server plan"*|*"drydock-server apply"*) kind=program ;;
   *"drydock-server stop-tunnel"*) kind=stop ;;
   *"drydock-server purge"*) kind=purge ;;
+  *"toolchain.json"*) kind=toolchain ;;
   *) kind=other ;;
 esac
 cat >"$d/stdin.$kind"
@@ -61,6 +63,7 @@ case $kind in
   program) printf '%s %s\n' "$(cat "$d/staged")" "$([ -e "$d/built" ] && echo built || echo unbuilt)" >>"$d/ran"; cat "$d/outcome" ;;
   stop) echo "tunnel stopped" ;;
   purge) echo "purged" ;;
+  toolchain) cat "$d/toolchain-read" ;;
 esac
 "#;
 
@@ -362,6 +365,76 @@ fn purging_an_app_runs_only_the_purge_and_returns_the_servers_line() {
 
     assert_eq!(texts, [purge_cmd(&app, None).as_str()]);
     assert_eq!(result.unwrap(), "purged");
+}
+
+#[test]
+fn a_toolchain_read_gives_the_servers_lists_beside_its_last_switch_in_one_call() {
+    let lists = |profiles: &[Profile], packages: &[&str]| ServerLists {
+        profiles: profiles.to_vec(),
+        packages: (packages.iter())
+            .map(|p| Package::try_from(p.to_string()).unwrap())
+            .collect(),
+    };
+    // How the server prints a file it read: where from, its length in bytes, its bytes.
+    let part = |source: &str, text: &str| format!("{source} {}\n{text}", text.len());
+    let switch = "1797000000\n{}\n";
+    let switched = Some(Switched {
+        at: 1797000000,
+        lock: Some(b"{}\n".to_vec()),
+    });
+    let file = r#"{
+  "profiles": ["base", "desk", "desk"],
+  "packages": ["sqlite"]
+}
+"#;
+    let values = r#"{"version":1,"user":"admin","home":"/home/admin","profiles":["base","private","development"],"packages":[],"private":null}"#;
+    // (case, what the server prints, what the read gives: `None` when it fails)
+    let rows = [
+        (
+            "the server's file, with base and a repeat in it",
+            part("file", file) + switch,
+            Some(ServerToolchain {
+                switched: switched.clone(),
+                lists: HeldLists::Recorded(lists(&[Profile::Desk], &["sqlite"])),
+            }),
+        ),
+        (
+            "no file: the installed tree",
+            part("tree", values) + switch,
+            Some(ServerToolchain {
+                switched: switched.clone(),
+                lists: HeldLists::Installed(lists(&[Profile::Development], &[])),
+            }),
+        ),
+        (
+            "neither, and no switch",
+            "none 0\n".to_owned(),
+            Some(ServerToolchain {
+                switched: None,
+                lists: HeldLists::Absent,
+            }),
+        ),
+        (
+            "a file with a field it does not know",
+            part("file", "{\"pakages\": []}") + switch,
+            Some(ServerToolchain {
+                switched,
+                lists: HeldLists::Invalid(
+                    "orchard:~/.config/drydock/toolchain.json: unknown field `pakages`, expected `profiles` or `packages` at line 1 column 10".to_owned(),
+                ),
+            }),
+        ),
+        ("a file cut short", "file 99\n{}".to_owned(), None),
+    ];
+    for (case, printed, wanted) in rows {
+        let world = World::new();
+        fs::write(world.path("toolchain-read"), printed).unwrap();
+
+        let (result, texts) = world.call(|remote| remote.read_toolchain());
+
+        assert_eq!(texts, [toolchain_read_cmd().as_str()], "{case}");
+        assert_eq!(result.ok(), wanted, "{case}");
+    }
 }
 
 #[test]
