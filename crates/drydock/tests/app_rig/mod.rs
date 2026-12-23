@@ -96,12 +96,15 @@ exec sh "$d/op-vault" "$@"
 
 // A server as an app action talks to it, by the last word of the remote text: the probe answers
 // the staged name once a build followed the stage; the program answers from the user it holds
-// for the app `tally` and the request it is given, and an apply changes that user.
+// for the app `tally` and the request it is given, and an apply changes that user. admin's lists
+// file is `server-lists`, and the switch keeps its tree's values in `server-values`; the marker's
+// read prints the file, else those values once a switch ended well, as a server does.
 const SSH: &str = r#"#!/bin/sh
 d=${0%/*}
 for a; do case $a in -oIdentityAgent=*) agent=${a#-oIdentityAgent=} ;; esac; last=$a; done
 case $last in
   *"toolchain.sh"*) kind=toolchain ;;
+  *"toolchain.json.new"*) kind=lists ;;
   *"toolchain.applied"*) kind=marker ;;
   *"cat /var/lib/drydock/stage/COMMIT"*) kind=probe ;;
   *"tar -x"*) kind=stage ;;
@@ -145,8 +148,15 @@ plan|apply)
     else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
 purge) [ "$user" = retired ] && echo purged >"$d/user"; cat "$d/purge-says" 2>/dev/null ;;
 stop) echo "tunnel stopped" ;;
-marker) cat "$d/marker" 2>/dev/null && cat "$d/held-lock" 2>/dev/null ;;
+lists) cp "$d/stdin.lists" "$d/server-lists" ;;
+marker)
+    if [ -e "$d/server-lists" ]; then f=$d/server-lists; s=file
+    elif [ -e "$d/marker" ] && [ -e "$d/server-values" ]; then f=$d/server-values; s=tree
+    else f=/dev/null; s=none; fi
+    echo "$s $(wc -c <"$f" | tr -d ' ')"; cat "$f"
+    cat "$d/marker" 2>/dev/null && cat "$d/held-lock" 2>/dev/null ;;
 toolchain) tar -x -O -f "$d/stdin.toolchain" flake.lock >"$d/held-lock"
+    tar -x -O -f "$d/stdin.toolchain" machine/values.json >"$d/server-values"
     set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker" ;;
 esac
 exit 0

@@ -1,7 +1,7 @@
 //! `drydock toolchain` on a made server, and the toolchain row of `server new`: the plan read from
-//! the server's marker, the switch with the tree and its values, the record's lists, and git's
-//! name and email the profile `identity` sets in admin's `~/.gitconfig`. Stand-ins for `op`,
-//! `tofu`, `ssh`, `curl` and `git`.
+//! the server's lists and marker, the lists written on the server, the switch with the tree and
+//! its values, and git's name and email the profile `identity` sets in admin's `~/.gitconfig`.
+//! Stand-ins for `op`, `tofu`, `ssh`, `curl` and `git`.
 
 mod app_rig;
 mod common;
@@ -10,10 +10,11 @@ mod support;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use app_rig::{Apps, Fault, notes, row, stop_from};
+use app_rig::{Apps, notes, row, stop_from};
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Step, Verb};
+use drydock::model::ServerLists;
 use drydock::toolchain_tree;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{Package, Profile, ServerName};
@@ -32,6 +33,18 @@ fn packages(words: &[&str]) -> Vec<Package> {
         .iter()
         .map(|w| Package::try_from(w.to_string()).unwrap())
         .collect()
+}
+
+fn lists(given: &[&str], extra: &[&str]) -> ServerLists {
+    ServerLists {
+        profiles: profiles(given),
+        packages: packages(extra),
+    }
+}
+
+// The lists admin's `~/.config/drydock/toolchain.json` holds on the server.
+fn on_server(world: &World) -> ServerLists {
+    serde_json::from_str(&world.recorded("server-lists")).unwrap()
 }
 
 fn toolchain(given: Option<&[&str]>, extra: Option<&[&str]>) -> Action {
@@ -55,6 +68,11 @@ fn new_with(given: Option<&[&str]>, extra: Option<&[&str]>) -> Action {
 
 fn switch(verb: Verb, target: &str) -> Step {
     row(Account::Server, verb, target, None)
+}
+
+// The row that writes the server's lists.
+fn record_lists() -> Step {
+    switch(Verb::Record, "lists: ~/.config/drydock/toolchain.json")
 }
 
 // A server made without the profile identity.
@@ -92,10 +110,13 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
 
     assert_eq!(
         first.steps,
-        [switch(
-            Verb::Install,
-            "toolchain: base, private · versions from 17 Dec"
-        )]
+        [
+            record_lists(),
+            switch(
+                Verb::Install,
+                "toolchain: base, private · versions from 17 Dec"
+            )
+        ]
     );
     assert_eq!(
         again.steps,
@@ -107,10 +128,7 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
     let [record, change] = changed.plan.steps.as_slice() else {
         panic!("{:?}", changed.plan.steps);
     };
-    assert_eq!(
-        *record,
-        row(Account::OnePassword, Verb::Record, "server: orchard", None)
-    );
+    assert_eq!(*record, record_lists());
     assert_eq!(
         *change,
         switch(
@@ -192,7 +210,7 @@ fn a_server_switches_to_mains_pin_whichever_day_it_holds_and_keeps_its_own_when_
 }
 
 #[test]
-fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values() {
+fn a_run_writes_the_lists_on_the_server_then_switches_as_admin_to_the_tree_with_their_values() {
     let apps = Apps::new();
 
     let went = apps.add(&toolchain(
@@ -201,16 +219,22 @@ fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values(
     ));
 
     assert_eq!(went.ended.unwrap(), Ending::Done);
-    let record = apps.record();
-    assert_eq!(record.profiles, profiles(&["desk"]));
-    assert_eq!(record.packages, packages(&["jq", "python3Packages.numpy"]));
-    let edit = went.calls.iter().position(|c| c == "op edit").unwrap();
+    assert_eq!(
+        apps.world.recorded("server-lists"),
+        "{\n  \"profiles\": [\n    \"desk\"\n  ],\n  \"packages\": [\n    \"jq\",\n    \"python3Packages.numpy\"\n  ]\n}\n"
+    );
+    let written = went.calls.iter().position(|c| c == "ssh lists").unwrap();
     let switched = went
         .calls
         .iter()
         .position(|c| c == "ssh toolchain")
         .unwrap();
-    assert!(edit < switched, "{:?}", went.calls);
+    assert!(written < switched, "{:?}", went.calls);
+    assert!(
+        !went.calls.iter().any(|c| c == "op edit"),
+        "{:?}",
+        went.calls
+    );
     let tar = apps.sent("toolchain");
     // An entry's name sits NUL-padded in its header; the tree's scripts also name the file.
     assert_eq!(tar.matches("machine/values.json\0").count(), 1);
@@ -278,20 +302,69 @@ fn a_run_keeps_a_list_it_is_not_given_and_switches_only_when_a_list_changed() {
         let went = apps.add(&toolchain(given, extra));
 
         assert_eq!(went.ending(), Ending::Done, "{case}");
-        let record = apps.record();
-        assert_eq!(record.profiles, profiles(kept), "{case}");
-        assert_eq!(record.packages, packages(kept_packages), "{case}");
+        assert_eq!(on_server(&apps.world), lists(kept, kept_packages), "{case}");
         let sent = went
             .calls
             .iter()
-            .any(|c| c == "ssh toolchain" || c == "op edit");
+            .any(|c| c == "ssh toolchain" || c == "ssh lists");
         assert_eq!(sent, switched, "{case}: {:?}", went.calls);
     }
 }
 
 #[test]
-fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
-    let hint = r#"the record of orchard holds the packages jq, and a name the server does not know fails the switch: give the right ones with drydock toolchain orchard --package <name>, or edit "packages" in the section "machine" of the item "server orchard""#;
+fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_was_given() {
+    let cases: [(&str, Option<&str>, Vec<Step>, &str); 2] = [
+        (
+            "a file a person edited",
+            Some(r#"{"profiles":["development"]}"#),
+            vec![],
+            "toolchain: base, private, development · ",
+        ),
+        (
+            "no file",
+            None,
+            vec![record_lists()],
+            "toolchain: base, private, desk · ",
+        ),
+    ];
+    for (case, file, first, switched_to) in cases {
+        let apps = Apps::new();
+        apps.add(&toolchain(Some(&["desk"]), Some(&["jq"])));
+        match file {
+            Some(text) => apps.world.set("server-lists", text),
+            None => apps.world.unset("server-lists"),
+        }
+
+        let plan = apps.plan(&toolchain(None, None)).0.unwrap();
+
+        let [rows @ .., switched] = plan.steps.as_slice() else {
+            panic!("{case}: {:?}", plan.steps);
+        };
+        assert_eq!(rows, first, "{case}");
+        assert!(
+            switched.target.starts_with(switched_to),
+            "{case}: {switched:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lists_file_that_is_not_valid_refuses_the_plan_naming_the_server_the_file_and_where() {
+    let apps = Apps::new();
+    apps.world
+        .set("server-lists", "{\n  \"profiles\": [\"desk\",]\n}\n");
+
+    let refused = apps.plan(&toolchain(Some(&["desk"]), None)).0.unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "orchard:~/.config/drydock/toolchain.json: trailing comma at line 2 column 23"
+    );
+}
+
+#[test]
+fn a_switch_that_fails_says_why_and_the_next_plan_takes_the_lists_it_was_given() {
+    let hint = r#"orchard holds the packages jq, and a name the server does not know fails the switch: give the right ones with drydock toolchain orchard --package <name>, or edit "packages" in ~/.config/drydock/toolchain.json on orchard"#;
     type Case = (
         &'static str,
         Option<&'static [&'static str]>,
@@ -326,18 +399,17 @@ fn a_switch_that_fails_says_why_and_leaves_the_lists_recorded() {
 
         assert_eq!(went.ended.unwrap(), Ending::Failed, "{case}");
         assert_eq!(notes(&went.events), told, "{case}");
-        let titles = apps.world.vault_titles();
-        for note in notes(&went.events) {
-            for named in note.split(r#"item ""#).skip(1) {
-                let title = &named[..named.find('"').unwrap()];
-                assert!(
-                    titles.iter().any(|t| t == title),
-                    "{case}: no item {title:?} in {titles:?}"
-                );
-            }
-        }
         assert_eq!(what_failed(&went.events), message, "{case}");
-        assert_eq!(apps.record().profiles, profiles(&["desk"]), "{case}");
+        let next = apps.plan(&toolchain(None, None)).0.unwrap();
+        let [switched] = next.steps.as_slice() else {
+            panic!("{case}: {:?}", next.steps);
+        };
+        assert!(
+            switched
+                .target
+                .starts_with("toolchain: base, private, desk · "),
+            "{case}: {switched:?}"
+        );
     }
 }
 
@@ -368,12 +440,12 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
 }
 
 #[test]
-fn a_run_ends_at_a_stop_or_a_failed_record_and_switches_nothing_after_it() {
-    for (case, stop, fault, ending, recorded) in [
-        ("a stop before the record", 0, false, Ending::Stopped, false),
-        ("a stop after the record", 1, false, Ending::Stopped, true),
+fn a_run_ends_at_a_stop_or_a_failed_lists_write_and_switches_nothing_after_it() {
+    for (case, stop, fault, ending, written) in [
+        ("a stop before the write", 0, false, Ending::Stopped, false),
+        ("a stop after the write", 1, false, Ending::Stopped, true),
         (
-            "a record that fails",
+            "a write that fails",
             usize::MAX,
             true,
             Ending::Failed,
@@ -382,15 +454,15 @@ fn a_run_ends_at_a_stop_or_a_failed_record_and_switches_nothing_after_it() {
     ] {
         let apps = Apps::new();
         if fault {
-            apps.fails(Fault::EntryWrite);
+            apps.ssh_call_fails("lists", 1, "mv: cannot move\n");
         }
 
         let went = apps.go(&toolchain(Some(&["desk"]), None), &stop_from(stop));
 
         assert_eq!(went.ended.unwrap(), ending, "{case}");
         assert_eq!(
-            apps.record().profiles == profiles(&["desk"]),
-            recorded,
+            apps.world.recorded("server-lists").contains("desk"),
+            written,
             "{case}"
         );
         assert!(!went.calls.iter().any(|c| c == "ssh toolchain"), "{case}");
@@ -424,20 +496,28 @@ fn a_run_whose_marker_changed_since_its_plan_is_refused_and_sends_nothing() {
 }
 
 #[test]
-fn a_marker_the_server_fails_to_give_fails_the_plan() {
-    let apps = Apps::new();
-    apps.ssh_call_fails("marker", 1, "cat: permission denied\n");
+fn a_server_that_does_not_answer_or_cannot_give_its_marker_gives_no_plan() {
+    for (case, status, said, refused) in [
+        (
+            "an unreadable marker",
+            1,
+            "cat: permission denied\n",
+            "the toolchain marker could not be read",
+        ),
+        (
+            "an unreachable server",
+            255,
+            "ssh: connect to host orchard port 22: Connection refused\n",
+            "No response from orchard. Check it is online, then run again",
+        ),
+    ] {
+        let apps = Apps::new();
+        apps.ssh_call_fails("marker", status, said);
 
-    let refused = apps.plan(&toolchain(None, None)).0.unwrap_err();
+        let message = apps.plan(&toolchain(None, None)).0.unwrap_err().message;
 
-    assert!(
-        refused
-            .message
-            .starts_with("the toolchain marker could not be read")
-            && refused.message.contains("permission denied"),
-        "{}",
-        refused.message
-    );
+        assert!(message.starts_with(refused), "{case}: {message}");
+    }
 }
 
 #[test]
@@ -477,7 +557,7 @@ fn a_run_over_what_a_killed_run_left_stores_it_first_then_records_the_lists_and_
 
     assert!(went.plan.steps[0].is_left_behind(), "{:?}", went.plan.steps);
     assert_eq!(went.ended.unwrap(), Ending::Done);
-    assert_eq!(apps.record().profiles, profiles(&["desk"]));
+    assert_eq!(on_server(&apps.world).profiles, profiles(&["desk"]));
     assert!(went.calls.iter().any(|c| c == "ssh toolchain"));
 }
 
@@ -561,7 +641,7 @@ fn a_gitconfig_that_holds_gits_name_and_email_is_not_written_again() {
 }
 
 #[test]
-fn identity_without_gits_name_and_email_or_with_ones_git_cannot_give_is_refused_and_touches_no_server()
+fn identity_without_gits_name_and_email_or_with_ones_git_cannot_give_is_refused_and_changes_nothing_on_the_server()
  {
     let unset = r#"the profile identity takes the name and email of git on this Mac, and git has none: run git config --global user.name "<your name>" and git config --global user.email <your email>, then run again"#;
     for (case, git, refused) in [
@@ -596,13 +676,14 @@ fn identity_without_gits_name_and_email_or_with_ones_git_cannot_give_is_refused_
 
             let message = planned.unwrap_err().message;
             assert!(message.starts_with(refused), "{case}: {message}");
-            assert_eq!(world.recorded("install-calls"), calls, "{case}");
+            let added = world.recorded("install-calls")[calls.len()..].to_owned();
+            assert!(added.lines().all(|c| c == "marker"), "{case}: {added}");
         }
     }
 }
 
 #[test]
-fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record() {
+fn a_new_server_gets_its_lists_written_and_its_toolchain_switched_before_the_record() {
     let world = World::in_memory();
 
     let ran = world.go_with(&new_with(Some(&["desk"]), Some(&["jq"])), &|| false);
@@ -616,13 +697,13 @@ fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record()
             "toolchain: base, private, desk · versions from 17 Dec"
         )
     );
+    assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
     let record = world.row().unwrap().record;
-    assert_eq!(record.profiles, profiles(&["desk"]));
-    assert_eq!(record.packages, packages(&["jq"]));
+    assert_eq!((record.profiles, record.packages), (vec![], vec![]));
     assert!(
         world
             .recorded("install-calls")
-            .ends_with("marker\ntoolchain\n"),
+            .ends_with("marker\nput-lists\ntoolchain\n"),
         "{}",
         world.recorded("install-calls")
     );
@@ -630,68 +711,52 @@ fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record()
 
 #[test]
 fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
-    for (case, held) in [
-        ("the toolchain it would switch to", None),
-        ("another, an older drydock's", Some("another switch\n")),
+    let identity = new_with(Some(&["identity"]), None);
+    let other = new_with(Some(&["desk"]), Some(&["jq"]));
+    for (case, held, action, target) in [
+        (
+            "the toolchain it would switch to",
+            None,
+            &identity,
+            "toolchain: base, private, identity · versions from 17 Dec",
+        ),
+        (
+            "another, an older drydock's",
+            Some("another switch\n"),
+            &identity,
+            "toolchain: base, private, identity · versions from 17 Dec",
+        ),
+        (
+            "other lists given",
+            None,
+            &other,
+            "toolchain: base, private, desk · versions from 17 Dec",
+        ),
     ] {
         let world = World::in_memory();
-        world.go(&|| false);
+        world.git_has(GIT_SET);
+        world.go_with(&identity, &|| false);
         if let Some(marker) = held {
             world.set("marker", marker);
         }
         let marker = world.recorded("marker");
+        let lists = world.recorded("server-lists");
 
-        let again = world.go(&|| false);
+        let again = world.go_with(action, &|| false);
 
         assert_eq!(again.ending, Ending::Done, "{case}");
         let rows = &again.plan.steps;
         assert_eq!(
             rows[rows.len() - 2],
-            switch(
-                Verb::Install,
-                "toolchain: base, private · versions from 17 Dec"
-            ),
+            switch(Verb::Install, target),
             "{case}"
         );
         let calls = world.recorded("install-calls");
-        assert_eq!(calls.matches("toolchain").count(), 1, "{case}: {calls}");
+        for sent in ["\ntoolchain\n", "put-lists", "put-gitconfig"] {
+            assert_eq!(calls.matches(sent).count(), 1, "{case}: {calls}");
+        }
         assert_eq!(world.recorded("marker"), marker, "{case}");
-    }
-}
-
-#[test]
-fn a_new_on_a_made_server_is_refused_only_when_its_lists_differ() {
-    for (case, action, said) in [
-        (
-            "profiles",
-            new_with(Some(&["desk"]), None),
-            Some(
-                "orchard is already made with profiles base, private: change them with drydock toolchain orchard",
-            ),
-        ),
-        (
-            "packages",
-            new_with(None, Some(&["jq"])),
-            Some(
-                "orchard is already made with packages none: change them with drydock toolchain orchard",
-            ),
-        ),
-        (
-            "every server's profiles",
-            new_with(Some(&["base", "private"]), Some(&[])),
-            None,
-        ),
-    ] {
-        let world = World::in_memory();
-        world.go(&|| false);
-
-        let planned = world.engine().plan(&action);
-
-        assert_eq!(
-            planned.err().map(|e| e.message),
-            said.map(str::to_owned),
-            "{case}"
-        );
+        assert_eq!(world.recorded("server-lists"), lists, "{case}");
     }
 }
 
@@ -704,11 +769,7 @@ fn a_new_run_again_before_the_server_was_reached_takes_the_lists_it_is_given() {
     let ran = world.go_with(&new_with(Some(&["desk"]), Some(&["jq"])), &|| false);
 
     assert_eq!(ran.ending, Ending::Done);
-    let record = world.row().unwrap().record;
-    assert_eq!(
-        (record.profiles, record.packages),
-        (profiles(&["desk"]), packages(&["jq"]))
-    );
+    assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
 }
 
 #[test]

@@ -1,11 +1,13 @@
 //! `Toolchain`, and the toolchain row of a new server. The toolchain is switched as `admin`, over
 //! the login every server action uses: the tree this program carries goes on standard input with
-//! the values of the server's record in place of its `machine/values.json` and the chosen pin in
-//! place of its lock, and the switch leaves a marker that names both. A plan reads the marker, the
-//! lock beside it and main's lock, and says whether the switch would install, change or leave the
-//! toolchain, and from which day's packages; a run writes the record's lists first, then, with the
-//! profile `identity`, sets git's name and email in admin's `~/.gitconfig`, then switches. The
-//! values, the switch row and `wanted` are shared with `drydock toolchain --local`.
+//! the server's lists in place of its `machine/values.json` and the chosen pin in place of its
+//! lock, and the switch leaves a marker that names both. The lists are kept on the server, in
+//! admin's `~/.config/drydock/toolchain.json`, never in 1Password. A plan reads them with the
+//! marker and the lock beside it, reads main's lock, and says whether the switch would install,
+//! change or leave the toolchain, and from which day's packages; a run writes the server's lists
+//! first, then, with the profile `identity`, sets git's name and email in admin's `~/.gitconfig`,
+//! then switches. The values, the switch row and `wanted` are shared with `drydock toolchain
+//! --local`.
 
 use std::net::Ipv4Addr;
 
@@ -21,17 +23,16 @@ use super::event::{Ending, Event};
 use super::git::GitIdentity;
 use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
-use crate::model::ServerFile;
-use crate::remote::{Held, Remote};
+use crate::model::{ServerFile, ServerLists};
+use crate::remote::{Held, HeldLists, Remote};
 use crate::server_tree::{File, tar_of};
 use crate::ssh::Login;
-use crate::store::Write;
 use crate::toolchain_pin::{Chosen, Pin, date, date_of};
 use crate::toolchain_tree;
 
 const VALUES: &str = "machine/values.json";
 
-/// The profiles a server's record keeps of those a person gave: `base` and `private` are every
+/// The profiles a server's lists keep of those a person gave: `base` and `private` are every
 /// server's and never kept, nor is a profile given twice.
 pub(crate) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
     unique(given)
@@ -51,38 +52,40 @@ pub(crate) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
     kept
 }
 
-/// The profiles the server's toolchain is switched to: `base` and `private`, then the record's.
+/// The profiles of a server's record, as the screen shows them: `base` and `private`, then the
+/// record's.
 pub(crate) fn applied(record: &ServerFile) -> Vec<Profile> {
     unique(&[&[Profile::Base, Profile::Private][..], &record.profiles].concat())
 }
 
-/// The lists a person gave in place of the record's; one not given keeps the record's.
-pub(super) fn given_lists(
-    record: &mut ServerFile,
-    profiles: Option<&[Profile]>,
-    packages: Option<&[Package]>,
-) {
-    if let Some(given) = profiles {
-        record.profiles = kept_profiles(given);
-    }
-    if let Some(given) = packages {
-        record.packages = unique(given);
-    }
+/// The profiles the server's toolchain is switched to: `base` and `private`, then the lists'.
+pub(super) fn switched_profiles(lists: &ServerLists) -> Vec<Profile> {
+    unique(&[&[Profile::Base, Profile::Private][..], &lists.profiles].concat())
 }
 
-// The record a toolchain action switches to: the known one with the lists it gave. They are
-// applied here, not where the record is read, so that what a killed run left is stored as the
-// folder holds it.
-fn listed(record: &ServerFile, action: &Action) -> ServerFile {
-    let mut record = record.clone();
-    if let Action::Toolchain {
+/// The lists an action switches to: those it gives in place of `held`; one not given keeps
+/// `held`'s.
+pub(super) fn listed(held: &ServerLists, action: &Action) -> ServerLists {
+    let mut lists = held.clone();
+    if let Action::New {
+        profiles, packages, ..
+    }
+    | Action::Toolchain {
         profiles, packages, ..
     } = action
     {
-        given_lists(&mut record, profiles.as_deref(), packages.as_deref());
+        if let Some(given) = profiles {
+            lists.profiles = kept_profiles(given);
+        }
+        if let Some(given) = packages {
+            lists.packages = unique(given);
+        }
     }
-    record
+    lists
 }
+
+// Where the server's lists are kept, as a plan row says it.
+const LISTS: &str = "lists: ~/.config/drydock/toolchain.json";
 
 /// A list as a row says it.
 pub(crate) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
@@ -176,25 +179,29 @@ pub(super) fn row(account: Account, verb: Verb, target: String) -> Step {
 }
 
 impl<'a> Engine<'a> {
-    /// The toolchain row of a new server's plan. The plan logs in nowhere.
-    pub(super) fn toolchain_row(&self, p: &Prepared) -> Result<Step> {
+    /// The toolchain row of a new server's plan, switching to `lists`. The plan logs in nowhere.
+    pub(super) fn toolchain_row(&self, lists: &ServerLists) -> Result<Step> {
         let chosen = self.main_pin.chosen(self.runner, None)?;
-        let wanted = server_wanted(&p.record, chosen)?;
+        let wanted = server_wanted(lists, chosen)?;
         Ok(switch_row(Account::Server, &Held::default(), &wanted))
     }
 
     /// The toolchain of a new server, over a login that trusts the host key the check before it
-    /// recorded. Nothing is sent when the server holds a toolchain a switch left.
-    pub(super) fn switch_new_server(&self, p: &Prepared, name: &ServerName) -> Result<Vec<String>> {
+    /// recorded: the lists its run gives are written, then switched to. Nothing is sent when the
+    /// server holds a toolchain a switch left.
+    pub(super) fn switch_new_server(&self, p: &Prepared, action: &Action) -> Result<Vec<String>> {
+        let name = action.name();
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
-        if !remote.toolchain_marker()?.marker.is_empty() {
+        if !remote.toolchain_marker()?.0.marker.is_empty() {
             return Ok(Vec::new());
         }
+        let lists = listed(&ServerLists::default(), action);
         let chosen = self.main_pin.chosen(self.runner, None)?;
-        let wanted = server_wanted(&p.record, chosen)?;
+        let wanted = server_wanted(&lists, chosen)?;
         remote
-            .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
+            .put_toolchain_lists(&lists)
+            .and_then(|()| remote.apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values))
             .map_err(|e| {
                 Error::failure(format!(
                     "{}; run drydock toolchain {name} or the same server new again to finish it",
@@ -203,7 +210,8 @@ impl<'a> Engine<'a> {
             })
     }
 
-    /// Sets git's name and email of the shown plan in admin's `~/.gitconfig` on a new server.
+    /// Sets git's name and email of the shown plan in admin's `~/.gitconfig` on a new server,
+    /// unless the server holds a toolchain a switch left: a new leaves that toolchain as it is.
     pub(super) fn record_git_on_new_server(
         &self,
         p: &Prepared,
@@ -211,11 +219,15 @@ impl<'a> Engine<'a> {
         git: &GitIdentity,
     ) -> Result<()> {
         let login = self.admin_login(p, name)?;
-        git.set_on_server(self.runner, &Remote::new(&login), &self.git_scratch())
+        let remote = Remote::new(&login);
+        if !remote.toolchain_marker()?.0.marker.is_empty() {
+            return Ok(());
+        }
+        git.set_on_server(self.runner, &remote, &self.git_scratch())
     }
 
-    /// The record's lists are written first, so a switch that fails or is stopped leaves them
-    /// in the record, and the same command finishes it.
+    /// The server's lists are written first, so a switch that fails or is stopped leaves them
+    /// there, and the same command finishes it.
     pub(super) fn run_toolchain(
         &self,
         action: &Action,
@@ -227,7 +239,7 @@ impl<'a> Engine<'a> {
         let server = action.name();
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
-        let (plan, login, record, wanted, git) = self.toolchain_plan(&p, action)?;
+        let (plan, login, lists, wanted, git) = self.toolchain_plan(&p, action)?;
         refuse_unless_shown(&p, Some(&plan), shown)?;
         let mut c = Course::new(emit, stop);
         // `asked` also ends the run once a step failed.
@@ -240,11 +252,7 @@ impl<'a> Engine<'a> {
                 (_, Some(git)) if step.records_git() => {
                     git.set_on_server(self.runner, &Remote::new(&login), &self.git_scratch())
                 }
-                (Verb::Record, _) => self.store.write(Write {
-                    server: server.clone(),
-                    record: record.clone(),
-                    state: None,
-                }),
+                (Verb::Record, _) => Remote::new(&login).put_toolchain_lists(&lists),
                 (Verb::Check, _) => Ok(()),
                 _ => Remote::new(&login)
                     .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
@@ -253,11 +261,11 @@ impl<'a> Engine<'a> {
             for message in warnings {
                 c.emit(Event::Note { message });
             }
-            if !went && step.verb != Verb::Record && !record.packages.is_empty() {
+            if !went && step.verb != Verb::Record && !lists.packages.is_empty() {
                 c.emit(Event::Note {
                     message: format!(
-                        r#"the record of {server} holds the packages {}, and a name the server does not know fails the switch: give the right ones with drydock toolchain {server} --package <name>, or edit "packages" in the section "machine" of the item "server {server}""#,
-                        words(record.packages.iter().map(|p| p.as_str()))
+                        r#"{server} holds the packages {}, and a name the server does not know fails the switch: give the right ones with drydock toolchain {server} --package <name>, or edit "packages" in ~/.config/drydock/toolchain.json on {server}"#,
+                        words(lists.packages.iter().map(|p| p.as_str()))
                     ),
                 });
             }
@@ -265,33 +273,35 @@ impl<'a> Engine<'a> {
         Ok(c.finish())
     }
 
-    /// The plan, with the login its run goes over, the record it writes, what the switch is
-    /// given, and git's name and email with the profile `identity`.
+    /// The plan, with the login its run goes over, the lists it writes on the server, what the
+    /// switch is given, and git's name and email with the profile `identity`. The server's lists
+    /// are read with its marker: a server that does not answer gives no plan.
     pub(super) fn toolchain_plan(
         &self,
         p: &Prepared,
         action: &Action,
-    ) -> Result<(Plan, Login<'a>, ServerFile, Wanted, Option<GitIdentity>)> {
+    ) -> Result<(Plan, Login<'a>, ServerLists, Wanted, Option<GitIdentity>)> {
         let server = action.name();
-        let record = listed(&p.record, action);
-        let git = GitIdentity::of(self.runner, &applied(&record))?;
         let login = self.admin_login(p, server)?;
-        let held = Remote::new(&login).toolchain_marker()?;
+        let (held, found) = Remote::new(&login).toolchain_marker()?;
+        let (kept, recorded) = match found {
+            HeldLists::Recorded(lists) => (lists, true),
+            HeldLists::Installed(lists) => (lists, false),
+            HeldLists::Absent => (ServerLists::default(), false),
+            HeldLists::Invalid(message) => return Err(Error::failure(message)),
+        };
+        let lists = listed(&kept, action);
+        let git = GitIdentity::of(self.runner, &switched_profiles(&lists))?;
         let chosen = self.main_pin.chosen(self.runner, held.lock.as_deref())?;
-        let wanted = server_wanted(&record, chosen)?;
+        let wanted = server_wanted(&lists, chosen)?;
         let mut steps = Vec::new();
-        let kept = p.row.as_ref().map(|row| &row.record);
-        if kept.is_none_or(|r| (&r.profiles, &r.packages) != (&record.profiles, &record.packages)) {
-            steps.push(row(
-                Account::OnePassword,
-                Verb::Record,
-                format!("server: {server}"),
-            ));
+        if !recorded || kept != lists {
+            steps.push(row(Account::Server, Verb::Record, LISTS.to_owned()));
         }
         steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
         steps.push(switch_row(Account::Server, &held, &wanted));
         let title = format!("Toolchain of server {server}");
-        Ok((Plan { title, steps }, login, record, wanted, git))
+        Ok((Plan { title, steps }, login, lists, wanted, git))
     }
 
     fn admin_login(&self, p: &Prepared, server: &ServerName) -> Result<Login<'a>> {
@@ -344,14 +354,14 @@ pub(super) fn switch_row(account: Account, held: &Held, wanted: &Wanted) -> Step
 }
 
 // A server's toolchain is admin's, which has Tailscale from its first boot.
-fn server_wanted(record: &ServerFile, chosen: Chosen) -> Result<Wanted> {
+fn server_wanted(lists: &ServerLists, chosen: Chosen) -> Result<Wanted> {
     let home = format!("/home/{ADMIN_USER}");
     let admin = Machine {
         user: ADMIN_USER,
         home: &home,
         private: None,
     };
-    wanted(applied(record), &record.packages, &admin, chosen)
+    wanted(switched_profiles(lists), &lists.packages, &admin, chosen)
 }
 
 /// What a switch of `profiles` and `packages` with the `chosen` pin is given on `machine`.

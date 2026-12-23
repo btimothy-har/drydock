@@ -130,10 +130,12 @@ else
 fi
 # The install: it asks the first setup's status, then the probe answers the staged name once a
 # build followed the stage, and the build fails with what `build-fails` holds. The toolchain
-# switch keeps its tar in `toolchain-tar`, its marker in `marker` and the tar's lock in
-# `held-lock`, which the marker's read prints after it; it fails with what `toolchain-fails`
-# holds, and else says what `toolchain-says` holds on standard error. admin's `~/.gitconfig` is
-# `server-gitconfig`. Each call is a line of `install-calls`.
+# switch keeps its tar in `toolchain-tar`, its marker in `marker`, the tar's lock in `held-lock`
+# and its values in `server-values`; admin's lists file is `server-lists`. The marker's read
+# prints the lists file, else those values once a switch ended well, then the marker and the
+# lock. The switch fails with what `toolchain-fails` holds, and else says what `toolchain-says`
+# holds on standard error. admin's `~/.gitconfig` is `server-gitconfig`. Each call is a line of
+# `install-calls`.
 last=; for a in "$@"; do last=$a; done
 case $last in
 *".gitconfig"*"cat >"*)
@@ -148,9 +150,17 @@ case $last in
     [ -e "$d/toolchain-fails" ] && { cat "$d/toolchain-fails" >&2; exit 1; }
     [ -e "$d/toolchain-says" ] && cat "$d/toolchain-says" >&2
     tar -x -O -f "$d/toolchain-tar" flake.lock >"$d/held-lock"
+    tar -x -O -f "$d/toolchain-tar" machine/values.json >"$d/server-values"
     set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker"; exit 0 ;;
+*"toolchain.json.new"*)
+    echo put-lists >>"$d/install-calls"
+    cat >"$d/server-lists"; exit 0 ;;
 *"toolchain.applied"*)
     echo marker >>"$d/install-calls"
+    if [ -e "$d/server-lists" ]; then f=$d/server-lists; s=file
+    elif [ -e "$d/marker" ] && [ -e "$d/server-values" ]; then f=$d/server-values; s=tree
+    else f=/dev/null; s=none; fi
+    echo "$s $(wc -c <"$f" | tr -d ' ')"; cat "$f"
     cat "$d/marker" 2>/dev/null && cat "$d/held-lock" 2>/dev/null; exit 0 ;;
 *"cloud-init status"*)
     echo setup >>"$d/install-calls"

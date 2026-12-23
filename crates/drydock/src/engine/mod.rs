@@ -33,7 +33,7 @@ use drydock_core::types::{
 };
 
 use crate::cloudflare::{self, Credential, Zones};
-use crate::model::{App, ServerFile, Settings};
+use crate::model::{App, ServerFile, ServerLists, Settings};
 use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
@@ -512,7 +512,7 @@ impl<'a> Engine<'a> {
                 Account::OnePassword => self.remove_login_key(name, s),
                 Account::Server if s.installs_the_server() => self.install_server(&p, name),
                 Account::Server if s.applies_the_toolchain() => self
-                    .switch_new_server(&p, name)
+                    .switch_new_server(&p, action)
                     .map(|warnings| notes.extend(warnings)),
                 Account::Server if s.records_git() => git
                     .as_ref()
@@ -814,9 +814,10 @@ impl<'a> Engine<'a> {
         steps.extend(volume.last);
         let mut git = None;
         if !destroy {
-            git = GitIdentity::of(self.runner, &toolchain::applied(&p.record))?;
+            let lists = toolchain::listed(&ServerLists::default(), action);
+            git = GitIdentity::of(self.runner, &toolchain::switched_profiles(&lists))?;
             steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
-            steps.push(self.toolchain_row(p)?);
+            steps.push(self.toolchain_row(&lists)?);
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
