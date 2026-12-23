@@ -1,0 +1,33 @@
+name: Recipe
+
+# Runs recipe/check.sh: validates and tests the OpenTofu recipes with mocked providers, and checks
+# the cloud-init template. It runs only when the recipes change, so that a provider bump means
+# something when its pull request is green. It uses no secrets and calls no provider API.
+on:
+  push:
+    branches: [main]
+    paths:
+      - recipe/**
+      - .github/workflows/recipe.yml
+  pull_request:
+    paths:
+      - recipe/**
+      - .github/workflows/recipe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.10
+          tofu_wrapper: false
+      - name: Install cloud-init
+        run: sudo apt-get install -y --no-install-recommends cloud-init
+      - run: recipe/check.sh
