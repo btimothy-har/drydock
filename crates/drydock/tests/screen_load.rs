@@ -49,12 +49,12 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
     }
 }
 
-// Each server as `name|address|profiles|state`, its apps after it as `  name|address|port|state`.
+// Each server as `name|address|profiles`, its apps after it as `  name|address|port`.
 fn rows(home: &Home) -> Vec<String> {
     let mut rows = Vec::new();
     for server in &home.servers {
         rows.push(format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}",
             server.name,
             server.address,
             server
@@ -63,13 +63,9 @@ fn rows(home: &Home) -> Vec<String> {
                 .map(|p| p.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
-            server.state
         ));
         for app in &server.apps {
-            rows.push(format!(
-                "  {}|{}|{}|{}",
-                app.name, app.address, app.port, app.state
-            ));
+            rows.push(format!("  {}|{}|{}", app.name, app.address, app.port));
         }
     }
     rows
@@ -87,23 +83,21 @@ fn home_lists_each_server_with_the_region_size_and_profiles_it_was_made_with_in_
         (
             "one server",
             vec![("orchard", bare())],
-            vec!["orchard|region sgp, size vc2-1c-2gb|base, private|not checked"],
+            vec!["orchard|region sgp, size vc2-1c-2gb|base, private"],
         ),
         ("no servers", vec![], vec![]),
         (
             "servers in the order of their names",
             vec![("orchard", bare()), ("harbor", bare())],
             vec![
-                "harbor|region sgp, size vc2-1c-2gb|base, private|not checked",
-                "orchard|region sgp, size vc2-1c-2gb|base, private|not checked",
+                "harbor|region sgp, size vc2-1c-2gb|base, private",
+                "orchard|region sgp, size vc2-1c-2gb|base, private",
             ],
         ),
         (
             "a server with profiles of its own",
             vec![("orchard", desk)],
-            vec![
-                "orchard|region sgp, size vc2-1c-2gb|base, private, development, desk|not checked",
-            ],
+            vec!["orchard|region sgp, size vc2-1c-2gb|base, private, development, desk"],
         ),
     ];
 
@@ -240,17 +234,14 @@ fn an_apps_address_is_its_public_name_else_its_private_one_and_apps_run_in_name_
     assert_eq!(
         rows(&with_tailnet)[1..],
         [
-            "  bare||16000|not checked",
-            "  both|public   both.example.org|17000|not checked",
-            "  lantern|private  lantern.example-tailnet.ts.net|18000|not checked",
-            "  tally|public   tally.example.org|19000|not checked",
+            "  bare||16000",
+            "  both|public   both.example.org|17000",
+            "  lantern|private  lantern.example-tailnet.ts.net|18000",
+            "  tally|public   tally.example.org|19000",
         ]
     );
     // No settings, no tailnet to name: the service alone.
-    assert_eq!(
-        rows(&without)[3],
-        "  lantern|private  lantern|18000|not checked"
-    );
+    assert_eq!(rows(&without)[3], "  lantern|private  lantern|18000");
 }
 
 #[test]
@@ -262,7 +253,7 @@ fn reading_home_is_one_load_of_what_the_store_holds_and_nothing_else() {
 
     assert_eq!(
         rows(&home),
-        ["orchard|region sgp, size vc2-1c-2gb|base, private|not checked"]
+        ["orchard|region sgp, size vc2-1c-2gb|base, private"]
     );
     assert_eq!(
         (store.calls(), store.wants()),
@@ -319,7 +310,7 @@ fn the_operator_item_is_read_before_the_store_and_the_home_names_the_vault_of_th
     assert_eq!(home.vault, "ops");
     assert_eq!(
         rows(&home),
-        ["orchard|region sgp, size vc2-1c-2gb|base, private|not checked"]
+        ["orchard|region sgp, size vc2-1c-2gb|base, private"]
     );
     assert!(item.field("vultr api key").is_ok());
     assert_eq!((op_calls(&fake), store.loads(), waited), (2, 1, false));

@@ -51,8 +51,8 @@ fn servers(apps: &[(&str, Port)]) -> Vec<ServerRow> {
         .iter()
         .map(|(name, port)| home::app(name, "private", u32::from(*port)));
     vec![
-        home::server("orchard", "ok", apps.collect()),
-        home::server("harbor", "ok", vec![]),
+        home::server("orchard", apps.collect()),
+        home::server("harbor", vec![]),
     ]
 }
 
@@ -231,7 +231,6 @@ fn ran(screen: &mut Screen, steps: usize, ending: Ending, home: Home) {
     heard(screen, [finished(ending), Msg::Ran(Ok(home))]);
 }
 
-// A header with the server's name at the right edge, which ends in column 79.
 // The run page of the add: the header's state, a mark for each step, then `tail`.
 fn add_run_page(state: &str, mark: [&str; 3], tail: &[&str], bar: &str) -> String {
     let head = header(&format!(" drydock ─ add app ─ {state}"), "loom");
@@ -733,7 +732,7 @@ fn the_plan_of_an_add_is_shown_in_rows_of_place_verb_and_target_with_its_undo_on
 
 #[test]
 fn the_header_of_an_add_of_the_longest_app_name_fits_beside_its_plan() {
-    let mut screen = home::home(vec![home::server(&"s".repeat(31), "ok", vec![])]);
+    let mut screen = home::home(vec![home::server(&"s".repeat(31), vec![])]);
     screen.key(press('a'));
     type_text(&mut screen, &"a".repeat(21));
     screen.key(key(KeyCode::Enter));

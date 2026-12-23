@@ -25,7 +25,7 @@ fn home_with(servers: Vec<ServerRow>, volumes: Vec<VolumeRow>) -> Screen {
 fn home_lists_a_held_and_a_free_volume_under_the_servers_with_size_kind_and_server_or_free() {
     let tally = home::app("tally", "private  tally.example-tailnet.ts.net", 18080);
     let screen = home_with(
-        vec![home::server("orchard", "machine ok", vec![tally])],
+        vec![home::server("orchard", vec![tally])],
         vec![
             volume("pgdata", 40, Performance, Some("orchard")),
             volume("scratch", 100, Standard, None),
@@ -38,9 +38,9 @@ fn home_lists_a_held_and_a_free_volume_under_the_servers_with_size_kind_and_serv
             HEADER,
             &rule,
             HEAD,
-            "> orchard           sgp 2 GB                                         machine ok",
+            "> orchard           sgp 2 GB                                         offline",
             "                    base, private",
-            "   └ tally          private  tally.example-tailnet.ts.net 18080      ok",
+            "   └ tally          private  tally.example-tailnet.ts.net 18080",
             "",
             VOLUMES_HEAD,
             "  pgdata            40 GB     performance   orchard",
@@ -81,8 +81,8 @@ fn home_with_a_volume() -> Home {
     Home {
         vault: VAULT.to_owned(),
         servers: vec![
-            home::server("orchard", "machine ok", vec![]),
-            home::server("harbor", "machine ok", vec![]),
+            home::server("orchard", vec![]),
+            home::server("harbor", vec![]),
         ],
         volumes: vec![volume("pgdata", 40, Performance, Some("orchard"))],
         ..Home::default()
@@ -462,7 +462,7 @@ fn the_name_bars_keep_the_typed_name_in_view_whatever_the_names_are() {
     ] {
         let home = Home {
             vault: VAULT.to_owned(),
-            servers: vec![home::server(&server, "machine ok", vec![])],
+            servers: vec![home::server(&server, vec![])],
             volumes: vec![volume(&volume_name, 40, Performance, Some(&server))],
             ..Home::default()
         };

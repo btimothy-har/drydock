@@ -537,7 +537,7 @@ fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
                 '├'
             };
             let name = format!(" {branch} {}", app.name);
-            let row = table_row(&name, &app.address, &app.port.to_string(), &app.state);
+            let row = table_row(&name, &app.address, &app.port.to_string(), "");
             let on_app = matches!(marked, Selected::App(owner, this)
                 if owner.as_str() == server.name && this.as_str() == app.name);
             table.push(marked_if(row, on_app));

@@ -369,7 +369,6 @@ pub(super) fn with_orchard() -> Home {
             name: "orchard".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
             profiles: profiles(&["base", "private"]),
-            state: "not checked".to_owned(),
             apps: Vec::new(),
             ..ServerRow::default()
         }],
@@ -382,7 +381,7 @@ pub(super) fn with_orchard() -> Home {
 // The Home page of `with_orchard`: a run leaves no note on it.
 fn home_with_orchard() -> String {
     let rule = rule();
-    let server = format!("> {:<18}{:<49}not checked", "orchard", "sgp vc2-1c-2gb");
+    let server = format!("> {:<18}{:<49}offline", "orchard", "sgp vc2-1c-2gb");
     let profiles = format!("{:20}base, private", "");
     let mut top = vec![HEADER, &rule, HEAD, &server, &profiles];
     top.extend(TAIL);

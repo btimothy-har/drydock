@@ -26,14 +26,12 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
         profiles: profiles(&["base", "private"]),
-        state: "ok".to_owned(),
         apps: apps
             .iter()
             .map(|app| AppRow {
                 name: (*app).to_owned(),
                 address: "private".to_owned(),
                 port: Port::try_from(18080).unwrap(),
-                state: "ok".to_owned(),
             })
             .collect(),
         ..ServerRow::default()

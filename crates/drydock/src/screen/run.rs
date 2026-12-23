@@ -23,9 +23,9 @@ use crate::toolchain_pin::MainPin;
 use crate::workdir::Workdir;
 
 use super::{
-    HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers, create_worker, keep_action,
-    list_action, plan_action, plan_server, read_cloudflare_action, read_server_action, run_action,
-    run_server, unlock_action,
+    HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers, check_server_action,
+    create_worker, keep_action, list_action, plan_action, plan_server, read_cloudflare_action,
+    read_server_action, run_action, run_server, unlock_action,
 };
 
 const TICK: Duration = Duration::from_millis(100);
@@ -268,6 +268,19 @@ fn start_read_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, log
     });
 }
 
+// The check of a server is made off the screen's thread, as its read is: the login and ssh take
+// their time. A quit stops it. Any failure, the operator item's too, is an offline server.
+fn start_check_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, login: ServerLogin) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let msg = match held.get(|| read_item(&client(&approvals, Some(&cancel)))) {
+            Ok(item) => check_server_action(&Runner::mac().with_cancel(&cancel), &item, &login),
+            Err(error) => Msg::ServerChecked(login.read, login.server, Err(error)),
+        };
+        let _ = tx.send(msg);
+    });
+}
+
 // The credential is checked and kept off the screen's thread, as the first start is: curl and
 // 1Password take their time. A quit stops it.
 fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
@@ -324,6 +337,9 @@ pub fn run() -> Result<()> {
         last = Instant::now();
         while let Ok(msg) = rx.try_recv() {
             screen.on(msg);
+        }
+        for login in screen.take_checks() {
+            start_check_server(&mut workers, tx.clone(), held.clone(), login);
         }
         terminal
             .draw(|frame| screen.draw(frame))
