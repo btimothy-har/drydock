@@ -122,8 +122,9 @@ fn the_cloud_tab_shows_its_servers_with_their_profiles_and_apps_its_volumes_and_
     assert_eq!(text(&shown(orchard())), orchard_page());
 }
 
-#[test]
-fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_its_id() {
+/// The Home the store gives for one volume, data1 (40 GB, performance, sgp), recorded on the
+/// instance inst-1 with no server name.
+pub(super) fn on_instance_only() -> Home {
     let record = serde_json::json!({"region": "sgp", "size_gb": 40, "kind": "performance",
                                     "mount_id": "data1", "instance": "inst-1"});
     let row = drydock::store::VolumeRow {
@@ -144,8 +145,12 @@ fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_its_i
         .into(),
         cloudflare_item: false,
     };
+    Home::from_snapshot(&snapshot, VAULT)
+}
 
-    let screen = shown(Home::from_snapshot(&snapshot, VAULT));
+#[test]
+fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_its_id() {
+    let screen = shown(on_instance_only());
 
     assert_eq!(
         rows(&screen, 80, 24)[6],

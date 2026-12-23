@@ -348,7 +348,7 @@ fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
         }
         Selected::App(..) => "Tab local   n new   a add app   x remove app   q quit",
         Selected::NoServer => "Tab local   n new   q quit",
-        Selected::Volume(_) | Selected::NoVolume => "Tab local   n new   q quit",
+        Selected::Volume(_) | Selected::NoVolume => "Tab local   n new volume   q quit",
         Selected::Cloudflare if token_kept(screen) => {
             "Tab local   Enter open   r read domains again   q quit"
         }

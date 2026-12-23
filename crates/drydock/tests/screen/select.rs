@@ -101,7 +101,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
     let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
     let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
     let app_bar = "Tab local   n new   a add app   x remove app   q quit";
-    let volume_bar = "Tab local   n new   q quit";
+    let volume_bar = "Tab local   n new volume   q quit";
     let cloudflare = Some(Selected::Cloudflare);
     // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
     let table = [

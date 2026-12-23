@@ -9,7 +9,7 @@ use drydock::screen::{Home, Screen, ServerRow, Step, VolumeRow};
 use drydock_core::types::VolumeKind::{Performance, Standard};
 use drydock_core::types::{ServerName, VendorWord, VolumeName};
 
-use super::home::{self, BAR_WITH_ROWS, HEAD, HEADER, VOLUMES_HEAD, volume};
+use super::home::{self, BAR_WITH_ROWS, HEAD, HEADER, VOLUMES_HEAD, on_instance_only, volume};
 use super::new_server::plan_step;
 use super::*;
 
@@ -664,6 +664,26 @@ fn space_cycles_off_new_performance_new_standard_and_each_free_volume_of_the_reg
             "  Storage   new: 40 GB standard",
             "  Storage   use: scratch (100 GB standard)",
             "  Storage   use: data2 (25 GB performance)",
+            "  Storage   off",
+        ]
+    );
+}
+
+#[test]
+fn a_volume_the_store_records_on_an_instance_only_is_never_offered() {
+    let mut screen = form_over(on_instance_only().volumes);
+
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        screen.key(press(' '));
+        seen.push(storage_row(&screen));
+    }
+
+    assert_eq!(
+        seen,
+        [
+            "  Storage   new: 40 GB performance",
+            "  Storage   new: 40 GB standard",
             "  Storage   off",
         ]
     );
