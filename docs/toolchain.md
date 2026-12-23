@@ -72,9 +72,7 @@ The toolchain goes on the `admin` account only, without sudo. It doesn't touch t
 
 If `server new` fails at the toolchain, the server is still made: run `drydock toolchain <name>` or the same `server new` again to finish it. Run again, `server new` refuses lists other than the ones it recorded and tells you to use `drydock toolchain`.
 
-On drydock's screen, `t` on a server runs `drydock toolchain` for it with its recorded lists. A server made from the screen gets `base` and `private` only: add profiles with the command, or in 1Password and then press `t`.
-
-Enter on a server opens its page. Each time the page comes into view, drydock reads the server over its admin login and shows when the toolchain was last installed and the date of the package versions it was built from, or `not installed`. If the server can't be reached, the page says `could not be reached`. The profiles and extra packages on the page are the lists recorded in 1Password.
+A server made from drydock's screen gets `base` and `private` only: add profiles with `drydock toolchain`.
 
 ## Your Mac
 
@@ -109,8 +107,6 @@ The file is one JSON object. You can edit it, then run `drydock toolchain --loca
 | `forwards` | with `private`: the places an ssh login may forward to, as a list of `host:port` or `host:*` with a literal host; none without it |
 
 drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it.
-
-On drydock's screen, the Local tab shows your Mac's toolchain as your Mac holds it: when it was installed, its profiles, extra packages and the date of its versions, your name and email in git, and whether the ssh server is on. The profiles and packages it shows are the file's: after a switch that didn't end well, they are what that switch asked for. Press `Tab` to open it; drydock reads your Mac each time, with no `op` call, so the tab works while 1Password is still unlocking or after it didn't. `t` runs `drydock toolchain --local` with the file's lists, and `p` picks the profiles from a list first. Both show the plan, wait for `y`, and go back to the Local tab when the run ends.
 
 ## Old versions
 
