@@ -188,6 +188,46 @@ expect_quiet "every candidate kept"
 expect_calls "every candidate kept" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead" \
   "$(referrers /nix/store/b)" "$(closure /nix/store/x)"
 
+# After the expiry, the old generation links Home Manager skips because their store paths are gone
+# are removed: only those, and never the link current until the switch.
+fresh
+mkdir -p "$nix_profiles"
+: >"$dir/target"
+ln -s /nix/store/gone1 "$nix_profiles/home-manager-1-link"
+ln -s "$dir/target" "$nix_profiles/home-manager-2-link"
+ln -s /nix/store/gone3 "$nix_profiles/home-manager-3-link"
+ln -s /nix/store/gone4 "$nix_profiles/home-manager-4-link"
+ln -s /nix/store/gone5 "$nix_profiles/profile-1-link"
+ln -s home-manager-3-link "$nix_profiles/home-manager"
+age 40 "$nix_profiles/home-manager-1-link" "$nix_profiles/home-manager-2-link" "$nix_profiles/profile-1-link"
+age 50 "$nix_profiles/home-manager-3-link"
+age 29.9 "$nix_profiles/home-manager-4-link"
+: >"$dir/closures/home-manager-1-link"
+: >"$dir/closures/home-manager-2-link"
+run
+[ "$code" = 0 ] || fail "dangling old links exit 0, not $code: $output"
+expect_quiet "dangling old links"
+[ "$(ls "$nix_profiles")" = "$(printf '%s\n' home-manager home-manager-2-link home-manager-3-link \
+  home-manager-4-link profile-1-link)" ] || fail "only the dangling old link is removed: $(ls "$nix_profiles")"
+
+# A removal that fails is a failed clean-up: it warns with rm's error and goes no further.
+fresh
+mkdir -p "$nix_profiles"
+ln -s /nix/store/gone1 "$nix_profiles/home-manager-1-link"
+age 40 "$nix_profiles/home-manager-1-link"
+echo /nix/store/a >"$dir/closures/home-manager-1-link"
+echo /nix/store/a >"$dir/dead"
+chmod a-w "$nix_profiles"
+run
+chmod u+w "$nix_profiles"
+[ "$code" = 0 ] || fail "a failed removal exits 0, not $code: $output"
+case $output in
+  "toolchain.sh: warning: removing old generations failed; the switch is done
+toolchain.sh: warning: rm: "*home-manager-1-link*) ;;
+  *) fail "a failed removal warns with rm's error: $output" ;;
+esac
+expect_calls "a failed removal" "$(query 1)" "$(switch x86_64-linux)" "$expire"
+
 # Home Manager's folder of generations: under XDG_STATE_HOME when it is set; without the account's
 # own folder, Nix's per-user folder of an older setup, under NIX_STATE_DIR.
 for row in xdg nixstate; do
