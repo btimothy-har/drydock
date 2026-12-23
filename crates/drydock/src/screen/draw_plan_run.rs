@@ -8,9 +8,7 @@ use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
 
 use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, kind_word, right_aligned, rule, wrapped};
-use super::plan_run::{
-    Asked, HAND, Mark, Over, Review, Run, Stop, View, heading, leads_before_preparing,
-};
+use super::plan_run::{Asked, HAND, Mark, Over, Review, Run, Stop, View, heading};
 use super::{Page, VolumeRow};
 
 // The step rows: a number (on a run, after its mark), the place, the verb, then the target wrapped
@@ -152,7 +150,7 @@ pub fn review_body(review: &Review) -> Vec<String> {
     let mut rows = Vec::new();
     let Some(shown) = &review.shown else {
         let (reading, changes) = match review.asked {
-            Asked::Server(_) => (
+            Asked::Server(_) | Asked::Volume(_) => (
                 "Reading 1Password and the accounts",
                 "of your servers or accounts",
             ),
@@ -419,7 +417,7 @@ pub fn run_bar(run: &Run) -> String {
 // preparation row (an app's) is getting ready until its first step starts.
 fn preparing(run: &Run) -> bool {
     match run.prepare {
-        Some(Mark::Started) => !leads_before_preparing(&run.plan),
+        Some(Mark::Started) => !run.leads_before_preparing(),
         None => run.marks.iter().all(|m| matches!(m, Mark::Waiting)),
         _ => false,
     }
@@ -463,7 +461,7 @@ pub fn run_body(run: &Run) -> Vec<String> {
         },
     );
     // A step done before the preparation is drawn above its row.
-    groups.insert(usize::from(leads_before_preparing(&run.plan)), prepare);
+    groups.insert(usize::from(run.leads_before_preparing()), prepare);
     let mut rows = groups.concat();
     rows.extend(footnote_space(&run.plan));
     let outcome = outcome_rows(run);
@@ -518,10 +516,10 @@ pub fn help_rows(page: &Page) -> Vec<String> {
     };
     let (keys, after): (Vec<(&str, &str)>, &str) = match page {
         Page::Review(review) if asks_name => {
-            let enter = if review.deleted_volume().is_some() {
-                "do the plan: the server's name, then the volume's name"
-            } else {
-                "do the plan: the server's name"
+            let enter = match review.names().as_slice() {
+                [_, _] => "do the plan: the server's name, then the volume's name",
+                [(_, true)] => "do the plan: the volume's name",
+                _ => "do the plan: the server's name",
             };
             let mut keys = vec![("Enter", enter), ("Esc", back.as_str())];
             if let (true, Asked::Server(Action::Destroy { purge, .. })) =
@@ -765,7 +763,7 @@ fn outcome_rows(run: &Run) -> Vec<String> {
 // Where the page of `asked` reads again what its run changed.
 fn read_from(asked: &Asked) -> &'static str {
     match asked {
-        Asked::Server(_) => "1Password",
+        Asked::Server(_) | Asked::Volume(_) => "1Password",
         Asked::Mac(_) => "this Mac",
     }
 }

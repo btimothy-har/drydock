@@ -14,6 +14,7 @@ use drydock::engine::plan::Plan;
 use drydock::screen::{Home, Msg, plan_action, run_action};
 use drydock::store::Store;
 use drydock_core::error::Result;
+use engine_rig::volume::{new_data, with_orchard};
 use engine_rig::{NEW_DONE as DONE, World, orchard, story};
 use screen_rig::CountingStore;
 
@@ -157,4 +158,15 @@ fn a_run_that_ended_well_but_whose_read_back_fails_ends_in_that_error_after_ever
 
     assert_eq!(story(&events), DONE);
     assert_eq!(ran.err().unwrap().message, "boom");
+}
+
+#[test]
+fn the_plan_of_a_volume_is_the_one_its_command_makes_and_is_sent_once() {
+    let world = with_orchard();
+    let mut sent = Vec::new();
+
+    plan_action(&world.engine(), &new_data(40), &mut |msg| sent.push(msg));
+
+    let wanted = world.engine().plan_volume(&new_data(40)).unwrap();
+    assert!(matches!(sent.as_slice(), [Msg::ServerPlanned(Ok(plan))] if *plan == wanted));
 }

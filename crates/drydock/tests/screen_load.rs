@@ -130,7 +130,7 @@ fn a_servers_row_carries_its_region_size_packages_and_host_key_for_its_page() {
 }
 
 #[test]
-fn home_lists_each_volume_of_the_store_with_its_server_or_free_in_name_order() {
+fn home_lists_each_volume_of_the_store_with_its_server_its_instance_or_free_in_name_order() {
     let volume = |name: &str, record: serde_json::Value| {
         let row = VolumeRow {
             record: serde_json::from_value(record).unwrap(),
@@ -153,6 +153,16 @@ fn home_lists_each_volume_of_the_store_with_its_server_or_free_in_name_order() {
                 json!({"region": "sgp", "size_gb": 40, "kind": "performance", "mount_id": "pgdata",
                        "instance": "6f1c", "server": "orchard"}),
             ),
+            volume(
+                "data1",
+                json!({"region": "sgp", "size_gb": 40, "kind": "performance", "mount_id": "data1",
+                       "instance": "inst-1"}),
+            ),
+            volume(
+                "old",
+                json!({"region": "sgp", "size_gb": 40, "kind": "performance", "mount_id": "old",
+                       "server": "gone"}),
+            ),
         ]
         .into(),
         ..snapshot(true, &[])
@@ -174,6 +184,8 @@ fn home_lists_each_volume_of_the_store_with_its_server_or_free_in_name_order() {
     assert_eq!(
         listed,
         [
+            "data1|sgp|40|Performance|instance inst-1",
+            "old|sgp|40|Performance|free",
             "pgdata|sgp|40|Performance|orchard",
             "scratch|ewr|100|Standard|free"
         ]

@@ -591,6 +591,9 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         Step::KeepCloudflare(_) | Step::ReadCloudflare { .. } => {
             unreachable!("these orders never open the Cloudflare page or the add form")
         }
+        Step::PlanVolume(_) | Step::RunVolume(..) => {
+            unreachable!("these orders never mark a volume")
+        }
         Step::ReadMac | Step::PlanMac(_) | Step::RunMac(..) => {
             unreachable!("these orders never open Local")
         }

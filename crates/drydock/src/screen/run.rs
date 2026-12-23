@@ -13,8 +13,9 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner, Secret};
 
 use crate::cloudflare::Zones;
+use crate::commands::server::Order;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Engine, Mac, ThisMac, read_mac};
+use crate::engine::{Engine, Mac, ThisMac, read_mac};
 use crate::op::{Approvals, Item, OpClient};
 use crate::operator::{FirstStart, read_item};
 use crate::store::{OnePasswordStore, Store};
@@ -100,7 +101,12 @@ fn with_engine(
 }
 
 // After a first start the item was just made and is not in memory: the first plan reads it.
-fn start_plan(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, action: Action) {
+fn start_plan<A: Order + Send + 'static>(
+    workers: &mut Workers,
+    tx: Sender<Msg>,
+    held: HeldItem,
+    action: A,
+) {
     let approvals = workers.approvals();
     let zones = workers.zones();
     let main_pin = workers.plan_main_pin();
@@ -126,11 +132,11 @@ fn start_plan(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, action: Ac
 }
 
 // The run reads `stop` between its steps; a quit does not cut it.
-fn start_run(
+fn start_run<A: Order + Send + 'static>(
     workers: &mut Workers,
     tx: Sender<Msg>,
     held: HeldItem,
-    (action, plan): (Action, Plan),
+    (action, plan): (A, Plan),
     stop: Arc<AtomicBool>,
 ) {
     let approvals = workers.approvals();
@@ -352,7 +358,20 @@ pub fn run() -> Result<()> {
                 Step::PlanServer(action) => {
                     start_plan(&mut workers, tx.clone(), held.clone(), action)
                 }
+                Step::PlanVolume(action) => {
+                    start_plan(&mut workers, tx.clone(), held.clone(), action)
+                }
                 Step::Run(action, plan) => {
+                    stop = Arc::new(AtomicBool::new(false));
+                    start_run(
+                        &mut workers,
+                        tx.clone(),
+                        held.clone(),
+                        (action, plan),
+                        stop.clone(),
+                    );
+                }
+                Step::RunVolume(action, plan) => {
                     stop = Arc::new(AtomicBool::new(false));
                     start_run(
                         &mut workers,

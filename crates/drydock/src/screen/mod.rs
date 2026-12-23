@@ -19,6 +19,7 @@ mod run;
 mod scroll;
 mod select;
 mod server;
+mod volume_form;
 mod work;
 mod workers;
 
@@ -34,7 +35,7 @@ use crate::agent_file::Change;
 use crate::cloudflare::Outcome;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Installed, Mac, ThisMac};
+use crate::engine::{Action, Installed, Mac, ThisMac, VolumeAction};
 use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
@@ -51,6 +52,7 @@ pub use run::run;
 pub use select::Selected;
 pub use server::ServerLogin;
 use server::ServerPage;
+use volume_form::VolumeForm;
 pub use work::{
     create_action, create_worker, keep_action, list_action, plan_action, plan_server,
     read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
@@ -114,7 +116,8 @@ pub struct VolumeRow {
     pub region: String,
     pub size_gb: u32,
     pub kind: VolumeKind,
-    /// The server it is on, none when it is free.
+    /// The server it is on, `instance <id>` when its record names no server, none when it is
+    /// free: as `drydock storage list` says it.
     pub server: Option<String>,
 }
 
@@ -140,7 +143,8 @@ pub enum Msg {
     Created(Result<Home>),
     /// The read-only checks of the first start, as lines.
     Checked(Vec<Check>),
-    /// The engine's plan for the server asked for, or why no plan could be made.
+    /// The engine's plan for the server's or the volume's action asked for, or why no plan could
+    /// be made.
     ServerPlanned(Result<Plan>),
     /// One event of the run in progress, Cloud's or this Mac's (only one runs at a time), as the
     /// engine reports it.
@@ -196,8 +200,13 @@ pub enum Step {
     Create(FirstStart),
     /// The caller asks the engine to plan the server: the form was filled in.
     PlanServer(Action),
+    /// The caller asks the engine to plan the volume's action, and answers with exactly one
+    /// `Msg::ServerPlanned`.
+    PlanVolume(VolumeAction),
     /// The caller starts the run of this plan, the one the page showed.
     Run(Action, Plan),
+    /// The caller starts the run of the volume's plan, the one the page showed.
+    RunVolume(VolumeAction, Plan),
     /// The caller tells the run to stop after the step it is on.
     Stop,
     /// The caller reads this list from Vultr and answers with exactly one `Msg::Listed`.
@@ -247,6 +256,8 @@ enum Page {
     New(NewServer),
     /// The form of an app to add; the plan and run pages come after it as for a server.
     NewApp(NewApp),
+    /// The form of a volume's action; the plan and run pages come after it.
+    Volume(VolumeForm),
     /// Vultr's list for a field of the form, which is kept behind it.
     Pick(Box<Pick>),
     /// The plan of the form's action: being made, then shown.
@@ -503,7 +514,7 @@ impl Screen {
         let step = asked.plan_step();
         let review = match asked {
             Asked::Server(action) => self.review_of(kept, action),
-            Asked::Mac(_) => Review::new(kept, asked),
+            Asked::Volume(_) | Asked::Mac(_) => Review::new(kept, asked),
         };
         *self.shown_mut() = Page::Review(Box::new(review));
         step
@@ -552,6 +563,11 @@ impl Screen {
                     Asked::Server(action.clone()),
                 )));
                 Step::PlanServer(action)
+            }
+            (Some('n'), Selected::Volume(_) | Selected::NoVolume) => {
+                let region = (self.home.defaults.as_ref()).map(|set| set.region.to_string());
+                self.page = Page::Volume(VolumeForm::new_volume(region));
+                Step::Stay
             }
             (None, Selected::Server(name)) if code == KeyCode::Enter => {
                 self.open_server(name);
@@ -688,6 +704,22 @@ impl Screen {
                     let kept = Kept::App(std::mem::replace(form, blank));
                     let asked = Asked::Server(action.clone());
                     self.page = Page::Review(Box::new(Review::new(kept, asked)));
+                }
+                step
+            }
+            (Page::Volume(_), _) if key.code == KeyCode::Esc => {
+                self.page = Page::home();
+                Step::Stay
+            }
+            (Page::Volume(form), _) => {
+                let Some(action) = form.key(&key) else {
+                    return Step::Stay;
+                };
+                let asked = Asked::Volume(action);
+                let step = asked.plan_step();
+                // The form goes with the page, to come back to if the plan is refused.
+                if let Page::Volume(form) = self.swap_page(Page::home()) {
+                    self.page = Page::Review(Box::new(Review::new(Kept::Volume(form), asked)));
                 }
                 step
             }
