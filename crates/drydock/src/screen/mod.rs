@@ -66,8 +66,9 @@ pub struct Home {
     pub defaults: Option<Defaults>,
     /// The tailnet the apps' private addresses are under, when the settings are known.
     pub tailnet: Option<Hostname>,
-    /// The vault holds the Cloudflare item, as the store's listing showed: no call of its own.
-    pub cloudflare: bool,
+    /// The vault holds the Cloudflare item: as the store's listing showed, or since the Cloudflare
+    /// page kept it. No call of its own.
+    pub cloudflare_item: bool,
 }
 
 /// What Cloudflare says of the token the 1Password item holds: never the token, only what the
@@ -259,8 +260,8 @@ impl Screen {
         }
     }
 
-    /// Each page hears only its own worker: an answer to a read or a creation the page is
-    /// not waiting for is ignored.
+    /// Each page hears only its own worker: an answer the page is not waiting for leaves the page
+    /// as it is. The Cloudflare row hears every Cloudflare answer, on any page.
     pub fn on(&mut self, msg: Msg) {
         // What the Cloudflare row says follows every answer, on whichever page it is heard.
         match &msg {
@@ -270,7 +271,7 @@ impl Screen {
             }
             Msg::CloudflareKept(Ok(Outcome::Made | Outcome::AlreadyThere)) => {
                 self.cloudflare = None;
-                self.home.cloudflare = true;
+                self.home.cloudflare_item = true;
             }
             _ => {}
         }
@@ -436,7 +437,7 @@ impl Screen {
                 self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
                 Step::ReadCloudflare { fresh: true }
             }
-            (Some('r'), Selected::Cloudflare) => {
+            (Some('r'), Selected::Cloudflare) if !self.cloudflare_reading => {
                 self.cloudflare_reading = true;
                 Step::ReadCloudflare { fresh: true }
             }

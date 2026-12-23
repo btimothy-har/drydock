@@ -86,7 +86,7 @@ pub(super) fn orchard() -> Home {
             ],
         )],
         volumes: vec![volume("data1", 40, Performance, Some("orchard"))],
-        cloudflare: true,
+        cloudflare_item: true,
         ..Home::default()
     }
 }
@@ -261,6 +261,7 @@ fn table_ends(shown: &[String]) -> (String, String) {
 
 #[test]
 fn the_servers_and_the_volumes_share_the_rows_the_height_leaves_and_count_what_does_not_fit() {
+    let two_lines = ["word"; 20].join(" ");
     // (case, apps, volumes, note, height, the server table's last row, the volume table's)
     let table = [
         (
@@ -297,6 +298,15 @@ fn the_servers_and_the_volumes_share_the_rows_the_height_leaves_and_count_what_d
             Some("step 3 failed: boom"),
             24,
             "  … 7 more rows",
+            "  … 7 more rows",
+        ),
+        (
+            "a note takes a row for each line it wraps to",
+            13,
+            10,
+            Some(two_lines.as_str()),
+            24,
+            "  … 8 more rows",
             "  … 7 more rows",
         ),
         (
@@ -341,5 +351,34 @@ fn a_marked_volume_past_the_rows_shown_is_kept_in_view() {
             "> v10               10 GB     standard      free",
             "  … 7 more rows (7 above, 0 below)",
         ]
+    );
+}
+
+#[test]
+fn a_note_longer_than_the_rows_left_is_cut_with_an_ellipsis_and_the_servers_keep_three_rows() {
+    let long = ["word"; 150].join(" ");
+
+    let shown = rows(&crowded(13, 10, Some(&long)), 80, 24);
+
+    assert_eq!(
+        table_ends(&shown),
+        ("  … 13 more rows".to_owned(), "  … 7 more rows".to_owned())
+    );
+    assert_eq!(shown[21], format!("  {} …", ["word"; 15].join(" ")));
+    assert_eq!(shown[22], rule());
+}
+
+#[test]
+fn a_vault_name_too_long_for_the_header_is_cut_with_an_ellipsis() {
+    let long = || Home {
+        vault: "v".repeat(60),
+        ..Home::default()
+    };
+    let mut screen = Screen::new(long());
+    screen.on(Msg::Unlocked(Ok(Some(long()))));
+
+    assert_eq!(
+        rows(&screen, 80, 24)[0],
+        format!(" drydock    [Cloud]   Local vault {}…", "v".repeat(44))
     );
 }

@@ -98,6 +98,7 @@ fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_i
 #[test]
 fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_its_bar() {
     let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
+    let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
     let app_bar = "Tab local   n new server   a add app   x remove app   q quit";
     let cloudflare = Some(Selected::Cloudflare);
     // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
@@ -140,7 +141,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
             4,
             cloudflare.clone(),
             "> CLOUDFLARE        token in 1",
-            cloudflare_bar,
+            cloudflare_open_bar,
         ),
         (
             "no server",

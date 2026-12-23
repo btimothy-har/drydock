@@ -86,7 +86,7 @@ impl Home {
                 .as_ref()
                 .map(|settings| settings.defaults.clone()),
             tailnet: tailnet.cloned(),
-            cloudflare: snapshot.cloudflare,
+            cloudflare_item: snapshot.cloudflare_item,
         }
     }
 

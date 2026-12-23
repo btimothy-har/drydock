@@ -3,23 +3,17 @@
 
 use crossterm::event::KeyCode;
 use drydock::screen::{Cloudflare, Home, Msg, Screen, Selected, Step};
-use drydock_core::types::Zone;
 
+use super::cloudflare::zones;
 use super::home::shown;
 use super::*;
 
 const REFUSED: &str = "Cloudflare refused the token or did not answer";
 
-fn zones(names: &[&str]) -> Vec<Zone> {
-    (names.iter())
-        .map(|name| Zone::try_from((*name).to_owned()).unwrap())
-        .collect()
-}
-
 // A Home with no server and no volume, so the Cloudflare row is row 8, and the mark on it.
 fn on_the_row(item: bool) -> Screen {
     let mut screen = shown(Home {
-        cloudflare: item,
+        cloudflare_item: item,
         ..Home::default()
     });
     screen.key(key(KeyCode::Down));
@@ -40,51 +34,66 @@ fn row(screen: &Screen) -> String {
 
 #[test]
 fn the_row_says_whether_the_vault_holds_the_token_and_what_cloudflare_last_said() {
-    // (case, whether the vault holds the item, the answer heard, the row's state)
+    let open = "Tab local   Enter open   r read domains again   q quit";
+    let set = "Tab local   Enter set token   r read domains again   q quit";
+    // (case, whether the vault holds the item, the answer heard, the row's state, the bar)
     let table = [
-        ("no item", false, None, "no token"),
-        ("the item", true, None, "token in 1Password"),
+        ("no item", false, None, "no token", set),
+        ("the item", true, None, "token in 1Password", open),
         (
             "domains",
             true,
             Some(Cloudflare::Domains(zones(&["example.test", "other.test"]))),
             "token in 1Password · domains: example.test, other.test",
+            open,
         ),
         (
             "domains, the item not in the list read at unlock",
             false,
             Some(Cloudflare::Domains(zones(&["example.test", "other.test"]))),
             "token in 1Password · domains: example.test, other.test",
+            open,
         ),
         (
             "no domains",
             true,
             Some(Cloudflare::Refused(REFUSED.to_owned())),
             "token in 1Password · Cloudflare gave no domains",
+            open,
         ),
         (
             "an item that cannot be used",
             true,
             Some(Cloudflare::Unreadable("it has no token".to_owned())),
             "token in 1Password · the item cannot be used",
+            open,
+        ),
+        (
+            "1Password could not be read, no item listed",
+            false,
+            Some(Cloudflare::Unreadable("op timed out".to_owned())),
+            "no token · 1Password could not be read",
+            set,
         ),
         (
             "the item was deleted since",
             true,
             Some(Cloudflare::NotSet),
             "no token",
+            set,
         ),
     ];
 
-    for (case, item, answer, state) in table {
+    for (case, item, answer, state, bar) in table {
         let mut screen = on_the_row(item);
         if let Some(answer) = answer {
             heard(&mut screen, answer);
         }
 
+        let shown = rows(&screen, 80, 24);
         assert_eq!(
-            row(&screen),
-            format!("> CLOUDFLARE        {state}"),
+            (shown[8].clone(), shown[23].clone()),
+            (format!("> CLOUDFLARE        {state}"), format!("  {bar}")),
             "{case}"
         );
     }
@@ -95,7 +104,7 @@ fn an_answer_heard_on_another_page_is_on_the_row_when_home_comes_back() {
     let mut on_the_page = on_the_row(true);
     on_the_page.key(key(KeyCode::Enter));
     let mut on_the_form = shown(Home {
-        cloudflare: true,
+        cloudflare_item: true,
         ..Home::default()
     });
     on_the_form.key(press('n'));
@@ -122,19 +131,23 @@ fn an_answer_heard_on_another_page_is_on_the_row_when_home_comes_back() {
 #[test]
 fn r_reads_the_domains_again_and_the_row_says_so_until_cloudflare_answers() {
     let mut screen = on_the_row(true);
+    heard(&mut screen, Cloudflare::Domains(zones(&["example.test"])));
 
     let step = screen.key(press('r'));
     let reading = row(&screen);
-    heard(&mut screen, Cloudflare::Domains(zones(&["example.test"])));
+    let again = screen.key(press('r'));
+    heard(&mut screen, Cloudflare::Domains(zones(&["other.test"])));
 
     assert!(matches!(step, Step::ReadCloudflare { fresh: true }));
     assert_eq!(
         reading,
         "> CLOUDFLARE        reading the domains from Cloudflare …"
     );
+    // A second `r` while the first read runs asks nothing more.
+    assert!(is_stay(again));
     assert_eq!(
         row(&screen),
-        "> CLOUDFLARE        token in 1Password · domains: example.test"
+        "> CLOUDFLARE        token in 1Password · domains: other.test"
     );
     assert_eq!(screen.selected(), Some(Selected::Cloudflare));
 }
@@ -146,7 +159,7 @@ fn the_domains_heard_are_still_shown_after_a_reload() {
 
     screen.on(Msg::Reloaded(Home {
         vault: VAULT.to_owned(),
-        cloudflare: true,
+        cloudflare_item: true,
         ..Home::default()
     }));
 

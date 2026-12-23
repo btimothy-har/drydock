@@ -21,7 +21,7 @@ use super::{
 };
 
 const WIDTH: u16 = 80;
-const HEIGHT: u16 = 24;
+const LEAST_HEIGHT: u16 = 24;
 pub(super) const TEXT_WIDTH: usize = 76;
 pub(super) const VALUE_WIDTH: usize = 49;
 pub(super) const BAR_WIDTH: usize = 78;
@@ -77,7 +77,7 @@ fn cell(text: &str, width: usize) -> String {
 
 pub fn screen(screen: &Screen, frame: &mut Frame) {
     let area = frame.area();
-    if area.width < WIDTH || area.height < HEIGHT {
+    if area.width < WIDTH || area.height < LEAST_HEIGHT {
         let text = "drydock needs a terminal of at least 80 by 24";
         let shown: String = text.chars().take(area.width.into()).collect();
         frame.render_widget(Paragraph::new(shown), area);
@@ -85,8 +85,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
     }
     let height = area.height;
     // The pick list alone uses a terminal wider than 80: its rows and both rules go to the width.
-    let width = if matches!(screen.page, Page::Pick(_)) && !screen.help && screen.tab == Tab::Cloud
-    {
+    let width = if matches!(screen.page, Page::Pick(_)) && !screen.help {
         area.width
     } else {
         WIDTH
@@ -122,7 +121,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             (
                 tab_header(Tab::Cloud, &vault),
                 home_rows(screen, &marked, usize::from(height)),
-                cloud_bar(&marked).to_owned(),
+                cloud_bar(screen, &marked).to_owned(),
             )
         }
         Page::New(form) => (
@@ -324,18 +323,18 @@ pub(super) fn check_rows(lines: &[Check]) -> Vec<String> {
     rows
 }
 
-// The tabs, the one shown in brackets, and `right` ending at column 78. The tabs' words keep
-// their columns whichever is shown.
+// The tabs, the one shown in brackets, and `right` ending at column 78, cut where the tabs leave
+// no room. The tabs' words keep their columns whichever is shown.
 fn tab_header(tab: Tab, right: &str) -> String {
     let tabs = match tab {
         Tab::Cloud => " drydock    [Cloud]   Local",
         Tab::Local => " drydock     Cloud   [Local]",
     };
-    right_aligned(tabs, right)
+    right_aligned(tabs, &clipped(right, usize::from(WIDTH) - 2 - chars(tabs)))
 }
 
 // The keys of the marked row: each kind of row has its own.
-fn cloud_bar(marked: &Selected) -> &'static str {
+fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
     match marked {
         Selected::Server(_) => {
             "Tab local   n new server   a add app   t toolchain   D destroy   q quit"
@@ -343,6 +342,9 @@ fn cloud_bar(marked: &Selected) -> &'static str {
         Selected::App(..) => "Tab local   n new server   a add app   x remove app   q quit",
         Selected::NoServer => "Tab local   n new server   q quit",
         Selected::Volume(_) | Selected::NoVolume => "Tab local   q quit",
+        Selected::Cloudflare if token_kept(screen) => {
+            "Tab local   Enter open   r read domains again   q quit"
+        }
         Selected::Cloudflare => "Tab local   Enter set token   r read domains again   q quit",
     }
 }
@@ -356,6 +358,7 @@ const VOLUMES_LEAST: usize = 4;
 
 // The sections under each other, then the note. The servers and the volumes share the rows the
 // height leaves: the volumes take what the servers do not need, and at least VOLUMES_LEAST.
+// A note longer than the rows the tables leave is cut, its last row ending in `…`.
 fn home_rows(screen: &Screen, marked: &Selected, height: usize) -> Vec<String> {
     let home = &screen.home;
     let mut note = Vec::new();
@@ -374,6 +377,14 @@ fn home_rows(screen: &Screen, marked: &Selected, height: usize) -> Vec<String> {
         .len()
         .min(VOLUMES_LEAST.max(room.saturating_sub(servers.len())));
     let server_limit = room.saturating_sub(volume_limit).max(3);
+    let note_room =
+        height.saturating_sub(FIXED_ROWS + servers.len().min(server_limit) + volume_limit);
+    if note.len() > note_room {
+        note.truncate(note_room);
+        if let Some(last) = note.last_mut() {
+            *last = clipped(&format!("{last} …"), BAR_WIDTH);
+        }
+    }
     let cloudflare = format!(
         "  {}{}",
         cell("CLOUDFLARE", 18),
@@ -390,6 +401,17 @@ fn home_rows(screen: &Screen, marked: &Selected, height: usize) -> Vec<String> {
     rows
 }
 
+// Whether the Cloudflare row says the vault holds a token: what Cloudflare said last, else
+// whether the listing showed the item. An item that could not be read is not one the listing
+// showed when the read failed in 1Password itself.
+fn token_kept(screen: &Screen) -> bool {
+    match &screen.cloudflare {
+        Some(Cloudflare::NotSet) => false,
+        Some(Cloudflare::Unreadable(_)) | None => screen.home.cloudflare_item,
+        Some(Cloudflare::Domains(_) | Cloudflare::Refused(_)) => true,
+    }
+}
+
 // What the Cloudflare row says of the token: what Cloudflare said last, else whether the vault
 // holds the item.
 fn cloudflare_state(screen: &Screen) -> String {
@@ -403,9 +425,12 @@ fn cloudflare_state(screen: &Screen) -> String {
             format!("{KEPT} · domains: {}", names.join(", "))
         }
         Some(Cloudflare::Refused(_)) => format!("{KEPT} · Cloudflare gave no domains"),
-        Some(Cloudflare::Unreadable(_)) => format!("{KEPT} · the item cannot be used"),
+        Some(Cloudflare::Unreadable(_)) if token_kept(screen) => {
+            format!("{KEPT} · the item cannot be used")
+        }
+        Some(Cloudflare::Unreadable(_)) => "no token · 1Password could not be read".to_owned(),
         Some(Cloudflare::NotSet) => "no token".to_owned(),
-        None if screen.home.cloudflare => KEPT.to_owned(),
+        None if token_kept(screen) => KEPT.to_owned(),
         None => "no token".to_owned(),
     }
 }

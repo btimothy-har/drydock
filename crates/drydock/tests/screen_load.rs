@@ -45,7 +45,7 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
             })
             .collect(),
         volumes: Default::default(),
-        cloudflare: false,
+        cloudflare_item: false,
     }
 }
 
@@ -390,7 +390,7 @@ fn home_says_whether_the_vault_holds_the_cloudflare_item_from_the_same_two_op_ca
 
         let home = Home::read(&store, "drydock").unwrap();
 
-        (vault_op_calls(&fake) - before, home.cloudflare)
+        (vault_op_calls(&fake) - before, home.cloudflare_item)
     }
 
     assert_eq!(read_of(true), (2, true));

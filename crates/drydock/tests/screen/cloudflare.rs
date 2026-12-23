@@ -29,7 +29,7 @@ const STORED: &str = "  Cloudflare API token is stored in 1Password.";
 const ASKING_ROW: &str = "  Public        [ ]  off  (asking Cloudflare for the domains …)";
 const REFUSED: &str = "Cloudflare refused the token or did not answer: check that it is an active API token with zone read, and that this Mac is online";
 
-fn zones(names: &[&str]) -> Vec<Zone> {
+pub(super) fn zones(names: &[&str]) -> Vec<Zone> {
     names
         .iter()
         .map(|name| Zone::try_from((*name).to_owned()).unwrap())
@@ -272,13 +272,25 @@ fn a_key_that_leaves_the_page_goes_back_to_home() {
 }
 
 #[test]
-fn once_the_token_is_kept_the_cloudflare_row_says_the_vault_holds_it() {
-    for (case, mut screen) in [("made", made()), ("found", found())] {
+fn the_cloudflare_row_says_the_vault_holds_the_token_only_once_it_was_kept() {
+    let mut not_kept = checking();
+    not_kept.on(ok_check());
+    not_kept.on(Msg::CloudflareKept(Err(Error::failure(
+        "1Password is down",
+    ))));
+    // (case, the page, the row once Esc is back on Home)
+    let table = [
+        ("made", made(), "token in 1Password"),
+        ("found", found(), "token in 1Password"),
+        ("the check failed", failed(), "no token"),
+        ("not kept", not_kept, "no token"),
+    ];
+    for (case, mut screen, state) in table {
         screen.key(key(KeyCode::Esc));
 
         assert_eq!(
             rows(&screen, 80, 24)[8],
-            "> CLOUDFLARE        token in 1Password",
+            format!("> CLOUDFLARE        {state}"),
             "{case}"
         );
     }

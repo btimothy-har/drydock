@@ -19,10 +19,6 @@ fn local_page() -> String {
     )
 }
 
-fn tab() -> crossterm::event::KeyEvent {
-    key(KeyCode::Tab)
-}
-
 #[test]
 fn tab_shows_the_local_page_and_tab_again_the_cloud_page_as_it_was_left() {
     let mut marked = shown(orchard());
@@ -38,9 +34,9 @@ fn tab_shows_the_local_page_and_tab_again_the_cloud_page_as_it_was_left() {
     for (case, mut screen) in pages {
         let cloud = text(&screen);
 
-        let to_local = screen.key(tab());
+        let to_local = screen.key(key(KeyCode::Tab));
         let local = text(&screen);
-        let to_cloud = screen.key(tab());
+        let to_cloud = screen.key(key(KeyCode::Tab));
 
         assert!(is_stay(to_local) && is_stay(to_cloud), "{case}");
         assert_eq!(local, local_page(), "{case}");
@@ -51,7 +47,9 @@ fn tab_shows_the_local_page_and_tab_again_the_cloud_page_as_it_was_left() {
 #[test]
 fn on_the_local_page_only_tab_q_and_ctrl_c_do_anything() {
     let mut screen = shown(orchard());
-    screen.key(tab());
+    screen.key(key(KeyCode::Down));
+    let cloud = text(&screen);
+    screen.key(key(KeyCode::Tab));
     let keys = [
         press('n'),
         press('a'),
@@ -72,6 +70,10 @@ fn on_the_local_page_only_tab_q_and_ctrl_c_do_anything() {
         assert!(is_stay(screen.key(event)), "{event:?}");
         assert_eq!(text(&screen), local_page(), "{event:?}");
     }
+    // None of them reached Cloud's page or moved its mark, still on the app.
+    screen.key(key(KeyCode::Tab));
+    assert_eq!(text(&screen), cloud);
+    screen.key(key(KeyCode::Tab));
     assert!(is_quit(screen.key(press('q'))));
     assert!(is_quit(screen.key(ctrl('c'))));
 }
@@ -79,9 +81,9 @@ fn on_the_local_page_only_tab_q_and_ctrl_c_do_anything() {
 #[test]
 fn the_unlock_goes_on_behind_the_local_page() {
     let mut counting = unlock();
-    counting.key(tab());
+    counting.key(key(KeyCode::Tab));
     let mut finishing = unlock();
-    finishing.key(tab());
+    finishing.key(key(KeyCode::Tab));
 
     counting.on(waiting(3.0));
     finishing.on(Msg::Unlocked(Ok(Some(drydock::screen::Home {
@@ -91,8 +93,8 @@ fn the_unlock_goes_on_behind_the_local_page() {
 
     assert_eq!(text(&counting), local_page());
     assert_eq!(text(&finishing), local_page());
-    counting.key(tab());
-    finishing.key(tab());
+    counting.key(key(KeyCode::Tab));
+    finishing.key(key(KeyCode::Tab));
     assert!(rows(&counting, 80, 24)[4].ends_with("(3 s left)"));
     assert_eq!(text(&finishing), orchard_page());
 }

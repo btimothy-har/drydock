@@ -472,7 +472,7 @@ fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
         let listed = self.op.list_own_items()?;
-        let cloudflare = listed
+        let cloudflare_item = listed
             .iter()
             .any(|item| item["title"].as_str() == Some(cloudflare::ITEM));
         let listed: Vec<Value> = listed.into_iter().filter(ours).collect();
@@ -586,7 +586,7 @@ impl Store for OnePasswordStore {
             settings,
             servers,
             volumes,
-            cloudflare,
+            cloudflare_item,
         })
     }
 
