@@ -50,6 +50,13 @@ fn setting(runner: &Runner, key: &str) -> Result<Option<String>> {
     }
 }
 
+/// `Name <email>` when git has both settings, else `None`.
+pub(super) fn name_and_email(runner: &Runner) -> Result<Option<String>> {
+    Ok(setting(runner, "user.name")?
+        .zip(setting(runner, "user.email")?)
+        .map(|(name, email)| format!("{name} <{email}>")))
+}
+
 impl GitIdentity {
     /// With `identity` among `profiles`, the name and email git has on this Mac; refused when git
     /// has none.

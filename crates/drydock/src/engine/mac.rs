@@ -6,6 +6,7 @@
 //! from Tailscale at each plan and never kept in 1Password; with the profile `identity`, git's
 //! name and email are set in the plain `~/.gitconfig` before the switch.
 
+use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
@@ -21,12 +22,14 @@ use drydock_core::types::{Package, Profile};
 use super::Engine;
 use super::app::run::Course;
 use super::event::{Ending, Event};
-use super::git::GitIdentity;
+use super::git::{GitIdentity, name_and_email};
 use super::plan::{Account, Plan, Verb};
 use super::toolchain::{Machine, Private, Wanted, row, switch_row, unique, wanted, words};
 use crate::model::{MacFile, pretty};
 use crate::remote::{Held, said_failed, toolchain_warnings};
+use crate::toolchain_pin::{self, MONTHS};
 use crate::toolchain_tree;
+use crate::workdir::Workdir;
 
 const TREE: &str = "toolchain";
 const MARKER: &str = "toolchain.applied";
@@ -44,6 +47,55 @@ pub struct Mac {
     pub user: String,
     pub home: String,
     pub file: PathBuf,
+}
+
+impl Mac {
+    /// Whose Mac this is and where its lists are kept, from `USER`, `HOME` and `XDG_CONFIG_HOME`
+    /// of `env`, with no lists given.
+    pub fn from_environment(env: impl Fn(&str) -> Option<OsString>) -> Result<Mac> {
+        let text = |name| env(name).and_then(|v| v.into_string().ok());
+        let account = (text("USER").zip(text("HOME")))
+            .filter(|(user, home)| !user.is_empty() && Path::new(home).is_absolute());
+        let Some((user, home)) = account else {
+            return Err(Error::failure(
+                "drydock cannot tell whose Mac this is: set USER, and HOME to an absolute path",
+            ));
+        };
+        let config = (env("XDG_CONFIG_HOME").map(PathBuf::from))
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| Path::new(&home).join(".config"));
+        Ok(Mac {
+            profiles: None,
+            packages: None,
+            user,
+            file: config.join("drydock/toolchain.json"),
+            home,
+        })
+    }
+}
+
+/// What this Mac holds of its toolchain, read with no 1Password and no network call: the file
+/// of lists, what the last switch that ended well left, and git's name and email.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThisMac {
+    /// Whose Mac it is and where its lists are kept, with no lists given.
+    pub mac: Mac,
+    /// The file's lists; the default before the first run.
+    pub lists: MacFile,
+    /// None before any switch ended well.
+    pub installed: Option<Installed>,
+    /// `Name <email>`, when git has both.
+    pub git: Option<String>,
+}
+
+/// The last switch that ended well.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// When it ended, in this Mac's time, as "23 Dec 15:27"; `None` when it could not be read.
+    pub at: Option<String>,
+    /// The date of the nixpkgs in the lock beside the marker, in seconds since 1970 as
+    /// `toolchain_pin::Pin` has it; `None` without a lock or a date in it.
+    pub nixpkgs_date: Option<u64>,
 }
 
 struct Planned {
@@ -103,6 +155,50 @@ fn read_lists(file: &Path) -> Result<Option<MacFile>> {
                 .map_err(|e| Error::failure(format!("{}: {e}", file.display())))
         })
         .transpose()
+}
+
+// When the marker was written, as "23 Dec 15:27" in this Mac's time; `None` when `date` cannot
+// say.
+fn written_at(runner: &Runner, marker: &Path) -> Option<String> {
+    let cmd = Cmd::new(Program::Date)
+        .arg("-r")
+        .arg(marker)
+        .arg("+%d %m %H:%M");
+    let out = runner.run(cmd).ok().filter(|out| out.status == 0)?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    let [day, month, time] = said.split_whitespace().collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let day: u32 = day.parse().ok()?;
+    let month = MONTHS.get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
+    Some(format!("{day} {month} {time}"))
+}
+
+/// What `mac` holds of its toolchain: the file of lists, the marker and the tree's lock in
+/// `workdir`, git's name and email, and when the marker was written. It takes no lock and writes
+/// nothing.
+pub fn read_mac(runner: &Runner, workdir: &Workdir, mac: Mac) -> Result<ThisMac> {
+    let lists = read_lists(&mac.file)?.unwrap_or_default();
+    let root = workdir.root();
+    let installed = match read_optional(&root.join(MARKER))? {
+        // The lock beside the marker is the one its switch installed: the marker is removed
+        // before the tree is written and written again only after the switch ends well. It is
+        // not checked against the marker's name, which a newer drydock's tree changes.
+        Some(_) => Some(Installed {
+            at: written_at(runner, &root.join(MARKER)),
+            nixpkgs_date: read_optional(&root.join(TREE).join(toolchain_tree::LOCK))?
+                .and_then(|lock| toolchain_pin::date(lock.as_bytes())),
+        }),
+        None => None,
+    };
+    // Git's settings are only shown: one git cannot read leaves the rest of the read standing.
+    let git = name_and_email(runner).ok().flatten();
+    Ok(ThisMac {
+        mac,
+        lists,
+        installed,
+        git,
+    })
 }
 
 // Written whole and readable by the person only: it is a setting they may edit.

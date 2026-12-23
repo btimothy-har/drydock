@@ -3,7 +3,6 @@
 
 use std::ffi::OsString;
 use std::fmt::Display;
-use std::path::{Path, PathBuf};
 
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};
@@ -52,24 +51,12 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<OsString>) -> Result<
             json,
         })),
         (true, []) => {
-            let text = |name| env(name).and_then(|v| v.into_string().ok());
-            let account = (text("USER").zip(text("HOME")))
-                .filter(|(user, home)| !user.is_empty() && Path::new(home).is_absolute());
-            let Some((user, home)) = account else {
-                return Err(Error::failure(
-                    "drydock cannot tell whose Mac this is: set USER, and HOME to an absolute path",
-                ));
-            };
-            let config = (env("XDG_CONFIG_HOME").map(PathBuf::from))
-                .filter(|dir| dir.is_absolute())
-                .unwrap_or_else(|| Path::new(&home).join(".config"));
+            let mac = Mac::from_environment(env)?;
             Ok(Toolchain::Mac(Request {
                 action: Mac {
                     profiles,
                     packages,
-                    user,
-                    file: config.join("drydock/toolchain.json"),
-                    home,
+                    ..mac
                 },
                 dry_run,
                 yes,
