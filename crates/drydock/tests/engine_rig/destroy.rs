@@ -101,14 +101,6 @@ impl Store for BeforeForget {
     fn forget_volume(&self, volume: &drydock_core::types::VolumeName) -> Result<()> {
         self.inner.forget_volume(volume)
     }
-
-    fn write_mac(
-        &self,
-        name: &drydock_core::types::MacName,
-        record: &drydock::model::MacFile,
-    ) -> Result<()> {
-        self.inner.write_mac(name, record)
-    }
 }
 
 // The run in a process of its own; leaving scope ends it, however the test went.

@@ -206,13 +206,4 @@ impl Store for CountingStore<'_> {
         self.calls.borrow_mut().push("forget_volume");
         self.inner.forget_volume(volume)
     }
-
-    fn write_mac(
-        &self,
-        name: &drydock_core::types::MacName,
-        record: &drydock::model::MacFile,
-    ) -> Result<()> {
-        self.calls.borrow_mut().push("write_mac");
-        self.inner.write_mac(name, record)
-    }
 }

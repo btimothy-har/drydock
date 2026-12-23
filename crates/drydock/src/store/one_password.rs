@@ -1,15 +1,14 @@
 //! The store in 1Password: one Secure Note `settings`, one Server item per server and one Secure
 //! Note `volume <name>` per volume, each holding its record as text fields and its state as the
-//! attachment `state`, and one Secure Note `mac <name>` per Mac, the record of that Mac's own
-//! toolchain. Every item carries the tag `drydock`; a load is two calls (a list, then the items
-//! the list names) and a third when a state is wanted.
+//! attachment `state`. Every item carries the tag `drydock`; a load is two calls (a list, then
+//! the items the list names) and a third when a state is wanted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{MacName, ServerName, VolumeName};
+use drydock_core::types::{ServerName, VolumeName};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -19,16 +18,14 @@ use super::{
     SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
     Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{MacFile, ServerFile, Settings, VolumeFile};
+use crate::model::{ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
 
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
 const VOLUME_PREFIX: &str = "volume ";
-const MAC_PREFIX: &str = "mac ";
 const MACHINE: &str = "machine";
-const PRIVATE: &str = "private";
 const VOLUME: &str = "volume";
 const SERIAL: &str = "state serial";
 const LINEAGE: &str = "state lineage";
@@ -83,16 +80,6 @@ const APP_ROWS: [Row; 5] = [
     ("public", &["public"], Kind::Text),
     ("secrets", &["secrets"], Kind::Json),
     ("login key", &["login_key"], Kind::Text),
-];
-
-const MAC_ROWS: [Row; 2] = [
-    ("profiles", &["profiles"], Kind::List),
-    ("packages", &["packages"], Kind::List),
-];
-
-const PRIVATE_ROWS: [Row; 2] = [
-    ("port", &["port"], Kind::Text),
-    ("forwards", &["forwards"], Kind::List),
 ];
 
 const APP_SECTION: &str = "app ";
@@ -270,10 +257,6 @@ fn is_mark(title: &str, (section, label): &(String, String)) -> bool {
 fn owned(title: &str, section: &str, label: &str) -> bool {
     let rows: &[Row] = if title == SETTINGS_TITLE && section == SETTINGS_TITLE {
         &SETTINGS
-    } else if title.starts_with(MAC_PREFIX) && section == MACHINE {
-        &MAC_ROWS
-    } else if title.starts_with(MAC_PREFIX) && section == PRIVATE {
-        &PRIVATE_ROWS
     } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
         &VOLUME_ROWS
     } else if title.starts_with(SERVER_PREFIX) && section == MACHINE {
@@ -359,14 +342,6 @@ fn volume_fields(record: &VolumeFile) -> Fields {
     fields
 }
 
-fn mac_fields(record: &MacFile) -> Fields {
-    let mut fields = Fields::new();
-    let value = serde_json::to_value(record).expect("the Mac's record serializes");
-    flatten(MACHINE, &value, &MAC_ROWS, &mut fields);
-    flatten(PRIVATE, &value, &PRIVATE_ROWS, &mut fields);
-    fields
-}
-
 // The fields that say which state an item holds, for the item of a row of `section`.
 fn marked(mut fields: Fields, section: &str, state: Option<&StateFile>) -> Fields {
     if let Some(state) = state {
@@ -406,7 +381,6 @@ fn ours(listed: &Value) -> bool {
     let title = listed["title"].as_str().unwrap_or_default();
     is_tagged(listed)
         && (title == SETTINGS_TITLE
-            || title.starts_with(MAC_PREFIX)
             || title.starts_with(SERVER_PREFIX)
             || title.starts_with(VOLUME_PREFIX))
 }
@@ -446,29 +420,6 @@ fn settings_of(item: &Item) -> Result<Settings> {
     let mut value = json!({});
     inflate(&item.fields, SETTINGS_TITLE, &SETTINGS, &mut value)?;
     read_item(item, "the settings", value)
-}
-
-// An item the person fills in by hand, read so that it never fails the load: only the command
-// that needs it reads it. An empty field is not set; fields that fail their check are kept as
-// the refusal that command raises.
-fn by_hand<T: DeserializeOwned>(item: &Item, sections: &[(&str, &[Row])], what: &str) -> Result<T> {
-    let filled: Fields = (item.fields.iter())
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(key, text)| (key.clone(), text.clone()))
-        .collect();
-    let mut value = json!({});
-    for (section, rows) in sections {
-        inflate(&filled, section, rows, &mut value)?;
-    }
-    read_item(item, what, value)
-}
-
-fn mac_of(item: &Item) -> MacFile {
-    let sections: [(&str, &[Row]); 2] = [(MACHINE, &MAC_ROWS), (PRIVATE, &PRIVATE_ROWS)];
-    by_hand(item, &sections, "the Mac's record").unwrap_or_else(|refused| MacFile {
-        refused: Some(refused.message),
-        ..MacFile::default()
-    })
 }
 
 fn record_of(item: &Item) -> Result<ServerFile> {
@@ -519,16 +470,8 @@ fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
 
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
-        let mac_title = want.mac.as_ref().map(|name| format!("{MAC_PREFIX}{name}"));
         let listed: Vec<Value> = (self.op.list_own_items()?.into_iter())
-            .filter(|v| {
-                let title = v["title"].as_str().unwrap_or_default();
-                ours(v)
-                    && match &mac_title {
-                        Some(own) => title == own,
-                        None => !title.starts_with(MAC_PREFIX),
-                    }
-            })
+            .filter(ours)
             .collect();
         let items = if listed.is_empty() {
             Vec::new()
@@ -541,7 +484,6 @@ impl Store for OnePasswordStore {
         let mut servers = BTreeMap::new();
         let mut volume_ids = BTreeMap::new();
         let mut volumes = BTreeMap::new();
-        let mut mac = None;
         for value in &items {
             let item = item_of(value).ok_or_else(|| {
                 Error::failure("op item get printed an item without a title, an id and a version")
@@ -565,10 +507,6 @@ impl Store for OnePasswordStore {
             }
             if item.title == SETTINGS_TITLE {
                 known.settings = Some(settings_of(&item)?);
-                continue;
-            }
-            if item.title.starts_with(MAC_PREFIX) {
-                mac = Some(mac_of(&item));
                 continue;
             }
             let volume = item.title.starts_with(VOLUME_PREFIX);
@@ -645,7 +583,6 @@ impl Store for OnePasswordStore {
             settings,
             servers,
             volumes,
-            mac,
         })
     }
 
@@ -755,22 +692,5 @@ impl Store for OnePasswordStore {
 
     fn forget_volume(&self, volume: &VolumeName) -> Result<()> {
         self.remove(&format!("{VOLUME_PREFIX}{volume}"))
-    }
-
-    fn write_mac(&self, name: &MacName, record: &MacFile) -> Result<()> {
-        let mut guard = self.known();
-        let known = guard
-            .as_mut()
-            .ok_or_else(|| Error::failure(LOAD_BEFORE_WRITING))?;
-        self.put(
-            known,
-            Put {
-                title: &format!("{MAC_PREFIX}{name}"),
-                category: "Secure Note",
-                fields: &mac_fields(record),
-                url: None,
-                state: None,
-            },
-        )
     }
 }

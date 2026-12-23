@@ -229,6 +229,7 @@ fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
                 packages: None,
                 user: "test1".to_owned(),
                 home: "/home/test1".to_owned(),
+                file: "/home/test1/.config/drydock/toolchain.json".into(),
             },
             dry_run,
             yes,
@@ -303,6 +304,29 @@ fn the_mac_is_refused_when_the_environment_does_not_say_whose_it_is() {
         let parsed = toolchain::parse(&words("--local"), env);
 
         assert_eq!(parsed, Err(Error::failure(refused)), "{user:?} {home:?}");
+    }
+}
+
+#[test]
+fn the_mac_keeps_its_lists_under_an_absolute_xdg_config_home_else_under_dot_config_of_home() {
+    for (xdg, file) in [
+        (Some("/x/cfg"), "/x/cfg/drydock/toolchain.json"),
+        (None, "/home/test1/.config/drydock/toolchain.json"),
+        (Some(""), "/home/test1/.config/drydock/toolchain.json"),
+        (Some("rel"), "/home/test1/.config/drydock/toolchain.json"),
+    ] {
+        let env = |name: &str| match name {
+            "USER" => Some("test1".into()),
+            "HOME" => Some("/home/test1".into()),
+            "XDG_CONFIG_HOME" => xdg.map(Into::into),
+            _ => None,
+        };
+
+        let Ok(Toolchain::Mac(request)) = toolchain::parse(&words("--local"), env) else {
+            panic!("a Mac's toolchain was asked: {xdg:?}");
+        };
+
+        assert_eq!(request.action.file, std::path::Path::new(file), "{xdg:?}");
     }
 }
 

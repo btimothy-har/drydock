@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{MacName, ServerName, VolumeName};
+use drydock_core::types::{ServerName, VolumeName};
 
 use super::{
     FIRST_VOLUME_WRITE_NEEDS_A_STATE, FIRST_WRITE_NEEDS_A_STATE, LOAD_BEFORE_WRITING,
     SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
     Write, refuse_stale, refuse_without_the_volume,
 };
-use crate::model::{MacFile, ServerFile, Settings, VolumeFile};
+use crate::model::{ServerFile, Settings, VolumeFile};
 
 #[derive(Default)]
 pub struct MemoryStore {
@@ -25,7 +25,6 @@ struct Held {
     settings: Option<Settings>,
     servers: BTreeMap<ServerName, Row<ServerFile>>,
     volumes: BTreeMap<VolumeName, Row<VolumeFile>>,
-    macs: BTreeMap<MacName, MacFile>,
 }
 
 struct Row<R> {
@@ -82,10 +81,6 @@ impl Store for MemoryStore {
             settings: held.settings.clone(),
             servers,
             volumes,
-            mac: want
-                .mac
-                .as_ref()
-                .and_then(|name| held.macs.get(name).cloned()),
         })
     }
 
@@ -190,15 +185,6 @@ impl Store for MemoryStore {
             return Err(Error::failure(LOAD_BEFORE_WRITING));
         }
         held.volumes.remove(volume);
-        Ok(())
-    }
-
-    fn write_mac(&self, name: &MacName, record: &MacFile) -> Result<()> {
-        let mut held = self.held();
-        if !held.loaded {
-            return Err(Error::failure(LOAD_BEFORE_WRITING));
-        }
-        held.macs.insert(name.clone(), record.clone());
         Ok(())
     }
 }

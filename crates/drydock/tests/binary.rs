@@ -118,7 +118,6 @@ impl Rig {
             ("DRYDOCK_CURL", "curl"),
             ("DRYDOCK_NIX", "nix"),
             ("DRYDOCK_ID", "id"),
-            ("DRYDOCK_SCUTIL", "scutil"),
         ] {
             command.env(var, self.dir.join(file));
         }
@@ -284,18 +283,23 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
 }
 
 #[test]
-fn a_mac_toolchain_plan_reads_no_operator_item() {
+fn a_mac_toolchain_plan_reads_no_operator_item_and_makes_no_op_call() {
     let rig = Rig::new();
     fs::remove_file(rig.dir.join("item.operator")).unwrap();
     let uid = fs::metadata(&rig.dir).unwrap().uid();
     rig.script("nix", "#!/bin/sh\n");
     rig.script("id", &format!("#!/bin/sh\necho {uid}\n"));
-    rig.script("scutil", "#!/bin/sh\necho desk1\n");
 
     let (out, err, code) = rig.drydock("toolchain --local --dry-run");
 
-    assert_eq!(code, Some(0), "{err}");
-    assert!(out.starts_with("Toolchain of the Mac desk1\n"), "{out}");
+    let file = rig.dir.join(".config/drydock/toolchain.json");
+    let first = format!(
+        "Toolchain of this Mac\n1. this Mac record lists: {}\n",
+        file.display()
+    );
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(out.starts_with(&first), "{out}");
+    assert!(!file.exists());
 }
 
 #[test]

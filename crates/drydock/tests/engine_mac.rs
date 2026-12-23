@@ -1,8 +1,8 @@
-//! `drydock toolchain --local`: the plan read from the item `mac <name>` and the marker in drydock's
-//! folder, the pin read from main, the tree written there with its values and switched by
-//! `toolchain.sh`, the address of the profile `private` read from Tailscale, and git's name and
-//! email the profile `identity` sets in `~/.gitconfig`. Stand-ins for `op`, `curl`, `nix`, `sh`,
-//! `scutil`, `tailscale` and `git`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale,
+//! `drydock toolchain --local`: the plan read from the file of lists on the Mac and the marker in
+//! drydock's folder, the pin read from main, the tree written there with its values and switched
+//! by `toolchain.sh`, the address of the profile `private` read from Tailscale, and git's name
+//! and email the profile `identity` sets in `~/.gitconfig`. Stand-ins for `op`, `curl`, `nix`,
+//! `sh`, `tailscale` and `git`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale,
 //! nor git on the person's own settings, nor reaches main.
 
 mod common;
@@ -21,6 +21,7 @@ use drydock::commands::server::{Request, drive};
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Engine, Mac};
+use drydock::model::MacFile;
 use drydock::op::Item;
 use drydock::screen::Workers;
 use drydock::store::{OnePasswordStore, Store, Want};
@@ -28,7 +29,7 @@ use drydock::toolchain_pin::date_of;
 use drydock::workdir::Workdir;
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
-use drydock_core::types::{MacName, Package, Profile};
+use drydock_core::types::{Package, Profile};
 use engine_rig::vault::VAULT_OP;
 use engine_rig::{MAIN_DATE, main_lock, operator_item, story, what_failed};
 use serde_json::{Value, json};
@@ -63,13 +64,6 @@ cat "$d/tailscale-out" 2>/dev/null
 exit "$(cat "$d/tailscale-status" 2>/dev/null || echo 0)"
 "#;
 
-// Prints the knob `scutil-out` ("Desk1" when absent); fails when the knob `scutil-fails` is there.
-const SCUTIL: &str = r#"#!/bin/sh
-d=$(dirname "$0")
-cat "$d/scutil-out" 2>/dev/null || echo Desk1
-if [ -f "$d/scutil-fails" ]; then exit 1; fi
-"#;
-
 // Main's lock: prints the knob `lock-out` and exits with `lock-status` (0 when absent); each read
 // is a line of `lock-reads`, its arguments.
 const CURL: &str = r#"#!/bin/sh
@@ -78,10 +72,6 @@ echo "$*" >>"$d/lock-reads"
 cat "$d/lock-out" 2>/dev/null
 exit "$(cat "$d/lock-status" 2>/dev/null || echo 0)"
 "#;
-
-fn desk1() -> MacName {
-    MacName::try_from("desk1".to_owned()).unwrap()
-}
 
 struct Rig {
     fake: FakeOp,
@@ -122,7 +112,6 @@ fn rig_with(nix: Option<&str>, tailscale: bool) -> Rig {
         ("DRYDOCK_TAILSCALE", &tailscale),
         ("DRYDOCK_ID", &fake.script("id", &id)),
         ("DRYDOCK_GIT", &fake.git()),
-        ("DRYDOCK_SCUTIL", &fake.script("scutil", SCUTIL)),
         ("DRYDOCK_CURL", &fake.script("curl", CURL)),
     ]);
     let workdir = Workdir::new(fake.path().parent().unwrap().join("work"));
@@ -159,19 +148,6 @@ fn files_under(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn mac(profiles: Option<&[Profile]>, packages: Option<&[&str]>) -> Mac {
-    Mac {
-        profiles: profiles.map(<[Profile]>::to_vec),
-        packages: packages.map(|words| {
-            (words.iter())
-                .map(|w| Package::try_from((*w).to_owned()).unwrap())
-                .collect()
-        }),
-        user: "test1".to_owned(),
-        home: HOME.to_owned(),
-    }
-}
-
 fn row(account: Account, verb: Verb, target: &str) -> Step {
     Step {
         account,
@@ -184,6 +160,20 @@ fn row(account: Account, verb: Verb, target: &str) -> Step {
 }
 
 impl Rig {
+    fn mac(&self, profiles: Option<&[Profile]>, packages: Option<&[&str]>) -> Mac {
+        Mac {
+            profiles: profiles.map(<[Profile]>::to_vec),
+            packages: packages.map(|words| {
+                (words.iter())
+                    .map(|w| Package::try_from((*w).to_owned()).unwrap())
+                    .collect()
+            }),
+            user: "test1".to_owned(),
+            home: HOME.to_owned(),
+            file: self.file(),
+        }
+    }
+
     fn engine(&self) -> Engine<'_> {
         Engine::new(&self.runner, &self.store, &self.workdir, &self.item)
     }
@@ -196,7 +186,7 @@ impl Rig {
         fs::write(home.join(".config/git/config"), GIT_SET).unwrap();
         Mac {
             home: home.display().to_string(),
-            ..mac(Some(profiles), None)
+            ..self.mac(Some(profiles), None)
         }
     }
 
@@ -234,13 +224,30 @@ impl Rig {
         serde_json::from_str(&self.recorded("sh-values")).unwrap()
     }
 
-    fn mac_item(&self) -> Option<drydock::model::MacFile> {
-        (OnePasswordStore::new(self.fake.child()).load(&Want {
-            mac: Some(desk1()),
-            ..Want::default()
-        }))
-        .unwrap()
-        .mac
+    // Where this rig's Mac keeps its lists: in the folder of its stand-ins, never the real home.
+    fn file(&self) -> PathBuf {
+        self.fake
+            .path()
+            .with_file_name("config/drydock/toolchain.json")
+    }
+
+    fn lists(&self) -> Option<MacFile> {
+        let text = fs::read_to_string(self.file()).ok()?;
+        Some(serde_json::from_str(&text).unwrap())
+    }
+
+    fn keep(&self, text: &str) {
+        fs::create_dir_all(self.file().parent().unwrap()).unwrap();
+        fs::write(self.file(), text).unwrap();
+    }
+
+    // The plan's row for the file, which is there when a run would write it.
+    fn lists_row(&self) -> Step {
+        row(
+            Account::Mac,
+            Verb::Record,
+            &format!("lists: {}", self.file().display()),
+        )
     }
 
     fn marker(&self) -> Option<String> {
@@ -252,6 +259,7 @@ impl Rig {
 fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
     let rig = rig();
     let action = rig.mac_with_git(&[Profile::Desk, Profile::Private, Profile::Identity]);
+    let calls = rig.recorded("count");
     let dry_run = |json| {
         let request = Request {
             action: action.clone(),
@@ -276,11 +284,16 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 
     assert_eq!(
         text,
-        "Toolchain of the Mac desk1\n1. 1Password record item: mac desk1\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity · packages of 17 Dec\n"
+        format!(
+            "Toolchain of this Mac\n1. this Mac record lists: {}\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity · packages of 17 Dec\n",
+            rig.file().display()
+        )
     );
     let rows: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][1]["account"], "mac");
-    assert_eq!(rig.mac_item(), None);
+    assert_eq!(rig.lists(), None);
+    assert!(!rig.file().parent().unwrap().exists());
+    assert_eq!(rig.recorded("count"), calls);
     assert!(!rig.workdir.root().join("toolchain").exists());
     assert_eq!(rig.marker(), None);
     assert_eq!(rig.recorded("sh-calls"), "");
@@ -291,7 +304,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 fn a_mac_run_given_yes_switches_without_asking() {
     let rig = rig();
     let request = Request {
-        action: mac(None, None),
+        action: rig.mac(None, None),
         dry_run: false,
         yes: true,
         json: false,
@@ -312,15 +325,15 @@ fn a_mac_run_given_yes_switches_without_asking() {
 }
 
 #[test]
-fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_the_toolchain() {
+fn a_plan_records_the_file_when_its_lists_change_and_says_how_the_switch_moves_the_toolchain() {
     let rig = rig();
-    let first = rig.plan(&mac(None, None)).unwrap();
-    rig.run(&mac(None, None));
-    let again = rig.plan(&mac(None, None)).unwrap();
-    let changed = rig.plan(&mac(None, Some(&["jq"]))).unwrap();
+    let first = rig.plan(&rig.mac(None, None)).unwrap();
+    rig.run(&rig.mac(None, None));
+    let again = rig.plan(&rig.mac(None, None)).unwrap();
+    let changed = rig.plan(&rig.mac(None, Some(&["jq"]))).unwrap();
 
-    let record = row(Account::OnePassword, Verb::Record, "item: mac desk1");
-    assert_eq!(first.title, "Toolchain of the Mac desk1");
+    let record = rig.lists_row();
+    assert_eq!(first.title, "Toolchain of this Mac");
     assert_eq!(
         first.steps,
         [
@@ -438,7 +451,7 @@ fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_o
         rig.knob("lock-out", &served);
         rig.knob("lock-status", status);
 
-        let plan = rig.plan(&mac(None, None)).unwrap();
+        let plan = rig.plan(&rig.mac(None, None)).unwrap();
 
         assert_eq!(
             plan.steps[1],
@@ -469,12 +482,12 @@ fn out_of_reach_of_main_a_mac_switches_to_the_newer_of_the_pin_it_switched_to_an
     ] {
         let rig = rig();
         rig.knob("lock-out", switched);
-        rig.run(&mac(None, None));
+        rig.run(&rig.mac(None, None));
         let lock = rig.workdir.root().join("toolchain/flake.lock");
         fs::write(&lock, held).unwrap();
         rig.knob("lock-status", "6");
 
-        rig.run(&mac(None, None));
+        rig.run(&rig.mac(None, None));
 
         assert_eq!(&fs::read_to_string(&lock).unwrap(), wanted, "{case}");
     }
@@ -484,10 +497,10 @@ fn out_of_reach_of_main_a_mac_switches_to_the_newer_of_the_pin_it_switched_to_an
 fn a_plan_and_its_run_on_one_engine_read_main_once_over_https_alone() {
     let rig = rig();
     let engine = rig.engine();
-    let plan = engine.plan_mac(&mac(None, None)).unwrap();
+    let plan = engine.plan_mac(&rig.mac(None, None)).unwrap();
 
     let ending = engine
-        .run_mac(&mac(None, None), &plan, &mut |_| {}, &|| false)
+        .run_mac(&rig.mac(None, None), &plan, &mut |_| {}, &|| false)
         .unwrap();
 
     assert_eq!(ending, Ending::Done);
@@ -502,7 +515,7 @@ fn a_plan_and_its_run_on_one_engine_read_main_once_over_https_alone() {
 fn a_screen_reads_main_again_at_each_plan_and_its_run_shares_the_read_of_its_plan() {
     let rig = rig();
     let mut workers = Workers::new();
-    let mac = mac(None, None);
+    let mac = rig.mac(None, None);
     let first = rig.engine().with_main_pin(workers.plan_main_pin());
     first.plan_mac(&mac).unwrap();
     let second = rig.engine().with_main_pin(workers.plan_main_pin());
@@ -521,9 +534,9 @@ fn a_curl_that_cannot_start_fails_the_plan_and_the_next_plan_reads_main_again() 
     let curl = rig.fake.path().with_file_name("curl");
     fs::remove_file(&curl).unwrap();
 
-    let failed = engine.plan_mac(&mac(None, None)).unwrap_err();
+    let failed = engine.plan_mac(&rig.mac(None, None)).unwrap_err();
     rig.fake.script("curl", CURL);
-    let plan = engine.plan_mac(&mac(None, None)).unwrap();
+    let plan = engine.plan_mac(&rig.mac(None, None)).unwrap();
 
     assert_eq!(failed.to_string(), "cannot run curl");
     assert_eq!(
@@ -539,19 +552,23 @@ fn a_curl_that_cannot_start_fails_the_plan_and_the_next_plan_reads_main_again() 
 #[test]
 fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the_marker() {
     let rig = rig();
+    let calls = rig.recorded("count");
     let stale = rig.workdir.root().join("toolchain/profiles/old.nix");
     fs::create_dir_all(stale.parent().unwrap()).unwrap();
     fs::write(&stale, "{ }").unwrap();
 
-    let (ending, events) = rig.run(&mac(Some(&[Profile::Desk, Profile::Base]), Some(&["jq"])));
+    let (ending, events) = rig.run(&rig.mac(Some(&[Profile::Desk, Profile::Base]), Some(&["jq"])));
 
     assert_eq!(story(&events), "start 0, done 0, start 1, done 1, Done");
     assert_eq!(ending, Ending::Done);
-    let item = rig.mac_item().unwrap();
+    let kept = fs::read_to_string(rig.file()).unwrap();
     assert_eq!(
-        (item.profiles, item.packages.len()),
-        (vec![Profile::Desk], 1)
+        serde_json::from_str::<Value>(&kept).unwrap(),
+        json!({"profiles": ["desk"], "packages": ["jq"]})
     );
+    let mode = fs::metadata(rig.file()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(rig.recorded("count"), calls);
     let tree = rig.workdir.root().join("toolchain");
     assert!(!stale.exists());
     let mode = fs::metadata(&tree).unwrap().permissions().mode();
@@ -591,9 +608,9 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
 #[test]
 fn an_unchanged_toolchain_is_not_switched_again() {
     let rig = rig();
-    rig.run(&mac(None, None));
+    rig.run(&rig.mac(None, None));
 
-    let (ending, _) = rig.run(&mac(None, None));
+    let (ending, _) = rig.run(&rig.mac(None, None));
 
     assert_eq!(ending, Ending::Done);
     assert_eq!(rig.recorded("sh-calls").lines().count(), 1);
@@ -610,7 +627,7 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
         let rig = rig();
         rig.knob("sh-says", says);
 
-        let (ending, events) = rig.run(&mac(None, None));
+        let (ending, events) = rig.run(&rig.mac(None, None));
 
         assert_eq!(ending, Ending::Done, "{case}");
         assert_eq!(notes(&events), told, "{case}");
@@ -619,14 +636,21 @@ fn a_switch_that_ends_well_shows_its_warnings_and_nothing_else_it_said() {
 
 #[test]
 fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
-    let hint = r#"the item mac desk1 holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --local --package <name>, or edit "packages" in the section "machine" of the item "mac desk1""#;
-    for (packages, said) in [(Some(&["jq"][..]), vec![hint]), (None, vec![])] {
+    for with_packages in [true, false] {
         let rig = rig();
-        rig.run(&mac(None, None));
+        let hint = format!(
+            r#"{} holds the packages jq, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --local --package <name>, or edit "packages" in that file"#,
+            rig.file().display()
+        );
+        let (packages, said) = match with_packages {
+            true => (Some(&["jq"][..]), vec![hint.as_str()]),
+            false => (None, vec![]),
+        };
+        rig.run(&rig.mac(None, None));
         // The status a server's lock gives, which on the Mac is the switch's own.
         rig.knob("sh-fails", "99");
 
-        let (ending, events) = rig.run(&mac(Some(&[Profile::Desk]), packages));
+        let (ending, events) = rig.run(&rig.mac(Some(&[Profile::Desk]), packages));
 
         assert_eq!(ending, Ending::Failed);
         assert_eq!(
@@ -635,9 +659,9 @@ fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
         );
         assert_eq!(notes(&events), said);
         assert_eq!(rig.marker(), None);
-        assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Desk]);
+        assert_eq!(rig.lists().unwrap().profiles, [Profile::Desk]);
         assert_eq!(
-            rig.plan(&mac(None, None)).unwrap().steps,
+            rig.plan(&rig.mac(None, None)).unwrap().steps,
             [row(
                 Account::Mac,
                 Verb::Install,
@@ -648,21 +672,13 @@ fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
 }
 
 #[test]
-fn private_gives_the_switch_the_address_tailscale_gives_and_the_items_port_and_forwards() {
+fn private_gives_the_switch_the_address_tailscale_gives_and_the_files_port_and_forwards() {
     let rig = rig();
-    rig.run(&mac(Some(&[Profile::Private]), None));
+    rig.run(&rig.mac(Some(&[Profile::Private]), None));
     let defaults = rig.values()["private"].clone();
-    rig.by_hand(&[
-        "item",
-        "edit",
-        "mac desk1",
-        "--vault",
-        "drydock",
-        "private.port[text]=2200",
-        "private.forwards[text]=localhost:*",
-    ]);
+    rig.keep(r#"{"profiles": ["private"], "port": 2200, "forwards": ["localhost:*"]}"#);
 
-    rig.run(&mac(None, None));
+    rig.run(&rig.mac(None, None));
 
     assert_eq!(defaults, json!({"address": "100.64.0.1", "forwards": []}));
     assert_eq!(
@@ -689,7 +705,7 @@ fn private_gives_the_switch_the_address_tailscale_gives_and_the_items_port_and_f
 fn without_private_tailscale_is_neither_needed_nor_run() {
     let rig = rig_with(None, false);
 
-    let (ending, _) = rig.run(&mac(Some(&[Profile::Desk]), None));
+    let (ending, _) = rig.run(&rig.mac(Some(&[Profile::Desk]), None));
 
     assert_eq!(ending, Ending::Done);
     assert_eq!(rig.values()["private"], Value::Null);
@@ -750,10 +766,12 @@ fn an_address_tailscale_cannot_give_refuses_the_plan_and_nothing_is_written() {
         rig.knob("tailscale-out", out);
         rig.knob("tailscale-status", status);
 
-        let error = rig.plan(&mac(Some(&[Profile::Private]), None)).unwrap_err();
+        let error = rig
+            .plan(&rig.mac(Some(&[Profile::Private]), None))
+            .unwrap_err();
 
         assert_eq!(error.to_string(), refused, "{case}");
-        assert_eq!(rig.mac_item(), None, "{case}");
+        assert_eq!(rig.lists(), None, "{case}");
     }
 }
 
@@ -776,8 +794,8 @@ fn without_a_nix_that_runs_the_plan_and_the_run_are_refused_before_anything_is_r
             steps: Vec::new(),
         };
 
-        let planned = rig.plan(&mac(None, None)).unwrap_err();
-        let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+        let planned = rig.plan(&rig.mac(None, None)).unwrap_err();
+        let ran = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
 
         let refused = format!(
             "Nix is not installed at {nix}, where toolchain.sh runs it: install it from https://nixos.org/download/; or set DRYDOCK_NIX to the absolute path of nix"
@@ -805,8 +823,8 @@ fn a_run_as_root_or_with_another_accounts_home_is_refused_before_anything_is_rea
             steps: Vec::new(),
         };
 
-        let planned = rig.plan(&mac(None, None)).unwrap_err();
-        let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+        let planned = rig.plan(&rig.mac(None, None)).unwrap_err();
+        let ran = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
 
         assert_eq!(planned.to_string(), refused, "{id}");
         assert_eq!(ran.unwrap_err().to_string(), refused, "{id}");
@@ -818,13 +836,13 @@ fn a_run_as_root_or_with_another_accounts_home_is_refused_before_anything_is_rea
 #[test]
 fn a_switch_an_earlier_drydock_left_running_refuses_the_plan_and_the_run() {
     let rig = rig();
-    rig.run(&mac(None, None));
-    let shown = rig.plan(&mac(None, None)).unwrap();
+    rig.run(&rig.mac(None, None));
+    let shown = rig.plan(&rig.mac(None, None)).unwrap();
     let out = fs::File::create(rig.workdir.root().join("toolchain.out")).unwrap();
     out.lock().unwrap();
 
-    let planned = rig.plan(&mac(None, None)).unwrap_err();
-    let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+    let planned = rig.plan(&rig.mac(None, None)).unwrap_err();
+    let ran = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
 
     let refused = "a toolchain switch an earlier drydock started is still running on this Mac: run the same command again when it ends";
     assert_eq!(planned.to_string(), refused);
@@ -836,17 +854,17 @@ fn a_switch_an_earlier_drydock_left_running_refuses_the_plan_and_the_run() {
 #[test]
 fn while_another_drydock_works_the_plan_and_the_run_are_refused() {
     let rig = rig();
-    let shown = rig.plan(&mac(None, None)).unwrap();
+    let shown = rig.plan(&rig.mac(None, None)).unwrap();
     let _held = rig.workdir.lock().unwrap();
 
-    let planned = rig.plan(&mac(None, None)).unwrap_err();
-    let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+    let planned = rig.plan(&rig.mac(None, None)).unwrap_err();
+    let ran = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
 
     let refused = "another drydock is working on this machine: wait for it to finish";
     assert_eq!(planned.to_string(), refused);
     assert_eq!(ran.unwrap_err().to_string(), refused);
     assert_eq!(
-        (rig.mac_item(), rig.recorded("sh-calls")),
+        (rig.lists(), rig.recorded("sh-calls")),
         (None, String::new())
     );
 }
@@ -858,7 +876,7 @@ fn a_stop_ends_the_run_where_it_is_heard_and_switches_nothing_after_it() {
         ("after the record", 1, true),
     ] {
         let rig = rig();
-        let desk = mac(Some(&[Profile::Desk]), None);
+        let desk = rig.mac(Some(&[Profile::Desk]), None);
         let shown = rig.plan(&desk).unwrap();
         let asked = std::cell::Cell::new(0);
         let stop = || {
@@ -871,7 +889,7 @@ fn a_stop_ends_the_run_where_it_is_heard_and_switches_nothing_after_it() {
             .unwrap();
 
         assert_eq!(ending, Ending::Stopped, "{case}");
-        assert_eq!(rig.mac_item().is_some(), recorded, "{case}");
+        assert_eq!(rig.lists().is_some(), recorded, "{case}");
         assert_eq!(rig.recorded("sh-calls"), "", "{case}");
         assert_eq!(rig.marker(), None, "{case}");
     }
@@ -911,7 +929,7 @@ fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_before_the_switch_and_
         assert_eq!(
             plan.steps,
             [
-                row(Account::OnePassword, Verb::Record, "item: mac desk1"),
+                rig.lists_row(),
                 row(
                     Account::Mac,
                     Verb::Record,
@@ -979,7 +997,7 @@ fn identity_without_gits_name_and_email_refuses_the_mac_plan() {
     let rig = rig();
     let identity = Mac {
         home: rig.fake.git_home().display().to_string(),
-        ..mac(Some(&[Profile::Identity]), None)
+        ..rig.mac(Some(&[Profile::Identity]), None)
     };
 
     let refused = rig.plan(&identity).unwrap_err();
@@ -1006,29 +1024,46 @@ fn a_server_item_that_cannot_be_read_leaves_the_mac_plan_alone() {
         "drydock",
     ]);
 
-    assert!(rig.plan(&mac(None, None)).is_ok());
+    assert!(rig.plan(&rig.mac(None, None)).is_ok());
 }
 
 #[test]
-fn a_mistyped_item_mac_refuses_the_plan_naming_the_field() {
+fn a_file_that_is_not_lists_refuses_the_plan_and_the_run_naming_the_file_and_the_place() {
     let rig = rig();
-    rig.by_hand(&mac_by_hand("mac desk1", &["private.port[text]=70000"]));
+    let shown = rig.plan(&rig.mac(None, None)).unwrap();
+    let file = rig.file().display().to_string();
+    for (case, text, said) in [
+        (
+            "an unknown field",
+            r#"{"profile": ["desk"]}"#,
+            "unknown field `profile`, expected one of `profiles`, `packages`, `port`, `forwards` at line 1 column 10",
+        ),
+        (
+            "a truncated file",
+            "{\"profiles\": [",
+            "EOF while parsing a list at line 1 column 14",
+        ),
+    ] {
+        rig.keep(text);
 
-    let error = rig.plan(&mac(None, None)).unwrap_err();
+        let planned = rig.plan(&rig.mac(None, None)).unwrap_err();
+        let ran = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
 
-    assert_eq!(
-        error.to_string(),
-        "the item mac desk1 cannot be read: the field port of private is not valid: correct the field in 1Password and run again"
-    );
+        let refused = format!("{file}: {said}");
+        assert_eq!(planned.to_string(), refused, "{case}");
+        assert_eq!(ran.unwrap_err().to_string(), refused, "{case}");
+        assert_eq!(fs::read_to_string(rig.file()).unwrap(), text, "{case}");
+        assert_eq!(rig.recorded("sh-calls"), "", "{case}");
+    }
 }
 
 #[test]
 fn a_plan_that_changed_since_it_was_shown_is_refused_and_nothing_is_done() {
     let rig = rig();
-    let shown = rig.plan(&mac(None, None)).unwrap();
-    rig.by_hand(&mac_by_hand("mac desk1", &["machine.profiles[text]=desk"]));
+    let shown = rig.plan(&rig.mac(None, None)).unwrap();
+    rig.keep(r#"{"profiles": ["desk"]}"#);
 
-    let refused = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+    let refused = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
 
     assert_eq!(
         refused.unwrap_err().to_string(),
@@ -1038,91 +1073,81 @@ fn a_plan_that_changed_since_it_was_shown_is_refused_and_nothing_is_done() {
 }
 
 #[test]
-fn only_this_macs_item_is_read_or_written() {
+fn an_item_mac_left_in_the_vault_is_neither_read_nor_changed() {
     let rig = rig();
-    rig.by_hand(&mac_by_hand("mac desk2", &["machine.profiles[text]=desk"]));
-    rig.by_hand(&mac_by_hand("mac", &["machine.profiles[text]=desk"]));
+    rig.by_hand(&mac_by_hand("mac desk1", &["private.port[text]=70000"]));
+    let calls = rig.recorded("count");
 
-    let planned = rig.plan(&mac(None, None)).unwrap();
-    rig.run(&mac(Some(&[Profile::Private]), None));
+    let (ending, _) = rig.run(&rig.mac(Some(&[Profile::Desk]), None));
 
-    assert_eq!(
-        planned.steps,
-        [
-            row(Account::OnePassword, Verb::Record, "item: mac desk1"),
-            row(
-                Account::Mac,
-                Verb::Install,
-                "toolchain: base · packages of 17 Dec"
-            )
-        ]
-    );
-    assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Private]);
-    let other = OnePasswordStore::new(rig.fake.child())
-        .load(&Want {
-            mac: Some(MacName::try_from("desk2".to_owned()).unwrap()),
-            ..Want::default()
-        })
-        .unwrap();
-    assert_eq!(other.mac.unwrap().profiles, [Profile::Desk]);
+    assert_eq!(ending, Ending::Done);
+    assert_eq!(rig.lists().unwrap().profiles, [Profile::Desk]);
+    assert_eq!(rig.recorded("count"), calls);
 }
 
 #[test]
-fn a_local_host_name_that_cannot_be_read_or_is_not_plain_refuses_the_plan_and_nothing_is_written() {
-    let fix =
-        "change this Mac's local host name in System Settings, General, Sharing, then run again";
-    let none = "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again";
-    let rule = "must be lowercase letters, digits and dashes, no dash at either end, 63 at most";
-    let cases = [
+fn given_lists_replace_the_recorded_ones_and_left_out_ones_stay_in_the_file() {
+    let held = r#"{"profiles":["desk"],"packages":["jq"]}"#;
+    let private = r#"{"profiles":["private"],"port":2200,"forwards":["localhost:*"]}"#;
+    // (case, the file before, the lists given, the file after, the profiles the switch is given)
+    for (case, before, given, after, switched) in [
         (
-            "scutil fails",
-            Some("scutil-fails"),
-            "desk1\n",
-            none.to_owned(),
-        ),
-        ("empty", None, "\n", none.to_owned()),
-        (
-            "a space",
+            "no file and no lists",
             None,
-            "My Mac\n",
-            format!("Mac name \"my mac\" {rule}: {fix}"),
+            (None, None),
+            json!({}),
+            json!(["base"]),
         ),
         (
-            "a dot",
-            None,
-            "desk1.local\n",
-            format!("Mac name \"desk1.local\" {rule}: {fix}"),
+            "nothing given",
+            Some(held),
+            (None, None),
+            json!({"profiles": ["desk"], "packages": ["jq"]}),
+            json!(["base", "desk"]),
         ),
         (
-            "a dash at the start",
-            None,
-            "-desk1\n",
-            format!("Mac name \"-desk1\" {rule}: {fix}"),
+            "packages given",
+            Some(held),
+            (None, Some(&["ripgrep"][..])),
+            json!({"profiles": ["desk"], "packages": ["ripgrep"]}),
+            json!(["base", "desk"]),
         ),
         (
-            "64 characters",
-            None,
-            &format!("{}\n", "a".repeat(64)),
-            format!("Mac name \"{}\" {rule}: {fix}", "a".repeat(64)),
+            "profiles given",
+            Some(held),
+            (Some(&[Profile::Private][..]), None),
+            json!({"profiles": ["private"], "packages": ["jq"]}),
+            json!(["base", "private"]),
         ),
-    ];
-    for (case, knob, said, refusal) in cases {
+        (
+            "the port and forwards of the file",
+            Some(private),
+            (None, Some(&["jq"][..])),
+            json!({"profiles": ["private"], "packages": ["jq"], "port": 2200, "forwards": ["localhost:*"]}),
+            json!(["base", "private"]),
+        ),
+    ] {
         let rig = rig();
-        rig.knob("scutil-out", said);
-        if let Some(knob) = knob {
-            rig.knob(knob, "");
+        if let Some(text) = before {
+            rig.keep(text);
         }
-        let shown = Plan {
-            title: String::new(),
-            steps: Vec::new(),
-        };
+        let given = rig.mac(given.0, given.1);
 
-        let planned = rig.plan(&mac(None, None)).unwrap_err();
-        let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
+        let (ending, _) = rig.run(&given);
 
-        assert_eq!(planned.to_string(), refusal, "{case}");
-        assert_eq!(ran.unwrap_err().to_string(), refusal, "{case}");
-        assert_eq!(rig.mac_item(), None, "{case}");
-        assert_eq!(rig.recorded("sh-calls"), "", "{case}");
+        assert_eq!(ending, Ending::Done, "{case}");
+        let kept = fs::read_to_string(rig.file()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&kept).unwrap(),
+            after,
+            "{case}"
+        );
+        assert_eq!(rig.values()["profiles"], switched, "{case}");
+        if case == "nothing given" {
+            assert_eq!(
+                kept, held,
+                "a file that holds what is wanted is not written again"
+            );
+        }
     }
 }

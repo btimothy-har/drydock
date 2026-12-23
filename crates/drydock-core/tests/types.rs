@@ -400,13 +400,13 @@ fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
         ),
         (
             "an sshd port over 65535",
-            check(SshPort::try_from("70000".to_owned()).map(drop)),
-            Some(r#"port "70000" must be a whole number from 1 to 65535"#),
+            check(SshPort::try_from(70000).map(drop)),
+            Some("port 70000 must be a whole number from 1 to 65535"),
         ),
         (
             "an sshd port of 0",
-            check(SshPort::try_from("0".to_owned()).map(drop)),
-            Some(r#"port "0" must be a whole number from 1 to 65535"#),
+            check(SshPort::try_from(0).map(drop)),
+            Some("port 0 must be a whole number from 1 to 65535"),
         ),
     ];
 

@@ -74,8 +74,8 @@ pub struct ServerFile {
     pub apps: BTreeMap<AppName, App>,
 }
 
-/// The Mac's own record: the item `mac <name>`. drydock writes its lists; the person may edit them,
-/// and sets the port and forwards of the profile `private`.
+/// The Mac's own record, kept in a file on that Mac: drydock writes its lists, and the person may
+/// edit them and set the port and forwards of the profile `private`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MacFile {
@@ -88,9 +88,6 @@ pub struct MacFile {
     pub port: Option<SshPort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<Forward>,
-    /// Why the item cannot be read, with no field set: `drydock toolchain --local` raises it.
-    #[serde(skip)]
-    pub refused: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

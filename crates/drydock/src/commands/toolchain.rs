@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::fmt::Display;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};
@@ -29,8 +29,8 @@ pub enum Toolchain {
     Mac(Request<Mac>),
 }
 
-/// A command line that is accepted: nothing has been read or touched to accept it but `HOME`
-/// and `USER` of `env`, which name whose Mac it is.
+/// A command line that is accepted: nothing has been read or touched to accept it but `HOME`,
+/// `USER` and `XDG_CONFIG_HOME` of `env`, which name whose Mac it is and where its lists are kept.
 pub fn parse(args: &[String], env: impl Fn(&str) -> Option<OsString>) -> Result<Toolchain> {
     let Lists {
         rest,
@@ -60,11 +60,15 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<OsString>) -> Result<
                     "drydock cannot tell whose Mac this is: set USER, and HOME to an absolute path",
                 ));
             };
+            let config = (text("XDG_CONFIG_HOME").map(PathBuf::from))
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(|| Path::new(&home).join(".config"));
             Ok(Toolchain::Mac(Request {
                 action: Mac {
                     profiles,
                     packages,
                     user,
+                    file: config.join("drydock/toolchain.json"),
                     home,
                 },
                 dry_run,
