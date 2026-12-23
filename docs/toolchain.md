@@ -86,7 +86,7 @@ Before the first run:
 Then run:
 
 ```sh
-drydock toolchain --mac --profile identity --profile development --profile desk
+drydock toolchain --local --profile identity --profile development --profile desk
 ```
 
 Run it as your own account, without sudo. Without Nix, drydock stops before it reads anything and says where to get it.

@@ -8,7 +8,7 @@ Every command shows its plan, then asks before it changes anything. Answer `y`, 
 | `--yes` | answers the question for you. With no terminal and no `--yes`, nothing happens |
 | `--json` | prints the plan, then one JSON line per event. It never asks, so add `--yes` to change anything |
 
-You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version`, `drydock storage list` and `drydock toolchain --mac` work without it.
+You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version`, `drydock storage list` and `drydock toolchain --local` work without it.
 
 If a run stops or fails, run the same command again. It carries on where it left off. A plain command ends with `finished: done`, `failed` or `stopped`. If drydock can't reach a server, it says `No response from <server>. Check it is online, then run again`.
 
@@ -147,7 +147,7 @@ Gives a server's `admin` account, or your own account on your Mac, its tools.
 
 ```sh
 drydock toolchain <server> [--profile <profile>]... [--package <name>]...
-drydock toolchain --mac [--profile <profile>]... [--package <name>]...
+drydock toolchain --local [--profile <profile>]... [--package <name>]...
 ```
 
 Each profile and package takes its own flag. The lists you give replace the recorded ones, and the ones you leave out stay. What the profiles hold, and what each run changes, is in [toolchain](toolchain.md).
