@@ -1,7 +1,8 @@
 //! The remote texts of the toolchain, run by `sh` in a home of the test's own: the marker names
 //! only a switch that ended well, a switch takes the tree it is sent alone, a second switch while
 //! one runs is refused at once and goes ahead once only what the first started runs on, the
-//! marker reads empty where no switch ended well, and `~/.gitconfig` is read and put in place.
+//! marker reads empty where no switch ended well, the lists file is read and put in place, and
+//! `~/.gitconfig` is read and put in place.
 
 mod common;
 
@@ -13,8 +14,8 @@ use std::process::{Command, Output, Stdio};
 use common::{Standins, wait_until};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
-    gitconfig_cmd, put_gitconfig_cmd, toolchain_cmd, toolchain_marker, toolchain_marker_cmd,
-    toolchain_read_cmd,
+    gitconfig_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, toolchain_cmd, toolchain_marker,
+    toolchain_marker_cmd, toolchain_read_cmd,
 };
 use drydock_core::types::{CommitSha, Sha256};
 
@@ -95,26 +96,40 @@ fn the_marker_names_a_switch_only_once_it_ended_well() {
 }
 
 #[test]
-fn the_marker_reads_as_its_text_and_its_trees_lock_or_as_nothing_where_none_was_written() {
-    for (case, marker, lock, read) in [
+fn the_marker_reads_after_the_lists_as_its_text_and_its_trees_lock_or_as_nothing_where_none_was_written()
+ {
+    for (case, lists, marker, lock, read) in [
         (
             "written",
+            None,
             Some("tree\nvalues\n"),
             "{}\n",
-            "tree\nvalues\n{}\n",
+            "none 0\ntree\nvalues\n{}\n",
         ),
         (
             "written, no lock",
+            None,
             Some("tree\nvalues\n"),
             "",
-            "tree\nvalues\n",
+            "none 0\ntree\nvalues\n",
         ),
-        ("never written", None, "{}\n", ""),
-        ("written empty", Some(""), "{}\n", ""),
+        (
+            "written, with a lists file",
+            Some("{}\n"),
+            Some("tree\nvalues\n"),
+            "{}\n",
+            "file 3\n{}\ntree\nvalues\n{}\n",
+        ),
+        ("never written", None, None, "{}\n", "none 0\n"),
+        ("written empty", None, Some(""), "{}\n", "none 0\n"),
     ] {
         let standins = Standins::new();
         let state = standins.dir.join(".local/state/drydock");
         fs::create_dir_all(state.join("toolchain")).unwrap();
+        if let Some(lists) = lists {
+            fs::create_dir_all(standins.dir.join(".config/drydock")).unwrap();
+            fs::write(standins.dir.join(".config/drydock/toolchain.json"), lists).unwrap();
+        }
         if let Some(marker) = marker {
             fs::write(state.join("toolchain.applied"), marker).unwrap();
         }
@@ -359,5 +374,41 @@ fn put_gitconfig_leaves_a_plain_file_of_its_input_keeping_a_files_mode_and_a_lin
         assert_eq!(fs::read_to_string(&path).unwrap(), "new\n", "{case}");
         assert_eq!(fs::read_to_string(&target).unwrap(), "old\n", "{case}");
         assert!(!standins.dir.join(".gitconfig.new").exists(), "{case}");
+    }
+}
+
+#[test]
+fn put_toolchain_lists_leaves_a_private_file_of_its_input_in_place_of_the_old_one() {
+    use std::os::unix::fs::PermissionsExt;
+    // What ~/.config/drydock holds before: nothing, or an old file and what a cut run left.
+    for (case, before) in [("no folder", false), ("an old file", true)] {
+        let standins = Standins::new();
+        let config = standins.dir.join(".config/drydock");
+        let path = config.join("toolchain.json");
+        if before {
+            fs::create_dir_all(&config).unwrap();
+            fs::write(&path, "old\n").unwrap();
+            fs::write(config.join("toolchain.json.new"), "left by a cut run").unwrap();
+            fs::set_permissions(
+                config.join("toolchain.json.new"),
+                fs::Permissions::from_mode(0o644),
+            )
+            .unwrap();
+        }
+
+        let mut put = Command::new("sh")
+            .args(["-c", put_toolchain_lists_cmd().as_str()])
+            .env("HOME", &standins.dir)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        put.stdin.take().unwrap().write_all(b"{}\n").unwrap();
+        let done = put.wait().unwrap();
+
+        assert!(done.success(), "{case}");
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{case}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n", "{case}");
+        assert!(!config.join("toolchain.json.new").exists(), "{case}");
     }
 }

@@ -15,8 +15,8 @@ use drydock_core::error::{Error, Result};
 use drydock_core::paths::EXIT_LOCK_BUSY;
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, gitconfig_cmd, plan_cmd, probe_cmd,
-    purge_cmd, put_gitconfig_cmd, stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd,
-    toolchain_marker_cmd, toolchain_read_cmd,
+    purge_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, stage_cmd, stop_tunnel_cmd,
+    storage_release_cmd, toolchain_cmd, toolchain_marker_cmd, toolchain_read_cmd,
 };
 use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{
@@ -25,7 +25,7 @@ use drydock_core::types::{
 use serde::Deserialize;
 
 use crate::engine::toolchain::{kept_profiles, unique};
-use crate::model::ServerLists;
+use crate::model::{ServerLists, pretty};
 use crate::server_tree;
 use crate::ssh::Login;
 use crate::toolchain_tree;
@@ -196,11 +196,23 @@ impl<'a> Remote<'a> {
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
-    /// The toolchain marker of the login's account and the lock of the tree it names.
-    pub fn toolchain_marker(&self) -> Result<Held> {
+    /// The lists of the login account's toolchain, its marker and the lock of the tree it names.
+    pub fn toolchain_marker(&self) -> Result<(Held, HeldLists)> {
+        const UNREAD: &str = "the toolchain marker could not be read";
         let out = self.login.run(&toolchain_marker_cmd())?;
-        self.step(&out, "the toolchain marker could not be read")?;
-        Ok(Held::of(out.stdout))
+        self.step(&out, UNREAD)?;
+        let (lists, rest) = self
+            .held_lists(&out.stdout)
+            .ok_or_else(|| Error::failure(UNREAD))?;
+        Ok((Held::of(rest.to_vec()), lists))
+    }
+
+    /// Puts `lists` in place of the login account's lists file.
+    pub fn put_toolchain_lists(&self, lists: &ServerLists) -> Result<()> {
+        let out = self
+            .login
+            .run_stdin_bytes(&put_toolchain_lists_cmd(), pretty(lists).into_bytes())?;
+        self.step(&out, "the server's toolchain lists could not be written")
     }
 
     /// When the last toolchain switch that ended well for the login's account wrote its marker,

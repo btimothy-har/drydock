@@ -68,7 +68,12 @@ fn a_toolchain_run_whose_switch_failed_after_its_record_says_it_saved_so_far() {
     screen.on(Msg::ServerPlanned(Ok(Plan {
         title: "Toolchain of server orchard".to_owned(),
         steps: vec![
-            plan_step(Account::OnePassword, Verb::Record, "server: orchard", None),
+            plan_step(
+                Account::Server,
+                Verb::Record,
+                "lists: ~/.config/drydock/toolchain.json",
+                None,
+            ),
             plan_step(
                 Account::Server,
                 Verb::Change,

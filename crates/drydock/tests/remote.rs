@@ -384,14 +384,14 @@ fn a_toolchain_read_gives_the_servers_lists_beside_its_last_switch_in_one_call()
     });
     let file = r#"{
   "profiles": ["base", "desk", "desk"],
-  "packages": ["sqlite"]
+  "packages": ["sqlite", "sqlite"]
 }
 "#;
     let values = r#"{"version":1,"user":"admin","home":"/home/admin","profiles":["base","private","development"],"packages":[],"private":null}"#;
     // (case, what the server prints, what the read gives: `None` when it fails)
     let rows = [
         (
-            "the server's file, with base and a repeat in it",
+            "the server's file, with base and repeats in it",
             part("file", file) + switch,
             Some(ServerToolchain {
                 switched: switched.clone(),

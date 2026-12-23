@@ -19,7 +19,7 @@ fn a_server_with_no_build_is_staged_and_built_once_its_first_setup_is_done() {
     assert_eq!(ran.ending, Ending::Done);
     assert_eq!(
         world.recorded("install-calls"),
-        "setup\nprobe\nstage\nbuild\nmarker\ntoolchain\n"
+        "setup\nprobe\nstage\nbuild\nmarker\nput-lists\ntoolchain\n"
     );
 }
 
@@ -34,7 +34,7 @@ fn a_server_that_holds_this_trees_build_is_only_asked() {
     assert_eq!(ran.ending, Ending::Done);
     assert_eq!(
         world.recorded("install-calls"),
-        "setup\nprobe\nmarker\ntoolchain\n"
+        "setup\nprobe\nmarker\nput-lists\ntoolchain\n"
     );
 }
 
@@ -94,6 +94,6 @@ fn a_run_again_after_a_failed_build_makes_no_machine_and_builds_again() {
     assert_eq!(world.applies(), 1);
     assert_eq!(
         world.recorded("install-calls"),
-        "setup\nprobe\nstage\nbuild\nsetup\nprobe\nstage\nbuild\nmarker\ntoolchain\n"
+        "setup\nprobe\nstage\nbuild\nsetup\nprobe\nstage\nbuild\nmarker\nput-lists\ntoolchain\n"
     );
 }

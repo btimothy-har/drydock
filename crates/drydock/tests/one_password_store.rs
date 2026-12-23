@@ -13,7 +13,7 @@ use std::process::Command;
 use common::{FakeOp, NO_WAIT, runner_of};
 use drydock::op::OpClient;
 use drydock::store::{OnePasswordStore, StateFile, Store, VolumeWrite, Want, Write};
-use drydock_core::types::{Package, Profile, ServerName, VolumeName};
+use drydock_core::types::{ServerName, VolumeName};
 use support::{free_volume, server, settings, volume, volume_state};
 use vault::VAULT_OP;
 
@@ -482,14 +482,9 @@ fn two_items_of_one_title_are_refused_not_guessed_between() {
 }
 
 #[test]
-fn a_record_keeps_its_profiles_and_packages_as_comma_separated_fields_a_person_can_edit() {
+fn a_servers_lists_left_in_its_item_are_read_by_nothing_and_deleted_at_the_next_write() {
     let rig = rig();
-    let mut record = server();
-    record.profiles = vec![Profile::Development, Profile::Desk];
-    record.packages = vec![Package::try_from("python3Packages.black".to_owned()).unwrap()];
-    let made = rig.calls() + 1;
-
-    write(&rig, record, Some(state(STATE)));
+    write(&rig, server(), Some(state(STATE)));
     by_hand(
         &rig,
         &[
@@ -498,18 +493,21 @@ fn a_record_keeps_its_profiles_and_packages_as_comma_separated_fields_a_person_c
             "server orchard",
             "--vault",
             "drydock",
-            "machine.profiles[text]=desk,development,",
+            "machine.profiles[text]=desk, bogus",
+            "machine.packages[text]=jq",
+            "machine.note[text]=mine",
         ],
     );
-
-    let argv = rig.argv(made);
-    assert!(argv.contains(&"machine.profiles[text]=development, desk".to_owned()));
-    assert!(argv.contains(&"machine.packages[text]=python3Packages.black".to_owned()));
     let held = rig.store.load(&Want::default()).unwrap();
-    assert_eq!(
-        held.servers[&orchard()].record.profiles,
-        [Profile::Desk, Profile::Development]
-    );
+    let edited = rig.calls() + 1;
+
+    write(&rig, server(), None);
+
+    assert_eq!(held.servers[&orchard()].record, server());
+    let argv = rig.argv(edited);
+    assert!(argv.contains(&"machine.profiles[delete]".to_owned()));
+    assert!(argv.contains(&"machine.packages[delete]".to_owned()));
+    assert!(!argv.iter().any(|a| a.starts_with("machine.note")));
 }
 
 #[test]
@@ -520,14 +518,6 @@ fn an_item_changed_by_hand_into_one_that_cannot_be_read_is_refused_by_name() {
             "its state serial is not a number",
         ),
         ("machine.state lineage[delete]", "it has no state lineage"),
-        (
-            "machine.profiles[text]=desk, bogus",
-            "the field profiles of machine is not valid",
-        ),
-        (
-            "machine.packages[text]=jq, two words",
-            "the field packages of machine is not valid",
-        ),
     ] {
         let rig = rig();
         write(&rig, server(), Some(state(STATE)));

@@ -164,15 +164,6 @@ pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
     }
 }
 
-/// The remote text that prints the toolchain marker of the login's account and after it the
-/// lock of the tree that switch was given, or nothing when no toolchain switch has ended well
-/// there.
-pub fn toolchain_marker_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sh -c 'd=\"$HOME/.local/state/drydock\"; [ -s \"$d/toolchain.applied\" ] && cat \"$d/toolchain.applied\" 2>/dev/null && cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
-    )
-}
-
 // The shell text that prints the lists of the login account's toolchain, with `d` its state
 // folder: `file <n>` and the `n` bytes of `~/.config/drydock/toolchain.json`; without it, `tree
 // <n>` and the bytes of the installed tree's `machine/values.json` when a switch ended well (a tree
@@ -182,6 +173,27 @@ macro_rules! toolchain_lists {
     () => {
         "LC_ALL=C; f=\"$HOME/.config/drydock/toolchain.json\"; if [ -e \"$f\" ] || [ -L \"$f\" ]; then s=file; elif [ -s \"$d/toolchain.applied\" ] && [ -e \"$d/toolchain/machine/values.json\" ]; then s=tree; f=\"$d/toolchain/machine/values.json\"; else s=none; fi; if [ $s = none ]; then echo \"none 0\"; else x=$(cat \"$f\" && echo .) || exit 1; x=${x%.}; echo \"$s ${#x}\"; printf %s \"$x\"; fi; "
     };
+}
+
+/// The remote text that prints the lists of the login account's toolchain, as
+/// `toolchain_read_cmd` does, then its toolchain marker and after it the lock of the tree that
+/// switch was given, or nothing more when no toolchain switch has ended well there.
+pub fn toolchain_marker_cmd() -> RemoteCmd {
+    RemoteCmd::literal(concat!(
+        "sh -c 'd=\"$HOME/.local/state/drydock\"; ",
+        toolchain_lists!(),
+        "[ -s \"$d/toolchain.applied\" ] && cat \"$d/toolchain.applied\" 2>/dev/null && cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
+    ))
+}
+
+/// The remote text that puts standard input in place of the login account's
+/// `~/.config/drydock/toolchain.json`, readable by that account only, so a reader sees the old
+/// file or the new one. What a cut run left beside it is removed first, as it may have another
+/// mode.
+pub fn put_toolchain_lists_cmd() -> RemoteCmd {
+    RemoteCmd::literal(
+        "sh -c 'set -e; c=\"$HOME/.config/drydock\"; mkdir -p \"$c\"; rm -f \"$c/toolchain.json.new\"; umask 077; cat >\"$c/toolchain.json.new\"; mv -f \"$c/toolchain.json.new\" \"$c/toolchain.json\"'",
+    )
 }
 
 /// The remote text that prints the lists of the login account's toolchain (where they come

@@ -63,13 +63,6 @@ pub struct ServerFile {
     /// machine went, or after an apply cut once the outputs were gone, binds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<SeenVolume>,
-    /// The profiles a person chose for the server's toolchain, besides `base` and `private`,
-    /// which every server has.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub profiles: Vec<Profile>,
-    /// The extra packages of the server's toolchain.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub packages: Vec<Package>,
     #[serde(deserialize_with = "apps")]
     pub apps: BTreeMap<AppName, App>,
 }
