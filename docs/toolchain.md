@@ -74,6 +74,8 @@ If `server new` fails at the toolchain, the server is still made: run `drydock t
 
 On drydock's screen, `t` on a server runs `drydock toolchain` for it with its recorded lists. A server made from the screen gets `base` and `private` only: add profiles with the command, or in 1Password and then press `t`.
 
+Enter on a server opens its page. Each time the page comes into view, drydock reads the server over its admin login and shows when the toolchain was last installed and the date of the package versions it was built from, or `not installed`. If the server can't be reached, the page says `could not be reached`. The profiles and extra packages on the page are the lists recorded in 1Password.
+
 ## Your Mac
 
 Before the first run:
