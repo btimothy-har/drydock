@@ -51,7 +51,7 @@ fn a_question_mark_shows_the_keys_of_the_page_it_is_on_and_any_key_closes_them()
     let output = "  l            output: what each step's program said; l or Esc goes back";
     let over = [
         "  r            plan again, for a new plan and a new yes (not when done)",
-        "  Enter or q   back to Home, read again from 1Password (Enter: when done)",
+        "  Enter or q   back to Cloud, read again from 1Password (Enter: when done)",
         details,
         output,
     ];
@@ -61,7 +61,7 @@ fn a_question_mark_shows_the_keys_of_the_page_it_is_on_and_any_key_closes_them()
             planned(orchard_plan()),
             vec![
                 "  y            do the plan: the one yes (after the last row was on screen)",
-                "  n or Esc     cancel and go back to Home",
+                "  n or Esc     cancel and go back to Cloud",
             ],
             "  Nothing is changed before the yes.",
         ),

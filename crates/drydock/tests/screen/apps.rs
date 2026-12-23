@@ -19,7 +19,7 @@ use super::*;
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
 const KEEP_BAR: &str = "y remove   P delete its data too   n cancel   ? help";
 const PURGE_BAR: &str = "y delete its data and key   n cancel   ? help";
-const DONE_BAR: &str = "Enter or q back to home   d details   l output   ? help";
+const DONE_BAR: &str = "Enter or q back to Cloud   d details   l output   ? help";
 const BEFORE_BAR: &str = "Ctrl-c stop before the first step   d details   l output   ? help";
 const NOT_MADE: &str =
     "This action does not make the address: the app will not answer by its name.";

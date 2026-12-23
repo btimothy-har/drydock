@@ -1,7 +1,7 @@
 //! The screen an owner works in, in two tabs. Cloud: unlock, first start, Home in its sections,
 //! and a new server, an app added or removed, or a destroy, with its plan and run. Local: this
-//! Mac. `Screen` is the state of the pages and what a key does to it; `run` is the terminal
-//! around it.
+//! Mac's toolchain, and its plan and run. `Screen` is the state of the pages and what a key does
+//! to it; `run` is the terminal around it.
 
 mod agent;
 mod cloudflare_page;
@@ -10,6 +10,7 @@ mod draw_plan_run;
 mod draw_server;
 mod form;
 mod load;
+mod local;
 mod new_app;
 mod new_server;
 mod pick;
@@ -30,9 +31,9 @@ use ratatui::Frame;
 
 use crate::agent_file::Change;
 use crate::cloudflare::Outcome;
-use crate::engine::Action;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
+use crate::engine::{Action, Mac, ThisMac};
 use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
@@ -40,10 +41,11 @@ use agent::Agent;
 use cloudflare_page::{CloudflarePage, Heard};
 use form::Form;
 pub use load::{HeldItem, read_home};
+use local::Profiles;
 use new_app::NewApp;
 use new_server::NewServer;
 use pick::Pick;
-use plan_run::{Kept, Review, Run, Said, Shown};
+use plan_run::{Asked, Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
 pub use work::{
@@ -130,7 +132,8 @@ pub enum Msg {
     Checked(Vec<Check>),
     /// The engine's plan for the server asked for, or why no plan could be made.
     ServerPlanned(Result<Plan>),
-    /// One event of the run of the server's plan, as the engine reports it.
+    /// One event of the run in progress, Cloud's or this Mac's (only one runs at a time), as the
+    /// engine reports it.
     Progress(Event),
     /// What the worker of the Cloudflare page found when it checked the token: its line, once.
     CloudflareChecked(Check),
@@ -152,6 +155,13 @@ pub enum Msg {
     Listed(Wanted, Result<Vec<Listed>>),
     /// Time that passed since the last tick; a run that is not over counts it.
     Tick(Duration),
+    /// What this Mac holds, read when Local opened.
+    MacRead(Result<ThisMac>),
+    /// The engine's plan for this Mac's toolchain, or why no plan could be made.
+    MacPlanned(Result<Plan>),
+    /// How the run of this Mac's plan ended: this Mac read again, or why the run was refused
+    /// before any step started, or why this Mac could not be read back (after `Finished`).
+    MacRan(Result<ThisMac>),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
@@ -187,9 +197,18 @@ pub enum Step {
     ReadCloudflare {
         fresh: bool,
     },
+    /// The caller reads this Mac, with no 1Password and no network call, and answers with exactly
+    /// one `Msg::MacRead`.
+    ReadMac,
+    /// The caller asks the engine to plan this Mac's toolchain, and answers with exactly one
+    /// `Msg::MacPlanned`.
+    PlanMac(Mac),
+    /// The caller runs this plan of this Mac, the one the page showed: `Msg::Progress` events,
+    /// then exactly one `Msg::MacRan`.
+    RunMac(Mac, Plan),
 }
 
-/// The tab shown: Cloud is the page `Screen` holds, Local is this Mac's page, drawn in its place.
+/// The tab shown: Cloud's page and Local's page are each kept while the other is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Cloud,
@@ -222,6 +241,10 @@ enum Page {
     Agent(Agent),
     /// The Cloudflare credential: what Cloudflare says of the token, or the ask for the token.
     Cloudflare(Box<CloudflarePage>),
+    /// Local's rows: this Mac's toolchain.
+    Local,
+    /// The profiles of this Mac to plan with, picked from a list.
+    Profiles(Profiles),
 }
 
 impl Page {
@@ -235,7 +258,13 @@ pub struct Screen {
     home: Home,
     /// Cloud's page, which hears its workers whichever tab is shown.
     page: Page,
+    /// Local's page: its rows, the profile list, or this Mac's plan and run.
+    local: Page,
     tab: Tab,
+    /// What the last read of this Mac found, or why it failed; none before the first.
+    this_mac: Option<std::result::Result<ThisMac, String>>,
+    /// Why the last plan of this Mac could not be made, under Local's rows until the next.
+    mac_note: Option<String>,
     /// The page's keys are on screen over the page; any key closes them.
     help: bool,
     mark: select::Mark,
@@ -252,7 +281,10 @@ impl Screen {
         Screen {
             home,
             page: Page::Unlock(Unlock::Waiting(None)),
+            local: Page::Local,
             tab: Tab::Cloud,
+            this_mac: None,
+            mac_note: None,
             help: false,
             mark: select::Mark::default(),
             cloudflare: None,
@@ -261,7 +293,8 @@ impl Screen {
     }
 
     /// Each page hears only its own worker: an answer the page is not waiting for leaves the page
-    /// as it is. The Cloudflare row hears every Cloudflare answer, on any page.
+    /// as it is. The Cloudflare row hears every Cloudflare answer, on any page, and Local and
+    /// Cloud each hear theirs whichever tab is shown.
     pub fn on(&mut self, msg: Msg) {
         // What the Cloudflare row says follows every answer, on whichever page it is heard.
         match &msg {
@@ -275,6 +308,9 @@ impl Screen {
             }
             _ => {}
         }
+        let Some(msg) = self.local_on(msg) else {
+            return;
+        };
         match (&mut self.page, msg) {
             (Page::Unlock(Unlock::Waiting(seconds)), Msg::Waiting(left)) => {
                 *seconds = Some(left.as_secs_f64().ceil() as u64);
@@ -380,16 +416,74 @@ impl Screen {
         std::mem::replace(&mut self.page, page)
     }
 
-    // On Local nothing reaches Cloud's page: Tab goes back to it, and only a quit leaves.
-    fn local_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
-        match (code, letter) {
-            (KeyCode::Tab, _) => {
-                self.tab = Tab::Cloud;
-                Step::Stay
-            }
-            (_, Some('q')) => Step::Quit,
-            _ => Step::Stay,
+    // The tab's page, the one drawn and keyed.
+    fn shown(&self) -> &Page {
+        match self.tab {
+            Tab::Cloud => &self.page,
+            Tab::Local => &self.local,
         }
+    }
+
+    fn shown_mut(&mut self) -> &mut Page {
+        match self.tab {
+            Tab::Cloud => &mut self.page,
+            Tab::Local => &mut self.local,
+        }
+    }
+
+    // The keys of the plan and run pages of either tab; leaving them goes back to the tab's list.
+    fn plan_run_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let (page, back) = match self.tab {
+            Tab::Cloud => (&mut self.page, Page::Home),
+            Tab::Local => (&mut self.local, Page::Local),
+        };
+        let (kept, asked) = match &mut *page {
+            Page::Review(review)
+                if review.shown.is_some()
+                    && (code == KeyCode::Esc || (letter == Some('n') && !review.asks_name())) =>
+            {
+                *page = back;
+                return Step::Stay;
+            }
+            Page::Review(review) if review.shown.is_some() && letter == Some('?') => {
+                self.help = true;
+                return Step::Stay;
+            }
+            Page::Review(review) => {
+                let Some(shown) = review.key(code, letter) else {
+                    return Step::Stay;
+                };
+                let step = review.asked.run_step(shown.plan.clone());
+                let run = Run::new(
+                    std::mem::take(&mut review.kept),
+                    review.asked.clone(),
+                    shown.plan,
+                );
+                *page = Page::Run(Box::new(run));
+                return step;
+            }
+            Page::Run(run) => match run.key(code, letter) {
+                Said::Nothing => return Step::Stay,
+                Said::Stop => return Step::Stop,
+                Said::Help => {
+                    self.help = true;
+                    return Step::Stay;
+                }
+                Said::Back => {
+                    *page = back;
+                    return Step::Stay;
+                }
+                Said::Again => (std::mem::take(&mut run.kept), run.asked.clone()),
+            },
+            _ => return Step::Stay,
+        };
+        let step = asked.plan_step();
+        let review = match asked {
+            Asked::Server(action) => self.review_of(kept, action),
+            Asked::Mac(_) => Review::new(kept, asked),
+        };
+        *self.shown_mut() = Page::Review(Box::new(review));
+        step
     }
 
     // A key on Home acts on the marked row, as that row's bar says; elsewhere it does nothing.
@@ -430,7 +524,10 @@ impl Screen {
                     app,
                     purge: false,
                 };
-                self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                self.page = Page::Review(Box::new(Review::new(
+                    Kept::Home,
+                    Asked::Server(action.clone()),
+                )));
                 Step::PlanServer(action)
             }
             (None, Selected::Cloudflare) if code == KeyCode::Enter => {
@@ -448,7 +545,7 @@ impl Screen {
     pub fn key(&mut self, key: KeyEvent) -> Step {
         let helped = std::mem::take(&mut self.help);
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return match &mut self.page {
+            return match self.shown_mut() {
                 // A step of a run is never cut: the first press asks whether to stop after it and no
                 // press quits until the run is over.
                 Page::Run(run) if run.over.is_none() => {
@@ -474,7 +571,8 @@ impl Screen {
         // Tab leaves for Local only where the tabs are drawn; elsewhere it is the page's own key.
         if key.code == KeyCode::Tab && matches!(self.page, Page::Unlock(_) | Page::Home) {
             self.tab = Tab::Local;
-            return Step::Stay;
+            self.mac_note = None;
+            return Step::ReadMac;
         }
         match (&mut self.page, letter) {
             (Page::First(form), _) => {
@@ -526,7 +624,8 @@ impl Screen {
                 match &step {
                     Step::PlanServer(action) => {
                         let kept = Kept::New(std::mem::take(form));
-                        self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
+                        let asked = Asked::Server(action.clone());
+                        self.page = Page::Review(Box::new(Review::new(kept, asked)));
                     }
                     Step::List(wanted) => {
                         let pick = Pick::new(std::mem::take(form), wanted.clone());
@@ -546,7 +645,8 @@ impl Screen {
                     // The form goes with the page, to come back to if the plan is refused.
                     let blank = NewApp::new(form.server.clone(), None, None);
                     let kept = Kept::App(std::mem::replace(form, blank));
-                    self.page = Page::Review(Box::new(Review::new(kept, action.clone())));
+                    let asked = Asked::Server(action.clone());
+                    self.page = Page::Review(Box::new(Review::new(kept, asked)));
                 }
                 step
             }
@@ -556,16 +656,9 @@ impl Screen {
                 }
                 Step::Stay
             }
-            (Page::Review(review), _)
-                if review.shown.is_some()
-                    && (key.code == KeyCode::Esc
-                        || (letter == Some('n') && !review.asks_name())) =>
-            {
-                self.page = Page::home();
-                Step::Stay
-            }
             (Page::Review(review), Some('P')) if review.offers_full_removal() => {
-                let Action::RemoveApp { server, app, .. } = review.action.clone() else {
+                let Asked::Server(Action::RemoveApp { server, app, .. }) = review.asked.clone()
+                else {
                     return Step::Stay;
                 };
                 let action = Action::RemoveApp {
@@ -573,11 +666,12 @@ impl Screen {
                     app,
                     purge: true,
                 };
-                self.page = Page::Review(Box::new(Review::new(Kept::Home, action.clone())));
+                let asked = Asked::Server(action.clone());
+                self.page = Page::Review(Box::new(Review::new(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
             (Page::Review(review), Some('P')) if review.offers_purge() => {
-                let Action::Destroy { name, purge } = review.action.clone() else {
+                let Asked::Server(Action::Destroy { name, purge }) = review.asked.clone() else {
                     return Step::Stay;
                 };
                 let action = Action::Destroy {
@@ -587,50 +681,21 @@ impl Screen {
                 self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
                 Step::PlanServer(action)
             }
-            (Page::Review(review), Some('?')) if review.shown.is_some() => {
-                self.help = true;
-                Step::Stay
-            }
-            (Page::Review(review), _) => match review.key(key.code, letter) {
-                Some(shown) => {
-                    let step = Step::Run(review.action.clone(), shown.plan.clone());
-                    let kept = std::mem::take(&mut review.kept);
-                    self.page =
-                        Page::Run(Box::new(Run::new(kept, review.action.clone(), shown.plan)));
-                    step
-                }
-                None => Step::Stay,
-            },
-            (Page::Run(run), _) => match run.key(key.code, letter) {
-                Said::Nothing => Step::Stay,
-                Said::Stop => Step::Stop,
-                Said::Help => {
-                    self.help = true;
-                    Step::Stay
-                }
-                Said::Home => {
-                    self.page = Page::home();
-                    Step::Stay
-                }
-                Said::Again => {
-                    let action = run.action.clone();
-                    let kept = std::mem::take(&mut run.kept);
-                    self.page = Page::Review(Box::new(self.review_of(kept, action.clone())));
-                    Step::PlanServer(action)
-                }
-            },
+            (Page::Review(_) | Page::Run(_), _) => self.plan_run_key(key.code, letter),
             _ => Step::Stay,
         }
     }
 
     // The review of `action`; a destroy's knows the volume of the server, from Home's rows.
     fn review_of(&self, kept: Kept, action: Action) -> Review {
-        let mut review = Review::new(kept, action);
-        if let Action::Destroy { name, .. } = &review.action {
-            review.volume = (self.home.volumes.iter())
+        let volume = match &action {
+            Action::Destroy { name, .. } => (self.home.volumes.iter())
                 .find(|volume| volume.server.as_deref() == Some(name.as_str()))
-                .cloned();
-        }
+                .cloned(),
+            _ => None,
+        };
+        let mut review = Review::new(kept, Asked::Server(action));
+        review.volume = volume;
         review
     }
 

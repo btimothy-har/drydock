@@ -1,13 +1,14 @@
-//! The plan a server action shows, and the run that follows the person's yes.
+//! The plan an action shows, of a server or of this Mac, and the run that follows the person's yes.
 
+use std::fmt::Display;
 use std::time::Duration;
 
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
 
-use crate::engine::Action;
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, Step};
+use crate::engine::{Action, Mac};
 
 use super::draw::clipped;
 use super::draw_plan_run::{review_body, run_body};
@@ -20,12 +21,55 @@ use super::{Home, Page, VolumeRow};
 // that was typed and is refused, never cut to the name.
 const LONGEST_NAME: usize = 31;
 
+/// What a plan and its run are for: an action of a server, from Cloud, or this Mac's toolchain,
+/// from Local.
+#[derive(Debug, Clone)]
+pub enum Asked {
+    Server(Action),
+    Mac(Mac),
+}
+
+impl Asked {
+    /// What the rows on the machine itself name in their left column.
+    pub fn name(&self) -> &dyn Display {
+        match self {
+            Asked::Server(action) => action.name(),
+            Asked::Mac(_) => &"this Mac",
+        }
+    }
+
+    /// The tab the plan was asked from, which its pages go back to.
+    pub fn tab(&self) -> &'static str {
+        match self {
+            Asked::Server(_) => "Cloud",
+            Asked::Mac(_) => "Local",
+        }
+    }
+
+    /// What the caller does to have it planned.
+    pub fn plan_step(&self) -> super::Step {
+        match self {
+            Asked::Server(action) => super::Step::PlanServer(action.clone()),
+            Asked::Mac(mac) => super::Step::PlanMac(mac.clone()),
+        }
+    }
+
+    /// What the caller does to run `plan`, the one shown.
+    pub fn run_step(&self, plan: Plan) -> super::Step {
+        match self {
+            Asked::Server(action) => super::Step::Run(action.clone(), plan),
+            Asked::Mac(mac) => super::Step::RunMac(mac.clone(), plan),
+        }
+    }
+}
+
 /// What the page that asked for an action keeps, to go back to when the plan cannot be made and
 /// to plan again from.
 pub enum Kept {
     New(NewServer),
     App(NewApp),
-    /// Destroy and remove are asked for from Home by a key: there is nothing to keep.
+    /// Destroy, remove and a toolchain are asked for by a key on Home or Local: there is nothing
+    /// to keep.
     Home,
 }
 
@@ -41,13 +85,18 @@ impl Default for Kept {
 const HEADING_WIDTH: usize = 52;
 
 /// What the header calls the action: `drydock ─ <this> ─ plan`.
-pub fn heading(action: &Action) -> String {
-    let words = match action {
-        Action::New { name, .. } => format!("new server \"{name}\""),
-        Action::AddApp { server, app, .. } => format!("add \"{app}\" to \"{server}\""),
-        Action::RemoveApp { app, server, .. } => format!("remove \"{app}\" from \"{server}\""),
-        Action::Destroy { name, .. } => format!("destroy \"{name}\""),
-        Action::Toolchain { server, .. } => format!("toolchain \"{server}\""),
+pub fn heading(asked: &Asked) -> String {
+    let words = match asked {
+        Asked::Server(Action::New { name, .. }) => format!("new server \"{name}\""),
+        Asked::Server(Action::AddApp { server, app, .. }) => {
+            format!("add \"{app}\" to \"{server}\"")
+        }
+        Asked::Server(Action::RemoveApp { app, server, .. }) => {
+            format!("remove \"{app}\" from \"{server}\"")
+        }
+        Asked::Server(Action::Destroy { name, .. }) => format!("destroy \"{name}\""),
+        Asked::Server(Action::Toolchain { server, .. }) => format!("toolchain \"{server}\""),
+        Asked::Mac(_) => "toolchain this Mac".to_owned(),
     };
     clipped(&words, HEADING_WIDTH)
 }
@@ -76,7 +125,7 @@ impl Kept {
 /// answered, the plan.
 pub struct Review {
     pub kept: Kept,
-    pub action: Action,
+    pub asked: Asked,
     pub shown: Option<Shown>,
     /// The name typed as the yes, for an action that asks for it.
     pub typed: Option<Typed>,
@@ -97,11 +146,11 @@ pub struct Typed {
 }
 
 impl Review {
-    pub fn new(kept: Kept, action: Action) -> Review {
-        let typed = matches!(action, Action::Destroy { .. }).then(Typed::default);
+    pub fn new(kept: Kept, asked: Asked) -> Review {
+        let typed = matches!(asked, Asked::Server(Action::Destroy { .. })).then(Typed::default);
         Review {
             kept,
-            action,
+            asked,
             shown: None,
             typed,
             volume: None,
@@ -118,7 +167,11 @@ impl Review {
 
     /// Whether the shown plan is a remove that keeps the app's data, which `P` makes a full one.
     pub fn offers_full_removal(&self) -> bool {
-        self.shown.is_some() && matches!(self.action, Action::RemoveApp { purge: false, .. })
+        self.shown.is_some()
+            && matches!(
+                self.asked,
+                Asked::Server(Action::RemoveApp { purge: false, .. })
+            )
     }
 
     /// Whether the shown plan is a destroy of a server with a volume, which `P` plans again
@@ -144,7 +197,7 @@ impl Review {
                 "Type the volume's name:".to_owned(),
             ],
             Some(_) => [
-                format!("Type {} to remove it:", self.action.name()),
+                format!("Type {} to remove it:", self.asked.name()),
                 "Type the server's name:".to_owned(),
             ],
             None => {
@@ -155,10 +208,10 @@ impl Review {
     }
 
     // The name that is the yes now: the server's, or once that was typed on a purge, the volume's.
-    fn expected(&self) -> &str {
+    fn expected(&self) -> String {
         match self.deleted_volume() {
-            Some(volume) if self.server_named => volume,
-            _ => self.action.name().as_str(),
+            Some(volume) if self.server_named => volume.to_owned(),
+            _ => self.asked.name().to_string(),
         }
     }
 
@@ -179,7 +232,7 @@ impl Review {
             return None;
         }
         let server_first = self.deleted_volume().is_some() && !self.server_named;
-        let name = self.expected().to_owned();
+        let name = self.expected();
         let typed = self.typed.as_mut()?;
         typed.refused = false;
         match (code, letter) {
@@ -271,7 +324,8 @@ pub enum Over {
 /// What a key does on a run page.
 pub enum Said {
     Nothing,
-    Home,
+    /// Back to the tab's own page: Cloud's Home, or Local's rows.
+    Back,
     Again,
     /// The person said yes to the question whether to stop after this step.
     Stop,
@@ -307,10 +361,10 @@ pub enum Stop {
     AskedAgain,
 }
 
-/// The run of the plan the person said yes to. `kept` and `action` are kept for a run again.
+/// The run of the plan the person said yes to. `kept` and `asked` are kept for a run again.
 pub struct Run {
     pub kept: Kept,
-    pub action: Action,
+    pub asked: Asked,
     pub plan: Plan,
     pub marks: Vec<Mark>,
     /// The preparation before step 1: running from the yes until a step starts or the run
@@ -341,7 +395,7 @@ pub fn leads_before_preparing(plan: &Plan) -> bool {
 }
 
 impl Run {
-    pub fn new(kept: Kept, action: Action, plan: Plan) -> Run {
+    pub fn new(kept: Kept, asked: Asked, plan: Plan) -> Run {
         let marks = vec![Mark::Waiting; plan.steps.len()];
         let spans = vec![Span::default(); plan.steps.len()];
         let output = vec![Vec::new(); plan.steps.len()];
@@ -350,11 +404,14 @@ impl Run {
         } else {
             Mark::Started
         };
-        let prepare =
-            matches!(action, Action::New { .. } | Action::Destroy { .. }).then_some(first);
+        let prepare = matches!(
+            asked,
+            Asked::Server(Action::New { .. } | Action::Destroy { .. })
+        )
+        .then_some(first);
         Run {
             kept,
-            action,
+            asked,
             plan,
             marks,
             prepare,
@@ -438,13 +495,14 @@ impl Run {
         }
     }
 
-    /// How the run ended, with the Home read again from the store when it could be.
-    pub fn ran(&mut self, result: Result<Home>) -> Option<Home> {
+    /// How the run ended, with what was read back after it (Cloud's Home, this Mac) when it could
+    /// be.
+    pub fn ran<T>(&mut self, result: Result<T>) -> Option<T> {
         if result.is_ok() && matches!(self.prepare, Some(Mark::Started)) {
             self.prepare = Some(Mark::Done);
         }
         match (self.ending, result) {
-            (ending, Ok(home)) => {
+            (ending, Ok(read)) => {
                 self.over = Some(match ending {
                     Some(ending) => Over::Ended {
                         ending,
@@ -452,7 +510,7 @@ impl Run {
                     },
                     None => Over::Silent,
                 });
-                Some(home)
+                Some(read)
             }
             (Some(ending), Err(error)) => {
                 self.over = Some(Over::Ended {
@@ -527,9 +585,9 @@ impl Run {
             }
         );
         match letter {
-            Some('q') => Said::Home,
+            Some('q') => Said::Back,
             Some('r') if !done => Said::Again,
-            _ if done && code == KeyCode::Enter => Said::Home,
+            _ if done && code == KeyCode::Enter => Said::Back,
             _ => Said::Nothing,
         }
     }

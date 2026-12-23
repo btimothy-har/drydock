@@ -335,9 +335,9 @@ fn the_running_page_ignores_the_keys_of_an_ended_run() {
     }
 }
 
-const DONE_BAR: &str = "Enter or q back to home   d details   l output   ? help";
-const AGAIN_BAR: &str = "r run again   q back to home   d details   l output   ? help";
-const REPLAN_BAR: &str = "r plan again   q back to home   d details   l output   ? help";
+const DONE_BAR: &str = "Enter or q back to Cloud   d details   l output   ? help";
+const AGAIN_BAR: &str = "r run again   q back to Cloud   d details   l output   ? help";
+const REPLAN_BAR: &str = "r plan again   q back to Cloud   d details   l output   ? help";
 const NOTE: &str = "the machine joins the tailnet by itself";
 const REFUSED: &str = "the plan changed since it was shown; nothing was done: open it again";
 const WORD: &str = "the vendor said no";

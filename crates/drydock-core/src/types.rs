@@ -427,7 +427,8 @@ pub enum Profile {
 }
 
 impl Profile {
-    const ALL: [Profile; 7] = [
+    /// Every profile, in the order the screen lists them.
+    pub const ALL: [Profile; 7] = [
         Profile::Base,
         Profile::Identity,
         Profile::Development,
