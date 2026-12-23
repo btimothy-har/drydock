@@ -269,7 +269,9 @@ fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
         ("orchard --profile", Err("--profile needs a value")),
         (
             "orchard --profile web",
-            Err("profile \"web\" must be one of base, identity, development, desk, private"),
+            Err(
+                "profile \"web\" must be one of base, identity, development, desk, private, runtime, agents",
+            ),
         ),
     ];
     let env = |name: &str| match name {

@@ -28,8 +28,9 @@ in
       bat
       tree
       htop
-      neovim
       tldr
+      wget
+      ssh-copy-id
     ])
     ++ lib.optionals isDarwin [ pkgs.opentofu ];
 
@@ -53,7 +54,6 @@ in
       line-numbers = true;
     };
   };
-  programs.tmux.enable = true;
   programs.zoxide.enable = true;
 
   # Both shells are set up; the login shell stays the one the system gives.

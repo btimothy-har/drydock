@@ -48,7 +48,7 @@ jobs:
         run: |
           cp -R toolchain /tmp/all
           cat >/tmp/all/machine/values.json <<'EOF'
-          {"version":1,"user":"check","home":"/home/check","profiles":["base","development","desk","private"],"packages":[],
+          {"version":1,"user":"check","home":"/home/check","profiles":["base","development","desk","private","runtime","agents"],"packages":[],
            "private":null}
           EOF
           nix build --no-update-lock-file --out-link /tmp/all-profiles \

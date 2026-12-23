@@ -68,7 +68,7 @@ for s in x86_64-linux aarch64-linux aarch64-darwin; do
 done
 
 # Every profile, on every system: it evaluates, and no activation entry fetches anything.
-all='{"profiles":["base","development","desk","private"],
+all='{"profiles":["base","development","desk","private","runtime","agents"],
   "private":{"address":"192.0.2.1","port":2222,"forwards":[]}}'
 values "$all"
 for s in x86_64-linux aarch64-linux aarch64-darwin; do
@@ -107,6 +107,38 @@ case " $(cfg x86_64-linux config.home.packages 'map (p: p.pname or p.name)' | jq
   *" hello "*" git "* | *" git "*" hello "*) ;;
   *) fail "a named package and base's git are in the packages" ;;
 esac
+
+# The tool lists: what a profile holds, and that runtime and development share their tools.
+pkgs() { cfg "$1" config.home.packages 'map (p: p.pname or p.name)' | jq -r 'join(" ")'; }
+has() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
+times() { tr ' ' '\n' <<<"$1" | grep -cxF "$2" || true; } # how often a name is listed
+for s in x86_64-linux aarch64-linux aarch64-darwin; do
+  values '{"profiles":["agents"]}'
+  have=$(pkgs "$s") || fail "agents evaluates on $s: $(tail -5 "$dir/err")"
+  for p in omp pi-coding-agent claude-code; do has "$have" "$p" || fail "agents holds $p on $s"; done
+  values '{"profiles":["runtime"]}'
+  have=$(pkgs "$s") || fail "runtime evaluates on $s: $(tail -5 "$dir/err")"
+  for p in nodejs npm uvx pnpm bun uv podman podman-compose git-lfs; do has "$have" "$p" || fail "runtime holds $p on $s"; done
+  has "$have" go && fail "runtime holds no go on $s"
+  # The 5-day limits and the folders on PATH.
+  [ "$(cfg "$s" config.home.sessionVariables.npm_config_min_release_age)" = 5 ] || fail "runtime limits npm to 5 days on $s"
+  [ "$(cfg "$s" config.home.sessionVariables.pnpm_config_minimum_release_age)" = 7200 ] || fail "runtime limits pnpm to 5 days on $s"
+  grep -qF 'minimumReleaseAge = "5d"' < <(cfg "$s" 'config.home.file.".bunfig.toml".text') || fail "runtime limits bun to 5 days on $s"
+  grep -qF 'exclude-newer = "5 days"' < <(cfg "$s" 'config.xdg.configFile."uv/uv.toml".text') || fail "runtime limits uv pip to 5 days on $s"
+  grep -qF '/.bun/bin' < <(cfg "$s" config.programs.bash.initExtra) || fail "runtime puts bun's folder on PATH on $s"
+  # Both profiles on one machine take the shared tools once: a second copy would list them twice
+  # and write the bun settings twice.
+  values '{"profiles":["runtime","development"]}'
+  have=$(pkgs "$s") || fail "runtime with development evaluates on $s: $(tail -5 "$dir/err")"
+  for p in bun podman go cargo; do has "$have" "$p" || fail "runtime with development holds $p on $s"; done
+  [ "$(times "$have" nodejs)" = 1 ] || fail "runtime with development lists node once on $s"
+  [ "$(cfg "$s" 'config.home.file.".bunfig.toml".text' | grep -cF 'minimumReleaseAge')" = 1 ] || fail "runtime with development writes the bun settings once on $s"
+  for p in lazygit postgresql ruff neovim tmux herdr-core pinentry_mac; do has "$have" "$p" && fail "runtime with development holds no $p on $s"; done
+  values '{}'
+  have=$(pkgs "$s") || fail "base evaluates on $s: $(tail -5 "$dir/err")"
+  for p in wget ssh-copy-id; do has "$have" "$p" || fail "base holds $p on $s"; done
+  for p in neovim tmux; do has "$have" "$p" && fail "base holds no $p on $s"; done
+done
 
 # No profile names the author or signs: git's name and email live in the machine's own
 # ~/.gitconfig, which no switch writes.
