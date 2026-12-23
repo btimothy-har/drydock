@@ -93,8 +93,6 @@ fn a_server_that_shows_another_host_key_than_the_recorded_one_fails_the_login() 
 // the name; the id of the new machine, which Tailscale lists as n2, replaces it in the record.
 #[test]
 fn replacing_the_machine_of_a_held_server_logs_in_afresh_and_records_the_new_host_key() {
-    const JOINED_AS_N2: &str =
-        r#"{"devices":[{"nodeId":"n2","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
     let world = World::in_memory().tailscale_removes_devices();
     world.go(&|| false);
     world.set("plan-summary", REPLACE_MACHINE);
@@ -164,16 +162,33 @@ fn new_with(given: Option<&[&str]>, extra: Option<&[&str]>) -> Action {
     }
 }
 
+const JOINED_AS_N2: &str =
+    r#"{"devices":[{"nodeId":"n2","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
+const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
+
+// A server made with the lists desk, identity and jq, whose next `server new` replaces its machine
+// by one that holds nothing until a run gives it.
+fn held_for_a_replace() -> World {
+    let world = World::in_memory().tailscale_removes_devices();
+    world.git_has(GIT_SET);
+    world.go_with(
+        &new_with(Some(&["desk", "identity"]), Some(&["jq"])),
+        &|| false,
+    );
+    world.set("plan-summary", REPLACE_MACHINE);
+    world.set("devices-after-removal", JOINED_AS_N2);
+    world.set("apply-wipes-server", "");
+    world.set("apply-settles", "");
+    world
+}
+
 // A replace destroys the old machine and the lists kept on it, so its plan reads them first and the
 // new machine is switched to them; a list the run gives replaces that one. An old machine that does
 // not answer is no reason to refuse: the plan says on the toolchain row that its lists could not be
 // read, and the new machine takes the run's.
 #[test]
 fn a_replace_switches_the_new_machine_to_the_old_ones_lists_or_says_they_could_not_be_read() {
-    const JOINED_AS_N2: &str =
-        r#"{"devices":[{"nodeId":"n2","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
-    const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
-    let unread = "the profiles and packages of orchard's old machine could not be read (No response from orchard. Check it is online, then run again): the new one gets only those this run gives";
+    let unread = "the profiles and packages orchard holds could not be read (No response from orchard. Check it is online, then run again): its toolchain gets only those this run gives";
     // (case, the replace's lists, the old machine answers, the new machine's lists file, its
     // switch row, the note on that row)
     type Case<'c> = (
@@ -211,15 +226,7 @@ fn a_replace_switches_the_new_machine_to_the_old_ones_lists_or_says_they_could_n
         ),
     ];
     for (case, extra, answers, file, target, note) in cases {
-        let world = World::in_memory().tailscale_removes_devices();
-        world.git_has(GIT_SET);
-        world.go_with(
-            &new_with(Some(&["desk", "identity"]), Some(&["jq"])),
-            &|| false,
-        );
-        world.set("plan-summary", REPLACE_MACHINE);
-        world.set("devices-after-removal", JOINED_AS_N2);
-        world.set("apply-wipes-server", "");
+        let world = held_for_a_replace();
         if !answers {
             world.unset("applied");
             world.set("old-machine-offline", "");
@@ -244,6 +251,49 @@ fn a_replace_switches_the_new_machine_to_the_old_ones_lists_or_says_they_could_n
             answers,
             "{case}"
         );
+    }
+}
+
+// The lists a replace carries are on no machine from its apply until its new machine is given them:
+// a run that ends between says how to give them again, and one whose switch failed after they were
+// written leaves them there for the rerun.
+#[test]
+fn a_replace_that_ends_before_its_switch_says_how_to_give_the_lists_and_its_rerun_keeps_them() {
+    let give = "orchard's new machine may not hold its profiles and packages yet: to give them, run drydock server new orchard --profile desk --profile identity --package jq";
+    let carried = "{\n  \"profiles\": [\n    \"desk\",\n    \"identity\"\n  ],\n  \"packages\": [\n    \"jq\"\n  ]\n}\n";
+    // (case, the switch fails (else the run stops after the apply), the rerun's lists)
+    type Case<'c> = (&'c str, bool, Option<&'c [&'c str]>, Option<&'c [&'c str]>);
+    let cases: [Case; 2] = [
+        (
+            "stopped after the apply",
+            false,
+            Some(&["desk", "identity"]),
+            Some(&["jq"]),
+        ),
+        ("the switch fails", true, None, None),
+    ];
+    for (case, fails, given, extra) in cases {
+        let world = held_for_a_replace();
+        let ran = if fails {
+            world.set("toolchain-fails", "error: builder failed\n");
+            world.go(&|| false)
+        } else {
+            world.go_asking_during(1)
+        };
+        if fails {
+            world.unset("toolchain-fails");
+        }
+
+        let notes: Vec<&str> = (ran.events.iter())
+            .filter_map(|e| match e {
+                Event::Note { message } => Some(message.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(notes.contains(&give), "{case}: {notes:?}");
+        let again = world.go_with(&new_with(given, extra), &|| false);
+        assert_eq!(again.ending, Ending::Done, "{case}");
+        assert_eq!(world.recorded("server-lists"), carried, "{case}");
     }
 }
 

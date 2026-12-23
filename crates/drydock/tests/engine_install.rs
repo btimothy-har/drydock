@@ -94,6 +94,6 @@ fn a_run_again_after_a_failed_build_makes_no_machine_and_builds_again() {
     assert_eq!(world.applies(), 1);
     assert_eq!(
         world.recorded("install-calls"),
-        "setup\nprobe\nstage\nbuild\nsetup\nprobe\nstage\nbuild\nmarker\nput-lists\ntoolchain\n"
+        "setup\nprobe\nstage\nbuild\nmarker\nmarker\nsetup\nprobe\nstage\nbuild\nmarker\nput-lists\ntoolchain\n"
     );
 }

@@ -409,6 +409,7 @@ impl<'a> Engine<'a> {
         let mut through = 0;
         let mut installed = false;
         let mut mounted = false;
+        let mut switched = false;
         // What a person must know, said after the record.
         let mut notes = Vec::new();
         for (step, s) in shown.steps[..record].iter().enumerate() {
@@ -529,10 +530,19 @@ impl<'a> Engine<'a> {
             }
             installed |= s.installs_the_server();
             mounted |= s.mounts_a_volume();
+            switched |= s.applies_the_toolchain();
             emit(Event::StepDone { step });
         }
         if installed && !mounted && ending != Ending::Done {
             notes.extend(p.chosen.as_ref().map(Chosen::unfinished));
+        }
+        if replaces
+            && applied
+            && !switched
+            && ending != Ending::Done
+            && lists != ServerLists::default()
+        {
+            notes.push(toolchain::give_again(name, &lists));
         }
         notes.extend(self.volume_note(&p, action));
         let destroyed = destroy && ending == Ending::Done;
@@ -815,9 +825,15 @@ impl<'a> Engine<'a> {
         let mut git = None;
         let mut lists = ServerLists::default();
         if !destroy {
-            // A replace destroys the old machine with the lists kept on it: they are read first.
-            let (kept, unread) = if held && changes.machine_made {
-                self.replaced_lists(p, name)
+            // A held server keeps its lists on its machine: a replace destroys that machine, and a
+            // rerun after a replace's apply finds what the run had written on the new one, so they
+            // are read first whenever the run leaves a list to keep.
+            let keeps_a_list = matches!(
+                action,
+                Action::New { profiles, packages, .. } if profiles.is_none() || packages.is_none()
+            );
+            let (kept, unread) = if held && keeps_a_list {
+                self.held_lists(p, name)
             } else {
                 (ServerLists::default(), None)
             };

@@ -207,14 +207,18 @@ impl<'a> Engine<'a> {
             })
     }
 
-    /// The lists of the machine a `server new` replaces, read from it before the apply destroys
-    /// it, and, when they cannot be read, what the plan says of that: a machine that does not
-    /// answer is a reason to replace it, so the new one then takes only the lists of the run.
-    pub(super) fn replaced_lists(
+    /// The lists the machine of a held server keeps, read before a `server new` applies (which
+    /// may destroy that machine), and, when they cannot be read, what the plan says of that: a
+    /// machine that does not answer is a reason to replace it, so the server then takes only the
+    /// lists of the run. A machine no login has reached yet holds none.
+    pub(super) fn held_lists(
         &self,
         p: &Prepared,
         name: &ServerName,
     ) -> (ServerLists, Option<String>) {
+        if p.record.host_key.is_none() {
+            return (ServerLists::default(), None);
+        }
         let read = self
             .admin_login(p, name)
             .and_then(|login| Remote::new(&login).toolchain_marker());
@@ -227,7 +231,7 @@ impl<'a> Engine<'a> {
             Err(e) => e.message,
         };
         let note = format!(
-            "the profiles and packages of {name}'s old machine could not be read ({why}): the new one gets only those this run gives"
+            "the profiles and packages {name} holds could not be read ({why}): its toolchain gets only those this run gives"
         );
         (ServerLists::default(), Some(note))
     }
@@ -338,6 +342,22 @@ impl<'a> Engine<'a> {
     }
 }
 
+/// What a `server new` that replaced a machine and ended before it switched the new one says: the
+/// lists it carried are kept on no machine until then, and a rerun gives them only when told.
+pub(super) fn give_again(name: &ServerName, lists: &ServerLists) -> String {
+    let profiles = lists
+        .profiles
+        .iter()
+        .map(|p| format!(" --profile {}", p.as_str()));
+    let packages = lists
+        .packages
+        .iter()
+        .map(|p| format!(" --package {}", p.as_str()));
+    format!(
+        "{name}'s new machine may not hold its profiles and packages yet: to give them, run drydock server new {name}{}",
+        profiles.chain(packages).collect::<String>()
+    )
+}
 // The first 8 hex digits of the SHA-256 of a marker: one short name that moves with the tree (and
 // so with the pin) and with the values.
 fn short(marker: &str) -> String {
