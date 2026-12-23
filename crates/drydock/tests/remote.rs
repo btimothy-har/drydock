@@ -387,7 +387,7 @@ fn a_toolchain_read_gives_the_servers_lists_beside_its_last_switch_in_one_call()
   "packages": ["sqlite", "sqlite"]
 }
 "#;
-    let values = r#"{"version":1,"user":"admin","home":"/home/admin","profiles":["base","private","development"],"packages":[],"private":null}"#;
+    let values = r#"{"version":1,"user":"admin","home":"/home/admin","profiles":["base","private","development"],"packages":["jq","jq"],"private":null}"#;
     // (case, what the server prints, what the read gives: `None` when it fails)
     let rows = [
         (
@@ -403,7 +403,7 @@ fn a_toolchain_read_gives_the_servers_lists_beside_its_last_switch_in_one_call()
             part("tree", values) + switch,
             Some(ServerToolchain {
                 switched: switched.clone(),
-                lists: HeldLists::Installed(lists(&[Profile::Development], &[])),
+                lists: HeldLists::Installed(lists(&[Profile::Development], &["jq"])),
             }),
         ),
         (
@@ -418,9 +418,39 @@ fn a_toolchain_read_gives_the_servers_lists_beside_its_last_switch_in_one_call()
             "a file with a field it does not know",
             part("file", "{\"pakages\": []}") + switch,
             Some(ServerToolchain {
-                switched,
+                switched: switched.clone(),
                 lists: HeldLists::Invalid(
                     "orchard:~/.config/drydock/toolchain.json: unknown field `pakages`, expected `profiles` or `packages` at line 1 column 10".to_owned(),
+                ),
+            }),
+        ),
+        (
+            "a file whose error repeats a terminal control",
+            part("file", "{\"\\u001b[2J\": []}") + switch,
+            Some(ServerToolchain {
+                switched: switched.clone(),
+                lists: HeldLists::Invalid(
+                    "orchard:~/.config/drydock/toolchain.json: unknown field `?[2J`, expected `profiles` or `packages` at line 1 column 12".to_owned(),
+                ),
+            }),
+        ),
+        (
+            "no file and tree values that are not valid",
+            part("tree", "{}") + switch,
+            Some(ServerToolchain {
+                switched: switched.clone(),
+                lists: HeldLists::Invalid(
+                    "orchard:~/.local/state/drydock/toolchain/machine/values.json: missing field `profiles` at line 1 column 2".to_owned(),
+                ),
+            }),
+        ),
+        (
+            "a file that cannot be read",
+            "unreadable 0\n".to_owned() + switch,
+            Some(ServerToolchain {
+                switched,
+                lists: HeldLists::Invalid(
+                    "orchard:~/.config/drydock/toolchain.json: cannot be read".to_owned(),
                 ),
             }),
         ),

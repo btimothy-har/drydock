@@ -168,10 +168,12 @@ pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
 // folder: `file <n>` and the `n` bytes of `~/.config/drydock/toolchain.json`; without it, `tree
 // <n>` and the bytes of the installed tree's `machine/values.json` when a switch ended well (a tree
 // without the marker may be a cut unpack); else `none 0`. The file is read once, so its length
-// and its bytes always agree; one that is there and cannot be read exits 1.
+// and its bytes always agree. A lists file that is there and cannot be read (a link to nothing, a
+// folder, another owner's file) prints `unreadable 0`, as the server did answer; tree values that
+// cannot be read exit 1.
 macro_rules! toolchain_lists {
     () => {
-        "LC_ALL=C; f=\"$HOME/.config/drydock/toolchain.json\"; if [ -e \"$f\" ] || [ -L \"$f\" ]; then s=file; elif [ -s \"$d/toolchain.applied\" ] && [ -e \"$d/toolchain/machine/values.json\" ]; then s=tree; f=\"$d/toolchain/machine/values.json\"; else s=none; fi; if [ $s = none ]; then echo \"none 0\"; else x=$(cat \"$f\" && echo .) || exit 1; x=${x%.}; echo \"$s ${#x}\"; printf %s \"$x\"; fi; "
+        "LC_ALL=C; f=\"$HOME/.config/drydock/toolchain.json\"; if [ -e \"$f\" ] || [ -L \"$f\" ]; then s=file; elif [ -s \"$d/toolchain.applied\" ] && [ -e \"$d/toolchain/machine/values.json\" ]; then s=tree; f=\"$d/toolchain/machine/values.json\"; else s=none; fi; if [ $s = none ]; then echo \"none 0\"; elif x=$(cat \"$f\" 2>/dev/null && echo .); then x=${x%.}; echo \"$s ${#x}\"; printf %s \"$x\"; elif [ $s = file ]; then echo \"unreadable 0\"; else exit 1; fi; "
     };
 }
 
@@ -199,8 +201,8 @@ pub fn put_toolchain_lists_cmd() -> RemoteCmd {
 /// The remote text that prints the lists of the login account's toolchain (where they come
 /// from, their length and their bytes), then, when a toolchain switch has ended well for that
 /// account, the time its marker was written (seconds since 1970) on a line and the lock of the
-/// tree it installed. A lists file or a marker that is there and cannot be read fails it, so
-/// neither is ever taken for none.
+/// tree it installed. A marker that is there and cannot be read fails it, so it is never taken
+/// for none.
 pub fn toolchain_read_cmd() -> RemoteCmd {
     RemoteCmd::literal(concat!(
         "sh -c 'd=\"$HOME/.local/state/drydock\"; ",

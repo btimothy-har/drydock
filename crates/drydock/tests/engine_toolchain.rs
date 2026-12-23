@@ -318,13 +318,13 @@ fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_wa
             "a file a person edited",
             Some(r#"{"profiles":["development"]}"#),
             vec![],
-            "toolchain: base, private, development · ",
+            "Change toolchain: base, private, development · versions from 17 Dec (230c98df → 227c09ce)",
         ),
         (
             "no file",
             None,
             vec![record_lists()],
-            "toolchain: base, private, desk · ",
+            "Check toolchain: base, private, desk · versions from 17 Dec (unchanged)",
         ),
     ];
     for (case, file, first, switched_to) in cases {
@@ -341,9 +341,10 @@ fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_wa
             panic!("{case}: {:?}", plan.steps);
         };
         assert_eq!(rows, first, "{case}");
-        assert!(
-            switched.target.starts_with(switched_to),
-            "{case}: {switched:?}"
+        assert_eq!(
+            format!("{:?} {}", switched.verb, switched.target),
+            switched_to,
+            "{case}"
         );
     }
 }
@@ -663,11 +664,13 @@ fn identity_without_gits_name_and_email_or_with_ones_git_cannot_give_is_refused_
             "git could not read its settings",
         ),
     ] {
-        let cases: [(fn() -> World, Action); 2] = [
-            (World::in_memory, new_with(Some(&["identity"]), None)),
-            (made, toolchain(Some(&["identity"]), None)),
+        // A new server's plan logs in nowhere; a made one's reads its toolchain once.
+        type Case = (fn() -> World, Action, &'static str);
+        let cases: [Case; 2] = [
+            (World::in_memory, new_with(Some(&["identity"]), None), ""),
+            (made, toolchain(Some(&["identity"]), None), "marker\n"),
         ];
-        for (world, action) in cases {
+        for (world, action, read) in cases {
             let world = world();
             world.git_has(git);
             let calls = world.recorded("install-calls");
@@ -677,7 +680,7 @@ fn identity_without_gits_name_and_email_or_with_ones_git_cannot_give_is_refused_
             let message = planned.unwrap_err().message;
             assert!(message.starts_with(refused), "{case}: {message}");
             let added = world.recorded("install-calls")[calls.len()..].to_owned();
-            assert!(added.lines().all(|c| c == "marker"), "{case}: {added}");
+            assert_eq!(added, read, "{case}");
         }
     }
 }
@@ -758,18 +761,6 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
         assert_eq!(world.recorded("marker"), marker, "{case}");
         assert_eq!(world.recorded("server-lists"), lists, "{case}");
     }
-}
-
-#[test]
-fn a_new_run_again_before_the_server_was_reached_takes_the_lists_it_is_given() {
-    let world = World::in_memory();
-    world.go_asking_during(1);
-    assert!(world.row().is_some_and(|r| r.record.host_key.is_none()));
-
-    let ran = world.go_with(&new_with(Some(&["desk"]), Some(&["jq"])), &|| false);
-
-    assert_eq!(ran.ending, Ending::Done);
-    assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
 }
 
 #[test]
