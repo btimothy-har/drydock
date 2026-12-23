@@ -16,7 +16,7 @@ use drydock::toolchain_tree;
 use drydock_core::sha256::sha256_hex;
 use drydock_core::types::{Package, Profile, ServerName};
 use engine_rig::destroy::destroy_orchard;
-use engine_rig::{World, orchard_name, story, what_failed};
+use engine_rig::{MAIN_DATE, World, main_lock, orchard_name, story, what_failed};
 
 fn profiles(words: &[&str]) -> Vec<Profile> {
     words
@@ -83,11 +83,17 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
 
     assert_eq!(
         first.steps,
-        [switch(Verb::Install, "toolchain: base, private")]
+        [switch(
+            Verb::Install,
+            "toolchain: base, private · packages of 17 Dec"
+        )]
     );
     assert_eq!(
         again.steps,
-        [switch(Verb::Check, "toolchain: base, private (unchanged)")]
+        [switch(
+            Verb::Check,
+            "toolchain: base, private · packages of 17 Dec (unchanged)"
+        )]
     );
     let [record, change] = changed.plan.steps.as_slice() else {
         panic!("{:?}", changed.plan.steps);
@@ -97,21 +103,33 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
         row(Account::OnePassword, Verb::Record, "server: orchard", None)
     );
     assert_eq!(
-        (change.account, change.verb),
-        (Account::Server, Verb::Change)
+        *change,
+        switch(
+            Verb::Change,
+            "toolchain: base, private, desk · packages of 17 Dec"
+        )
     );
-    let (from, to) = change
-        .target
-        .strip_prefix("toolchain: base, private, desk (")
-        .and_then(|ids| ids.strip_suffix(')'))
-        .and_then(|ids| ids.split_once(" → "))
-        .unwrap_or_else(|| panic!("{}", change.target));
-    let short_id = |id: &str| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit());
-    assert!(
-        short_id(from) && short_id(to) && from != to,
-        "{}",
-        change.target
+}
+
+#[test]
+fn a_server_holding_an_older_pin_changes_to_mains_and_is_sent_mains_lock() {
+    let apps = Apps::new();
+    let plain = toolchain(None, None);
+    // 29 Nov 2026.
+    apps.world.set("curl-out.lock", &main_lock(1_795_910_400));
+    apps.add(&plain);
+    apps.world.set("curl-out.lock", &main_lock(MAIN_DATE));
+
+    let changed = apps.add(&plain);
+
+    assert_eq!(
+        changed.plan.steps,
+        [switch(
+            Verb::Change,
+            "toolchain: base, private · packages of 17 Dec (now 29 Nov)"
+        )]
     );
+    assert!(apps.sent("toolchain").contains(&main_lock(MAIN_DATE)));
 }
 
 #[test]
@@ -146,7 +164,7 @@ fn a_run_records_the_lists_then_switches_as_admin_to_the_tree_with_their_values(
         apps.world.recorded("marker"),
         format!(
             "{}\n{}\n",
-            toolchain_tree::name().as_str(),
+            toolchain_tree::name_with(main_lock(MAIN_DATE).as_bytes()).as_str(),
             sha256_hex(values.as_bytes())
         )
     );
@@ -525,7 +543,10 @@ fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record()
     let rows = &ran.plan.steps;
     assert_eq!(
         rows[rows.len() - 2],
-        switch(Verb::Install, "toolchain: base, private, desk")
+        switch(
+            Verb::Install,
+            "toolchain: base, private, desk · packages of 17 Dec"
+        )
     );
     let record = world.row().unwrap().record;
     assert_eq!(record.profiles, profiles(&["desk"]));
@@ -560,7 +581,7 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
             rows[rows.len() - 2],
             switch(
                 Verb::Install,
-                "toolchain: base, private (left as it is if the server holds one: drydock toolchain orchard changes it)"
+                "toolchain: base, private · packages of 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)"
             ),
             "{case}"
         );

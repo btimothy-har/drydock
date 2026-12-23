@@ -130,9 +130,10 @@ else
 fi
 # The install: it asks the first setup's status, then the probe answers the staged name once a
 # build followed the stage, and the build fails with what `build-fails` holds. The toolchain
-# switch keeps its tar in `toolchain-tar` and its marker in `marker`, fails with what
-# `toolchain-fails` holds, and else says what `toolchain-says` holds on standard error. admin's
-# `~/.gitconfig` is `server-gitconfig`. Each call is a line of `install-calls`.
+# switch keeps its tar in `toolchain-tar`, its marker in `marker` and the tar's lock in
+# `held-lock`, which the marker's read prints after it; it fails with what `toolchain-fails`
+# holds, and else says what `toolchain-says` holds on standard error. admin's `~/.gitconfig` is
+# `server-gitconfig`. Each call is a line of `install-calls`.
 last=; for a in "$@"; do last=$a; done
 case $last in
 *".gitconfig"*"cat >"*)
@@ -146,10 +147,11 @@ case $last in
     cat >"$d/toolchain-tar"
     [ -e "$d/toolchain-fails" ] && { cat "$d/toolchain-fails" >&2; exit 1; }
     [ -e "$d/toolchain-says" ] && cat "$d/toolchain-says" >&2
+    tar -x -O -f "$d/toolchain-tar" flake.lock >"$d/held-lock"
     set -f; set -- $last; shift $(($# - 2)); printf '%s\n%s\n' "$1" "$2" >"$d/marker"; exit 0 ;;
 *"toolchain.applied"*)
     echo marker >>"$d/install-calls"
-    cat "$d/marker" 2>/dev/null; exit 0 ;;
+    cat "$d/marker" 2>/dev/null && cat "$d/held-lock" 2>/dev/null; exit 0 ;;
 *"cloud-init status"*)
     echo setup >>"$d/install-calls"
     cat "$d/setup-says" 2>/dev/null || echo "status: done"
@@ -203,7 +205,7 @@ const SSH_ADD: &str = "#!/bin/sh\ncat >/dev/null\nexit 0\n";
 // Otherwise it answers the call its URL names with the body of `curl-out.<call>`, and as
 // `curl --fail` does (status 22) when there is none; Vultr's server list is empty when it has
 // none. Before the first `tofu apply` (`applied`) Tailscale lists what `devices-before-apply`
-// holds, when it is there.
+// holds, when it is there. Each read of main's toolchain lock is a line of `lock-reads`.
 const CURL: &str = r#"#!/bin/sh
 d=${0%/*}
 for a in "$@"; do url=$a; done
@@ -215,6 +217,7 @@ case $url in
 */v2/plans*) k=plans ;;
 */v2/instances*) k=instances; [ -e "$d/curl-out.instances" ] || { echo '{"instances":[]}'; exit 0; } ;;
 */services) k=services ;;
+*/toolchain/flake.lock) k=lock; echo read >>"$d/lock-reads" ;;
 https://*/) echo "$*" >>"$d/https-looks"; [ -e "$d/https-vanishes" ] && rm "$0"; exit "$(cat "$d/https-exit" 2>/dev/null || echo 0)" ;;
 */zones?page=*) echo "$url" >>"$d/zones-asked"; p=${url#*page=}; k=zones-${p%%&*} ;;
 */zones?name=*) k=zone-${url#*name=} ;;
@@ -224,6 +227,24 @@ esac
 [ -e "$d/curl-out.$k" ] || exit 22
 cat "$d/curl-out.$k"
 "#;
+
+/// When the packages of the lock main serves were committed: 17 Dec 2026.
+pub const MAIN_DATE: u64 = 1_797_465_600;
+
+/// A lock of the inputs this program carries, each at a revision of its own committed at
+/// `last_modified`: what main serves.
+pub fn main_lock(last_modified: u64) -> String {
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(drydock::toolchain_tree::lock()).unwrap();
+    for node in lock["nodes"].as_object_mut().unwrap().values_mut() {
+        if let Some(locked) = node.get_mut("locked") {
+            locked["rev"] = format!("{:040x}", last_modified).into();
+            locked["narHash"] = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into();
+            locked["lastModified"] = last_modified.into();
+        }
+    }
+    lock.to_string()
+}
 
 const TOKEN: &str =
     r#"{"access_token":"tskey-api-tok123","token_type":"Bearer","expires_in":3600}"#;
@@ -434,6 +455,7 @@ impl World {
         world.set("curl-out.token", TOKEN);
         world.set("curl-out.devices", ORCHARD_JOINED);
         world.set("devices-before-apply", r#"{"devices":[]}"#);
+        world.set("curl-out.lock", &main_lock(MAIN_DATE));
         world
     }
 

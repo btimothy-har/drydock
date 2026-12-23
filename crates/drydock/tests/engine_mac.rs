@@ -1,9 +1,9 @@
 //! `drydock toolchain --mac`: the plan read from the item `mac <name>` and the marker in drydock's
-//! folder, the tree written there with its values and switched by `toolchain.sh`, the address of
-//! the profile `private` read from Tailscale, and git's name and email the profile `identity`
-//! sets in `~/.gitconfig`. Stand-ins for `op`, `nix`, `sh`, `scutil`, `tailscale` and `git`: no
-//! test runs the real `toolchain.sh`, nor Nix, nor Tailscale, nor git on the person's own
-//! settings.
+//! folder, the pin read from main, the tree written there with its values and switched by
+//! `toolchain.sh`, the address of the profile `private` read from Tailscale, and git's name and
+//! email the profile `identity` sets in `~/.gitconfig`. Stand-ins for `op`, `curl`, `nix`, `sh`,
+//! `scutil`, `tailscale` and `git`: no test runs the real `toolchain.sh`, nor Nix, nor Tailscale,
+//! nor git on the person's own settings, nor reaches main.
 
 mod common;
 mod engine_rig;
@@ -14,6 +14,7 @@ use std::io::Cursor;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{FakeOp, runner_of};
 use drydock::commands::server::{Request, drive};
@@ -22,12 +23,13 @@ use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Engine, Mac};
 use drydock::op::Item;
 use drydock::store::{OnePasswordStore, Store, Want};
+use drydock::toolchain_pin::date_of;
 use drydock::workdir::Workdir;
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
 use drydock_core::types::{MacName, Package, Profile};
 use engine_rig::vault::VAULT_OP;
-use engine_rig::{operator_item, story, what_failed};
+use engine_rig::{MAIN_DATE, main_lock, operator_item, story, what_failed};
 use serde_json::{Value, json};
 use support::{mac_by_hand, settings};
 
@@ -65,6 +67,15 @@ const SCUTIL: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 cat "$d/scutil-out" 2>/dev/null || echo Desk1
 if [ -f "$d/scutil-fails" ]; then exit 1; fi
+"#;
+
+// Main's lock: prints the knob `lock-out` and exits with `lock-status` (0 when absent); each read
+// is a line of `lock-reads`.
+const CURL: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo read >>"$d/lock-reads"
+cat "$d/lock-out" 2>/dev/null
+exit "$(cat "$d/lock-status" 2>/dev/null || echo 0)"
 "#;
 
 fn desk1() -> MacName {
@@ -111,9 +122,11 @@ fn rig_with(nix: Option<&str>, tailscale: bool) -> Rig {
         ("DRYDOCK_ID", &fake.script("id", &id)),
         ("DRYDOCK_GIT", &fake.git()),
         ("DRYDOCK_SCUTIL", &fake.script("scutil", SCUTIL)),
+        ("DRYDOCK_CURL", &fake.script("curl", CURL)),
     ]);
     let workdir = Workdir::new(fake.path().parent().unwrap().join("work"));
     fs::write(fake.path().with_file_name("tailscale-out"), "100.64.0.1\n").unwrap();
+    fs::write(fake.path().with_file_name("lock-out"), main_lock(MAIN_DATE)).unwrap();
     Rig {
         fake,
         store,
@@ -262,7 +275,7 @@ fn a_mac_dry_run_prints_its_plan_as_lines_or_json_and_writes_nothing() {
 
     assert_eq!(
         text,
-        "Toolchain of the Mac desk1\n1. 1Password record item: mac desk1\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity\n"
+        "Toolchain of the Mac desk1\n1. 1Password record item: mac desk1\n2. this Mac record git: Test One <test1@example.com>\n3. this Mac install toolchain: base, desk, private, identity · packages of 17 Dec\n"
     );
     let rows: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][1]["account"], "mac");
@@ -311,7 +324,11 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
         first.steps,
         [
             record.clone(),
-            row(Account::Mac, Verb::Install, "toolchain: base")
+            row(
+                Account::Mac,
+                Verb::Install,
+                "toolchain: base · packages of 17 Dec"
+            )
         ]
     );
     assert_eq!(
@@ -319,12 +336,134 @@ fn a_plan_records_the_item_when_its_lists_change_and_says_how_the_switch_moves_t
         [row(
             Account::Mac,
             Verb::Check,
-            "toolchain: base (unchanged)"
+            "toolchain: base · packages of 17 Dec (unchanged)"
         )]
     );
     let verbs: Vec<_> = changed.steps.iter().map(|s| (&s.target, s.verb)).collect();
     assert_eq!(verbs[0], (&record.target, Verb::Record));
     assert_eq!(verbs[1].1, Verb::Change);
+}
+
+// The day of the carried lock's packages, which moves with every update of the pins.
+fn carried_date() -> String {
+    let lock: Value = serde_json::from_slice(drydock::toolchain_tree::lock()).unwrap();
+    date_of(
+        lock["nodes"]["nixpkgs"]["locked"]["lastModified"]
+            .as_u64()
+            .unwrap(),
+    )
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_one() {
+    let main = main_lock(MAIN_DATE);
+    let kept = |why: &str| {
+        format!(
+            "toolchain: base · packages of {} ({why}: kept the newest known)",
+            carried_date()
+        )
+    };
+    let refused = |reason: &str| kept(&format!("main's pin was refused ({reason})"));
+    for (case, served, status, target) in [
+        (
+            "main's lock",
+            main.clone(),
+            "0",
+            "toolchain: base · packages of 17 Dec".to_owned(),
+        ),
+        (
+            "a captive portal's page",
+            "<html><body>Sign in to the network</body></html>".to_owned(),
+            "0",
+            refused("it is not a lock"),
+        ),
+        (
+            "another owner's nixpkgs",
+            main.replace(r#""NixOS""#, r#""someone""#),
+            "0",
+            refused("its inputs are not drydock's"),
+        ),
+        (
+            "a short revision",
+            main.replace(&format!("{MAIN_DATE:040x}"), "abc123"),
+            "0",
+            refused("a revision or hash is missing"),
+        ),
+        (
+            "a hash of another kind",
+            main.replace("sha256-", "md5-"),
+            "0",
+            refused("a revision or hash is missing"),
+        ),
+        (
+            "a lock a day old",
+            main_lock(now() - 86_400),
+            "0",
+            refused("it is under 3 days old"),
+        ),
+        (
+            "main out of reach",
+            String::new(),
+            "6",
+            kept("main could not be reached"),
+        ),
+    ] {
+        let rig = rig();
+        rig.knob("lock-out", &served);
+        rig.knob("lock-status", status);
+
+        let plan = rig.plan(&mac(None, None)).unwrap();
+
+        assert_eq!(
+            plan.steps[1],
+            row(Account::Mac, Verb::Install, &target),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn out_of_reach_of_main_a_mac_keeps_the_newer_pin_it_holds_over_the_carried_one() {
+    let rig = rig();
+    let held = now() - 3 * 86_400 - 60;
+    rig.knob("lock-out", &main_lock(held));
+    rig.run(&mac(None, None));
+    rig.knob("lock-status", "6");
+
+    let plan = rig.plan(&mac(None, None)).unwrap();
+
+    assert_eq!(
+        plan.steps,
+        [row(
+            Account::Mac,
+            Verb::Check,
+            &format!(
+                "toolchain: base · packages of {} (unchanged; main could not be reached: kept the newest known)",
+                date_of(held)
+            )
+        )]
+    );
+}
+
+#[test]
+fn a_plan_and_its_run_on_one_engine_read_main_once() {
+    let rig = rig();
+    let engine = rig.engine();
+    let plan = engine.plan_mac(&mac(None, None)).unwrap();
+
+    let ending = engine
+        .run_mac(&mac(None, None), &plan, &mut |_| {}, &|| false)
+        .unwrap();
+
+    assert_eq!(ending, Ending::Done);
+    assert_eq!(rig.recorded("lock-reads"), "read\n");
 }
 
 #[test]
@@ -348,6 +487,10 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
     let mode = fs::metadata(&tree).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     assert_eq!(
+        fs::read_to_string(tree.join("flake.lock")).unwrap(),
+        main_lock(MAIN_DATE)
+    );
+    assert_eq!(
         rig.recorded("sh-calls"),
         format!("{}\n", tree.join("toolchain.sh").display())
     );
@@ -367,7 +510,10 @@ fn a_run_records_the_lists_then_switches_the_tree_with_its_values_and_leaves_the
     let values = drydock_core::sha256::sha256_hex(rig.recorded("sh-values").as_bytes());
     assert_eq!(
         marker,
-        format!("{}\n{values}\n", drydock::toolchain_tree::name().as_str())
+        format!(
+            "{}\n{values}\n",
+            drydock::toolchain_tree::name_with(main_lock(MAIN_DATE).as_bytes()).as_str()
+        )
     );
     assert_eq!(rig.recorded("tailscale-calls"), "");
 }
@@ -422,7 +568,11 @@ fn a_failed_switch_keeps_the_recorded_lists_leaves_no_marker_and_says_why() {
         assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Desk]);
         assert_eq!(
             rig.plan(&mac(None, None)).unwrap().steps,
-            [row(Account::Mac, Verb::Install, "toolchain: base, desk")]
+            [row(
+                Account::Mac,
+                Verb::Install,
+                "toolchain: base, desk · packages of 17 Dec"
+            )]
         );
     }
 }
@@ -697,7 +847,11 @@ fn identity_sets_gits_name_and_email_in_a_plain_gitconfig_before_the_switch_and_
                     Verb::Record,
                     "git: Test One <test1@example.com>"
                 ),
-                row(Account::Mac, Verb::Install, "toolchain: base, identity"),
+                row(
+                    Account::Mac,
+                    Verb::Install,
+                    "toolchain: base, identity · packages of 17 Dec"
+                ),
             ],
             "{case}"
         );
@@ -826,7 +980,11 @@ fn only_this_macs_item_is_read_or_written() {
         planned.steps,
         [
             row(Account::OnePassword, Verb::Record, "item: mac desk1"),
-            row(Account::Mac, Verb::Install, "toolchain: base")
+            row(
+                Account::Mac,
+                Verb::Install,
+                "toolchain: base · packages of 17 Dec"
+            )
         ]
     );
     assert_eq!(rig.mac_item().unwrap().profiles, [Profile::Private]);

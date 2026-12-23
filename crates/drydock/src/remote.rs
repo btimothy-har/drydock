@@ -38,6 +38,29 @@ pub enum Planned {
     NotInstalled,
 }
 
+/// What the last toolchain switch that ended well on a machine left: its marker (empty when
+/// none did) and the lock of the tree it was given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    pub marker: String,
+    pub lock: Option<Vec<u8>>,
+}
+
+impl Held {
+    /// The two lines of the marker and, after them, the lock, as the marker's read prints them.
+    pub(crate) fn of(printed: Vec<u8>) -> Held {
+        let split = (printed.iter().enumerate())
+            .filter(|(_, b)| **b == b'\n')
+            .nth(1)
+            .map_or(printed.len(), |(at, _)| at + 1);
+        let (marker, lock) = printed.split_at(split);
+        Held {
+            marker: String::from_utf8_lossy(marker).into_owned(),
+            lock: (!lock.is_empty()).then(|| lock.to_vec()),
+        }
+    }
+}
+
 pub struct Remote<'a> {
     login: &'a Login<'a>,
     release: Option<ServerRelease>,
@@ -116,11 +139,11 @@ impl<'a> Remote<'a> {
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
-    /// The toolchain marker of the login's account: empty when no switch has ended well there.
-    pub fn toolchain_marker(&self) -> Result<String> {
+    /// The toolchain marker of the login's account and the lock of the tree it names.
+    pub fn toolchain_marker(&self) -> Result<Held> {
         let out = self.login.run(&toolchain_marker_cmd())?;
         self.step(&out, "the toolchain marker could not be read")?;
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(Held::of(out.stdout))
     }
 
     /// Unpacks `tar` as the login's toolchain tree and switches to it; the marker then holds

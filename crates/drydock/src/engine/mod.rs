@@ -41,6 +41,7 @@ use crate::store::{ServerRow, StateFile, Store, Want, Write};
 use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
 use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
+use crate::toolchain_pin::MainPin;
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
@@ -140,6 +141,8 @@ pub struct Engine<'a> {
     pub volume_pause: Duration,
     // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
+    /// The read of main's toolchain pin that the plans and runs of one run of the program share.
+    main_pin: MainPin,
 }
 
 // Everything one action holds from its start to its record. The folder is held until the first
@@ -234,6 +237,7 @@ impl<'a> Engine<'a> {
             service_pause: Duration::from_secs(5),
             volume_pause: Duration::from_secs(5),
             service_check: None,
+            main_pin: MainPin::default(),
         }
     }
 
@@ -247,6 +251,12 @@ impl<'a> Engine<'a> {
     /// The answers of Cloudflare that other actions of the same run of the program share.
     pub fn with_zones(mut self, zones: Zones) -> Engine<'a> {
         self.zones = zones;
+        self
+    }
+
+    /// The read of main's toolchain pin that other actions of the same run of the program share.
+    pub fn with_main_pin(mut self, main_pin: MainPin) -> Engine<'a> {
+        self.main_pin = main_pin;
         self
     }
 

@@ -155,7 +155,13 @@ fn a_server_the_store_holds_costs_no_vultr_call_and_keeps_its_own_refusal() {
         changed,
         "orchard is already made in region sgp, size vc2-1c-2gb; its region and size cannot be changed"
     );
-    assert!(world.curl_urls().is_empty());
+    // The toolchain row reads main's pin with curl too, which is not this test's.
+    assert!(
+        !world
+            .curl_urls()
+            .iter()
+            .any(|url| url.starts_with("https://api.vultr.com/"))
+    );
 }
 
 #[test]
@@ -211,7 +217,10 @@ fn a_plan_over_a_state_a_killed_run_left_asks_vultr_nothing_says_the_same_twice_
 
     assert_eq!(again, plan);
     assert!(
-        world.curl_urls().is_empty(),
+        !world
+            .curl_urls()
+            .iter()
+            .any(|url| url.starts_with("https://api.vultr.com/")),
         "no look for a server of that name"
     );
     assert!(world.row().is_none());
