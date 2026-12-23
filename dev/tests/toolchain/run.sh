@@ -10,30 +10,45 @@ trap 'rm -rf "$dir"' EXIT
 mkdir -p "$dir/bin" "$dir/nix"
 # The nix stand-ins sit off PATH, where only DRYDOCK_NIX finds them. Each writes the program and
 # its arguments, one per [ ], to calls, and what it reads from standard input, one per <;
-# FAKE_<STEP> sets the exit status of a step, FAKE_QUERY_FAILS names the link whose closure query
-# fails, and the closures and dead paths come from files the case writes. The switch writes the
-# nix that Home Manager's own calls find on PATH, and the NIX_CONFIG they get, to switch-env; the
-# expiry writes the links of the account's own folder it would remove, older than 30 days, to expired.
+# FAKE_<STEP> sets the exit status of a step, FAKE_QUERY_FAILS names the link or path whose closure
+# query fails, and the closures, referrers and dead paths come from files the case writes; a path
+# with no referrers file is its own referrers closure. A step prints the file says-<step> to
+# standard error, when the case writes one. The switch writes the nix that Home Manager's own calls
+# find on PATH, and the NIX_CONFIG they get, to switch-env; the expiry writes the links of the
+# account's own folder it would remove, older than 30 days, to expired.
 cat >"$dir/nix/nix" <<'EOF'
 #!/bin/sh
 d=${0%/*}/..
+say() { [ ! -f "$d/says-$1" ] || cat "$d/says-$1" >&2; }
 { printf '%s' "$0"; printf ' [%s]' "$@"; case "$*" in *--stdin*) printf ' <%s' $(cat) ;; esac; echo; } >>"$d/calls"
 case "$*" in
   *" -- switch "*) echo "$(command -v nix)|$NIX_CONFIG" >"$d/switch-env"; exit "${FAKE_SWITCH:-0}" ;;
   *" -- expire-generations "*)
     p=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles
     [ ! -d "$p" ] || find "$p" -name 'home-manager-*-link' -mmin +43200 -exec basename {} \; | sort >"$d/expired"
+    say expire
     exit "${FAKE_EXPIRE:-0}" ;;
-  *" store delete "*) exit "${FAKE_DELETE:-0}" ;;
+  *" store delete "*) say delete; exit "${FAKE_DELETE:-0}" ;;
 esac
 EOF
 cat >"$dir/nix/nix-store" <<'EOF'
 #!/bin/sh
 d=${0%/*}/..
+say() { [ ! -f "$d/says-$1" ] || cat "$d/says-$1" >&2; }
 { printf '%s' "$0"; printf ' [%s]' "$@"; echo; } >>"$d/calls"
 case $1 in
-  -qR) [ "${2##*/}" != "${FAKE_QUERY_FAILS:-}" ] || exit 1; cat "$d/closures/${2##*/}" ;;
-  --gc) cat "$d/dead"; exit "${FAKE_DEAD:-0}" ;;
+  -qR)
+    shift
+    for p; do
+      [ "${p##*/}" != "${FAKE_QUERY_FAILS:-}" ] || { say closure; exit 1; }
+      cat "$d/closures/${p##*/}"
+    done ;;
+  -q)
+    shift 2
+    for p; do cat "$d/referrers/${p##*/}" 2>/dev/null || echo "$p"; done
+    say referrers
+    exit "${FAKE_REFERRERS:-0}" ;;
+  --gc) cat "$d/dead"; say dead; exit "${FAKE_DEAD:-0}" ;;
 esac
 EOF
 cat >"$dir/bin/uname" <<'EOF'
@@ -56,14 +71,16 @@ switch() { echo "$hm [switch] [--no-update-lock-file] [--flake] [path:$tree#tool
 expire="$hm [expire-generations] [-30 days]"
 query() { echo "$dir/nix/nix-store [-qR] [$nix_profiles/home-manager-$1-link]"; }
 dead="$dir/nix/nix-store [--gc] [--print-dead]"
+referrers() { printf '%s' "$dir/nix/nix-store [-q] [--referrers-closure]"; printf ' [%s]' "$@"; echo; }
+closure() { printf '%s' "$dir/nix/nix-store [-qR]"; printf ' [%s]' "$@"; echo; }
 delete() { printf '%s' "$dir/nix/nix $nix_flags [store] [delete] [--stdin]"; printf ' <%s' "$@"; echo; }
 
 # A fresh home with no profile folder, nothing dead, and every step succeeding.
 fresh() {
-  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/switch-env" "$dir/expired"
-  mkdir -p "$home" "$dir/closures"
+  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/referrers" "$dir/switch-env" "$dir/expired" "$dir"/says-*
+  mkdir -p "$home" "$dir/closures" "$dir/referrers"
   : >"$dir/dead"
-  unset FAKE_SWITCH FAKE_EXPIRE FAKE_DELETE FAKE_DEAD FAKE_QUERY_FAILS xdg nixstate
+  unset FAKE_SWITCH FAKE_EXPIRE FAKE_DELETE FAKE_DEAD FAKE_REFERRERS FAKE_QUERY_FAILS xdg nixstate
   nix_profiles=$default_profiles
 }
 # Sets a link's own time to N days ago; N may be a fraction.
@@ -133,15 +150,43 @@ run
 
 # Old generations: their closures are taken before the switch, and only what they held that the
 # store reports dead is deleted, in one call. The current one is never a candidate, however old.
+# What the steps print on standard error while they succeed is not shown.
 fresh
 generations "/nix/store/a /nix/store/s" "/nix/store/s /nix/store/b"
 age 50 "$nix_profiles/home-manager-3-link"
 printf '/nix/store/z\n/nix/store/b\n/nix/store/a\n' >"$dir/dead"
+echo "No generation with ID 7" >"$dir/says-expire"
 run
 [ "$code" = 0 ] || fail "a clean-up exits 0, not $code: $output"
 expect_quiet "a clean-up"
 expect_calls "a clean-up" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead" \
-  "$(delete /nix/store/a /nix/store/b)"
+  "$(referrers /nix/store/a /nix/store/b)" "$(delete /nix/store/a /nix/store/b)"
+
+# A dead path outside the list that refers to a candidate keeps it and all it refers to: Nix
+# refuses the whole delete over one such path.
+fresh
+generations "/nix/store/a /nix/store/b /nix/store/c" "/nix/store/a"
+printf '/nix/store/a\n/nix/store/b\n/nix/store/c\n/nix/store/x\n' >"$dir/dead"
+printf '/nix/store/b\n/nix/store/x\n' >"$dir/referrers/b"
+printf '/nix/store/x\n/nix/store/b\n' >"$dir/closures/x"
+run
+[ "$code" = 0 ] || fail "a dead referrer outside the list exits 0, not $code: $output"
+expect_quiet "a dead referrer outside the list"
+expect_calls "a dead referrer outside the list" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" \
+  "$dead" "$(referrers /nix/store/a /nix/store/b /nix/store/c)" "$(closure /nix/store/x)" \
+  "$(delete /nix/store/a /nix/store/c)"
+
+# When the referrers keep every candidate, nothing is deleted.
+fresh
+generations "/nix/store/b" "/nix/store/b"
+printf '/nix/store/b\n/nix/store/x\n' >"$dir/dead"
+printf '/nix/store/b\n/nix/store/x\n' >"$dir/referrers/b"
+printf '/nix/store/x\n/nix/store/b\n' >"$dir/closures/x"
+run
+[ "$code" = 0 ] || fail "every candidate kept exits 0, not $code: $output"
+expect_quiet "every candidate kept"
+expect_calls "every candidate kept" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead" \
+  "$(referrers /nix/store/b)" "$(closure /nix/store/x)"
 
 # Home Manager's folder of generations: under XDG_STATE_HOME when it is set; without the account's
 # own folder, Nix's per-user folder of an older setup, under NIX_STATE_DIR.
@@ -156,7 +201,7 @@ for row in xdg nixstate; do
   run
   [ "$code" = 0 ] || fail "generations under $row exit 0, not $code: $output"
   expect_calls "generations under $row" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" \
-    "$dead" "$(delete /nix/store/a)"
+    "$dead" "$(referrers /nix/store/a)" "$(delete /nix/store/a)"
 done
 
 # The generation current until the switch is kept for 30 days from it, however long it was
@@ -192,7 +237,7 @@ run
 [ "$code" = 0 ] || fail "a failed closure query exits 0, not $code: $output"
 expect_quiet "a failed closure query"
 expect_calls "a failed closure query" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead" \
-  "$(delete /nix/store/b)"
+  "$(referrers /nix/store/b)" "$(delete /nix/store/b)"
 
 fresh
 generations "/nix/store/a" "/nix/store/b"
@@ -226,22 +271,53 @@ run
 expect_quiet "nothing dead to delete"
 expect_calls "nothing dead to delete" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead"
 
-# A failed step of the clean-up warns, stops the clean-up and leaves the exit status 0.
-clean_up_fails() { # FAKE_<STEP>
+# A failed step of the clean-up stops it, leaves the exit status 0 and warns with the last three
+# lines the clean-up wrote to standard error, so the note says why. The candidate a has a dead
+# referrer x that keeps nothing.
+warned="toolchain.sh: warning: removing old generations failed; the switch is done"
+for row in expire dead referrers closure delete; do
   fresh
   generations "/nix/store/a" "/nix/store/b"
-  printf '/nix/store/a\n' >"$dir/dead"
-  export "$1=1"
+  printf '/nix/store/a\n/nix/store/x\n' >"$dir/dead"
+  printf '/nix/store/a\n/nix/store/x\n' >"$dir/referrers/a"
+  printf '/nix/store/x\n' >"$dir/closures/x"
+  case $row in
+    expire) export FAKE_EXPIRE=1; printf 'l1\nl2\nl3\nl4\nl5\n' >"$dir/says-expire" ;;
+    dead) export FAKE_DEAD=1 ;;
+    referrers) export FAKE_REFERRERS=1; echo "error: x" >"$dir/says-referrers" ;;
+    closure) export FAKE_QUERY_FAILS=x; echo "error: x" >"$dir/says-closure" ;;
+    delete)
+      export FAKE_DELETE=1
+      echo "No generation with ID 7" >"$dir/says-expire"
+      printf '%s\n' "error: Cannot delete path '/nix/store/a' since it is still alive." \
+        "1 store paths deleted, 0.1 KiB freed" >"$dir/says-delete" ;;
+  esac
   run
-  [ "$code" = 0 ] || fail "$1 exits 0, not $code"
-  [ "$output" = "toolchain.sh: warning: removing old generations failed; the switch is done" ] || fail "$1 warns on standard error: $output"
-  [ -z "$stdout" ] || fail "$1 prints nothing on standard output: $stdout"
-}
-clean_up_fails FAKE_EXPIRE
-expect_calls "a failed expiry" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire"
-clean_up_fails FAKE_DEAD
-expect_calls "a failed dead-path list" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead"
-clean_up_fails FAKE_DELETE
-expect_calls "a failed delete" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead" "$(delete /nix/store/a)"
+  [ "$code" = 0 ] || fail "a failed $row exits 0, not $code"
+  [ -z "$stdout" ] || fail "a failed $row prints nothing on standard output: $stdout"
+  before=$(printf '%s\n' "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire")
+  case $row in
+    expire) said="$warned
+toolchain.sh: warning: l3
+toolchain.sh: warning: l4
+toolchain.sh: warning: l5"
+      expect_calls "a failed expiry" "$before" ;;
+    dead) said=$warned; expect_calls "a failed dead-path list" "$before" "$dead" ;;
+    referrers) said="$warned
+toolchain.sh: warning: error: x"
+      expect_calls "a failed referrers query" "$before" "$dead" "$(referrers /nix/store/a)" ;;
+    closure) said="$warned
+toolchain.sh: warning: error: x"
+      expect_calls "a failed closure query of the referrers" "$before" "$dead" "$(referrers /nix/store/a)" \
+        "$(closure /nix/store/x)" ;;
+    delete) said="$warned
+toolchain.sh: warning: No generation with ID 7
+toolchain.sh: warning: error: Cannot delete path '/nix/store/a' since it is still alive.
+toolchain.sh: warning: 1 store paths deleted, 0.1 KiB freed"
+      expect_calls "a failed delete" "$before" "$dead" "$(referrers /nix/store/a)" "$(closure /nix/store/x)" \
+        "$(delete /nix/store/a)" ;;
+  esac
+  [ "$output" = "$said" ] || fail "a failed $row warns with its last lines: $output"
+done
 
 exit $((failures > 0))

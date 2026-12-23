@@ -60,10 +60,24 @@ clean_up() {
   "$nix_store" --gc --print-dead >"$work/dead" || return 1
   sort -u "$work/held" >"$work/held.sorted" || return 1
   sort -u "$work/dead" >"$work/dead.sorted" || return 1
-  comm -12 "$work/held.sorted" "$work/dead.sorted" >"$work/remove" || return 1
+  comm -12 "$work/held.sorted" "$work/dead.sorted" >"$work/candidates" || return 1
+  [ -s "$work/candidates" ] || return 0
+  # Nix also refuses a dead path that a dead path left out of the call still refers to, such as
+  # a build never switched to: what those refer to stays.
+  xargs "$nix_store" -q --referrers-closure <"$work/candidates" >"$work/referrers" || return 1
+  sort -u "$work/referrers" | comm -23 - "$work/candidates" >"$work/blockers" || return 1
+  : >"$work/kept"
+  if [ -s "$work/blockers" ]; then
+    xargs "$nix_store" -qR <"$work/blockers" >"$work/kept" || return 1
+  fi
+  sort -u "$work/kept" | comm -23 "$work/candidates" - >"$work/remove" || return 1
   [ -s "$work/remove" ] || return 0
   nix store delete --stdin <"$work/remove" || return 1
 }
-if ! clean_up; then
-  echo "toolchain.sh: warning: removing old generations failed; the switch is done" >&2
+# drydock shows only the warning lines: the last lines of what failed go out as warnings.
+if ! clean_up 2>"$work/clean-up.err"; then
+  {
+    echo "toolchain.sh: warning: removing old generations failed; the switch is done"
+    tail -n 3 "$work/clean-up.err" | sed 's/^/toolchain.sh: warning: /'
+  } >&2
 fi
