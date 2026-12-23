@@ -143,6 +143,7 @@ fn a_made_item_leads_to_the_home_the_creation_read_from_the_store() {
             profiles: "base, private".to_owned(),
             state: "not checked".to_owned(),
             apps: Vec::new(),
+            ..ServerRow::default()
         }],
         note: None,
         defaults: None,

@@ -73,7 +73,8 @@ impl Mark {
 impl Screen {
     /// The row the mark is on, when the Cloud tab shows Home.
     pub fn selected(&self) -> Option<Selected> {
-        (matches!(self.page, Page::Home) && self.tab == Tab::Cloud).then(|| self.marked())
+        (matches!(self.page, Page::Home) && self.tab == Tab::Cloud && self.opened.is_none())
+            .then(|| self.marked())
     }
 
     // The row the mark is on among Home's rows, whatever is shown.

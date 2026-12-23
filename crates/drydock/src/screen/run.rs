@@ -22,8 +22,9 @@ use crate::toolchain_pin::MainPin;
 use crate::workdir::Workdir;
 
 use super::{
-    HeldItem, Home, Msg, Screen, Step, Wanted, Workers, create_worker, keep_action, list_action,
-    plan_action, plan_server, read_cloudflare_action, run_action, run_server, unlock_action,
+    HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers, create_worker, keep_action,
+    list_action, plan_action, plan_server, read_cloudflare_action, read_server_action, run_action,
+    run_server, unlock_action,
 };
 
 const TICK: Duration = Duration::from_millis(100);
@@ -248,6 +249,19 @@ fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wa
     });
 }
 
+// The read of a server's toolchain is made off the screen's thread: the login and ssh take their
+// time. A quit stops it.
+fn start_read_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, login: ServerLogin) {
+    let approvals = workers.approvals();
+    workers.spawn(move |cancel| {
+        let msg = match held.get(|| read_item(&client(&approvals, Some(&cancel)))) {
+            Ok(item) => read_server_action(&Runner::mac().with_cancel(&cancel), &item, &login),
+            Err(error) => Msg::ServerRead(login.server, Err(error)),
+        };
+        let _ = tx.send(msg);
+    });
+}
+
 // The credential is checked and kept off the screen's thread, as the first start is: curl and
 // 1Password take their time. A quit stops it.
 fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
@@ -359,6 +373,9 @@ pub fn run() -> Result<()> {
                 Step::RunMac(mac, plan) => {
                     stop = Arc::new(AtomicBool::new(false));
                     start_run_mac(&mut workers, tx.clone(), (mac, plan), stop.clone());
+                }
+                Step::ReadServer(login) => {
+                    start_read_server(&mut workers, tx.clone(), held.clone(), login)
                 }
             }
         }

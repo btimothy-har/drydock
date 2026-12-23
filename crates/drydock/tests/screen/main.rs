@@ -19,6 +19,7 @@ mod pick;
 mod prepare_row;
 mod scrolling;
 mod select;
+mod server_page;
 mod storage;
 mod tabs;
 mod toolchain;

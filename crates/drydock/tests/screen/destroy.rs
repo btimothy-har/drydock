@@ -36,6 +36,7 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
                 state: "ok".to_owned(),
             })
             .collect(),
+        ..ServerRow::default()
     }
 }
 

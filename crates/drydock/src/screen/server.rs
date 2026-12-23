@@ -1,0 +1,205 @@
+//! The page of one server, opened with Enter on its row of Cloud: what the list has no room for.
+//! It is a view over Cloud's Home, so whatever goes back to Home while it is open comes back to
+//! it; each key that brings it into view reads the server's toolchain again.
+
+use crossterm::event::KeyCode;
+use drydock_core::paths::ADMIN_USER;
+use drydock_core::types::{DeployKey, ServerName};
+
+use crate::engine::Installed;
+use crate::toolchain_pin::date_of;
+
+use super::draw::{TEXT_WIDTH, broken, kind_word, right_aligned, rule, table_row, wrapped};
+use super::local::row;
+use super::scroll::Scroll;
+use super::{Msg, Page, Screen, Selected, Step, Tab};
+
+/// What the read of a server's toolchain logs in to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerLogin {
+    pub server: ServerName,
+    /// `<name>.<tailnet>`.
+    pub host: String,
+    /// The host key the server's record holds.
+    pub host_key: Option<DeployKey>,
+}
+
+enum Read {
+    Reading,
+    Unreachable,
+    /// `None`: no toolchain switch has ended well on the server.
+    Done(Option<Installed>),
+}
+
+pub(super) struct ServerPage {
+    name: ServerName,
+    read: Read,
+    scroll: Scroll,
+}
+
+const BAR: &str = "Esc back   a add app   t toolchain   D destroy   q quit";
+
+impl Screen {
+    /// Whether Cloud shows the server page.
+    pub(super) fn server_shown(&self) -> bool {
+        self.tab == Tab::Cloud && matches!(self.page, Page::Home) && self.opened.is_some()
+    }
+
+    pub(super) fn open_server(&mut self, name: ServerName) {
+        self.opened = Some(ServerPage {
+            name,
+            read: Read::Reading,
+            scroll: Scroll::default(),
+        });
+    }
+
+    /// The page closes once Home holds no server of its name: a destroy, or a reload.
+    pub(super) fn close_gone(&mut self) {
+        if let Some(page) = &self.opened
+            && !self
+                .home
+                .servers
+                .iter()
+                .any(|s| s.name == page.name.as_str())
+        {
+            self.opened = None;
+        }
+    }
+
+    /// A new read of the open server; with no tailnet known there is nothing to log in to.
+    pub(super) fn read_server(&mut self) -> Step {
+        let Some(page) = &mut self.opened else {
+            return Step::Stay;
+        };
+        let (Some(tailnet), Some(row)) = (
+            &self.home.tailnet,
+            (self.home.servers.iter()).find(|s| s.name == page.name.as_str()),
+        ) else {
+            page.read = Read::Unreachable;
+            return Step::Stay;
+        };
+        page.read = Read::Reading;
+        Step::ReadServer(ServerLogin {
+            server: page.name.clone(),
+            host: format!("{}.{tailnet}", page.name),
+            host_key: row.host_key.clone(),
+        })
+    }
+
+    /// The keys of the bar; `a`, `t` and `D` are the server row's, on which the mark stays.
+    pub(super) fn server_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let Some(page) = &self.opened else {
+            return Step::Stay;
+        };
+        match (code, letter) {
+            (KeyCode::Esc, _) => {
+                self.opened = None;
+                Step::Stay
+            }
+            (_, Some('q')) => Step::Quit,
+            (_, Some('a' | 't' | 'D')) if self.marked() == Selected::Server(page.name.clone()) => {
+                self.home_key(code, letter)
+            }
+            _ => {
+                let total = self.server_body().len();
+                if let Some(page) = &mut self.opened {
+                    page.scroll.key(code, letter, total);
+                }
+                Step::Stay
+            }
+        }
+    }
+
+    /// A read of the open server is heard; any other message goes on.
+    pub(super) fn server_on(&mut self, msg: Msg) -> Option<Msg> {
+        let Msg::ServerRead(name, read) = msg else {
+            return Some(msg);
+        };
+        if let Some(page) = self.opened.as_mut().filter(|page| page.name == name) {
+            page.read = match read {
+                Ok(found) => Read::Done(found),
+                Err(_) => Read::Unreachable,
+            };
+        }
+        None
+    }
+
+    /// The header, the rows and the bar of the open page.
+    pub(super) fn server_page(&self) -> Option<(String, Vec<String>, String)> {
+        let page = self.opened.as_ref()?;
+        let state = (self.home.servers.iter())
+            .find(|s| s.name == page.name.as_str())
+            .map_or("", |s| s.state.as_str());
+        let header = right_aligned(&format!(" drydock ─ server \"{}\"", page.name), state);
+        let mut rows = vec![rule()];
+        rows.extend(page.scroll.window(self.server_body(), true));
+        Some((header, rows, BAR.to_owned()))
+    }
+
+    // What the page holds under its rule, before it is scrolled.
+    fn server_body(&self) -> Vec<String> {
+        let Some(page) = &self.opened else {
+            return Vec::new();
+        };
+        let Some(server) = (self.home.servers.iter()).find(|s| s.name == page.name.as_str()) else {
+            return Vec::new();
+        };
+        let volume = (self.home.volumes.iter())
+            .find(|v| v.server.as_deref() == Some(server.name.as_str()))
+            .map_or("none".to_owned(), |v| {
+                format!("{} · {} GB · {}", v.name, v.size_gb, kind_word(v.kind))
+            });
+        let mut rows = Vec::new();
+        rows.extend(row(
+            "MACHINE",
+            &format!("{} · {}", server.region, server.size),
+        ));
+        rows.extend(row("login", &format!("ssh {ADMIN_USER}@{}", server.name)));
+        rows.extend(row("volume", &volume));
+        rows.push(String::new());
+        let (head, versions) = match &page.read {
+            Read::Reading => ("reading …".to_owned(), Some("reading …".to_owned())),
+            Read::Unreachable => {
+                let said = "could not be reached".to_owned();
+                (said.clone(), Some(said))
+            }
+            Read::Done(None) => ("not installed".to_owned(), None),
+            Read::Done(Some(installed)) => (
+                installed
+                    .at
+                    .as_ref()
+                    .map_or_else(|| "installed".to_owned(), |at| format!("installed {at}")),
+                Some((installed.nixpkgs_date).map_or_else(|| "unknown".to_owned(), date_of)),
+            ),
+        };
+        rows.extend(row("TOOLCHAIN", &head));
+        rows.extend(row("profiles", &server.profiles));
+        let packages = match server.packages.as_str() {
+            "" => "none",
+            listed => listed,
+        };
+        rows.extend(row("extra packages", packages));
+        if let Some(versions) = versions {
+            rows.extend(row("versions", &versions));
+        }
+        rows.push(String::new());
+        rows.push(table_row("APPS", "ADDRESS", "PORT", "STATE"));
+        if server.apps.is_empty() {
+            rows.push("  No apps yet.".to_owned());
+        }
+        for app in &server.apps {
+            rows.push(table_row(
+                &app.name,
+                &app.address,
+                &app.port.to_string(),
+                &app.state,
+            ));
+        }
+        if let Some(note) = &self.home.note {
+            rows.push(String::new());
+            let lines = wrapped(&broken(note, TEXT_WIDTH), TEXT_WIDTH);
+            rows.extend(lines.iter().map(|line| format!("  {line}")));
+        }
+        rows
+    }
+}

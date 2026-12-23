@@ -188,10 +188,7 @@ pub fn plan_page(bar: &str) -> String {
 #[test]
 fn n_on_home_opens_an_empty_form_and_nowhere_else() {
     let mut on_home = unlocked();
-    assert_eq!(
-        rows(&on_home, 80, 24)[23],
-        "  Tab local   n new server   q quit"
-    );
+    assert_eq!(rows(&on_home, 80, 24)[23], "  Tab local   n new   q quit");
     let mut unlocking = unlock();
     let home = text(&on_home);
     for chord in [

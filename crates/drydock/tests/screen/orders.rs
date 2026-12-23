@@ -9,6 +9,7 @@ use drydock::engine::event::{Ending, Event};
 use drydock::screen::{Home, Msg, Screen, ServerRow, Step};
 use drydock::vendor::Check;
 use drydock_core::error::Error;
+use drydock_core::types::Hostname;
 
 use super::new_server::orchard_plan;
 use super::*;
@@ -99,6 +100,8 @@ enum Where {
     // says how it ended.
     Running,
     Ended,
+    // The server page, opened with Enter on the server's row.
+    Server,
 }
 
 // What the store give: one server, which Home shows only once they have been read.
@@ -111,8 +114,10 @@ fn orchard() -> Home {
             profiles: "base, private".to_owned(),
             state: "not checked".to_owned(),
             apps: Vec::new(),
+            ..ServerRow::default()
         }],
         note: None,
+        tailnet: Some(Hostname::try_from("example-tailnet.ts.net".to_owned()).unwrap()),
         defaults: None,
         ..Home::default()
     }
@@ -135,6 +140,7 @@ fn ran_home() -> Home {
         profiles: "base, private".to_owned(),
         state: "not checked".to_owned(),
         apps: Vec::new(),
+        ..ServerRow::default()
     });
     home
 }
@@ -171,6 +177,8 @@ fn place(rows: &[String]) -> Where {
         } else {
             Where::Plan
         }
+    } else if rows[0].starts_with(" drydock ─ server \"") {
+        Where::Server
     } else {
         assert!(rows[0].contains("vault"), "{rows:?}");
         Where::Home
@@ -423,6 +431,8 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         (Where::Ended, Where::Home) => {
             *last == Ev::Q || (*last == Ev::Enter && was_run.ending == Some(Ending::Done))
         }
+        (Where::Home, Where::Server) => *last == Ev::Enter,
+        (Where::Server, Where::Home) => *last == Ev::Esc,
         _ => false,
     };
     assert!(moved, "{events:?}: {was:?} to {now:?}");
@@ -483,6 +493,11 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
     assert_eq!(
         matches!(step, Step::Stop),
         was == Where::Running && *last == Ev::Y && was_run.stop == Stopping::Asking,
+        "{events:?}"
+    );
+    assert_eq!(
+        matches!(step, Step::ReadServer(_)),
+        was != Where::Server && now == Where::Server,
         "{events:?}"
     );
     // Leaving the form, the plan or the run returns to the Home it left, with the rows of the
@@ -579,6 +594,7 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
         Step::ReadMac | Step::PlanMac(_) | Step::RunMac(..) => {
             unreachable!("these orders never open Local")
         }
+        Step::ReadServer(_) => {}
     }
     // Ctrl-c quits, except on a run that is not over: there the first press asks whether to stop
     // and no press quits, since a step always finishes.
