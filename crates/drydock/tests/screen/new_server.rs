@@ -450,6 +450,96 @@ fn on_profiles_row() -> Screen {
 const CHOOSE_BAR: &str = "Tab next field   Enter/Space choose profiles   Esc cancel";
 
 #[test]
+fn the_profiles_row_starts_as_base_and_private_and_its_bar_names_the_key() {
+    let screen = on_profiles_row();
+
+    let shown = rows(&screen, 80, 24);
+
+    assert_eq!(shown[6], "  Profiles  base, private");
+    assert_eq!(shown[23], format!("  {CHOOSE_BAR}"));
+}
+
+#[test]
+fn enter_or_space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
+    for opener in [key(KeyCode::Enter), press(' ')] {
+        let mut screen = on_profiles_row();
+
+        assert!(is_stay(screen.key(opener)), "{opener:?}");
+
+        let shown = rows(&screen, 80, 24);
+        assert_eq!(shown[0], " drydock ─ profiles of the new server");
+        assert_eq!(
+            shown[2],
+            "  Space turns a profile on or off; Enter keeps them for the new server."
+        );
+        assert_eq!(shown[4], "> [x] base          always on");
+        assert_eq!(shown[8], "  [x] private       always on");
+        assert_eq!(
+            shown[23],
+            "  Up/Down move   Space on/off   Enter keep   Esc back"
+        );
+        screen.key(press(' '));
+        assert_eq!(rows(&screen, 80, 24)[4], shown[4]);
+    }
+}
+
+#[test]
+fn enter_on_the_list_comes_back_to_the_form_with_the_row_showing_the_choice() {
+    let mut screen = on_profiles_row();
+    screen.key(key(KeyCode::Enter));
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+
+    assert!(is_stay(screen.key(key(KeyCode::Enter))));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[0], " drydock ─ new server");
+    assert_eq!(shown[6], "  Profiles  base, private, desk");
+}
+
+#[test]
+fn esc_on_the_list_comes_back_to_the_form_unchanged() {
+    let mut screen = on_profiles_row();
+    let before = text(&screen);
+    screen.key(key(KeyCode::Enter));
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+
+    assert!(is_stay(screen.key(key(KeyCode::Esc))));
+
+    assert_eq!(text(&screen), before);
+}
+
+#[test]
+fn the_form_submits_the_chosen_profiles_and_with_no_choice_none() {
+    let mut screen = on_profiles_row();
+    screen.key(key(KeyCode::Enter));
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(press(' '));
+    screen.key(key(KeyCode::Enter));
+    screen.key(key(KeyCode::Tab));
+
+    let step = screen.key(key(KeyCode::Enter));
+
+    let Step::PlanServer(Action::New { profiles, .. }) = step else {
+        panic!("{step:?}")
+    };
+    assert_eq!(profiles, Some(vec![drydock_core::types::Profile::Desk]));
+    let mut untouched = on_profiles_row();
+    untouched.key(key(KeyCode::Tab));
+    let step = untouched.key(key(KeyCode::Enter));
+    assert!(
+        matches!(step, Step::PlanServer(asked) if asked == action("orchard", Some("sgp"), None))
+    );
+}
+
+#[test]
 fn the_messages_of_the_unlock_and_creation_workers_change_neither_the_planning_page_nor_the_plan() {
     for (case, mut screen) in [("planning", asked()), ("plan", planned(orchard_plan()))] {
         let before = text(&screen);

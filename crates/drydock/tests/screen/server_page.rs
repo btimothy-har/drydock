@@ -13,7 +13,8 @@ use super::home::{HEADER, app, server, shown, volume};
 use super::new_server::orchard_plan;
 use super::*;
 
-const PAGE_BAR: &str = "Esc back   a add app   u update toolchain   D destroy   q quit";
+const PAGE_BAR: &str =
+    "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
 const SCROLL_KEYS: &str = "Up/Down or j/k, PgUp/PgDn scroll";
