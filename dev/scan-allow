@@ -53,3 +53,6 @@ address crates/drydock/tests/engine_mac.rs 100.64.0.1
 address crates/drydock/tests/engine_mac.rs 100.63.255.255
 address crates/drydock/tests/engine_mac.rs 100.128.0.1
 address crates/drydock/tests/engine_mac.rs 10.64.0.1
+
+# The sign-off GitHub puts in every Dependabot commit message.
+email * support@github.com

@@ -1,0 +1,34 @@
+version: 2
+
+# Weekly, grouped. The 5-day cooldown matches
+# dev/check-crate-age.sh for the crates Dependabot bumps; a newer crate that a bump pulls in can
+# still fail it, and the pull request then waits for the next run.
+updates:
+  # serde and serde_json are pinned exactly in drydock-core and again in the crates that depend on
+  # it by path, so they must move in all three together: one pull request for each. The other
+  # crates move together in one pull request for each directory.
+  - package-ecosystem: cargo
+    directories:
+      - /crates/drydock
+      - /crates/drydock-core
+      - /crates/drydock-server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      shared:
+        patterns: ["serde", "serde_json"]
+        group-by: dependency-name
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      actions:
+        patterns: ["*"]
