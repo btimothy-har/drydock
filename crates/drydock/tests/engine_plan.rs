@@ -47,7 +47,7 @@ fn a_plan_of_a_new_server_creates_it_waits_for_it_logs_in_installs_the_program_a
             step(
                 Account::Server,
                 Verb::Install,
-                "toolchain: base, private · packages of 17 Dec",
+                "toolchain: base, private · versions from 17 Dec",
                 None,
             ),
             step(Account::OnePassword, Verb::Record, "server: orchard", None),

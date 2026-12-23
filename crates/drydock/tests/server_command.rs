@@ -28,7 +28,7 @@ const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     2. Tailscale wait orchard joins tailnet\n\
     3. orchard check admin login\n\
     4. orchard install drydock-server\n\
-    5. orchard install toolchain: base, private · packages of 17 Dec\n\
+    5. orchard install toolchain: base, private · versions from 17 Dec\n\
     6. 1Password record server: orchard\n\
     Undo: drydock server destroy orchard\n";
 
@@ -394,7 +394,7 @@ fn a_toolchain_dry_run_prints_its_plan_as_lines_or_json_and_switches_nothing() {
     assert_eq!(done, Ok(()));
     assert_eq!(
         text,
-        "Toolchain of server orchard\n1. orchard check toolchain: base, private · packages of 17 Dec (unchanged)\n"
+        "Toolchain of server orchard\n1. orchard check toolchain: base, private · versions from 17 Dec (unchanged)\n"
     );
     let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(rows["steps"][0]["account"], "server");
@@ -413,7 +413,7 @@ fn a_yes_runs_the_plan_and_prints_each_step_and_how_to_log_in() {
         2/6 Tailscale wait orchard joins tailnet\n2/6 done\n\
         3/6 orchard check admin login\n3/6 done\n\
         4/6 orchard install drydock-server\n4/6 done\n\
-        5/6 orchard install toolchain: base, private · packages of 17 Dec\n5/6 done\n\
+        5/6 orchard install toolchain: base, private · versions from 17 Dec\n5/6 done\n\
         6/6 1Password record server: orchard\n6/6 done\n\
         note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert_eq!(out, format!("{PLAN}{steps}"));

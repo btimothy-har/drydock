@@ -94,14 +94,14 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
         first.steps,
         [switch(
             Verb::Install,
-            "toolchain: base, private · packages of 17 Dec"
+            "toolchain: base, private · versions from 17 Dec"
         )]
     );
     assert_eq!(
         again.steps,
         [switch(
             Verb::Check,
-            "toolchain: base, private · packages of 17 Dec (unchanged)"
+            "toolchain: base, private · versions from 17 Dec (unchanged)"
         )]
     );
     let [record, change] = changed.plan.steps.as_slice() else {
@@ -116,7 +116,7 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
         switch(
             Verb::Change,
             &format!(
-                "toolchain: base, private, desk · packages of 17 Dec ({})",
+                "toolchain: base, private, desk · versions from 17 Dec ({})",
                 ids(&before, &apps.world.recorded("marker"))
             )
         )
@@ -142,20 +142,20 @@ fn a_server_switches_to_mains_pin_whichever_day_it_holds_and_keeps_its_own_when_
             "an older pin",
             NOV_29,
             Some(MAIN_DATE),
-            "packages of 17 Dec ({ids}; now 29 Nov)".to_owned(),
+            "versions from 17 Dec ({ids}; was 29 Nov)".to_owned(),
         ),
         (
             "a newer pin main has since reverted",
             MAIN_DATE,
             Some(NOV_29),
-            "packages of 29 Nov ({ids}; now 17 Dec)".to_owned(),
+            "versions from 29 Nov ({ids}; was 17 Dec)".to_owned(),
         ),
         (
             "main out of reach",
             recent,
             None,
             format!(
-                "packages of {recent_day} (unchanged; main could not be reached: kept the newest known)"
+                "versions from {recent_day} (unchanged; main could not be reached: kept the newest known)"
             ),
         ),
     ];
@@ -613,7 +613,7 @@ fn a_new_server_records_its_lists_and_switches_its_toolchain_before_the_record()
         rows[rows.len() - 2],
         switch(
             Verb::Install,
-            "toolchain: base, private, desk · packages of 17 Dec"
+            "toolchain: base, private, desk · versions from 17 Dec"
         )
     );
     let record = world.row().unwrap().record;
@@ -649,7 +649,7 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
             rows[rows.len() - 2],
             switch(
                 Verb::Install,
-                "toolchain: base, private · packages of 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)"
+                "toolchain: base, private · versions from 17 Dec (left as it is if the server holds one: drydock toolchain orchard changes it)"
             ),
             "{case}"
         );
