@@ -96,14 +96,15 @@ fn the_marker_names_a_switch_only_once_it_ended_well() {
 #[test]
 fn the_marker_reads_as_its_text_and_its_trees_lock_or_as_nothing_where_none_was_written() {
     for (case, marker, lock, read) in [
-        ("written", "tree\nvalues\n", "{}\n", "tree\nvalues\n{}\n"),
-        ("written, no lock", "tree\nvalues\n", "", "tree\nvalues\n"),
-        ("never written", "", "{}\n", ""),
+        ("written", Some("tree\nvalues\n"), "{}\n", "tree\nvalues\n{}\n"),
+        ("written, no lock", Some("tree\nvalues\n"), "", "tree\nvalues\n"),
+        ("never written", None, "{}\n", ""),
+        ("written empty", Some(""), "{}\n", ""),
     ] {
         let standins = Standins::new();
         let state = standins.dir.join(".local/state/drydock");
         fs::create_dir_all(state.join("toolchain")).unwrap();
-        if !marker.is_empty() {
+        if let Some(marker) = marker {
             fs::write(state.join("toolchain.applied"), marker).unwrap();
         }
         if !lock.is_empty() {

@@ -169,7 +169,7 @@ pub fn purge_cmd(app: &AppName, serial: Option<&DiskSerial>) -> RemoteCmd {
 /// there.
 pub fn toolchain_marker_cmd() -> RemoteCmd {
     RemoteCmd::literal(
-        "sh -c 'd=\"$HOME/.local/state/drydock\"; cat \"$d/toolchain.applied\" 2>/dev/null && cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
+        "sh -c 'd=\"$HOME/.local/state/drydock\"; [ -s \"$d/toolchain.applied\" ] && cat \"$d/toolchain.applied\" 2>/dev/null && cat \"$d/toolchain/flake.lock\" 2>/dev/null; exit 0'",
     )
 }
 
