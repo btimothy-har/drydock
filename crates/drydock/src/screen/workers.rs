@@ -36,7 +36,14 @@ impl Workers {
         self.zones.clone()
     }
 
-    /// The read of main's toolchain pin, which every plan and run of the screen shares.
+    /// A fresh read of main's toolchain pin for a plan, kept for the run that follows it: a
+    /// screen left open reads main again at each plan, never a pin of days before.
+    pub fn plan_main_pin(&mut self) -> MainPin {
+        self.main_pin = MainPin::default();
+        self.main_pin.clone()
+    }
+
+    /// The read of main the last plan made, which its run shares.
     pub fn main_pin(&self) -> MainPin {
         self.main_pin.clone()
     }

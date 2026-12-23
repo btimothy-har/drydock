@@ -71,7 +71,7 @@ fn start_unlock(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem) {
 // What a plan and a run need: the engine, and the store and the vault Home is read from again. A
 // plan runs on a runner that a quit cancels; a run is never cut halfway, and the screen does not
 // quit until it is over. The engine's own 1Password clients share the approvals the screen counts,
-// its public addresses share what Cloudflare said lately in `zones`, and its toolchains share the
+// its public addresses share what Cloudflare said lately in `zones`, and a plan and its run share
 // one read of main's pin in `main_pin`.
 fn with_engine(
     cancel: &Cancel,
@@ -102,7 +102,7 @@ fn with_engine(
 fn start_plan(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, action: Action) {
     let approvals = workers.approvals();
     let zones = workers.zones();
-    let main_pin = workers.main_pin();
+    let main_pin = workers.plan_main_pin();
     workers.spawn(move |cancel| {
         let op = client(&approvals, Some(&cancel));
         let mut send = |msg| {

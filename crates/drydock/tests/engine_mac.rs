@@ -22,6 +22,7 @@ use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Engine, Mac};
 use drydock::op::Item;
+use drydock::screen::Workers;
 use drydock::store::{OnePasswordStore, Store, Want};
 use drydock::toolchain_pin::date_of;
 use drydock::workdir::Workdir;
@@ -495,6 +496,22 @@ fn a_plan_and_its_run_on_one_engine_read_main_once_over_https_alone() {
         "--disable --silent --fail --proto =https --max-time 20 --max-filesize 1000000 \
          https://raw.githubusercontent.com/btimothy-har/drydock/main/toolchain/flake.lock\n"
     );
+}
+
+#[test]
+fn a_screen_reads_main_again_at_each_plan_and_its_run_shares_the_read_of_its_plan() {
+    let rig = rig();
+    let mut workers = Workers::new();
+    let mac = mac(None, None);
+    let first = rig.engine().with_main_pin(workers.plan_main_pin());
+    first.plan_mac(&mac).unwrap();
+    let second = rig.engine().with_main_pin(workers.plan_main_pin());
+    let plan = second.plan_mac(&mac).unwrap();
+
+    let run = rig.engine().with_main_pin(workers.main_pin());
+    run.run_mac(&mac, &plan, &mut |_| {}, &|| false).unwrap();
+
+    assert_eq!(rig.recorded("lock-reads").lines().count(), 2);
 }
 
 #[test]
