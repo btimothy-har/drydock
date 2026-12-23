@@ -40,9 +40,6 @@ impl Cloudflare {
     }
 }
 
-// What the store alone can say about a server or an app: its state is not checked live.
-const NOT_CHECKED: &str = "not checked";
-
 impl Home {
     /// The servers and volumes of `snapshot`, with `vault` saying where they were read from.
     pub fn from_snapshot(snapshot: &Snapshot, vault: &str) -> Home {
@@ -56,7 +53,7 @@ impl Home {
                     name: name.to_string(),
                     address: format!("region {}, size {}", record.region, record.size),
                     profiles: applied(record),
-                    state: NOT_CHECKED.to_owned(),
+                    state: String::new(),
                     apps: record
                         .apps
                         .iter()
@@ -117,7 +114,6 @@ fn app_row(name: &impl Display, app: &App, tailnet: Option<&impl Display>) -> Ap
         name: name.to_string(),
         address: public.or(private).unwrap_or_default(),
         port: app.port,
-        state: NOT_CHECKED.to_owned(),
     }
 }
 

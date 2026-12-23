@@ -21,14 +21,12 @@ fn home_of(servers: Servers) -> Home {
         name: name.to_owned(),
         address: "sgp 2 GB".to_owned(),
         profiles: profiles(&["base", "private"]),
-        state: "ok".to_owned(),
         apps: apps
             .iter()
             .map(|app| AppRow {
                 name: (*app).to_owned(),
                 address: "public   x.example.test".to_owned(),
                 port: Port::try_from(18080).unwrap(),
-                state: "ok".to_owned(),
             })
             .collect(),
         ..ServerRow::default()
@@ -79,7 +77,7 @@ fn spare() -> Home {
 /// is gone.
 fn harbor() -> Home {
     let mut home = orchard();
-    (home.servers).push(home::server("harbor", "machine ok", Vec::new()));
+    (home.servers).push(home::server("harbor", Vec::new()));
     (home.volumes).extend([
         home::volume("lost", 40, Performance, Some("instance inst-1")),
         home::volume("old", 40, Performance, Some("gone")),
@@ -470,11 +468,11 @@ fn nothing_is_selected_off_the_cloud_tabs_home() {
 
 // The rows of HARBOR_AND_ORCHARD as drawn when the mark is not on them.
 const ROWS: [&str; 6] = [
-    "  harbor            sgp 2 GB                                         ok",
+    "  harbor            sgp 2 GB                                         offline",
     "                    base, private",
-    "   ├ lantern        public   x.example.test               18080      ok",
-    "   └ tally          public   x.example.test               18080      ok",
-    "  orchard           sgp 2 GB                                         ok",
+    "   ├ lantern        public   x.example.test               18080",
+    "   └ tally          public   x.example.test               18080",
+    "  orchard           sgp 2 GB                                         offline",
     "                    base, private",
 ];
 

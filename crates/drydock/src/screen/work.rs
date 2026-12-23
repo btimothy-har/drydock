@@ -50,6 +50,24 @@ pub fn read_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> 
     Msg::ServerRead(login.read, read)
 }
 
+/// Whether `login`'s server answers the admin login, with the host key on record: exactly one
+/// `Msg::ServerChecked`, and one ssh call.
+pub fn check_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
+    let online = item
+        .field("admin key")
+        .and_then(|key| {
+            Login::start(
+                runner,
+                key,
+                &login.host,
+                login.host_key.as_ref(),
+                READ_WINDOW,
+            )
+        })
+        .is_ok_and(|admin| Remote::new(&admin).answers());
+    Msg::ServerChecked(login.read, login.server.clone(), online)
+}
+
 /// The rows of `wanted`, read from Vultr with the operator item's key.
 pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<Listed>> {
     let key = item.field("vultr api key")?;

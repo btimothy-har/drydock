@@ -34,9 +34,9 @@ const READING: [&str; 14] = [
     "  extra packages    none",
     "  versions          reading …",
     "",
-    "  APPS              ADDRESS                               PORT       STATE",
-    "  tally             private  tally.example-tailnet.ts.net 18080      ok",
-    "  lantern           public   lantern.example.test         18081      ok",
+    "  APPS              ADDRESS                               PORT",
+    "  tally             private  tally.example-tailnet.ts.net 18080",
+    "  lantern           public   lantern.example.test         18081",
 ];
 
 fn reading_page() -> String {
@@ -51,7 +51,6 @@ fn name(name: &str) -> ServerName {
 fn orchard() -> Home {
     let mut orchard = server(
         "orchard",
-        "machine ok",
         vec![
             app("tally", "private  tally.example-tailnet.ts.net", 18080),
             app("lantern", "public   lantern.example.test", 18081),
@@ -161,7 +160,7 @@ fn enter_on_a_marked_server_opens_its_page_reading_and_asks_for_a_read_of_it() {
 fn the_toolchain_block_says_what_the_read_found() {
     let profiles = "  profiles          base, private, runtime";
     let packages = "  extra packages    none";
-    let apps = "  APPS              ADDRESS                               PORT       STATE";
+    let apps = "  APPS              ADDRESS                               PORT";
     // (case, what the read answered, rows 6 to 10)
     let table = [
         (
@@ -271,7 +270,7 @@ fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
     assert_eq!(first[2..12], READING[2..12]);
     assert_eq!(
         first[12..21].first().map(String::as_str),
-        Some("  a01               public   x.example.test               18080      ok")
+        Some("  a01               public   x.example.test               18080")
     );
     assert_eq!(first[21], format!("  3 more below   {SCROLL_KEYS}"));
     // (key, row 2, row 21)
@@ -306,7 +305,7 @@ fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
     }
     assert_eq!(
         rows(&screen, 80, 24)[20],
-        "  a12               public   x.example.test               18080      ok"
+        "  a12               public   x.example.test               18080"
     );
 
     // A read that leaves no versions row leaves one row fewer: the page still shows its end.
@@ -316,7 +315,7 @@ fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
     assert_eq!(shown[21], format!("  2 more above   {SCROLL_KEYS}"));
     assert_eq!(
         shown[20],
-        "  a12               public   x.example.test               18080      ok"
+        "  a12               public   x.example.test               18080"
     );
 }
 
@@ -451,7 +450,7 @@ fn a_refused_plan_comes_back_to_the_page_with_its_note_and_no_new_read() {
 fn the_pages_keys_act_on_its_server_after_a_reload_puts_another_before_it() {
     let mut screen = opened(orchard());
     let mut reloaded = orchard();
-    let birch = server("birch", "machine ok", vec![]);
+    let birch = server("birch", vec![]);
     reloaded.servers.insert(0, birch);
     screen.on(Msg::Reloaded(reloaded));
 

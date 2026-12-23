@@ -112,7 +112,6 @@ fn orchard() -> Home {
             name: "orchard".to_owned(),
             address: "sgp vc2-1c-2gb".to_owned(),
             profiles: profiles(&["base", "private"]),
-            state: "not checked".to_owned(),
             apps: Vec::new(),
             ..ServerRow::default()
         }],
@@ -138,7 +137,6 @@ fn ran_home() -> Home {
         name: "harbor".to_owned(),
         address: "sgp vc2-1c-2gb".to_owned(),
         profiles: profiles(&["base", "private"]),
-        state: "not checked".to_owned(),
         apps: Vec::new(),
         ..ServerRow::default()
     });

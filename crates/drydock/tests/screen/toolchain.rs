@@ -17,7 +17,6 @@ fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing(
     let orchard = || {
         home(vec![server(
             "orchard",
-            "ok",
             vec![app("tally", "private", 18080)],
         )])
     };
@@ -64,7 +63,7 @@ fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing(
 
 #[test]
 fn a_toolchain_run_whose_switch_failed_after_its_record_says_it_saved_so_far() {
-    let mut screen = home(vec![server("orchard", "ok", Vec::new())]);
+    let mut screen = home(vec![server("orchard", Vec::new())]);
     screen.key(press('u'));
     screen.on(Msg::ServerPlanned(Ok(Plan {
         title: "Toolchain of server orchard".to_owned(),

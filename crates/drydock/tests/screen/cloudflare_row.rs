@@ -224,7 +224,7 @@ fn a_long_list_of_domains_is_cut_like_the_tables() {
 #[test]
 fn domains_leave_a_long_server_table_its_rows_and_keep_three_of_their_own() {
     let servers = (0..8)
-        .map(|i| server(&format!("s{i}"), "ok", Vec::new()))
+        .map(|i| server(&format!("s{i}"), Vec::new()))
         .collect();
     let mut screen = home(servers);
     heard(

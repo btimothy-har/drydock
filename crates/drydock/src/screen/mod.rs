@@ -4,6 +4,7 @@
 //! to it; `run` is the terminal around it.
 
 mod agent;
+mod check;
 mod cloudflare_page;
 mod draw;
 mod draw_plan_run;
@@ -23,12 +24,13 @@ mod volume_form;
 mod work;
 mod workers;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{DeployKey, Hostname, Port, Profile, VolumeKind, Zone};
+use drydock_core::types::{DeployKey, Hostname, Port, Profile, ServerName, VolumeKind, Zone};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
@@ -54,8 +56,8 @@ pub use server::ServerLogin;
 use server::ServerPage;
 use volume_form::VolumeForm;
 pub use work::{
-    create_action, create_worker, keep_action, list_action, plan_action, plan_server,
-    read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
+    check_server_action, create_action, create_worker, keep_action, list_action, plan_action,
+    plan_server, read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
 };
 pub use workers::Workers;
 
@@ -126,7 +128,6 @@ pub struct AppRow {
     pub name: String,
     pub address: String,
     pub port: Port,
-    pub state: String,
 }
 
 /// What the workers (unlock, first start, plan, run and pick list) tell the screen.
@@ -179,6 +180,9 @@ pub enum Msg {
     /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`):
     /// `None` when no switch ended well there.
     ServerRead(u64, Result<Option<Installed>>),
+    /// Whether a server answered a login, with the check's number (`ServerLogin::read`) and the
+    /// server it was for.
+    ServerChecked(u64, ServerName, bool),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
@@ -304,6 +308,12 @@ pub struct Screen {
     opened: Option<ServerPage>,
     /// How many reads of a server were asked; the last one's number is the open page's.
     server_reads: u64,
+    /// The number of the newest check of each server of Home, by name.
+    checks: HashMap<String, u64>,
+    /// How many checks of a server were asked; the number of the last is the newest.
+    server_checks: u64,
+    /// The logins of the checks `take_checks` has not handed out.
+    due: Vec<ServerLogin>,
 }
 
 impl Screen {
@@ -322,6 +332,9 @@ impl Screen {
             cloudflare_reading: false,
             opened: None,
             server_reads: 0,
+            checks: HashMap::new(),
+            server_checks: 0,
+            due: Vec::new(),
         }
     }
 
@@ -341,7 +354,10 @@ impl Screen {
             }
             _ => {}
         }
-        let Some(msg) = self.local_on(msg).and_then(|msg| self.server_on(msg)) else {
+        let Some(msg) = (self.local_on(msg))
+            .and_then(|msg| self.server_on(msg))
+            .and_then(|msg| self.check_on(msg))
+        else {
             return;
         };
         match (&mut self.page, msg) {
@@ -349,11 +365,11 @@ impl Screen {
                 *seconds = Some(left.as_secs_f64().ceil() as u64);
             }
             (Page::Unlock(_), Msg::Unlocked(Ok(Some(home)))) => {
-                self.home = home;
+                self.set_home(home);
                 self.page = Page::Home;
             }
             (Page::Creating(_), Msg::Created(Ok(home))) => {
-                self.home = home;
+                self.set_home(home);
                 self.page = Page::Home;
             }
             (Page::Unlock(_), Msg::Unlocked(Ok(None))) => {
@@ -379,7 +395,7 @@ impl Screen {
                 Ok(None) => {}
                 Err(error) => agent::unreadable(&mut self.home, error),
             },
-            (Page::Home, Msg::Reloaded(home)) => self.home = home,
+            (Page::Home, Msg::Reloaded(home)) => self.set_home(home),
             (Page::Pick(pick), Msg::Listed(wanted, listed)) if pick.waits_for(&wanted) => {
                 if let Err(message) = pick.show(listed) {
                     self.leave_pick(Some(message));
@@ -420,7 +436,7 @@ impl Screen {
             (Page::Run(run), Msg::Tick(elapsed)) => run.tick(elapsed),
             (Page::Run(run), Msg::Ran(result)) if run.over.is_none() => {
                 if let Some(home) = run.ran(result) {
-                    self.home = home;
+                    self.set_home(home);
                 }
             }
             _ => {}

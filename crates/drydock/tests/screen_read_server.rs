@@ -9,7 +9,7 @@ mod support;
 use std::fs;
 
 use drydock::engine::Installed;
-use drydock::screen::{Msg, ServerLogin, read_server_action};
+use drydock::screen::{Msg, ServerLogin, check_server_action, read_server_action};
 use drydock_core::error::Result;
 use drydock_core::process::toolchain_installed_cmd;
 use drydock_core::types::{DeployKey, ServerName};
@@ -91,6 +91,29 @@ impl Server {
     fn recorded(&self, file: &str) -> Vec<String> {
         let text = self.fake.recorded(file).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
+    }
+}
+
+impl Server {
+    // What the check said, and the op calls made during it.
+    fn check(&self) -> (bool, usize) {
+        let item = operator_item_of(&self.fake);
+        let ssh = self.fake.script("ssh", SSH);
+        let agent = self.fake.script("ssh-agent", SSH_AGENT);
+        let add = self.fake.script("ssh-add", SSH_ADD);
+        let runner = runner_of(&[
+            ("DRYDOCK_SSH", ssh.as_path()),
+            ("DRYDOCK_SSH_AGENT", agent.as_path()),
+            ("DRYDOCK_SSH_ADD", add.as_path()),
+        ]);
+        let before = op_calls(&self.fake);
+        let Msg::ServerChecked(asked, server, online) =
+            check_server_action(&runner, &item, &login())
+        else {
+            panic!("the check answers with anything but its check");
+        };
+        assert_eq!((asked, server.as_str()), (7, "orchard"));
+        (online, op_calls(&self.fake) - before)
     }
 }
 
@@ -192,4 +215,22 @@ fn a_time_date_cannot_say_leaves_installed_without_it() {
             nixpkgs_date: Some(PINNED),
         })
     );
+}
+
+#[test]
+fn a_check_is_one_ssh_call_with_the_recorded_host_key_and_no_op_call_online_or_not() {
+    // An ssh that fails has status 255; a server that answers its probe, whatever it finds, is up.
+    for (case, status, online) in [("answers", 1, true), ("does not", 255, false)] {
+        let server = Server::new();
+        server.answers("", status);
+
+        let (answered, op_calls) = server.check();
+
+        assert_eq!(answered, online, "{case}");
+        let argv = server.recorded("ssh-argv");
+        assert_eq!(argv.iter().filter(|a| *a == "call").count(), 1, "{case}");
+        assert!(argv.contains(&"admin@orchard.example-tailnet.ts.net".to_owned()));
+        assert!(argv.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
+        assert_eq!(op_calls, 0, "{case}");
+    }
 }

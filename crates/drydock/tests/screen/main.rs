@@ -14,6 +14,7 @@ mod home;
 mod local;
 mod new_run;
 mod new_server;
+mod online;
 mod orders;
 mod pick;
 mod prepare_row;
