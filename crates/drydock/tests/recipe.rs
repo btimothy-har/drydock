@@ -21,11 +21,10 @@ const RECIPE_FILES: [&str; 10] = [
     "versions.tf",
 ];
 
-const VOLUME_RECIPE_FILES: [&str; 6] = [
+const VOLUME_RECIPE_FILES: [&str; 5] = [
     ".terraform.lock.hcl",
     "main.tf",
     "outputs.tf",
-    "pins.json",
     "variables.tf",
     "versions.tf",
 ];

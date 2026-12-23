@@ -1,6 +1,6 @@
 //! Embeds what the binary carries: the OpenTofu recipes of a server (`../../recipe/server`) and of
 //! a volume (`../../recipe/volume`), each the top-level files that tofu reads: the configuration,
-//! its templates, `pins.json` and the provider lock; their tests, their checks and their notes
+//! the provider lock and, where it has them, its templates and `pins.json`; their tests, their checks and their notes
 //! stay in the repository. And two trees, as `tree_walk` selects them: the server's
 //! (`../../server`, with its links followed) and the toolchain's (`../../toolchain`).
 

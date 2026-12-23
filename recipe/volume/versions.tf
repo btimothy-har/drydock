@@ -1,5 +1,4 @@
-# Exact provider version; it, with its release date, is also in pins.json (recipe/check-pins.sh
-# fails when the pin is not pinned to that version here, or is younger than 5 days).
+# Exact provider version. Dependabot updates it here and in .terraform.lock.hcl.
 terraform {
   required_version = ">= 1.8"
 
