@@ -108,6 +108,8 @@ The file is one JSON object. You can edit it, then run `drydock toolchain --loca
 
 drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it.
 
+On drydock's screen, the Local tab shows your Mac's toolchain as your Mac holds it: when it was installed, its profiles, extra packages and the date of its versions, your name and email in git, and whether the ssh server is on. The profiles and packages it shows are the file's: after a switch that didn't end well, they are what that switch asked for. Press `Tab` to open it; drydock reads your Mac each time, with no `op` call, so the tab works while 1Password is still unlocking or after it didn't. `t` runs `drydock toolchain --local` with the file's lists, and `p` picks the profiles from a list first. Both show the plan, wait for `y`, and go back to the Local tab when the run ends.
+
 ## Old versions
 
 Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used, and the links of old versions whose files are already gone. It never touches another account's files. If the removal fails, the switch still counts as done, and drydock shows the warning, with the last lines of what went wrong, as notes of the run.
