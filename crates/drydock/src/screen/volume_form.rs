@@ -25,6 +25,12 @@ pub enum Shape {
         servers: Vec<ServerName>,
         at: usize,
     },
+    /// The volume is any one Home lists; `gb` its new size as typed.
+    Grow {
+        name: VolumeName,
+        volume: VolumeRow,
+        gb: String,
+    },
 }
 
 pub struct VolumeForm {
@@ -83,6 +89,14 @@ impl VolumeForm {
         })
     }
 
+    pub fn grow(name: VolumeName, volume: VolumeRow) -> VolumeForm {
+        VolumeForm::of(Shape::Grow {
+            name,
+            volume,
+            gb: String::new(),
+        })
+    }
+
     fn of(shape: Shape) -> VolumeForm {
         VolumeForm {
             shape,
@@ -95,6 +109,7 @@ impl VolumeForm {
         match &self.shape {
             Shape::New { .. } => " drydock ─ new volume".to_owned(),
             Shape::Attach { name, .. } => format!(" drydock ─ attach \"{name}\""),
+            Shape::Grow { name, .. } => format!(" drydock ─ grow \"{name}\""),
         }
     }
 
@@ -113,18 +128,19 @@ impl VolumeForm {
                 at,
                 ..
             } => vec![
-                (
-                    "Volume",
-                    format!(
-                        "{} ({} GB, {}, {})",
-                        volume.name,
-                        volume.size_gb,
-                        kind_word(volume.kind),
-                        volume.region
-                    ),
-                ),
+                ("Volume", described(volume, &volume.region)),
                 ("Server", servers[*at].to_string()),
             ],
+            Shape::Grow { volume, gb, .. } => {
+                let place = match &volume.server {
+                    Some(server) => format!("on {server}"),
+                    None => "free".to_owned(),
+                };
+                vec![
+                    ("Volume", described(volume, &place)),
+                    ("New size", format!("{gb}_ GB")),
+                ]
+            }
         }
     }
 
@@ -139,6 +155,7 @@ impl VolumeForm {
             }
             (Shape::New { .. }, _) => "Tab next field   Enter review   Esc cancel",
             (Shape::Attach { .. }, _) => "Space/←/→ pick   Enter review   Esc cancel",
+            (Shape::Grow { .. }, _) => "0-9 size in GB   Enter review   Esc cancel",
         }
     }
 
@@ -150,7 +167,7 @@ impl VolumeForm {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let fields = match self.shape {
             Shape::New { .. } => 3,
-            Shape::Attach { .. } => 1,
+            Shape::Attach { .. } | Shape::Grow { .. } => 1,
         };
         let pick = matches!(
             key.code,
@@ -171,6 +188,14 @@ impl VolumeForm {
                 gb.pop();
             }
             (Shape::New { gb, .. }, KeyCode::Char(c)) if self.focus == SIZE => {
+                if c.is_ascii_digit() && !held && gb.len() < MOST_DIGITS {
+                    gb.push(c);
+                }
+            }
+            (Shape::Grow { gb, .. }, KeyCode::Backspace) => {
+                gb.pop();
+            }
+            (Shape::Grow { gb, .. }, KeyCode::Char(c)) => {
                 if c.is_ascii_digit() && !held && gb.len() < MOST_DIGITS {
                     gb.push(c);
                 }
@@ -211,6 +236,13 @@ impl VolumeForm {
                 name: name.clone(),
                 server: servers[*at].clone(),
             }),
+            Shape::Grow { name, gb, .. } => match gb.parse::<u32>() {
+                Ok(size_gb) if size_gb > 0 => Ok(VolumeAction::Grow {
+                    name: name.clone(),
+                    size_gb,
+                }),
+                _ => Err((0, "New size: a whole number of GB".to_owned())),
+            },
         };
         match made {
             Ok(action) => Some(action),
@@ -221,4 +253,14 @@ impl VolumeForm {
             }
         }
     }
+}
+
+// A volume in the forms' words: `data1 (40 GB, performance, <place>)`.
+fn described(volume: &VolumeRow, place: &str) -> String {
+    format!(
+        "{} ({} GB, {}, {place})",
+        volume.name,
+        volume.size_gb,
+        kind_word(volume.kind)
+    )
 }

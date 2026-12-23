@@ -21,7 +21,8 @@ use super::volume_form::VolumeForm;
 use super::{Home, Page, VolumeRow};
 
 // What a server's name can be at most, so a name typed past its own length is still the text
-// that was typed and is refused, never cut to the name.
+// that was typed and is refused, never cut to the name. A volume's name can be longer, so the
+// name asked for raises it.
 const LONGEST_NAME: usize = 31;
 
 /// What a plan and its run are for: an action of a server or of a volume, from Cloud, or this
@@ -159,8 +160,8 @@ pub struct Review {
     pub shown: Option<Shown>,
     /// The name typed as the yes, for an action that asks for it.
     pub typed: Option<Typed>,
-    /// The volume of the server a destroy takes down, which the notes name; only a destroy's
-    /// review has one.
+    /// The volume a destroy deletes or frees, which the notes name: a server's, or the one a
+    /// volume's destroy is for.
     pub volume: Option<VolumeRow>,
     // How many of the names to type were typed right: the next one is asked.
     named: usize,
@@ -206,12 +207,13 @@ impl Review {
     /// Whether the shown plan is a destroy of a server with a volume, which `P` plans again
     /// with the volume deleted, or kept.
     pub fn offers_purge(&self) -> bool {
-        self.shown.is_some() && self.volume.is_some()
+        self.shown.is_some()
+            && self.volume.is_some()
+            && matches!(self.asked, Asked::Server(Action::Destroy { .. }))
     }
 
-    /// The volume the shown plan deletes with its server. The plan names it, so it is the one the
-    /// run deletes; a plan that keeps the volume, or whose volume went free in an earlier run,
-    /// has none.
+    /// The volume the shown plan deletes. The plan names it, so it is the one the run deletes; a
+    /// plan that keeps the volume, or whose volume went free in an earlier run, has none.
     pub fn deleted_volume(&self) -> Option<&str> {
         let shown = self.shown.as_ref()?;
         shown.plan.steps.iter().find_map(Step::deletes_a_volume)
@@ -291,7 +293,8 @@ impl Review {
                 typed.refused = true;
             }
             (_, Some(c))
-                if (c.is_ascii_alphanumeric() || c == '-') && typed.text.len() <= LONGEST_NAME =>
+                if (c.is_ascii_alphanumeric() || c == '-')
+                    && typed.text.len() <= LONGEST_NAME.max(name.len()) =>
             {
                 typed.text.push(c);
             }

@@ -514,7 +514,8 @@ impl Screen {
         let step = asked.plan_step();
         let review = match asked {
             Asked::Server(action) => self.review_of(kept, action),
-            Asked::Volume(_) | Asked::Mac(_) => Review::new(kept, asked),
+            Asked::Volume(action) => self.volume_review(kept, action),
+            Asked::Mac(_) => Review::new(kept, asked),
         };
         *self.shown_mut() = Page::Review(Box::new(review));
         step
@@ -581,6 +582,18 @@ impl Screen {
                     self.page = Page::Volume(VolumeForm::attach(name, volume.clone(), servers));
                 }
                 Step::Stay
+            }
+            (Some('g'), Selected::Volume(name)) => {
+                if let Some(volume) = self.home.volumes.iter().find(|v| v.name == name.as_str()) {
+                    self.page = Page::Volume(VolumeForm::grow(name, volume.clone()));
+                }
+                Step::Stay
+            }
+            (Some('D'), Selected::Volume(name)) if self.home.unheld(&name).is_some() => {
+                let action = VolumeAction::Destroy { name };
+                let review = self.volume_review(Kept::Home, action.clone());
+                self.page = Page::Review(Box::new(review));
+                Step::PlanVolume(action)
             }
             (None, Selected::Cloudflare) if code == KeyCode::Enter => {
                 self.page = Page::Cloudflare(Box::new(CloudflarePage::reading()));
@@ -777,6 +790,19 @@ impl Screen {
             _ => None,
         };
         let mut review = Review::new(kept, Asked::Server(action));
+        review.volume = volume;
+        review
+    }
+
+    // The review of a volume's action; a destroy's knows the volume's row, which its note names.
+    fn volume_review(&self, kept: Kept, action: VolumeAction) -> Review {
+        let volume = match &action {
+            VolumeAction::Destroy { name } => (self.home.volumes.iter())
+                .find(|volume| volume.name == name.as_str())
+                .cloned(),
+            _ => None,
+        };
+        let mut review = Review::new(kept, Asked::Volume(action));
         review.volume = volume;
         review
     }

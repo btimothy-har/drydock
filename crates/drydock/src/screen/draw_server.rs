@@ -89,12 +89,16 @@ pub fn app_form_bar(form: &NewApp) -> &'static str {
 pub fn volume_form_rows(form: &VolumeForm) -> Vec<String> {
     let mut rows = vec![rule()];
     for (label, shown) in form.fields() {
-        // A name typed wider than its column shows its end.
-        let tail: String = shown
-            .chars()
-            .skip(chars(&shown).saturating_sub(VALUE_WIDTH))
-            .collect();
-        rows.push(format!("  {label:<10}{tail}"));
+        let value = if label == "Name" {
+            // A name typed wider than its column shows its end, where the typing is.
+            shown
+                .chars()
+                .skip(chars(&shown).saturating_sub(VALUE_WIDTH))
+                .collect()
+        } else {
+            clipped(&shown, VALUE_WIDTH)
+        };
+        rows.push(format!("  {label:<10}{value}"));
     }
     if let Shape::New {
         region: Some(region),
