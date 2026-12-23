@@ -59,14 +59,14 @@ pub fn volume_state(serial: u64, lineage: &str) -> StateFile {
     StateFile::parse(text.into_bytes()).unwrap()
 }
 
-/// The `op` call an owner makes to fill in the item `personal` with `fields`.
+/// The `op` call an owner makes to fill in an item titled `personal`, which drydock ignores.
 pub fn personal_by_hand<'a>(fields: &[&'a str]) -> Vec<&'a str> {
     by_hand("personal", fields)
 }
 
-/// The `op` call an owner makes to make the item `mac` with `fields`.
-pub fn mac_by_hand<'a>(fields: &[&'a str]) -> Vec<&'a str> {
-    by_hand("mac", fields)
+/// The `op` call an owner makes to make the Mac's item titled `title` with `fields`.
+pub fn mac_by_hand<'a>(title: &'a str, fields: &[&'a str]) -> Vec<&'a str> {
+    by_hand(title, fields)
 }
 
 fn by_hand<'a>(title: &'a str, fields: &[&'a str]) -> Vec<&'a str> {

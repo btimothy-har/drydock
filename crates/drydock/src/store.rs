@@ -8,10 +8,10 @@ use std::fmt;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::{MacName, ServerName, VolumeName};
 use serde::Deserialize;
 
-use crate::model::{MacFile, Personal, ServerFile, Settings, VolumeFile};
+use crate::model::{MacFile, ServerFile, Settings, VolumeFile};
 
 mod memory;
 mod one_password;
@@ -94,13 +94,9 @@ pub trait Store {
     /// `forget` for a volume's row.
     fn forget_volume(&self, volume: &VolumeName) -> Result<()>;
 
-    /// Makes the empty item `personal` when the store holds none, for the person to fill in.
-    /// Like `write`, only after a load.
-    fn make_personal(&self) -> Result<()>;
-
-    /// Makes the item `mac` hold `record`, made when the store holds none. Like `write`, only
-    /// after a load.
-    fn write_mac(&self, record: &MacFile) -> Result<()>;
+    /// Makes the item `mac <name>` hold `record`, made when the store holds none. Like `write`,
+    /// only after a load.
+    fn write_mac(&self, name: &MacName, record: &MacFile) -> Result<()>;
 }
 
 /// The servers and volumes whose state file `load` fetches. The engine wants the state of the
@@ -109,8 +105,9 @@ pub trait Store {
 pub struct Want {
     pub states: BTreeSet<ServerName>,
     pub volume_states: BTreeSet<VolumeName>,
-    /// Only the items `personal` and `mac`, which this Mac's toolchain reads: no server's.
-    pub mac_only: bool,
+    /// The Mac whose toolchain is read: only the item of that Mac, no server's and no other
+    /// Mac's. Without it no Mac's item is read.
+    pub mac: Option<MacName>,
 }
 
 #[derive(Debug)]
@@ -119,9 +116,7 @@ pub struct Snapshot {
     pub settings: Option<Settings>,
     pub servers: BTreeMap<ServerName, ServerRow>,
     pub volumes: BTreeMap<VolumeName, VolumeRow>,
-    /// The item `personal`; `None` when the store holds none.
-    pub personal: Option<Personal>,
-    /// The item `mac`; `None` when the store holds none.
+    /// The item of the Mac `Want::mac` names; `None` when the store holds none.
     pub mac: Option<MacFile>,
 }
 
