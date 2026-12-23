@@ -39,7 +39,7 @@ if [ -d "$nix_profiles" ]; then
   current=$(readlink "$nix_profiles/home-manager" || true)
   find "$nix_profiles" -maxdepth 1 -name 'home-manager-*-link' -mmin +$((days * 1440)) | sort >"$work/old"
   while IFS= read -r link; do
-    [ "${link##*/}" != "${current##*/}" ] || continue
+    case ${link##*/} in "${current##*/}" | home-manager-*[!0-9]*-link) continue ;; esac
     echo "$link" >>"$work/older"
     "$nix_store" -qR "$link" >>"$work/held" || true
   done <"$work/old"
@@ -54,9 +54,9 @@ fi
 
 hm switch --no-update-lock-file --flake "path:$tree#toolchain@$system" -b backup
 
-# Names only what an old generation held and the store reported dead. A path that became live
-# since makes `nix store delete` refuse the whole call, so it stays one call, without
-# --ignore-liveness. `set -e` does not hold inside a function called from `if`, hence the returns.
+# Names only what an old generation held and the store reported dead, in one call, without
+# --ignore-liveness: Nix stops at a path that became live since, after deleting the ones before it.
+# `set -e` does not hold inside a function called from `if`, hence the returns.
 clean_up() {
   hm expire-generations "-$days days" || return 1
   # Home Manager skips a generation whose store path is gone, so its link would stay for good.
@@ -72,16 +72,19 @@ clean_up() {
   # Nix also refuses a dead path that a dead path left out of the call still refers to, such as
   # a build never switched to: what those refer to stays.
   xargs "$nix_store" -q --referrers-closure <"$work/candidates" >"$work/referrers" || return 1
-  sort -u "$work/referrers" | comm -23 - "$work/candidates" >"$work/blockers" || return 1
+  sort -u "$work/referrers" >"$work/referrers.sorted" || return 1
+  comm -23 "$work/referrers.sorted" "$work/candidates" >"$work/blockers" || return 1
   : >"$work/kept"
   if [ -s "$work/blockers" ]; then
     xargs "$nix_store" -qR <"$work/blockers" >"$work/kept" || return 1
   fi
-  sort -u "$work/kept" | comm -23 "$work/candidates" - >"$work/remove" || return 1
+  sort -u "$work/kept" >"$work/kept.sorted" || return 1
+  comm -23 "$work/candidates" "$work/kept.sorted" >"$work/remove" || return 1
   [ -s "$work/remove" ] || return 0
   nix store delete --stdin <"$work/remove" || return 1
 }
-# drydock shows only the warning lines: the last lines of what failed go out as warnings.
+# drydock shows only the warning lines: the last three lines the clean-up wrote to standard error
+# go out as warnings, so the note says why.
 if ! clean_up 2>"$work/clean-up.err"; then
   {
     echo "toolchain.sh: warning: removing old generations failed; the switch is done"

@@ -50,7 +50,7 @@ case $1 in
     for p; do cat "$d/referrers/${p##*/}" 2>/dev/null || echo "$p"; done
     say referrers
     exit "${FAKE_REFERRERS:-0}" ;;
-  --gc) cat "$d/dead"; say dead; exit "${FAKE_DEAD:-0}" ;;
+  --gc) cat "$d/dead"; exit "${FAKE_DEAD:-0}" ;;
 esac
 EOF
 cat >"$dir/bin/uname" <<'EOF'
@@ -201,11 +201,12 @@ ln -s "$dir/target" "$nix_profiles/home-manager-2-link"
 ln -s /nix/store/gone3 "$nix_profiles/home-manager-3-link"
 ln -s /nix/store/gone4 "$nix_profiles/home-manager-4-link"
 ln -s /nix/store/gone5 "$nix_profiles/profile-1-link"
+ln -s /nix/store/gone6 "$nix_profiles/home-manager-backup-link"
 ln -s "$dir/target" "$nix_profiles/home-manager-5-link"
 ln -s home-manager-3-link "$nix_profiles/home-manager"
 echo home-manager-5-link >"$dir/removes"
 age 40 "$nix_profiles/home-manager-1-link" "$nix_profiles/home-manager-2-link" "$nix_profiles/profile-1-link" \
-  "$nix_profiles/home-manager-5-link"
+  "$nix_profiles/home-manager-5-link" "$nix_profiles/home-manager-backup-link"
 age 50 "$nix_profiles/home-manager-3-link"
 age 29.9 "$nix_profiles/home-manager-4-link"
 : >"$dir/closures/home-manager-1-link"
@@ -215,7 +216,8 @@ run
 [ "$code" = 0 ] || fail "dangling old links exit 0, not $code: $output"
 expect_quiet "dangling old links"
 [ "$(ls "$nix_profiles")" = "$(printf '%s\n' home-manager home-manager-2-link home-manager-3-link \
-  home-manager-4-link profile-1-link)" ] || fail "only the dangling old link is removed: $(ls "$nix_profiles")"
+  home-manager-4-link home-manager-backup-link profile-1-link)" ] ||
+  fail "only the dangling old link is removed: $(ls "$nix_profiles")"
 
 # A removal that fails is a failed clean-up: it warns with rm's error and goes no further.
 fresh
@@ -319,15 +321,15 @@ expect_quiet "nothing dead to delete"
 expect_calls "nothing dead to delete" "$(query 1)" "$(query 2)" "$(switch x86_64-linux)" "$expire" "$dead"
 
 # A failed step of the clean-up stops it, leaves the exit status 0 and warns with the last three
-# lines the clean-up wrote to standard error, so the note says why. The candidate a has a dead
-# referrer x that keeps nothing.
+# lines the clean-up wrote to standard error, so the note says why. Of the candidates a and b, b
+# has a dead referrer x outside the list, so only a is deleted.
 warned="toolchain.sh: warning: removing old generations failed; the switch is done"
 for row in expire dead referrers closure delete; do
   fresh
   generations "/nix/store/a" "/nix/store/b"
-  printf '/nix/store/a\n/nix/store/x\n' >"$dir/dead"
-  printf '/nix/store/a\n/nix/store/x\n' >"$dir/referrers/a"
-  printf '/nix/store/x\n' >"$dir/closures/x"
+  printf '/nix/store/a\n/nix/store/b\n/nix/store/x\n' >"$dir/dead"
+  printf '/nix/store/b\n/nix/store/x\n' >"$dir/referrers/b"
+  printf '/nix/store/x\n/nix/store/b\n' >"$dir/closures/x"
   case $row in
     expire) export FAKE_EXPIRE=1; printf 'l1\nl2\nl3\nl4\nl5\n' >"$dir/says-expire" ;;
     dead) export FAKE_DEAD=1 ;;
@@ -348,21 +350,23 @@ for row in expire dead referrers closure delete; do
 toolchain.sh: warning: l3
 toolchain.sh: warning: l4
 toolchain.sh: warning: l5"
-      expect_calls "a failed expiry" "$before" ;;
+      expect_calls "a failed expiry" "$before"
+      [ -L "$nix_profiles/home-manager-1-link" ] && [ -L "$nix_profiles/home-manager-2-link" ] ||
+        fail "a failed expiry leaves the old links: $(ls "$nix_profiles")" ;;
     dead) said=$warned; expect_calls "a failed dead-path list" "$before" "$dead" ;;
     referrers) said="$warned
 toolchain.sh: warning: error: x"
-      expect_calls "a failed referrers query" "$before" "$dead" "$(referrers /nix/store/a)" ;;
+      expect_calls "a failed referrers query" "$before" "$dead" "$(referrers /nix/store/a /nix/store/b)" ;;
     closure) said="$warned
 toolchain.sh: warning: error: x"
-      expect_calls "a failed closure query of the referrers" "$before" "$dead" "$(referrers /nix/store/a)" \
-        "$(closure /nix/store/x)" ;;
+      expect_calls "a failed closure query of the referrers" "$before" "$dead" \
+        "$(referrers /nix/store/a /nix/store/b)" "$(closure /nix/store/x)" ;;
     delete) said="$warned
 toolchain.sh: warning: No generation with ID 7
 toolchain.sh: warning: error: Cannot delete path '/nix/store/a' since it is still alive.
 toolchain.sh: warning: 1 store paths deleted, 0.1 KiB freed"
-      expect_calls "a failed delete" "$before" "$dead" "$(referrers /nix/store/a)" "$(closure /nix/store/x)" \
-        "$(delete /nix/store/a)" ;;
+      expect_calls "a failed delete" "$before" "$dead" "$(referrers /nix/store/a /nix/store/b)" \
+        "$(closure /nix/store/x)" "$(delete /nix/store/a)" ;;
   esac
   [ "$output" = "$said" ] || fail "a failed $row warns with its last lines: $output"
 done
