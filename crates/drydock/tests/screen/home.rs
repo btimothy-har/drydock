@@ -1,15 +1,27 @@
 use crossterm::event::KeyCode;
-use drydock::screen::{AppRow, Home, Screen, ServerRow};
+use drydock::screen::{AppRow, Home, Screen, ServerRow, VolumeRow};
 use drydock_core::types::Port;
+use drydock_core::types::VolumeKind::{self, Performance, Standard};
 
 use super::*;
 
-pub const BAR: &str = "n new server   c Cloudflare   q quit";
+/// The bar with the mark on the empty servers section.
+pub const BAR: &str = "Tab local   n new server   q quit";
+/// The bar with the mark on a server.
 pub const BAR_WITH_ROWS: &str =
-    "Up/Down select   a add app   t toolchain   D destroy   c Cloudflare   q quit";
+    "Tab local   n new server   a add app   t toolchain   D destroy   q quit";
 pub const HEADER: &str =
-    " drydock                                                              vault ops";
-pub const HEAD: &str = "  SERVER / APP      ADDRESS                               PORT       STATE";
+    " drydock    [Cloud]   Local                                           vault ops";
+pub const HEAD: &str = "  SERVERS           ADDRESS                               PORT       STATE";
+pub const VOLUMES_HEAD: &str = "  VOLUMES           SIZE      KIND          ATTACHED TO";
+/// The rows under the servers of a Home with no volume and no Cloudflare item.
+pub const TAIL: [&str; 5] = [
+    "",
+    VOLUMES_HEAD,
+    "  No volumes yet.",
+    "",
+    "  CLOUDFLARE        no token",
+];
 
 pub(super) fn app(name: &str, address: &str, port: u32) -> AppRow {
     AppRow {
@@ -30,72 +42,113 @@ pub(super) fn server(name: &str, state: &str, apps: Vec<AppRow>) -> ServerRow {
     }
 }
 
+pub(super) fn volume(
+    name: &str,
+    size_gb: u32,
+    kind: VolumeKind,
+    server: Option<&str>,
+) -> VolumeRow {
+    VolumeRow {
+        name: name.to_owned(),
+        region: "sgp".to_owned(),
+        size_gb,
+        kind,
+        server: server.map(str::to_owned),
+    }
+}
+
 pub(super) fn home(servers: Vec<ServerRow>) -> Screen {
+    shown(Home {
+        servers,
+        ..Home::default()
+    })
+}
+
+/// The screen once the unlock read `home` in vault ops.
+pub(super) fn shown(home: Home) -> Screen {
     let mut screen = Screen::new(Home::default());
     screen.on(Msg::Unlocked(Ok(Some(Home {
         vault: VAULT.to_owned(),
-        servers,
-        ..Home::default()
+        ..home
     }))));
     screen
 }
 
-#[test]
-fn home_lists_each_server_with_its_profiles_and_its_apps_in_a_tree_and_says_when_there_are_none() {
-    let orchard = server(
-        "orchard",
-        "machine ok",
-        vec![
-            app("tally", "private  tally.example-tailnet.ts.net", 18080),
-            app("lantern", "public   lantern.example.test", 18081),
-        ],
-    );
+/// orchard with its apps tally and lantern, the volume data1 on it, and the Cloudflare item.
+pub(super) fn orchard() -> Home {
+    Home {
+        servers: vec![server(
+            "orchard",
+            "machine ok",
+            vec![
+                app("tally", "private  tally.example-tailnet.ts.net", 18080),
+                app("lantern", "public   lantern.example.test", 18081),
+            ],
+        )],
+        volumes: vec![volume("data1", 40, Performance, Some("orchard"))],
+        cloudflare: true,
+        ..Home::default()
+    }
+}
+
+/// The page of `orchard()` with the mark on orchard.
+pub(super) fn orchard_page() -> String {
     let rule = rule();
-    let with_servers = page(
+    page(
         &[
             HEADER,
             &rule,
             HEAD,
             "> orchard           sgp 2 GB                                         machine ok",
-            "                    profiles: base, private",
+            "                    base, private",
             "   ├ tally          private  tally.example-tailnet.ts.net 18080      ok",
             "   └ lantern        public   lantern.example.test         18081      ok",
-            "  harbor            sgp 2 GB                                         not checked",
-            "                    profiles: base, private, development, desk",
+            "",
+            VOLUMES_HEAD,
+            "  data1             40 GB     performance   orchard",
+            "",
+            "  CLOUDFLARE        token in 1Password",
         ],
         BAR_WITH_ROWS,
-    );
-    let none = page(&[HEADER, &rule, HEAD, "  No servers yet."], BAR);
-    let mut harbor = server("harbor", "not checked", vec![]);
-    harbor.profiles = "base, private, development, desk".to_owned();
-
-    assert_eq!(text(&home(vec![orchard, harbor])), with_servers);
-    assert_eq!(text(&home(vec![])), none);
+    )
 }
 
 #[test]
-fn a_note_is_shown_under_the_table_and_wrapped_at_76_characters() {
+fn the_cloud_tab_shows_its_servers_with_their_profiles_and_apps_its_volumes_and_the_cloudflare_row()
+{
+    assert_eq!(text(&shown(orchard())), orchard_page());
+}
+
+#[test]
+fn an_empty_section_says_so_and_the_empty_servers_section_is_marked_first() {
+    let screen = shown(Home::default());
+
+    let mut top = vec![HEADER.to_owned(), rule(), HEAD.to_owned()];
+    top.push("> No servers yet.".to_owned());
+    top.extend(TAIL.map(str::to_owned));
+    let top: Vec<&str> = top.iter().map(String::as_str).collect();
+    assert_eq!(text(&screen), page(&top, BAR));
+}
+
+#[test]
+fn a_note_is_shown_under_the_cloudflare_row_and_wrapped_at_76_characters() {
     let noted = |note: &str| {
-        let mut screen = Screen::new(Home::default());
-        screen.on(Msg::Unlocked(Ok(Some(Home {
-            vault: VAULT.to_owned(),
-            servers: vec![],
+        let screen = shown(Home {
             note: Some(note.to_owned()),
-            defaults: None,
             ..Home::default()
-        }))));
+        });
         rows(&screen, 80, 24)
     };
 
     let short = noted("step 3 failed: boom");
     let long = noted(&["word"; 20].join(" "));
 
-    assert_eq!(short[3], "  No servers yet.");
-    assert_eq!(short[4], "");
-    assert_eq!(short[5], "  step 3 failed: boom");
-    assert_eq!(short[6], "");
-    assert_eq!(long[5], format!("  {}", ["word"; 15].join(" ")));
-    assert_eq!(long[6], format!("  {}", ["word"; 5].join(" ")));
+    assert_eq!(short[8], "  CLOUDFLARE        no token");
+    assert_eq!(short[9], "");
+    assert_eq!(short[10], "  step 3 failed: boom");
+    assert_eq!(short[11], "");
+    assert_eq!(long[10], format!("  {}", ["word"; 15].join(" ")));
+    assert_eq!(long[11], format!("  {}", ["word"; 5].join(" ")));
 }
 
 #[test]
@@ -137,14 +190,24 @@ fn a_terminal_smaller_than_80_by_24_gets_one_line_saying_so() {
 }
 
 #[test]
-fn a_bigger_terminal_draws_the_same_page_in_its_top_left_corner() {
-    let screen = home(vec![server("orchard", "ok", vec![])]);
-    let small = rows(&screen, 80, 24);
+fn a_taller_terminal_puts_the_rule_and_the_bar_on_its_last_rows_and_a_wider_one_adds_no_column() {
+    let mut new_server = shown(orchard());
+    new_server.key(press('n'));
+    let pages = [
+        ("cloud", shown(orchard())),
+        ("unlock", unlock()),
+        ("new server", new_server),
+    ];
 
-    let big = rows(&screen, 100, 30);
+    for (case, screen) in pages {
+        let small = rows(&screen, 80, 24);
 
-    assert_eq!(big[..24], small);
-    assert!(big[24..].iter().all(String::is_empty));
+        let big = rows(&screen, 100, 30);
+
+        assert_eq!(big[..22], small[..22], "{case}");
+        assert!(big[22..28].iter().all(String::is_empty), "{case}");
+        assert_eq!(big[28..], small[22..], "{case}");
+    }
 }
 
 #[test]
@@ -179,26 +242,115 @@ fn ctrl_c_quits_from_every_page_and_esc_only_from_the_first_start_form() {
     }
 }
 
+// orchard with `apps` apps (a table of apps + 2 rows) and `volumes` free volumes v01, v02, ….
+fn crowded(apps: u32, volumes: u32, note: Option<&str>) -> Screen {
+    let apps = (1..=apps)
+        .map(|n| app(&format!("a{n:02}"), "public   x.example.test", 18080))
+        .collect();
+    shown(Home {
+        servers: vec![server("orchard", "ok", apps)],
+        volumes: (1..=volumes)
+            .map(|n| volume(&format!("v{n:02}"), 10, Standard, None))
+            .collect(),
+        note: note.map(str::to_owned),
+        ..Home::default()
+    })
+}
+
+// The last server row and the last volume row drawn, between the heads and the blank rows.
+fn table_ends(shown: &[String]) -> (String, String) {
+    let volumes_head = shown.iter().position(|row| row == VOLUMES_HEAD).unwrap();
+    let cloudflare = shown
+        .iter()
+        .position(|row| row.contains("CLOUDFLARE"))
+        .unwrap();
+    (
+        shown[volumes_head - 2].clone(),
+        shown[cloudflare - 2].clone(),
+    )
+}
+
 #[test]
-fn a_home_with_more_rows_than_fit_ends_with_a_line_that_counts_the_rest() {
-    // A server row, its profiles line and `apps` app rows: 19 rows fit between the head and the
-    // rule.
-    let table = [(17, None), (18, Some(2)), (30, Some(14))];
-    for (apps, hidden) in table {
-        let apps = (1..=apps)
-            .map(|n| app(&format!("a{n:02}"), "public   x.example.test", 18080))
-            .collect();
-        let screen = home(vec![server("orchard", "not checked", apps)]);
+fn the_servers_and_the_volumes_share_the_rows_the_height_leaves_and_count_what_does_not_fit() {
+    // (case, apps, volumes, note, height, the server table's last row, the volume table's)
+    let table = [
+        (
+            "servers alone over the room",
+            13,
+            0,
+            None,
+            24,
+            "  … 2 more rows",
+            "  No volumes yet.",
+        ),
+        (
+            "volumes fill what the servers leave",
+            1,
+            10,
+            None,
+            24,
+            "   └ a01            public   x.example.test               18080      ok",
+            "  v10               10 GB     standard      free",
+        ),
+        (
+            "both over, the volumes keep four",
+            13,
+            10,
+            None,
+            24,
+            "  … 5 more rows",
+            "  … 7 more rows",
+        ),
+        (
+            "a note takes its rows from the servers",
+            13,
+            10,
+            Some("step 3 failed: boom"),
+            24,
+            "  … 7 more rows",
+            "  … 7 more rows",
+        ),
+        (
+            "a taller terminal shows them all",
+            13,
+            10,
+            None,
+            40,
+            "   └ a13            public   x.example.test               18080      ok",
+            "  v10               10 GB     standard      free",
+        ),
+    ];
 
-        let shown = rows(&screen, 80, 24);
+    for (case, apps, volumes, note, height, servers_end, volumes_end) in table {
+        let shown = rows(&crowded(apps, volumes, note), 80, height);
 
-        match hidden {
-            None => assert!(shown[21].contains("a17"), "{shown:?}"),
-            Some(count) => {
-                assert!(shown[20].contains("a16"), "{shown:?}");
-                assert_eq!(shown[21], format!("  … {count} more rows"));
-            }
-        }
-        assert_eq!(shown[22], rule());
+        assert_eq!(
+            table_ends(&shown),
+            (servers_end.to_owned(), volumes_end.to_owned()),
+            "{case}"
+        );
+        assert_eq!(shown[usize::from(height) - 2], rule(), "{case}");
     }
+}
+
+#[test]
+fn a_marked_volume_past_the_rows_shown_is_kept_in_view() {
+    let mut screen = crowded(13, 10, None);
+    // orchard, its 13 apps, then the volumes to v10.
+    for _ in 0..23 {
+        screen.key(key(KeyCode::Down));
+    }
+
+    let shown = rows(&screen, 80, 24);
+
+    let volumes_head = shown.iter().position(|row| row == VOLUMES_HEAD).unwrap();
+    assert_eq!(
+        shown[volumes_head + 1..volumes_head + 5],
+        [
+            "  v08               10 GB     standard      free",
+            "  v09               10 GB     standard      free",
+            "> v10               10 GB     standard      free",
+            "  … 7 more rows (7 above, 0 below)",
+        ]
+    );
 }

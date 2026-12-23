@@ -1,9 +1,9 @@
 //! The Cloudflare credential: the token, made into its own 1Password item by the first start or
-//! by the Cloudflare page (key c on Home). The domains and the account are not kept: they are
-//! asked of Cloudflare with the token (every zone the token can see) whenever they are needed,
-//! and an answer is held in memory for a few minutes. The token is a `Secret` all along: it
-//! reaches `curl` and `op` on standard input only. The lookup of a DNS record by name is the one
-//! read an add makes before it creates one.
+//! by the Cloudflare page (Enter on the screen's Cloudflare row). The domains and the account are
+//! not kept: they are asked of Cloudflare with the token (every zone the token can see) whenever
+//! they are needed, and an answer is held in memory for a few minutes. The token is a `Secret`
+//! all along: it reaches `curl` and `op` on standard input only. The lookup of a DNS record by
+//! name is the one read an add makes before it creates one.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -233,15 +233,15 @@ pub fn keep(
 }
 
 /// The kept token: one `op` call, the second under the unlock's approval. `None` while the item
-/// is not made, by the first start or by the Cloudflare page (key c on Home). Fields the item
-/// has besides the token are not looked at.
+/// is not made, by the first start or by the Cloudflare page (Enter on the screen's Cloudflare
+/// row). Fields the item has besides the token are not looked at.
 pub fn read(op: &OpClient) -> Result<Option<Secret>> {
     let Some(item) = op.item(ITEM)? else {
         return Ok(None);
     };
     item.into_field(TOKEN_FIELD).map(Some).map_err(|_| {
         Error::failure(format!(
-            "the item \"{ITEM}\" has no field \"{TOKEN_FIELD}\": edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home"
+            "the item \"{ITEM}\" has no field \"{TOKEN_FIELD}\": edit it in the 1Password app, or delete it there and set Cloudflare up again on the drydock screen's Cloudflare row"
         ))
     })
 }
@@ -250,7 +250,7 @@ pub fn read(op: &OpClient) -> Result<Option<Secret>> {
 pub fn required(op: &OpClient) -> Result<Secret> {
     read(op)?.ok_or_else(|| {
         Error::failure(format!(
-            "{NOT_SET_UP}: there is no item \"{ITEM}\" in vault \"{}\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.",
+            "{NOT_SET_UP}: there is no item \"{ITEM}\" in vault \"{}\". Set it up on the drydock screen, in a terminal (Enter on the Cloudflare row); nothing was asked or written.",
             op.vault()
         ))
     })

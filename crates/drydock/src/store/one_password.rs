@@ -18,6 +18,7 @@ use super::{
     SETTINGS_BEFORE_SERVERS, ServerRow, Snapshot, StateFile, Store, VolumeRow, VolumeWrite, Want,
     Write, refuse_stale, refuse_without_the_volume,
 };
+use crate::cloudflare;
 use crate::model::{ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
@@ -470,9 +471,11 @@ fn adopt<R>(row: &mut Stored<R>, bytes: Vec<u8>) {
 
 impl Store for OnePasswordStore {
     fn load(&self, want: &Want) -> Result<Snapshot> {
-        let listed: Vec<Value> = (self.op.list_own_items()?.into_iter())
-            .filter(ours)
-            .collect();
+        let listed = self.op.list_own_items()?;
+        let cloudflare = listed
+            .iter()
+            .any(|item| item["title"].as_str() == Some(cloudflare::ITEM));
+        let listed: Vec<Value> = listed.into_iter().filter(ours).collect();
         let items = if listed.is_empty() {
             Vec::new()
         } else {
@@ -583,6 +586,7 @@ impl Store for OnePasswordStore {
             settings,
             servers,
             volumes,
+            cloudflare,
         })
     }
 

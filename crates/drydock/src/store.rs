@@ -109,6 +109,8 @@ pub struct Snapshot {
     pub settings: Option<Settings>,
     pub servers: BTreeMap<ServerName, ServerRow>,
     pub volumes: BTreeMap<VolumeName, VolumeRow>,
+    /// The vault holds an item titled `cloudflare::ITEM`, as its listing shows: never read.
+    pub cloudflare: bool,
 }
 
 pub type ServerRow = Row<ServerFile>;

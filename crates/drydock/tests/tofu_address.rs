@@ -162,7 +162,7 @@ fn a_public_host_must_be_under_a_domain_of_the_credential_and_the_credential_mus
             "no credential",
             public("lantern", 18002, "lantern.example.test"),
             None,
-            "lantern.example.test needs Cloudflare, which is not set up: set it up on the drydock screen (key c on Home)".to_owned(),
+            "lantern.example.test needs Cloudflare, which is not set up: set it up on the drydock screen (Enter on the Cloudflare row)".to_owned(),
         ),
         (
             "the first app in name order is named",

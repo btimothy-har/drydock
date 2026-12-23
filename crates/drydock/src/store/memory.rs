@@ -81,6 +81,7 @@ impl Store for MemoryStore {
             settings: held.settings.clone(),
             servers,
             volumes,
+            cloudflare: false,
         })
     }
 

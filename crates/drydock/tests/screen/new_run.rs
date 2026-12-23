@@ -4,7 +4,7 @@ use drydock::engine::plan::{Account, Plan, Step as PlanStep, Verb};
 use drydock::screen::{Home, Msg, Screen, ServerRow, Step};
 use drydock_core::error::{Error, Result};
 
-use super::home::{BAR_WITH_ROWS, HEAD, HEADER};
+use super::home::{BAR_WITH_ROWS, HEAD, HEADER, TAIL};
 use super::new_server::{
     HINT, action, form_page, orchard_plan, plan_page, planned, planning_page, unlocked,
 };
@@ -379,8 +379,10 @@ pub(super) fn with_orchard() -> Home {
 fn home_with_orchard() -> String {
     let rule = rule();
     let server = format!("> {:<18}{:<49}not checked", "orchard", "sgp vc2-1c-2gb");
-    let profiles = format!("{:20}profiles: base, private", "");
-    page(&[HEADER, &rule, HEAD, &server, &profiles], BAR_WITH_ROWS)
+    let profiles = format!("{:20}base, private", "");
+    let mut top = vec![HEADER, &rule, HEAD, &server, &profiles];
+    top.extend(TAIL);
+    page(&top, BAR_WITH_ROWS)
 }
 
 // The run page after Ctrl-c if `stop`, then `events` and the store read back.
@@ -997,13 +999,10 @@ fn whatever_the_text_the_run_pages_keep_to_80_columns_and_the_rule_and_the_key_b
             let shown = rows(&screen, width, height);
 
             assert!(shown[0].ends_with(state), "{case}: {}", shown[0]);
-            assert!(
-                shown[..24].iter().all(|row| row.chars().count() <= 80),
-                "{case}"
-            );
-            assert_eq!(shown[22], rule(), "{case}");
-            assert!(shown[23].starts_with("  "), "{case}");
-            assert!(shown[24..].iter().all(String::is_empty), "{case}");
+            let last = usize::from(height) - 1;
+            assert!(shown.iter().all(|row| row.chars().count() <= 80), "{case}");
+            assert_eq!(shown[last - 1], rule(), "{case}");
+            assert!(shown[last].starts_with("  "), "{case}");
         }
     }
 }

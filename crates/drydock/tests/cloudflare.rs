@@ -342,7 +342,7 @@ fn with_no_item_the_plain_path_says_what_is_missing_and_starts_nothing() {
     assert!(none.is_none());
     assert_eq!(
         missing.message,
-        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"harbor\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written."
+        "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"harbor\". Set it up on the drydock screen, in a terminal (Enter on the Cloudflare row); nothing was asked or written."
     );
     assert!(op.curl_run(1).is_none() && op.argv(3).is_none());
     assert_eq!(
@@ -359,7 +359,7 @@ fn an_item_without_the_token_field_is_an_error_naming_the_field_and_what_to_do()
 
     assert_eq!(
         error.message,
-        "the item \"cloudflare\" has no field \"cloudflare api token\": edit it in the 1Password app, or delete it there and set Cloudflare up again with c on Home"
+        "the item \"cloudflare\" has no field \"cloudflare api token\": edit it in the 1Password app, or delete it there and set Cloudflare up again on the drydock screen's Cloudflare row"
     );
 }
 

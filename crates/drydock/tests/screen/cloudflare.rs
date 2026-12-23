@@ -1,11 +1,12 @@
-//! The Cloudflare page opened by `c` on Home: what Cloudflare says of the token when the item is
-//! kept, else its token field, what it shows while the credential is checked and kept, and where
-//! each way out leads; and the domains the add form offers as Cloudflare answers it.
+//! The Cloudflare row of the Cloud tab and the page Enter opens on it: what the row says of the
+//! token, what Cloudflare says of it when the item is kept, else the token field, what the page
+//! shows while the credential is checked and kept, and where each way out leads; and the domains
+//! the add form offers as Cloudflare answers it.
 
 use crossterm::event::KeyCode;
 use drydock::cloudflare::Outcome;
 use drydock::engine::Action;
-use drydock::screen::{Cloudflare, Home, Msg, Screen, Step};
+use drydock::screen::{Cloudflare, Home, Msg, Screen, Selected, Step};
 use drydock::vendor::Check;
 use drydock_core::error::Error;
 use drydock_core::types::Zone;
@@ -14,7 +15,7 @@ use super::apps::{filled, form_with, home_of, public_lantern, tally};
 use super::home;
 use super::*;
 
-const REFUSAL: &str = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"ops\". Set it up on the drydock screen, in a terminal (key c on Home); nothing was asked or written.";
+const REFUSAL: &str = "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"ops\". Set it up on the drydock screen, in a terminal (Enter on the Cloudflare row); nothing was asked or written.";
 const TOKEN: &str = "cf_TOKEN-0123.abc";
 const DOTS: &str = "•••••••••••••••••";
 const HEADER: &str = " drydock ─ Cloudflare";
@@ -52,10 +53,18 @@ fn on_orchard() -> Screen {
     screen
 }
 
-// The page `c` opens, once Cloudflare has answered.
+// Enter on the Cloudflare row, from any row of a Home of a few rows.
+fn enter_on_the_cloudflare_row(screen: &mut Screen) -> Step {
+    for _ in 0..5 {
+        screen.key(key(KeyCode::Down));
+    }
+    screen.key(key(KeyCode::Enter))
+}
+
+// The page Enter opens, once Cloudflare has answered.
 fn opened(answer: Cloudflare) -> Screen {
     let mut screen = on_home();
-    screen.key(press('c'));
+    enter_on_the_cloudflare_row(&mut screen);
     screen.on(Msg::CloudflareRead {
         fresh: true,
         answer,
@@ -86,7 +95,7 @@ fn unusable() -> Screen {
 // The page while Cloudflare is asked.
 fn reading() -> Screen {
     let mut screen = on_home();
-    screen.key(press('c'));
+    enter_on_the_cloudflare_row(&mut screen);
     screen
 }
 
@@ -185,7 +194,7 @@ fn listing_page(domains: &[&str]) -> String {
 }
 
 #[test]
-fn c_on_home_shows_what_cloudflare_says_of_the_token() {
+fn enter_on_the_cloudflare_row_shows_what_cloudflare_says_of_the_token() {
     let rule = rule();
     let unusable_page = [
         HEADER,
@@ -221,7 +230,7 @@ fn c_on_home_shows_what_cloudflare_says_of_the_token() {
     ];
     for (case, cloudflare, want) in table {
         let mut screen = on_home();
-        screen.key(press('c'));
+        enter_on_the_cloudflare_row(&mut screen);
 
         screen.on(Msg::CloudflareRead {
             fresh: true,
@@ -258,14 +267,28 @@ fn a_key_that_leaves_the_page_goes_back_to_home() {
 
         assert!(is_stay(step), "{case}");
         assert!(text(&screen).starts_with(home::HEADER), "{case}");
+        assert_eq!(screen.selected(), Some(Selected::Cloudflare), "{case}");
     }
 }
 
 #[test]
-fn c_asks_for_the_answer_of_cloudflare_itself_and_shows_that_it_does_until_it_comes() {
+fn once_the_token_is_kept_the_cloudflare_row_says_the_vault_holds_it() {
+    for (case, mut screen) in [("made", made()), ("found", found())] {
+        screen.key(key(KeyCode::Esc));
+
+        assert_eq!(
+            rows(&screen, 80, 24)[8],
+            "> CLOUDFLARE        token in 1Password",
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn enter_on_the_cloudflare_row_asks_cloudflare_itself_and_shows_that_it_does_until_it_comes() {
     let mut screen = on_home();
 
-    let step = screen.key(press('c'));
+    let step = enter_on_the_cloudflare_row(&mut screen);
 
     assert!(matches!(step, Step::ReadCloudflare { fresh: true }));
     let rule = rule();
@@ -301,12 +324,12 @@ fn the_answer_of_cloudflare_is_what_the_public_row_then_says() {
         (
             "no item",
             Cloudflare::NotSet,
-            "[ ]  off  (set up Cloudflare: c on Home)",
+            "[ ]  off  (set up Cloudflare: Enter on its row in Cloud)",
         ),
         (
             "an item that cannot be used",
             unreadable,
-            "[ ]  off  (the item \"cloudflare\" cannot be used: c on Home)",
+            "[ ]  off  (the item \"cloudflare\" cannot be used: see Cloud)",
         ),
         (
             "no domains",
@@ -468,17 +491,9 @@ fn a_second_answer_does_not_change_the_domains_already_offered() {
 
 #[test]
 fn an_answer_that_comes_to_a_page_that_did_not_ask_changes_nothing() {
-    let esc = key(KeyCode::Esc);
-    let mut home_after_c = reading();
-    home_after_c.key(esc);
-    let mut home_after_a = on_orchard();
-    home_after_a.key(press('a'));
-    home_after_a.key(esc);
     let mut new_server = on_home();
     new_server.key(press('n'));
     let table = [
-        ("home after the page was left", home_after_c),
-        ("home after the add form was left", home_after_a),
         ("the new server form", new_server),
         ("the token field", asking()),
     ];
@@ -499,7 +514,7 @@ fn the_page_waits_for_the_answer_of_cloudflare_itself_and_not_for_one_the_add_fo
     let mut screen = on_orchard();
     screen.key(press('a'));
     screen.key(key(KeyCode::Esc));
-    screen.key(press('c'));
+    enter_on_the_cloudflare_row(&mut screen);
     let answer = || Cloudflare::Domains(zones(&["example.test"]));
 
     screen.on(Msg::CloudflareRead {
@@ -517,10 +532,13 @@ fn the_page_waits_for_the_answer_of_cloudflare_itself_and_not_for_one_the_add_fo
 }
 
 #[test]
-fn an_answer_to_c_that_comes_after_esc_is_not_kept_for_the_next_add_form() {
+fn an_answer_to_the_page_that_comes_after_esc_is_not_kept_for_the_next_add_form() {
     let mut screen = on_orchard();
-    screen.key(press('c'));
+    enter_on_the_cloudflare_row(&mut screen);
     screen.key(key(KeyCode::Esc));
+    for _ in 0..5 {
+        screen.key(key(KeyCode::Up));
+    }
     screen.on(Msg::CloudflareRead {
         fresh: false,
         answer: Cloudflare::Domains(zones(&["example.test"])),
