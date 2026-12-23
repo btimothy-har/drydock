@@ -349,11 +349,11 @@ fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
         Selected::App(..) => "Tab local   n new   a add app   x remove app   q quit",
         Selected::NoServer => "Tab local   n new   q quit",
         Selected::Volume(name) => {
-            let free_to_act = screen.home.unheld(name).is_some();
-            if free_to_act && !screen.home.servers_without_volume().is_empty() {
-                "Tab local   n new volume   a attach   q quit"
-            } else {
-                "Tab local   n new volume   q quit"
+            let unheld = screen.home.unheld(name).is_some();
+            match (unheld, !screen.home.servers_without_volume().is_empty()) {
+                (true, true) => "Tab local   n new volume   a attach   g grow   D destroy   q quit",
+                (true, false) => "Tab local   n new volume   g grow   D destroy   q quit",
+                (false, _) => "Tab local   n new volume   g grow   q quit",
             }
         }
         Selected::NoVolume => "Tab local   n new volume   q quit",

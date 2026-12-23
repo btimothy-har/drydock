@@ -2,7 +2,7 @@
 //! what a reader of `Screen::selected` gets, the bar of each row, and how it is drawn.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock::engine::Action;
+use drydock::engine::{Action, VolumeAction};
 use drydock::screen::{AppRow, Home, Msg, Screen, Selected, ServerRow, Step};
 use drydock_core::types::Port;
 use drydock_core::types::VolumeKind::Performance;
@@ -123,8 +123,10 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
     let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
     let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
     let app_bar = "Tab local   n new   a add app   x remove app   q quit";
-    let volume_bar = "Tab local   n new volume   q quit";
-    let attach_bar = "Tab local   n new volume   a attach   q quit";
+    let no_volume_bar = "Tab local   n new volume   q quit";
+    let volume_bar = "Tab local   n new volume   g grow   q quit";
+    let destroy_bar = "Tab local   n new volume   g grow   D destroy   q quit";
+    let attach_bar = "Tab local   n new volume   a attach   g grow   D destroy   q quit";
     let cloudflare = Some(Selected::Cloudflare);
     // (case, the Home, the Downs, the row marked, the first 30 columns of its row, the bar)
     let table = [
@@ -190,7 +192,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
             4,
             volume("spare"),
             "> spare             40 GB     ",
-            volume_bar,
+            destroy_bar,
         ),
         (
             "cloudflare",
@@ -214,7 +216,7 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
             1,
             Some(Selected::NoVolume),
             "> No volumes yet.",
-            volume_bar,
+            no_volume_bar,
         ),
         (
             "cloudflare, no token",
@@ -275,10 +277,18 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         matches!(step, Step::PlanServer(Action::RemoveApp { server, app, purge: false })
             if server.as_str() == "orchard" && app.as_str() == "tally")
     };
+    let destroy_volume: fn(&Step) -> bool = |step| matches!(step, Step::PlanVolume(VolumeAction::Destroy { name }) if name.as_str() == "spare");
     let new_server = Shows(stay, 0, " drydock ─ new server");
     let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
     let new_volume = Shows(stay, 0, " drydock ─ new volume");
     let attach = Shows(stay, 0, " drydock ─ attach \"spare\"");
+    let grow_data1 = Shows(stay, 0, " drydock ─ grow \"data1\"");
+    let grow_spare = Shows(stay, 0, " drydock ─ grow \"spare\"");
+    let destroy_spare = Shows(
+        destroy_volume,
+        0,
+        " drydock ─ destroy volume \"spare\" ─ plan",
+    );
     let read_mac: fn(&Step) -> bool = |step| matches!(step, Step::ReadMac);
     let local = Shows(read_mac, 0, " drydock     Cloud   [Local]");
     // The marked rows, in the order of the columns below: (case, the Home, the Downs to the row).
@@ -296,7 +306,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
     ];
     // (key, what it does on: server, app, no server, volume, free volume, free volume with no
     // server to attach it to, no volume, cloudflare)
-    let table: [(KeyEvent, [Then; 8]); 11] = [
+    let table: [(KeyEvent, [Then; 8]); 12] = [
         (
             press('n'),
             [
@@ -324,14 +334,20 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
             ],
         ),
         (
+            press('g'),
+            [
+                Nothing, Nothing, Nothing, grow_data1, grow_spare, grow_spare, Nothing, Nothing,
+            ],
+        ),
+        (
             press('D'),
             [
                 Shows(destroy, 0, " drydock ─ destroy \"orchard\" ─ plan"),
                 Nothing,
                 Nothing,
                 Nothing,
-                Nothing,
-                Nothing,
+                destroy_spare,
+                destroy_spare,
                 Nothing,
                 Nothing,
             ],
