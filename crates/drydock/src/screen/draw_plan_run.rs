@@ -819,7 +819,7 @@ fn unfinished(run: &Run, mut rows: Vec<String>) -> Vec<String> {
     let recorded = matches!(run.marks.last(), Some(Mark::Done))
         || (run.records_what_was_left() && matches!(run.marks.first(), Some(Mark::Done)))
         || run.plan.steps.iter().zip(&run.marks).any(|(step, mark)| {
-            step.account == Account::OnePassword
+            matches!(step.account, Account::OnePassword | Account::Server)
                 && step.verb == Verb::Record
                 && matches!(mark, Mark::Done)
         });

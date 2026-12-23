@@ -298,12 +298,21 @@ impl<N, R> Dir<'_, N, R> {
         files::write_atomic(&self.path.join(RECORD_FILE), json.as_bytes(), 0o600, 0o700)
     }
 
+    /// The record a run left. A server's lists are kept on the server, never in its record: lists
+    /// a record holds are dropped as it is read.
     pub fn record(&self) -> Result<Option<R>>
     where
         R: DeserializeOwned,
     {
         files::read_optional(&self.path.join(RECORD_FILE))?
-            .map(|json| Ok(serde_json::from_str(&json)?))
+            .map(|json| {
+                let mut record: serde_json::Value = serde_json::from_str(&json)?;
+                if let Some(fields) = record.as_object_mut() {
+                    fields.remove("profiles");
+                    fields.remove("packages");
+                }
+                Ok(serde_json::from_value(record)?)
+            })
             .transpose()
     }
 }

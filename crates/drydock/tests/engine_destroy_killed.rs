@@ -106,6 +106,26 @@ fn a_destroy_of_a_server_only_a_killed_new_left_in_the_folder_stores_it_first_an
     assert!(world.row().is_none());
 }
 
+#[test]
+fn a_record_a_killed_run_left_holding_a_servers_lists_is_read_without_them() {
+    let world = World::in_memory().ready_to_destroy();
+    world.leave_a_killed_new();
+    let path = world.server_folder().join("record.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    record["profiles"] = serde_json::json!(["desk"]);
+    record["packages"] = serde_json::json!(["jq"]);
+    std::fs::write(&path, record.to_string()).unwrap();
+
+    let ran = world.destroy();
+
+    assert_eq!(
+        ran.plan.steps[0].target,
+        "server: orchard (left by an earlier run)"
+    );
+    assert_eq!(ran.ending, Ending::Done);
+}
+
 // The store forgot the server and the process died before the folder ended: the folder holds the
 // state a destroy ends with, and no row. The rerun has nothing to destroy, and stores nothing.
 #[test]
