@@ -48,7 +48,7 @@ jobs:
       - run: dev/check-crate-age.sh crates/drydock/Cargo.lock
       - run: dev/check-crate-age.sh crates/drydock-core/Cargo.lock
       - run: dev/check-crate-age.sh crates/drydock-server/Cargo.lock
-      # The same rule for the pinned Nix packages, and that the server and toolchain locks agree.
+      # The 3-day rule for the pinned Nix packages, and that the server and toolchain locks agree.
       - run: dev/check-flake-age.sh
 
   rust:

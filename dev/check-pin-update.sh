@@ -57,10 +57,15 @@ tags=$("$gh" api "repos/$GH_REPO/releases" --jq '.[] | select(.draft | not) | .t
   fail "GitHub did not list the releases"
 tag=
 while read -r candidate; do
-  if "$gh" api "repos/$GH_REPO/contents/toolchain?ref=$candidate" >/dev/null 2>&1; then
+  if out=$("$gh" api "repos/$GH_REPO/contents/toolchain?ref=$candidate" 2>&1); then
     tag=$candidate
     break
   fi
+  # Only a 404 says the release has no toolchain; any other answer must not skip the evaluation.
+  case $out in
+    *"HTTP 404"*) ;;
+    *) fail "GitHub could not say whether release $candidate carries a toolchain: $out" ;;
+  esac
 done <<<"$tags"
 if [ -z "$tag" ]; then
   echo "skipped: no release carries a toolchain yet, so no profiles were evaluated"
@@ -73,9 +78,9 @@ mkdir "$dir/tree"
 "$gh" api "repos/$GH_REPO/tarball/$tag" | tar -xz -C "$dir/tree" --strip-components=1
 cp toolchain/flake.lock "$dir/tree/toolchain/flake.lock"
 profiles=$(cd "$dir/tree/toolchain/profiles" && printf '%s\n' *.nix | sed 's/\.nix$//' | jq -R . | jq -sc .)
-jq -n --argjson profiles "$profiles" '{version: 1, user: "check", home: "/home/check", profiles: $profiles, packages: [],
-  identity: {name: "Test One", email: "test1@example.test", signing_key: null}, private: {address: "192.0.2.1"}}' \
-  >"$dir/tree/toolchain/machine/values.json"
+jq --argjson profiles "$profiles" '. + {profiles: $profiles, identity: {name: "Test One", email: "test1@example.test", signing_key: null},
+  private: {address: "192.0.2.1"}}' "$dir/tree/toolchain/machine/values.json" >"$dir/values.json"
+mv "$dir/values.json" "$dir/tree/toolchain/machine/values.json"
 for system in x86_64-linux aarch64-linux aarch64-darwin; do
   "$nix" --extra-experimental-features 'nix-command flakes' eval --no-update-lock-file --raw \
     "path:$dir/tree/toolchain#homeConfigurations.\"toolchain@$system\".activationPackage.drvPath" >/dev/null 2>"$dir/err" ||

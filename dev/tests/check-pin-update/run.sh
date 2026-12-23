@@ -12,10 +12,15 @@ trap 'rm -rf "$dir"' EXIT
 cat >"$dir/gh" <<'EOF'
 #!/usr/bin/env bash
 here=$(dirname "$0")
+r1=$(printf '%040d' 1)
+r2=$(printf '%040d' 2)
 case $2 in
-repos/*/compare/*) repo=${2#repos/*/}; cat "$here/compare-${repo%%/*}" ;;
+repos/NixOS/nixpkgs/compare/nixpkgs-unstable...$r1) cat "$here/compare-nixpkgs" ;;
+repos/nix-community/home-manager/compare/master...$r2) cat "$here/compare-home-manager" ;;
 repos/example/drydock/releases) jq -r "$4" "$here/releases.json" ;;
-repos/example/drydock/contents/toolchain\?ref=*) [ -f "$here/carries-${2##*=}" ] ;;
+repos/example/drydock/contents/toolchain\?ref=*)
+  if [ -f "$here/contents-error" ]; then echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; fi
+  [ -f "$here/carries-${2##*=}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
 repos/example/drydock/tarball/*) cat "$here/release.tgz" ;;
 *) exit 1 ;;
 esac
@@ -26,6 +31,7 @@ cat >"$dir/nix" <<'EOF'
 here=$(dirname "$0")
 [ ! -f "$here/nix-fails" ] || { echo "error: attribute 'git' missing" >&2; exit 1; }
 tree=${@: -1}
+echo "$tree" >>"$here/evaluated"
 tree=${tree#path:}
 tree=${tree%%#*}
 cmp -s "$tree/flake.lock" "$here/root/toolchain/flake.lock" || { echo "evaluated with another lock" >&2; exit 1; }
@@ -60,7 +66,8 @@ setup() {
   echo behind >"$dir/compare-nixpkgs"
   echo identical >"$dir/compare-home-manager"
   echo '[{"tag_name":"v2.0.0","draft":true},{"tag_name":"v1.1.0","draft":false},{"tag_name":"v1.0.0","draft":false}]' >"$dir/releases.json"
-  touch "$dir/carries-v1.1.0"
+  rm -f "$dir/evaluated" "$dir/contents-error"
+  touch "$dir/carries-v2.0.0" "$dir/carries-v1.1.0" "$dir/carries-v1.0.0"
 }
 
 failures=0
@@ -75,6 +82,9 @@ check() { # description, expected exit code, text the output must contain (may b
 
 setup
 check "a move of the revisions on their branches, with the profiles evaluating, passes" 0 ""
+systems=$(sed 's/.*toolchain@\([^"]*\)".*/\1/' "$dir/evaluated" | sort | tr '\n' ' ')
+[ "$systems" = "aarch64-darwin aarch64-linux x86_64-linux " ] ||
+  { echo "FAIL: the profiles are evaluated on every system, got: $systems" >&2; failures=$((failures + 1)); }
 
 setup
 git -C "$dir/root" checkout -q -- .
@@ -103,7 +113,11 @@ touch "$dir/nix-fails"
 check "profiles of the release that do not evaluate fail" 1 "the profiles of release v1.1.0 do not evaluate on x86_64-linux with the new pin"
 
 setup
-rm "$dir/carries-v1.1.0"
+rm "$dir"/carries-*
 check "no release with a toolchain is skipped with a line saying so" 0 "skipped: no release carries a toolchain yet"
+
+setup
+touch "$dir/contents-error"
+check "an answer from GitHub that is no 404 does not skip the profiles" 1 "GitHub could not say whether release v1.1.0 carries a toolchain"
 
 exit $((failures > 0))

@@ -67,7 +67,7 @@ for lock in server toolchain; do
   got=$(jq -c '[.nodes.nixpkgs.locked.rev, .nodes.nixpkgs.locked.narHash, .nodes["home-manager"].locked.rev, .nodes["home-manager"].locked.narHash, .nodes.nixpkgs.original.ref]' "$dir/root/$lock/flake.lock")
   want="[\"$(rev 2)\",\"sha256-new-nixpkgs\",\"$(rev 7)\",\"sha256-new-home-manager\",\"nixpkgs-unstable\"]"
   if [ "$code" != 0 ] || [ -n "$output" ] || [ "$got" != "$want" ]; then
-    fail "the $lock lock holds the newest revisions at least 5 days old: exit $code, output '$output', got $got"
+    fail "the $lock lock holds the newest revisions at least 3 days old: exit $code, output '$output', got $got"
   fi
 done
 cmp -s "$dir/root/server/flake.lock" "$dir/root/toolchain/flake.lock" || fail "both locks are the same file"
