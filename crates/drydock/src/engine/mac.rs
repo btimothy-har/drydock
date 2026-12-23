@@ -24,7 +24,7 @@ use super::event::{Ending, Event};
 use super::git::GitIdentity;
 use super::plan::{Account, Plan, Verb};
 use super::toolchain::{Machine, Private, Wanted, row, switch_row, unique, wanted, words};
-use crate::model::MacFile;
+use crate::model::{MacFile, pretty};
 use crate::remote::{Held, said_failed, toolchain_warnings};
 use crate::toolchain_tree;
 
@@ -107,9 +107,7 @@ fn read_lists(file: &Path) -> Result<Option<MacFile>> {
 
 // Written whole and readable by the person only: it is a setting they may edit.
 fn write_lists(file: &Path, record: &MacFile) -> Result<()> {
-    let mut text = serde_json::to_string_pretty(record).expect("the Mac's record serializes");
-    text.push('\n');
-    write_atomic(file, text.as_bytes(), 0o600, 0o700)
+    write_atomic(file, pretty(record).as_bytes(), 0o600, 0o700)
 }
 
 impl Engine<'_> {

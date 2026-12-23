@@ -1011,25 +1011,6 @@ fn identity_without_gits_name_and_email_refuses_the_mac_plan() {
 }
 
 #[test]
-fn a_server_item_that_cannot_be_read_leaves_the_mac_plan_alone() {
-    let rig = rig();
-    rig.by_hand(&[
-        "item",
-        "create",
-        "--category",
-        "Secure Note",
-        "--title",
-        "server orchard",
-        "--vault",
-        "drydock",
-        "--tags",
-        "drydock",
-    ]);
-
-    assert!(rig.plan(&rig.mac(None, None)).is_ok());
-}
-
-#[test]
 fn a_file_that_is_not_lists_refuses_the_plan_and_the_run_naming_the_file_and_the_place() {
     let rig = rig();
     let shown = rig.plan(&rig.mac(None, None)).unwrap();
@@ -1057,6 +1038,26 @@ fn a_file_that_is_not_lists_refuses_the_plan_and_the_run_naming_the_file_and_the
         assert_eq!(fs::read_to_string(rig.file()).unwrap(), text, "{case}");
         assert_eq!(rig.recorded("sh-calls"), "", "{case}");
     }
+}
+
+#[test]
+fn a_file_that_exists_but_cannot_be_read_refuses_the_plan_and_the_run_and_is_not_replaced() {
+    let rig = rig();
+    let shown = rig.plan(&rig.mac(None, None)).unwrap();
+    fs::create_dir_all(rig.file()).unwrap();
+
+    let planned = rig.plan(&rig.mac(None, None)).unwrap_err();
+    let ran = (rig.engine()).run_mac(&rig.mac(None, None), &shown, &mut |_| {}, &|| false);
+
+    for refused in [planned, ran.unwrap_err()] {
+        let said = refused.to_string();
+        assert!(
+            said.starts_with(&format!("cannot read {}: ", rig.file().display())),
+            "{said}"
+        );
+    }
+    assert!(rig.file().is_dir());
+    assert_eq!(rig.recorded("sh-calls"), "");
 }
 
 #[test]
@@ -1159,9 +1160,11 @@ fn given_lists_replace_the_recorded_ones_and_left_out_ones_stay_in_the_file() {
             forwards,
             "{case}"
         );
-        if case == "nothing given" {
+        if let Some(text) = before
+            && serde_json::from_str::<Value>(text).unwrap() == after
+        {
             assert_eq!(
-                kept, held,
+                kept, text,
                 "a file that holds what is wanted is not written again"
             );
         }

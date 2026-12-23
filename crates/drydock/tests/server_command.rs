@@ -331,6 +331,25 @@ fn the_mac_keeps_its_lists_under_an_absolute_xdg_config_home_else_under_dot_conf
 }
 
 #[test]
+fn an_absolute_xdg_config_home_that_is_not_utf8_is_still_where_the_lists_are_kept() {
+    use std::os::unix::ffi::OsStringExt;
+    let dir = std::ffi::OsString::from_vec(b"/x/cfg\xff".to_vec());
+    let env = |name: &str| match name {
+        "USER" => Some("test1".into()),
+        "HOME" => Some("/home/test1".into()),
+        "XDG_CONFIG_HOME" => Some(dir.clone()),
+        _ => None,
+    };
+
+    let Ok(Toolchain::Mac(request)) = toolchain::parse(&words("--local"), env) else {
+        panic!("a Mac's toolchain was asked");
+    };
+
+    let wanted = std::path::Path::new(&dir).join("drydock/toolchain.json");
+    assert_eq!(request.action.file, wanted);
+}
+
+#[test]
 fn a_dry_run_prints_the_plan_as_lines_or_as_one_json_line_and_changes_nothing() {
     let world = World::in_memory();
 

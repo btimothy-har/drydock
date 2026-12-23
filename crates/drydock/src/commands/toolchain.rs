@@ -60,7 +60,7 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<OsString>) -> Result<
                     "drydock cannot tell whose Mac this is: set USER, and HOME to an absolute path",
                 ));
             };
-            let config = (text("XDG_CONFIG_HOME").map(PathBuf::from))
+            let config = (env("XDG_CONFIG_HOME").map(PathBuf::from))
                 .filter(|dir| dir.is_absolute())
                 .unwrap_or_else(|| Path::new(&home).join(".config"));
             Ok(Toolchain::Mac(Request {
