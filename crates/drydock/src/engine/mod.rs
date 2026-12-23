@@ -395,7 +395,7 @@ impl<'a> Engine<'a> {
         let name = action.name();
         let lock = self.workdir.lock()?;
         let mut p = self.prepare(&lock, action)?;
-        let (tofu, renewed, git) = self.start(&lock, &p, action, shown)?;
+        let (tofu, renewed, git, lists) = self.start(&lock, &p, action, shown)?;
         // A replace makes a new machine over a state that holds the old one.
         let replaces = renewed && p.dir().state()?.is_some_and(|s| s.holds_the_machine());
 
@@ -512,7 +512,7 @@ impl<'a> Engine<'a> {
                 Account::OnePassword => self.remove_login_key(name, s),
                 Account::Server if s.installs_the_server() => self.install_server(&p, name),
                 Account::Server if s.applies_the_toolchain() => self
-                    .switch_new_server(&p, action)
+                    .switch_new_server(&p, name, &lists)
                     .map(|warnings| notes.extend(warnings)),
                 Account::Server if s.records_git() => git
                     .as_ref()
@@ -694,15 +694,15 @@ impl<'a> Engine<'a> {
         p: &Prepared,
         action: &Action,
         shown: &Plan,
-    ) -> Result<(Tofu<'a>, bool, Option<GitIdentity>)> {
+    ) -> Result<(Tofu<'a>, bool, Option<GitIdentity>, ServerLists)> {
         let tofu = self.tofu(lock, p, action)?;
-        let (plan, renewed, git) = self.build(lock, p, &tofu, action, true)?;
+        let (plan, renewed, git, lists) = self.build(lock, p, &tofu, action, true)?;
         if p.left.is_some() || &plan != shown {
             return Err(Error::failure(
                 "the plan changed since it was shown: run the same command again",
             ));
         }
-        Ok((tofu, renewed, git))
+        Ok((tofu, renewed, git, lists))
     }
 
     fn build(
@@ -712,7 +712,7 @@ impl<'a> Engine<'a> {
         tofu: &Tofu,
         action: &Action,
         save: bool,
-    ) -> Result<(Plan, bool, Option<GitIdentity>)> {
+    ) -> Result<(Plan, bool, Option<GitIdentity>, ServerLists)> {
         let name = action.name();
         let destroy = matches!(action, Action::Destroy { .. });
         // A destroy lists the vault for the server's login keys, whatever its record holds.
@@ -813,11 +813,21 @@ impl<'a> Engine<'a> {
         steps.extend(attached);
         steps.extend(volume.last);
         let mut git = None;
+        let mut lists = ServerLists::default();
         if !destroy {
-            let lists = toolchain::listed(&ServerLists::default(), action);
+            // A replace destroys the old machine with the lists kept on it: they are read first.
+            let (kept, unread) = if held && changes.machine_made {
+                self.replaced_lists(p, name)
+            } else {
+                (ServerLists::default(), None)
+            };
+            lists = toolchain::listed(&kept, action);
             git = GitIdentity::of(self.runner, &toolchain::switched_profiles(&lists))?;
             steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
-            steps.push(self.toolchain_row(&lists)?);
+            steps.push(Step {
+                footnote: unread,
+                ..self.toolchain_row(&lists)?
+            });
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
         steps.push(step(
@@ -826,7 +836,7 @@ impl<'a> Engine<'a> {
             format!("server: {name}"),
             None,
         ));
-        Ok((Plan { title, steps }, changes.machine_made, git))
+        Ok((Plan { title, steps }, changes.machine_made, git, lists))
     }
 
     // A machine no state holds is one the account may still hold (a creation cut after Vultr made

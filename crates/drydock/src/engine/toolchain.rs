@@ -181,20 +181,23 @@ impl<'a> Engine<'a> {
     }
 
     /// The toolchain of a new server, over a login that trusts the host key the check before it
-    /// recorded: the lists its run gives are written, then switched to. Nothing is sent when the
-    /// server holds a toolchain a switch left.
-    pub(super) fn switch_new_server(&self, p: &Prepared, action: &Action) -> Result<Vec<String>> {
-        let name = action.name();
+    /// recorded: `lists`, those of its plan, are written, then switched to. Nothing is sent when
+    /// the server holds a toolchain a switch left.
+    pub(super) fn switch_new_server(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+        lists: &ServerLists,
+    ) -> Result<Vec<String>> {
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
         if !remote.toolchain_marker()?.0.marker.is_empty() {
             return Ok(Vec::new());
         }
-        let lists = listed(&ServerLists::default(), action);
         let chosen = self.main_pin.chosen(self.runner, None)?;
-        let wanted = server_wanted(&lists, chosen)?;
+        let wanted = server_wanted(lists, chosen)?;
         remote
-            .put_toolchain_lists(&lists)
+            .put_toolchain_lists(lists)
             .and_then(|()| remote.apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values))
             .map_err(|e| {
                 Error::failure(format!(
@@ -202,6 +205,31 @@ impl<'a> Engine<'a> {
                     e.message
                 ))
             })
+    }
+
+    /// The lists of the machine a `server new` replaces, read from it before the apply destroys
+    /// it, and, when they cannot be read, what the plan says of that: a machine that does not
+    /// answer is a reason to replace it, so the new one then takes only the lists of the run.
+    pub(super) fn replaced_lists(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+    ) -> (ServerLists, Option<String>) {
+        let read = self
+            .admin_login(p, name)
+            .and_then(|login| Remote::new(&login).toolchain_marker());
+        let why = match read {
+            Ok((_, HeldLists::Recorded(lists) | HeldLists::Installed(lists))) => {
+                return (lists, None);
+            }
+            Ok((_, HeldLists::Absent)) => return (ServerLists::default(), None),
+            Ok((_, HeldLists::Invalid(why))) => why,
+            Err(e) => e.message,
+        };
+        let note = format!(
+            "the profiles and packages of {name}'s old machine could not be read ({why}): the new one gets only those this run gives"
+        );
+        (ServerLists::default(), Some(note))
     }
 
     /// Sets git's name and email of the shown plan in admin's `~/.gitconfig` on a new server,

@@ -5,9 +5,11 @@ mod common;
 mod engine_rig;
 mod support;
 
+use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
-use drydock::engine::plan::{Account, Verb};
-use engine_rig::{NEW_DONE as DONE, REPLACE_MACHINE, World, story, what_failed};
+use drydock::engine::plan::{Account, Step, Verb};
+use drydock_core::types::{Package, Profile};
+use engine_rig::{NEW_DONE as DONE, REPLACE_MACHINE, World, orchard_name, story, what_failed};
 
 const LOGIN_NOTE: &str = "to log in, run ssh admin@orchard";
 
@@ -141,6 +143,108 @@ fn replacing_the_machine_of_a_held_server_logs_in_afresh_and_records_the_new_hos
             .map(|d| d.as_str()),
         Some("n2")
     );
+}
+
+fn new_with(given: Option<&[&str]>, extra: Option<&[&str]>) -> Action {
+    Action::New {
+        name: orchard_name(),
+        region: None,
+        size: None,
+        storage: None,
+        profiles: given.map(|g| {
+            g.iter()
+                .map(|w| Profile::try_from(w.to_string()).unwrap())
+                .collect()
+        }),
+        packages: extra.map(|e| {
+            e.iter()
+                .map(|w| Package::try_from(w.to_string()).unwrap())
+                .collect()
+        }),
+    }
+}
+
+// A replace destroys the old machine and the lists kept on it, so its plan reads them first and the
+// new machine is switched to them; a list the run gives replaces that one. An old machine that does
+// not answer is no reason to refuse: the plan says on the toolchain row that its lists could not be
+// read, and the new machine takes the run's.
+#[test]
+fn a_replace_switches_the_new_machine_to_the_old_ones_lists_or_says_they_could_not_be_read() {
+    const JOINED_AS_N2: &str =
+        r#"{"devices":[{"nodeId":"n2","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
+    const GIT_SET: &str = "[user]\n\tname = Test One\n\temail = test1@example.com\n";
+    let unread = "the profiles and packages of orchard's old machine could not be read (No response from orchard. Check it is online, then run again): the new one gets only those this run gives";
+    // (case, the replace's lists, the old machine answers, the new machine's lists file, its
+    // switch row, the note on that row)
+    type Case<'c> = (
+        &'c str,
+        Option<&'c [&'c str]>,
+        bool,
+        &'c str,
+        &'c str,
+        Option<&'c str>,
+    );
+    let cases: [Case; 3] = [
+        (
+            "no list given",
+            None,
+            true,
+            "{\n  \"profiles\": [\n    \"desk\",\n    \"identity\"\n  ],\n  \"packages\": [\n    \"jq\"\n  ]\n}\n",
+            "toolchain: base, private, desk, identity · versions from 17 Dec",
+            None,
+        ),
+        (
+            "packages given",
+            Some(&["ripgrep"]),
+            true,
+            "{\n  \"profiles\": [\n    \"desk\",\n    \"identity\"\n  ],\n  \"packages\": [\n    \"ripgrep\"\n  ]\n}\n",
+            "toolchain: base, private, desk, identity · versions from 17 Dec",
+            None,
+        ),
+        (
+            "the old machine does not answer",
+            None,
+            false,
+            "{}\n",
+            "toolchain: base, private · versions from 17 Dec",
+            Some(unread),
+        ),
+    ];
+    for (case, extra, answers, file, target, note) in cases {
+        let world = World::in_memory().tailscale_removes_devices();
+        world.git_has(GIT_SET);
+        world.go_with(
+            &new_with(Some(&["desk", "identity"]), Some(&["jq"])),
+            &|| false,
+        );
+        world.set("plan-summary", REPLACE_MACHINE);
+        world.set("devices-after-removal", JOINED_AS_N2);
+        world.set("apply-wipes-server", "");
+        if !answers {
+            world.unset("applied");
+            world.set("old-machine-offline", "");
+        }
+
+        let ran = world.go_with(&new_with(None, extra), &|| false);
+
+        assert_eq!(ran.ending, Ending::Done, "{case}");
+        let switch = ran
+            .plan
+            .steps
+            .iter()
+            .find(|s| s.applies_the_toolchain())
+            .unwrap();
+        assert_eq!(switch.target, target, "{case}");
+        assert_eq!(switch.footnote.as_deref(), note, "{case}");
+        assert_eq!(world.recorded("server-lists"), file, "{case}");
+        let git_set = ran.plan.steps.iter().any(Step::records_git);
+        assert_eq!(git_set, answers, "{case}");
+        assert_eq!(
+            world.recorded("server-gitconfig") == GIT_SET,
+            answers,
+            "{case}"
+        );
+    }
 }
 
 // The old machine is still alive when the apply fails, and its device is gone: the rerun plans the

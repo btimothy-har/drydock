@@ -13,6 +13,9 @@
 //! - `apply-settles`: a successful apply leaves nothing more for the plan to find;
 //! - `logs-tofu`: `tofu apply` and `tofu output` are also lines of `calls`, among the `op` and `ssh` ones;
 //! - `shows`: the host key `ssh` shows (`AAAAC3first` when none);
+//! - `apply-wipes-server`: a successful apply leaves a machine holding no toolchain, no lists and
+//!   no `~/.gitconfig`, as a new one; `old-machine-offline`: until an apply, the marker's read
+//!   does not connect;
 //! - `server-says`: what the server's program answers an apply with (a mounted and grown volume when none),
 //!   `server-offline`: the server does not answer it; each request is a line of `server-requests`;
 //! - `staged` and `built`: the tree name the server holds and, once `built` exists, its build,
@@ -102,6 +105,7 @@ apply)
         exit 1
     fi
     [ -e "$d/apply-makes-token" ] && cp "$d/apply-makes-token" "$d/run-token"
+    [ -e "$d/apply-wipes-server" ] && rm -f "$d/marker" "$d/held-lock" "$d/server-lists" "$d/server-values" "$d/server-gitconfig"
     [ -e "$d/apply-settles" ] && rm -f "$d/plan-summary"
     [ -e "$d/tofu-says" ] && cat "$d/tofu-says"
     echo '{"type":"change_summary","changes":{"add":2,"change":0,"remove":0}}' ;;
@@ -156,6 +160,9 @@ case $last in
     echo put-lists >>"$d/install-calls"
     cat >"$d/server-lists"; exit 0 ;;
 *"toolchain.applied"*)
+    if [ -e "$d/old-machine-offline" ] && [ ! -e "$d/applied" ]; then
+        echo "ssh: connect to host $host port 22: Connection timed out" >&2; exit 255
+    fi
     echo marker >>"$d/install-calls"
     if [ -e "$d/server-lists" ]; then f=$d/server-lists; s=file
     elif [ -e "$d/marker" ] && [ -e "$d/server-values" ]; then f=$d/server-values; s=tree
