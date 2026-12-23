@@ -310,7 +310,10 @@ fn the_plan_runs_and_ends_back_on_local() {
         panic!("{step:?}")
     };
     assert_eq!((asked, plan), (mac(), mac_plan()));
-    assert_eq!(top(&screen), " drydock ─ toolchain this Mac ─ running");
+    assert_eq!(
+        top(&screen),
+        header(" drydock ─ update toolchain ─ running", "this Mac")
+    );
 
     heard(
         &mut screen,

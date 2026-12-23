@@ -383,12 +383,7 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
     let esc = Press(key(KeyCode::Esc));
     let planned = || hear(Msg::ServerPlanned(Ok(orchard_plan())));
     let table: [Away; 4] = [
-        (
-            "add form",
-            'a',
-            add,
-            vec![esc],
-        ),
+        ("add form", 'a', add, " drydock ─ add app", vec![esc]),
         (
             "toolchain plan",
             'u',

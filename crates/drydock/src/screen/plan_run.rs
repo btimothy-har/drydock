@@ -113,24 +113,12 @@ pub fn action(asked: &Asked) -> &'static str {
     }
 }
 
-/// What the header calls the action: `drydock ─ <this> ─ plan`.
-pub fn heading(asked: &Asked) -> String {
-    let words = match asked {
-        Asked::Server(Action::New { name, .. }) => format!("new server \"{name}\""),
-        Asked::Server(Action::AddApp { server, app, .. }) => {
-            format!("add \"{app}\" to \"{server}\"")
-        }
-        Asked::Server(Action::RemoveApp { app, server, .. }) => {
-            format!("remove \"{app}\" from \"{server}\"")
-        }
-        Asked::Server(Action::Destroy { name, .. }) => format!("destroy \"{name}\""),
-        Asked::Server(Action::Toolchain { server, .. }) => format!("toolchain \"{server}\""),
-        Asked::Volume(VolumeAction::New { name, .. }) => format!("new volume \"{name}\""),
-        Asked::Volume(VolumeAction::Attach { name, server }) => {
-            format!("attach \"{name}\" to \"{server}\"")
-        }
-        Asked::Volume(VolumeAction::Grow { name, size_gb }) => {
-            format!("grow \"{name}\" to {size_gb} GB")
+/// The thing the action is about, which the header's right side names. An app is named rather
+/// than the server it is on.
+pub fn subject(asked: &Asked) -> String {
+    match asked {
+        Asked::Server(Action::AddApp { app, .. } | Action::RemoveApp { app, .. }) => {
+            app.to_string()
         }
         _ => asked.name().to_string(),
     }

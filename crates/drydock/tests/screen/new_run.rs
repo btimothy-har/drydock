@@ -34,7 +34,10 @@ pub(super) fn prepared_page(
     bar: &str,
 ) -> String {
     let rule = rule();
-    let mut top = vec![format!(" drydock ─ new server \"orchard\" ─ {state}"), rule];
+    let mut top = vec![
+        header(&format!(" drydock ─ new server ─ {state}"), "orchard"),
+        rule,
+    ];
     top.extend(prepare.map(|mark| format!("  {mark} prepare")));
     let rows = [
         format!(
@@ -999,7 +1002,11 @@ fn whatever_the_text_the_run_pages_keep_to_80_columns_and_the_rule_and_the_key_b
         for (width, height) in [(80, 24), (100, 30)] {
             let shown = rows(&screen, width, height);
 
-            assert!(shown[0].ends_with(state), "{case}: {}", shown[0]);
+            assert!(
+                shown[0].starts_with(&format!(" drydock ─ new server ─ {state}")),
+                "{case}: {}",
+                shown[0]
+            );
             let last = usize::from(height) - 1;
             assert!(shown.iter().all(|row| row.chars().count() <= 80), "{case}");
             assert_eq!(shown[last - 1], rule(), "{case}");

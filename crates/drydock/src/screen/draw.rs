@@ -40,6 +40,10 @@ pub(super) fn right_aligned(left: &str, right: &str) -> String {
     if right.is_empty() {
         return left.to_owned();
     }
+    let right = clipped(
+        right,
+        (usize::from(WIDTH) - 2).saturating_sub(chars(left)).max(1),
+    );
     let gap = (usize::from(WIDTH) - 1)
         .saturating_sub(chars(left) + chars(&right))
         .max(1);

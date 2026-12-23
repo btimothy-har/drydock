@@ -49,9 +49,9 @@ fn plan_rows(steps: usize) -> Vec<String> {
 }
 
 fn plan_header(steps: usize) -> String {
-    format!(
-        " drydock ─ new server \"orchard\" ─ plan{}{steps} steps",
-        " ".repeat(33)
+    header(
+        &format!(" drydock ─ new server ─ plan, {steps} steps"),
+        "orchard",
     )
 }
 

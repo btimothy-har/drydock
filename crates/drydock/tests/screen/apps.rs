@@ -269,11 +269,7 @@ fn a_on_a_server_or_an_app_opens_the_add_form_of_that_server_with_a_port_free_of
         screen.key(press('a'));
 
         let shown = rows(&screen, 80, 24);
-        assert_eq!(
-            shown[0],
-            format!(" drydock ─ add app to \"{name}\""),
-            "{case}"
-        );
+        assert_eq!(shown[0], header(" drydock ─ add app", name), "{case}");
         assert_eq!(shown[2], "  App name      _", "{case}");
         assert_eq!(shown[3], format!("  Port          {port}"), "{case}");
         assert_eq!(shown[4], "  Private       [x]  <app>", "{case}");
@@ -744,9 +740,11 @@ fn the_header_of_an_add_of_the_longest_app_name_fits_beside_its_plan() {
 
     screen.on(Msg::ServerPlanned(Ok(add_plan())));
 
-    let (app, server) = ("a".repeat(21), "s".repeat(19));
-    let words = format!(" drydock ─ add \"{app}\" to \"{server}… ─ plan");
-    assert_eq!(rows(&screen, 80, 24)[0], plan_header(&words, "3 steps"));
+    let app = "a".repeat(21);
+    assert_eq!(
+        rows(&screen, 80, 24)[0],
+        header(" drydock ─ add app ─ plan, 3 steps", &app)
+    );
 }
 
 #[test]
