@@ -133,3 +133,5 @@ On your Mac, drydock keeps a folder only you can read: `$XDG_STATE_HOME/drydock/
 That folder goes once 1Password holds the state inside it. If it holds a different state, it stays so you can look at it.
 
 If you give your Mac a [toolchain](toolchain.md), its lists are kept in one file, `$XDG_CONFIG_HOME/drydock/toolchain.json`, or `~/.config/drydock/toolchain.json` if `XDG_CONFIG_HOME` isn't set to an absolute path. Nothing of your Mac is kept in the vault.
+
+A server's toolchain lists are kept on that server, in the `admin` account's `~/.config/drydock/toolchain.json`, not in its item: see [toolchain](toolchain.md#a-server).
