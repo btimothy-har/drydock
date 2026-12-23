@@ -177,7 +177,7 @@ fn place(rows: &[String]) -> Where {
         } else {
             Where::Plan
         }
-    } else if rows[0].starts_with(" drydock ─ server \"") {
+    } else if rows[0].starts_with(" drydock ─ cloud server") {
         Where::Server
     } else {
         assert!(rows[0].contains("vault"), "{rows:?}");

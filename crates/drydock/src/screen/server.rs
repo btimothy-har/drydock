@@ -143,10 +143,7 @@ impl Screen {
     /// The header, the rows and the bar of the open page.
     pub(super) fn server_page(&self) -> Option<(String, Vec<String>, String)> {
         let page = self.opened.as_ref()?;
-        let state = (self.home.servers.iter())
-            .find(|s| s.name == page.name.as_str())
-            .map_or("", |s| s.state.as_str());
-        let header = right_aligned(&format!(" drydock ─ server \"{}\"", page.name), state);
+        let header = right_aligned(" drydock ─ cloud server", page.name.as_str());
         let mut rows = vec![rule()];
         rows.extend(page.scroll.window(self.server_body(), true));
         Some((header, rows, BAR.to_owned()))
