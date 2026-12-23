@@ -56,8 +56,8 @@ exit "$(cat "$d/tailscale-status" 2>/dev/null || echo 0)"
 // Prints the knob `scutil-out` ("Desk1" when absent); fails when the knob `scutil-fails` is there.
 const SCUTIL: &str = r#"#!/bin/sh
 d=$(dirname "$0")
-[ -f "$d/scutil-fails" ] && exit 1
 cat "$d/scutil-out" 2>/dev/null || echo Desk1
+if [ -f "$d/scutil-fails" ]; then exit 1; fi
 "#;
 
 fn desk1() -> MacName {
@@ -542,7 +542,7 @@ fn without_a_nix_that_runs_the_plan_and_the_run_are_refused_before_anything_is_r
         let nix = nix.display();
         let calls = rig.recorded("count");
         let shown = Plan {
-            title: "Toolchain of this Mac".to_owned(),
+            title: String::new(),
             steps: Vec::new(),
         };
 
@@ -571,7 +571,7 @@ fn a_run_as_root_or_with_another_accounts_home_is_refused_before_anything_is_rea
         rig.knob("id-out", &format!("{id}\n"));
         let calls = rig.recorded("count");
         let shown = Plan {
-            title: "Toolchain of this Mac".to_owned(),
+            title: String::new(),
             steps: Vec::new(),
         };
 
@@ -817,7 +817,12 @@ fn a_local_host_name_that_cannot_be_read_or_is_not_plain_refuses_the_plan_and_no
     let none = "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again";
     let rule = "must be lowercase letters, digits and dashes, no dash at either end, 63 at most";
     let cases = [
-        ("scutil fails", Some("scutil-fails"), "", none.to_owned()),
+        (
+            "scutil fails",
+            Some("scutil-fails"),
+            "desk1\n",
+            none.to_owned(),
+        ),
         ("empty", None, "\n", none.to_owned()),
         (
             "a space",
@@ -831,6 +836,18 @@ fn a_local_host_name_that_cannot_be_read_or_is_not_plain_refuses_the_plan_and_no
             "desk1.local\n",
             format!("Mac name \"desk1.local\" {rule}: {fix}"),
         ),
+        (
+            "a dash at the start",
+            None,
+            "-desk1\n",
+            format!("Mac name \"-desk1\" {rule}: {fix}"),
+        ),
+        (
+            "64 characters",
+            None,
+            &format!("{}\n", "a".repeat(64)),
+            format!("Mac name \"{}\" {rule}: {fix}", "a".repeat(64)),
+        ),
     ];
     for (case, knob, said, refusal) in cases {
         let rig = rig();
@@ -838,10 +855,16 @@ fn a_local_host_name_that_cannot_be_read_or_is_not_plain_refuses_the_plan_and_no
         if let Some(knob) = knob {
             rig.knob(knob, "");
         }
+        let shown = Plan {
+            title: String::new(),
+            steps: Vec::new(),
+        };
 
-        let error = rig.plan(&mac(None, None)).unwrap_err();
+        let planned = rig.plan(&mac(None, None)).unwrap_err();
+        let ran = (rig.engine()).run_mac(&mac(None, None), &shown, &mut |_| {}, &|| false);
 
-        assert_eq!(error.to_string(), refusal, "{case}");
+        assert_eq!(planned.to_string(), refusal, "{case}");
+        assert_eq!(ran.unwrap_err().to_string(), refusal, "{case}");
         assert_eq!(rig.mac_item(), None, "{case}");
         assert_eq!(rig.recorded("sh-calls"), "", "{case}");
     }
