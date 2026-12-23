@@ -106,8 +106,12 @@ impl Store for BeforeForget {
         self.inner.make_personal()
     }
 
-    fn write_mac(&self, record: &drydock::model::MacFile) -> Result<()> {
-        self.inner.write_mac(record)
+    fn write_mac(
+        &self,
+        name: &drydock_core::types::MacName,
+        record: &drydock::model::MacFile,
+    ) -> Result<()> {
+        self.inner.write_mac(name, record)
     }
 }
 

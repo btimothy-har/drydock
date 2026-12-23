@@ -1,5 +1,6 @@
 //! `drydock toolchain --mac`: the toolchain of the person's own account on this Mac. Its record
-//! is the item `mac`; the tree is written to drydock's folder and switched there by the same
+//! is the item `mac <name>`, named by the Mac's local host name; the tree is written to
+//! drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
 //! well left. With the profile `private`, the Mac's own address is read from Tailscale at each
 //! plan and never kept in 1Password.
@@ -14,7 +15,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::files::{read_optional, remove_optional, write_atomic};
 use drydock_core::paths::NIX_BIN;
 use drydock_core::process::{Cmd, Program, Runner};
-use drydock_core::types::{Package, Profile};
+use drydock_core::types::{MacName, Package, Profile};
 
 use super::Engine;
 use super::app::run::Course;
@@ -48,7 +49,8 @@ enum Planned {
     Personal(Plan),
     Switch {
         plan: Plan,
-        record: MacFile,
+        name: MacName,
+        record: Box<MacFile>,
         wanted: Wanted,
     },
 }
@@ -145,6 +147,7 @@ impl Engine<'_> {
             }
             Planned::Switch {
                 plan,
+                name,
                 record,
                 wanted,
             } => {
@@ -155,7 +158,7 @@ impl Engine<'_> {
                     }
                     let mut warnings = Vec::new();
                     let went = c.step(at, || match step.verb {
-                        Verb::Record => self.store.write_mac(record),
+                        Verb::Record => self.store.write_mac(name, record),
                         Verb::Check => Ok(()),
                         _ => self.switch_mac(wanted).map(|said| warnings = said),
                     });
@@ -165,7 +168,7 @@ impl Engine<'_> {
                     if !went && step.verb != Verb::Record && !record.packages.is_empty() {
                         c.emit(Event::Note {
                             message: format!(
-                                r#"the item mac holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac""#,
+                                r#"the item mac {name} holds the packages {}, and a name Nix does not know fails the switch: give the right ones with drydock toolchain --mac --package <name>, or edit "packages" in the section "machine" of the item "mac {name}""#,
                                 words(record.packages.iter().map(|p| p.as_str()))
                             ),
                         });
@@ -184,8 +187,9 @@ impl Engine<'_> {
                 "a toolchain switch an earlier drydock started is still running on this Mac: run the same command again when it ends",
             ));
         }
+        let name = self.mac_name()?;
         let held = self.store.load(&Want {
-            mac_only: true,
+            mac: Some(name.clone()),
             ..Want::default()
         })?;
         if let Some(MacFile {
@@ -246,18 +250,38 @@ impl Engine<'_> {
             steps.push(row(
                 Account::OnePassword,
                 Verb::Record,
-                "item: mac".to_owned(),
+                format!("item: mac {name}"),
             ));
         }
         let marker = read_optional(&self.workdir.root().join(MARKER))?.unwrap_or_default();
         steps.push(switch_row(Account::Mac, &marker, &wanted));
         Ok(Planned::Switch {
             plan: Plan {
-                title: "Toolchain of this Mac".to_owned(),
+                title: format!("Toolchain of the Mac {name}"),
                 steps,
             },
-            record,
+            name,
+            record: Box::new(record),
             wanted,
+        })
+    }
+
+    // The Mac's local host name, which titles its item: lowercase, so a change of capitals is no
+    // other Mac.
+    fn mac_name(&self) -> Result<MacName> {
+        let out = self
+            .runner
+            .run(Cmd::new(Program::Scutil).args(["--get", "LocalHostName"]))?;
+        let said = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
+        if out.status != 0 || said.is_empty() {
+            return Err(Error::failure(
+                "scutil gave no local host name of this Mac: set one in System Settings, General, Sharing, then run again",
+            ));
+        }
+        MacName::try_from(said).map_err(|why| {
+            Error::failure(format!(
+                "{why}: change this Mac's local host name in System Settings, General, Sharing, then run again"
+            ))
         })
     }
 
