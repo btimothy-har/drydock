@@ -2,7 +2,8 @@
 //! what a reader of `Screen::selected` gets, the bar of each row, and how it is drawn.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock::screen::{AppRow, Home, Msg, Screen, Selected, ServerRow};
+use drydock::engine::Action;
+use drydock::screen::{AppRow, Home, Msg, Screen, Selected, ServerRow, Step};
 use drydock_core::types::Port;
 use drydock_core::types::{AppName, ServerName, VolumeName};
 
@@ -188,44 +189,155 @@ fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_i
     }
 }
 
+// What a key does on a marked row: nothing (the step `Stay` and the page unchanged), quit, or the
+// step it gives and how a row of the page it leaves shown begins.
+#[derive(Clone, Copy)]
+enum Then {
+    Nothing,
+    Quit,
+    Shows(fn(&Step) -> bool, usize, &'static str),
+}
+
 #[test]
-fn a_key_does_nothing_on_a_row_whose_bar_does_not_name_it() {
-    // Each letter pressed, and `\n` for Enter.
-    let keys = |letters: &str| -> Vec<KeyEvent> {
-        (letters.chars())
-            .map(|c| {
-                if c == '\n' {
-                    key(KeyCode::Enter)
-                } else {
-                    press(c)
-                }
-            })
-            .collect()
+fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others() {
+    use Then::{Nothing, Quit, Shows};
+    let stay: fn(&Step) -> bool = |step| matches!(step, Step::Stay);
+    let read_stale: fn(&Step) -> bool =
+        |step| matches!(step, Step::ReadCloudflare { fresh: false });
+    let read_fresh: fn(&Step) -> bool = |step| matches!(step, Step::ReadCloudflare { fresh: true });
+    let toolchain: fn(&Step) -> bool = |step| {
+        matches!(step, Step::PlanServer(Action::Toolchain { server, profiles: None, packages: None })
+            if server.as_str() == "orchard")
     };
-    // (case, the Home, the Downs to the row, the keys that do nothing there)
-    let table = [
-        ("server", orchard(), 0, keys("xrc\n")),
-        ("app", orchard(), 1, keys("tDrc\n")),
-        ("volume", orchard(), 3, keys("natDxrc\n")),
-        ("cloudflare", orchard(), 4, keys("natDxc")),
-        ("no server", Home::default(), 0, keys("atDxrc\n")),
-        ("no volume", Home::default(), 1, keys("natDxrc\n")),
+    let destroy: fn(&Step) -> bool = |step| {
+        matches!(step, Step::PlanServer(Action::Destroy { name, purge: false })
+            if name.as_str() == "orchard")
+    };
+    let remove: fn(&Step) -> bool = |step| {
+        matches!(step, Step::PlanServer(Action::RemoveApp { server, app, purge: false })
+            if server.as_str() == "orchard" && app.as_str() == "tally")
+    };
+    let new_server = Shows(stay, 0, " drydock ─ new server");
+    let add_app = Shows(read_stale, 0, " drydock ─ add app to \"orchard\"");
+    let local = Shows(stay, 0, " drydock     Cloud   [Local]");
+    // The marked rows, in the order of the columns below: (case, the Home, the Downs to the row).
+    let empty: fn() -> Home = Home::default;
+    let orchard: fn() -> Home = orchard;
+    let marked = [
+        ("server", orchard, 0),
+        ("app", orchard, 1),
+        ("no server", empty, 0),
+        ("volume", orchard, 3),
+        ("no volume", empty, 1),
+        ("cloudflare", orchard, 4),
+    ];
+    // (key, what it does on: server, app, no server, volume, no volume, cloudflare)
+    let table: [(KeyEvent, [Then; 6]); 11] = [
+        (
+            press('n'),
+            [
+                new_server, new_server, new_server, Nothing, Nothing, Nothing,
+            ],
+        ),
+        (
+            press('a'),
+            [add_app, add_app, Nothing, Nothing, Nothing, Nothing],
+        ),
+        (
+            press('t'),
+            [
+                Shows(toolchain, 0, " drydock ─ toolchain \"orchard\" ─ plan"),
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+            ],
+        ),
+        (
+            press('D'),
+            [
+                Shows(destroy, 0, " drydock ─ destroy \"orchard\" ─ plan"),
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+            ],
+        ),
+        (
+            press('x'),
+            [
+                Nothing,
+                Shows(
+                    remove,
+                    0,
+                    " drydock ─ remove \"tally\" from \"orchard\" ─ plan",
+                ),
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+            ],
+        ),
+        (
+            key(KeyCode::Enter),
+            [
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Shows(read_fresh, 2, "  Reading the item from 1Password"),
+            ],
+        ),
+        (
+            press('r'),
+            [
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Nothing,
+                Shows(
+                    read_fresh,
+                    11,
+                    "> CLOUDFLARE        reading the domains from Cloudflare …",
+                ),
+            ],
+        ),
+        (press('c'), [Nothing; 6]),
+        (press('q'), [Quit; 6]),
+        (ctrl('c'), [Quit; 6]),
+        (key(KeyCode::Tab), [local; 6]),
     ];
 
-    for (case, home, downs, presses) in table {
-        let mut screen = shown(home);
-        for _ in 0..downs {
-            screen.key(key(KeyCode::Down));
-        }
-        let before = (screen.selected(), text(&screen));
+    for (event, thens) in table {
+        for ((case, home, downs), then) in marked.iter().zip(thens) {
+            let mut screen = shown(home());
+            for _ in 0..*downs {
+                screen.key(key(KeyCode::Down));
+            }
+            let before = text(&screen);
 
-        for event in presses {
-            assert!(is_stay(screen.key(event)), "{case} {event:?}");
-            assert_eq!(
-                (screen.selected(), text(&screen)),
-                before,
-                "{case} {event:?}"
-            );
+            let step = screen.key(event);
+
+            let shown = rows(&screen, 80, 24);
+            match then {
+                Nothing => assert!(
+                    is_stay(step) && text(&screen) == before,
+                    "{event:?} on {case}"
+                ),
+                Quit => assert!(is_quit(step), "{event:?} on {case}"),
+                Shows(gives, row, begins) => {
+                    assert!(gives(&step), "{event:?} on {case}");
+                    assert!(
+                        shown[row].starts_with(begins),
+                        "{event:?} on {case}: {}",
+                        shown[row]
+                    );
+                }
+            }
         }
     }
 }
