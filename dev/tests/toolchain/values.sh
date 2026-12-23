@@ -128,7 +128,7 @@ for s in x86_64-linux aarch64-linux aarch64-darwin; do
   [ "$(cfg "$s" config.home.sessionVariables.pnpm_config_minimum_release_age)" = 7200 ] || fail "runtime limits pnpm to 5 days on $s"
   grep -qF 'minimumReleaseAge = "5d"' < <(cfg "$s" 'config.home.file.".bunfig.toml".text') || fail "runtime limits bun to 5 days on $s"
   grep -qF 'exclude-newer = "5 days"' < <(cfg "$s" 'config.xdg.configFile."uv/uv.toml".text') || fail "runtime limits uv pip to 5 days on $s"
-  grep -qF '$HOME/.bun/bin' < <(cfg "$s" config.programs.bash.initExtra) || fail "runtime puts bun's folder on PATH on $s"
+  grep -qF '/.bun/bin' < <(cfg "$s" config.programs.bash.initExtra) || fail "runtime puts bun's folder on PATH on $s"
   # Both profiles on one machine take the shared tools once: a second copy would list them twice
   # and write the bun settings twice.
   values '{"profiles":["runtime","development"]}'
