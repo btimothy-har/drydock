@@ -52,7 +52,6 @@ fn on_the_local_page_only_its_keys_do_anything() {
     assert!(local.ends_with(BAR));
     let keys = [
         press('n'),
-        press('a'),
         press('D'),
         press('x'),
         press('r'),

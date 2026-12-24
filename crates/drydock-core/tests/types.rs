@@ -3,8 +3,8 @@
 use drydock_core::paths::Paths;
 use drydock_core::state::State;
 use drydock_core::types::{
-    AdminUser, DiskSerial, Email, Forward, HostAddress, Package, PersonName, Profile,
-    ReleaseVersion, Sha256, SshPort, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
+    AdminUser, DiskSerial, Email, Forward, HostAddress, ListenAddress, Package, PersonName,
+    Profile, ReleaseVersion, Sha256, SshPort, StageDir, VolumeKind, VolumeName, WorkspaceLabel,
 };
 use serde_json::{Value, json};
 
@@ -407,6 +407,33 @@ fn a_toolchain_value_breaking_its_rule_is_refused_quoting_it() {
             "an sshd port of 0",
             check(SshPort::try_from(0).map(drop)),
             Some("port 0 must be a whole number from 1 to 65535"),
+        ),
+        (
+            "an sshd address that is a name",
+            check(ListenAddress::try_from("mac.example.com".to_owned()).map(drop)),
+            Some(r#"address "mac.example.com" must be an IPv4 or IPv6 address"#),
+        ),
+        (
+            "an sshd address of every interface",
+            check(ListenAddress::try_from("::".to_owned()).map(drop)),
+            Some(r#"address "::" must be one specific address, not 0.0.0.0 or ::"#),
+        ),
+        (
+            "an sshd address IPv4-mapped",
+            check(ListenAddress::try_from("::ffff:192.0.2.1".to_owned()).map(drop)),
+            Some(
+                r#"address "::ffff:192.0.2.1" must not be an IPv4-mapped IPv6 address: give the IPv4 address"#,
+            ),
+        ),
+        (
+            "an sshd address in IPv6",
+            check(ListenAddress::try_from("2001:db8::1".to_owned()).map(drop)),
+            None,
+        ),
+        (
+            "an sshd address in IPv4",
+            check(ListenAddress::try_from("192.0.2.1".to_owned()).map(drop)),
+            None,
         ),
     ];
 

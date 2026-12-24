@@ -13,7 +13,7 @@ use drydock::commands::server::{self, Request};
 use drydock::commands::toolchain::{self, Toolchain};
 use drydock::engine::event::Event;
 use drydock::engine::plan::{Account, Plan, Step, StorageChoice, Verb};
-use drydock::engine::{Action, Mac};
+use drydock::engine::{Action, AddressGiven, Mac};
 use drydock_core::error::Error;
 use drydock_core::types::{Package, Profile, ServerName, VolumeKind, VolumeName};
 use engine_rig::destroy::destroy_orchard;
@@ -244,6 +244,7 @@ fn the_words_of_a_toolchain_make_the_request_or_a_usage_error() {
             action: Mac {
                 profiles,
                 packages: None,
+                address: AddressGiven::Keep,
                 user: "test1".to_owned(),
                 home: "/home/test1".to_owned(),
                 file: "/home/test1/.config/drydock/toolchain.json".into(),

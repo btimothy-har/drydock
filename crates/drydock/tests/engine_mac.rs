@@ -20,7 +20,7 @@ use common::{FakeOp, runner_of};
 use drydock::commands::server::{Request, drive};
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Step, Verb};
-use drydock::engine::{Engine, Mac};
+use drydock::engine::{AddressGiven, Engine, Mac};
 use drydock::model::MacFile;
 use drydock::op::Item;
 use drydock::screen::Workers;
@@ -29,7 +29,7 @@ use drydock::toolchain_pin::date_of;
 use drydock::workdir::Workdir;
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
-use drydock_core::types::{Package, Profile};
+use drydock_core::types::{ListenAddress, Package, Profile};
 use engine_rig::vault::VAULT_OP;
 use engine_rig::{MAIN_DATE, main_lock, operator_item, story, what_failed};
 use serde_json::{Value, json};
@@ -168,6 +168,7 @@ impl Rig {
                     .map(|w| Package::try_from((*w).to_owned()).unwrap())
                     .collect()
             }),
+            address: AddressGiven::Keep,
             user: "test1".to_owned(),
             home: HOME.to_owned(),
             file: self.file(),
@@ -704,6 +705,98 @@ fn private_gives_the_switch_the_address_tailscale_gives_and_the_files_port_and_f
 }
 
 #[test]
+fn the_address_of_the_sshd_is_the_one_given_else_the_files_else_tailscales() {
+    let private = |address: Option<&str>| match address {
+        Some(address) => format!(r#"{{"profiles":["private"],"address":"{address}"}}"#),
+        None => r#"{"profiles":["private"]}"#.to_owned(),
+    };
+    let set =
+        |address: &str| AddressGiven::Set(ListenAddress::try_from(address.to_owned()).unwrap());
+    // (case, Tailscale is installed, the file before, the address given, the address the switch
+    // is given, the address the file keeps)
+    for (case, installed, before, given, switched, kept) in [
+        (
+            "the file's",
+            false,
+            private(Some("192.0.2.7")),
+            AddressGiven::Keep,
+            "192.0.2.7",
+            Some("192.0.2.7"),
+        ),
+        (
+            "the file's, in IPv6",
+            false,
+            private(Some("2001:db8::7")),
+            AddressGiven::Keep,
+            "2001:db8::7",
+            Some("2001:db8::7"),
+        ),
+        (
+            "given over the file's",
+            false,
+            private(Some("192.0.2.7")),
+            set("2001:db8::1"),
+            "2001:db8::1",
+            Some("2001:db8::1"),
+        ),
+        (
+            "given where the file has none",
+            false,
+            private(None),
+            set("192.0.2.8"),
+            "192.0.2.8",
+            Some("192.0.2.8"),
+        ),
+        (
+            "cleared",
+            true,
+            private(Some("192.0.2.7")),
+            AddressGiven::Clear,
+            "100.64.0.1",
+            None,
+        ),
+    ] {
+        let rig = rig_with(None, installed);
+        rig.keep(&before);
+
+        let (ending, _) = rig.run(&Mac {
+            address: given,
+            ..rig.mac(None, None)
+        });
+
+        assert_eq!(ending, Ending::Done, "{case}");
+        assert_eq!(rig.values()["private"]["address"], switched, "{case}");
+        assert_eq!(
+            (rig.lists().unwrap().address).map(|address| address.to_string()),
+            kept.map(str::to_owned),
+            "{case}"
+        );
+        // Tailscale is asked only when the Mac has no address of its own.
+        assert_eq!(
+            rig.recorded("tailscale-calls").is_empty(),
+            kept.is_some(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_change_of_the_address_alone_records_the_lists_and_changes_the_switch() {
+    let rig = rig();
+    rig.keep(r#"{"profiles":["private"]}"#);
+    rig.run(&rig.mac(None, None));
+    let address = ListenAddress::try_from("192.0.2.7".to_owned()).unwrap();
+
+    let plan = rig.plan(&Mac {
+        address: AddressGiven::Set(address),
+        ..rig.mac(None, None)
+    });
+
+    let verbs: Vec<Verb> = plan.unwrap().steps.iter().map(|step| step.verb).collect();
+    assert_eq!(verbs, [Verb::Record, Verb::Change]);
+}
+
+#[test]
 fn without_private_tailscale_is_neither_needed_nor_run() {
     let rig = rig_with(None, false);
 
@@ -1019,7 +1112,12 @@ fn a_file_that_is_not_lists_refuses_the_plan_and_the_run_naming_the_file_and_the
         (
             "an unknown field",
             r#"{"profile": ["desk"]}"#,
-            "unknown field `profile`, expected one of `profiles`, `packages`, `port`, `forwards` at line 1 column 10",
+            "unknown field `profile`, expected one of `profiles`, `packages`, `address`, `port`, `forwards` at line 1 column 10",
+        ),
+        (
+            "an address of every interface",
+            r#"{"address": "0.0.0.0"}"#,
+            r#"address "0.0.0.0" must be one specific address, not 0.0.0.0 or :: at line 1 column 22"#,
         ),
         (
             "a truncated file",

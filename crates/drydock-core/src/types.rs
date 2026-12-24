@@ -3,6 +3,7 @@
 //! by construction and no later code checks it again. Every rule matches the whole string.
 
 use std::fmt;
+use std::net::IpAddr;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -407,6 +408,48 @@ impl TryFrom<u32> for SshPort {
 impl From<SshPort> for u16 {
     fn from(port: SshPort) -> u16 {
         port.0
+    }
+}
+
+/// The address of the Mac's own sshd, as the file of the Mac's lists gives it: one specific IPv4
+/// or IPv6 address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ListenAddress(IpAddr);
+
+impl TryFrom<String> for ListenAddress {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        match value.parse::<IpAddr>() {
+            Ok(address) if address.is_unspecified() => Err(format!(
+                "address {value:?} must be one specific address, not 0.0.0.0 or ::"
+            )),
+            // The profile `private` takes an IPv6 address in its colon form only.
+            Ok(IpAddr::V6(address)) if address.to_ipv4_mapped().is_some() => Err(format!(
+                "address {value:?} must not be an IPv4-mapped IPv6 address: give the IPv4 address"
+            )),
+            Ok(address) => Ok(ListenAddress(address)),
+            Err(_) => Err(format!("address {value:?} must be an IPv4 or IPv6 address")),
+        }
+    }
+}
+
+impl From<ListenAddress> for String {
+    fn from(address: ListenAddress) -> String {
+        address.0.to_string()
+    }
+}
+
+impl From<ListenAddress> for IpAddr {
+    fn from(address: ListenAddress) -> IpAddr {
+        address.0
+    }
+}
+
+impl fmt::Display for ListenAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
     }
 }
 

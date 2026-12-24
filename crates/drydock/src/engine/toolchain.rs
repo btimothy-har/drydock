@@ -9,7 +9,7 @@
 //! then switches. The values, the switch row and `wanted` are shared with `drydock toolchain
 //! --local`.
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::ADMIN_USER;
@@ -120,11 +120,12 @@ struct Values<'a> {
     private: Option<&'a Private>,
 }
 
-/// What the profile `private` gives the Mac's own sshd: the address Tailscale gave this Mac.
+/// What the profile `private` gives the Mac's own sshd: the address it listens on, the one the
+/// Mac's file gives, else the one Tailscale gave this Mac.
 /// A port not set is left to the profile, which owns its default.
 #[derive(Serialize)]
 pub(super) struct Private {
-    pub(super) address: Ipv4Addr,
+    pub(super) address: IpAddr,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) port: Option<SshPort>,
     pub(super) forwards: Vec<Forward>,

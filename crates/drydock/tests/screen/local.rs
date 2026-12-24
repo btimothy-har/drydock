@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use crossterm::event::KeyCode;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Verb};
-use drydock::engine::{Installed, Mac, ThisMac};
+use drydock::engine::{AddressGiven, Installed, Mac, ThisMac};
 use drydock::model::MacFile;
 use drydock::screen::{Msg, Screen, Step};
 use drydock_core::error::Error;
-use drydock_core::types::Profile;
+use drydock_core::types::{ListenAddress, Profile};
 
 use super::home::{orchard, shown};
 use super::new_run::{done, finished, heard, started};
@@ -19,8 +19,8 @@ use super::*;
 
 pub(super) const HEADER: &str =
     " drydock     Cloud   [Local]                                           this Mac";
-pub(super) const BAR: &str = "Tab cloud   u update toolchain   p profiles   q quit";
-const BAR_NO_FILE: &str = "Tab cloud   p profiles   q quit";
+pub(super) const BAR: &str = "Tab cloud   u update toolchain   p profiles   a address   q quit";
+const BAR_NO_FILE: &str = "Tab cloud   p profiles   a address   q quit";
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
 const RUN_DONE_BAR: &str = "Enter or q back to Local   d details   l output   ? help";
 
@@ -28,6 +28,7 @@ pub(super) fn mac() -> Mac {
     Mac {
         profiles: None,
         packages: None,
+        address: AddressGiven::Keep,
         user: "test1".to_owned(),
         home: "/home/test1".to_owned(),
         file: PathBuf::from("/home/test1/.config/drydock/toolchain.json"),
@@ -119,7 +120,7 @@ fn the_rows_say_what_this_mac_holds() {
         change(&mut this);
         this
     };
-    let table: [(&str, ThisMac, &[&str]); 6] = [
+    let table: [(&str, ThisMac, &[&str]); 7] = [
         (
             "installed",
             this_mac(),
@@ -204,6 +205,21 @@ fn the_rows_say_what_this_mac_holds() {
                 "  SSH SERVER        off",
             ],
         ),
+        (
+            "address set",
+            with(&|this| {
+                this.lists = lists(r#"{"profiles":["private"],"address":"2001:db8::7"}"#);
+            }),
+            &[
+                "  TOOLCHAIN         installed 23 Dec 15:27",
+                "  profiles          base, private",
+                "  extra packages    none",
+                "  versions          29 Nov",
+                "",
+                "  GIT               Test One <test1@example.test>",
+                "  SSH SERVER        on · 2001:db8::7, port 2222 · forwards: this Mac",
+            ],
+        ),
     ];
 
     for (case, this, expected) in table {
@@ -215,7 +231,7 @@ fn the_rows_say_what_this_mac_holds() {
 }
 
 #[test]
-fn a_failed_read_says_why_and_u_and_p_do_nothing() {
+fn a_failed_read_says_why_and_u_p_and_a_do_nothing() {
     let mut screen = shown(orchard());
     screen.key(key(KeyCode::Tab));
     screen.on(Msg::MacRead(Err(Error::failure(
@@ -233,7 +249,7 @@ fn a_failed_read_says_why_and_u_and_p_do_nothing() {
     );
     assert_eq!(text(&screen), expected);
 
-    for c in ['u', 'p'] {
+    for c in ['u', 'p', 'a'] {
         assert!(is_stay(screen.key(press(c))), "{c}");
         assert_eq!(text(&screen), expected, "{c}");
     }
@@ -694,4 +710,281 @@ fn mac_answers_heard_elsewhere_change_nothing() {
     assert_eq!(text(&local), local_before);
     local.key(key(KeyCode::Tab));
     assert_eq!(text(&local), cloud_before);
+}
+
+// The address page: `custom` is the address typed in the IP address row, which is there only when
+// Custom IP is chosen; `focus` is the row marked.
+fn address_page(focus: usize, custom: Option<&str>, refused: &[&str]) -> String {
+    let rule = rule();
+    let header = header(" drydock ─ SSH server address", "this Mac");
+    let lead = |row| if row == focus { ">" } else { " " };
+    let listen = format!(
+        "{} Listen on   {}",
+        lead(0),
+        if custom.is_some() {
+            "Custom IP"
+        } else {
+            "Tailscale address"
+        }
+    );
+    let ip = custom.map(|typed| {
+        let cursor = if focus == 1 { "_" } else { "" };
+        let row = format!("{} IP address  {typed}{cursor}", lead(1));
+        row.trim_end().to_owned()
+    });
+    let mut top = vec![
+        header.as_str(),
+        &rule,
+        "  The ssh server of this Mac listens on this Mac's Tailscale address, or on an",
+        "  IPv4 or IPv6 address of this Mac that you give.",
+        "",
+        &listen,
+    ];
+    top.extend(ip.as_deref());
+    if !refused.is_empty() {
+        top.push("");
+        top.extend(refused);
+    }
+    let bar = match (focus, custom.is_some()) {
+        (0, false) => "Space choose   Enter plan   Esc back",
+        (0, true) => "Tab next field   Space choose   Enter plan   Esc back",
+        _ => "Tab next field   Enter plan   Esc back",
+    };
+    page(&top, bar)
+}
+
+// The list of the Listen on row, with the choice marked at `at`.
+fn listen_list(at: usize) -> String {
+    let rule = rule();
+    let header = header(" drydock ─ listen on", "this Mac");
+    let choices = ["Tailscale address", "Custom IP"]
+        .iter()
+        .enumerate()
+        .map(|(i, words)| format!("{} {words}", if i == at { ">" } else { " " }))
+        .collect::<Vec<_>>();
+    let mut top = vec![
+        header.as_str(),
+        &rule,
+        "  Enter chooses what the ssh server listens on.",
+        "",
+    ];
+    top.extend(choices.iter().map(String::as_str));
+    page(&top, "Up/Down move   Enter choose   Esc back")
+}
+
+fn address_of(text: &str) -> ListenAddress {
+    ListenAddress::try_from(text.to_owned()).unwrap()
+}
+
+// Local's rows of M, whose file holds `address`, and `a` pressed.
+fn addressing(address: Option<&str>) -> Screen {
+    let mut this = this_mac();
+    this.lists.address = address.map(address_of);
+    let mut screen = on_local(shown(orchard()), this);
+    assert!(is_stay(screen.key(press('a'))));
+    screen
+}
+
+// Space, then Down or Up to the choice, then Enter: the list of the Listen on row.
+fn choosing(custom: bool) -> Vec<KeyEvent> {
+    let to = if custom { KeyCode::Down } else { KeyCode::Up };
+    vec![press(' '), key(to), key(KeyCode::Enter)]
+}
+
+fn typing(words: &str) -> Vec<KeyEvent> {
+    words.chars().map(press).collect()
+}
+
+#[test]
+fn a_opens_the_address_page_on_the_choice_the_file_holds() {
+    for (case, held, expected) in [
+        ("none", None, address_page(0, None, &[])),
+        (
+            "one",
+            Some("2001:db8::7"),
+            address_page(0, Some("2001:db8::7"), &[]),
+        ),
+    ] {
+        assert_eq!(text(&addressing(held)), expected, "{case}");
+    }
+}
+
+#[test]
+fn space_on_listen_on_opens_its_list_where_enter_chooses_and_esc_leaves_the_choice() {
+    let mut screen = addressing(None);
+    let steps: [(&str, Vec<KeyEvent>, String); 5] = [
+        ("space opens it", vec![press(' ')], listen_list(0)),
+        ("down", vec![press('j')], listen_list(1)),
+        (
+            "enter chooses Custom IP, with the IP address row empty",
+            vec![key(KeyCode::Enter)],
+            address_page(0, Some(""), &[]),
+        ),
+        (
+            "esc leaves the choice as it was",
+            vec![press(' '), key(KeyCode::Up), key(KeyCode::Esc)],
+            address_page(0, Some(""), &[]),
+        ),
+        (
+            "enter chooses Tailscale address again",
+            vec![press(' '), key(KeyCode::Up), key(KeyCode::Enter)],
+            address_page(0, None, &[]),
+        ),
+    ];
+    for (case, keys, expected) in steps {
+        for k in keys {
+            assert!(is_stay(screen.key(k)), "{case}");
+        }
+        assert_eq!(text(&screen), expected, "{case}");
+    }
+}
+
+#[test]
+fn the_keys_move_between_the_rows_and_only_the_ip_address_row_is_typed_into() {
+    let mut screen = addressing(Some("192.0.2.7"));
+    let steps: [(&str, Vec<KeyEvent>, String); 5] = [
+        (
+            "typing on Listen on",
+            typing("9"),
+            address_page(0, Some("192.0.2.7"), &[]),
+        ),
+        (
+            "tab",
+            vec![key(KeyCode::Tab)],
+            address_page(1, Some("192.0.2.7"), &[]),
+        ),
+        (
+            "typing and backspace",
+            vec![press('8'), press('9'), key(KeyCode::Backspace)],
+            address_page(1, Some("192.0.2.78"), &[]),
+        ),
+        (
+            "space is typed there",
+            vec![press(' ')],
+            address_page(1, Some("192.0.2.78 "), &[]),
+        ),
+        (
+            "up",
+            vec![key(KeyCode::Up)],
+            address_page(0, Some("192.0.2.78 "), &[]),
+        ),
+    ];
+    for (case, keys, expected) in steps {
+        for k in keys {
+            assert!(is_stay(screen.key(k)), "{case}");
+        }
+        assert_eq!(text(&screen), expected, "{case}");
+    }
+
+    let mut tailscale = addressing(None);
+    for k in [key(KeyCode::Tab), key(KeyCode::Down), press('9')] {
+        assert!(is_stay(tailscale.key(k)));
+        assert_eq!(text(&tailscale), address_page(0, None, &[]));
+    }
+}
+
+#[test]
+fn enter_plans_this_mac_with_the_address_chosen() {
+    let (back, tab) = (key(KeyCode::Backspace), key(KeyCode::Tab));
+    // (case, the file's address, the keys, the address the plan is asked with)
+    for (case, held, keys, asked) in [
+        ("Tailscale address", None, vec![], AddressGiven::Clear),
+        (
+            "Tailscale address chosen over the file's",
+            Some("192.0.2.7"),
+            choosing(false),
+            AddressGiven::Clear,
+        ),
+        (
+            "the file's, unchanged",
+            Some("192.0.2.7"),
+            vec![],
+            AddressGiven::Set(address_of("192.0.2.7")),
+        ),
+        (
+            "the file's, edited",
+            Some("192.0.2.7"),
+            vec![tab, back, press('8')],
+            AddressGiven::Set(address_of("192.0.2.8")),
+        ),
+        (
+            "IPv4",
+            None,
+            [choosing(true), vec![tab], typing("192.0.2.7")].concat(),
+            AddressGiven::Set(address_of("192.0.2.7")),
+        ),
+        (
+            "IPv6",
+            None,
+            [choosing(true), vec![tab], typing("2001:db8::7")].concat(),
+            AddressGiven::Set(address_of("2001:db8::7")),
+        ),
+    ] {
+        let mut screen = addressing(held);
+        for k in keys {
+            assert!(is_stay(screen.key(k)), "{case}");
+        }
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanMac(planned) = step else {
+            panic!("{case}: {step:?}")
+        };
+        assert_eq!(
+            planned,
+            Mac {
+                address: asked,
+                ..mac()
+            },
+            "{case}"
+        );
+        assert_eq!(text(&screen), waiting_plan_page(), "{case}");
+    }
+}
+
+#[test]
+fn enter_on_a_custom_ip_that_is_refused_stays_on_its_row_with_why_until_the_next_key() {
+    for (case, typed, why) in [
+        ("none", "", "Give the IP address the ssh server listens on"),
+        (
+            "a name",
+            "mac.example.com",
+            r#"address "mac.example.com" must be an IPv4 or IPv6 address"#,
+        ),
+        (
+            "every interface",
+            "0.0.0.0",
+            r#"address "0.0.0.0" must be one specific address, not 0.0.0.0 or ::"#,
+        ),
+    ] {
+        let mut screen = addressing(None);
+        for k in [choosing(true), vec![key(KeyCode::Tab)], typing(typed)].concat() {
+            screen.key(k);
+        }
+
+        assert!(is_stay(screen.key(key(KeyCode::Enter))), "{case}");
+
+        assert_eq!(
+            text(&screen),
+            address_page(1, Some(typed), &[&format!("  {why}")]),
+            "{case}"
+        );
+        assert!(is_stay(screen.key(key(KeyCode::Up))), "{case}");
+        assert_eq!(text(&screen), address_page(0, Some(typed), &[]), "{case}");
+    }
+}
+
+#[test]
+fn esc_on_the_address_page_goes_back_to_local() {
+    let held = Some("192.0.2.7");
+    let mut screen = addressing(held);
+    for k in [choosing(false), choosing(true), typing("8")].concat() {
+        screen.key(k);
+    }
+
+    assert!(is_stay(screen.key(key(KeyCode::Esc))));
+
+    let mut this = this_mac();
+    this.lists.address = held.map(address_of);
+    assert_eq!(text(&screen), local_page(this));
 }

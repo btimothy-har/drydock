@@ -1,5 +1,6 @@
-//! The Local tab: this Mac's toolchain as the Mac holds it, the profiles picked from a list, and
-//! what Local hears of its workers. Its plan and run are the pages Cloud's actions use.
+//! The Local tab: this Mac's toolchain as the Mac holds it, the profiles picked from a list, the
+//! address of its sshd typed on a page, and what Local hears of its workers. Its plan and run are
+//! the pages Cloud's actions use.
 
 use crossterm::event::KeyCode;
 use drydock_core::types::{Profile, ServerName};
@@ -7,11 +8,12 @@ use drydock_core::types::{Profile, ServerName};
 use crate::engine::{Action, Mac, ThisMac};
 use crate::toolchain_pin::date_of;
 
+use super::address_page::Heard;
 use super::draw::{TEXT_WIDTH, broken, right_aligned, rule, wrapped};
 use super::draw_plan_run::indented;
 use super::new_server::NewServer;
 use super::plan_run::{Asked, Kept, Review, Shown};
-use super::{Msg, Page, Screen, Step, Tab};
+use super::{AddressPage, ChoiceList, Msg, Page, Screen, Step, Tab};
 
 /// What a profile list is for, and what it is told to give back to.
 pub enum Purpose {
@@ -176,11 +178,14 @@ fn mac_rows(this: &ThisMac) -> Vec<String> {
     }
     rows.push(String::new());
     rows.extend(row("GIT", this.git.as_deref().unwrap_or("not set")));
-    // On once a switch has ended well and the file's lists have `private`; the address is
-    // Tailscale's, which opening Local does not ask for.
+    // On once a switch has ended well and the file's lists have `private`; without an address in
+    // the file the address is Tailscale's, which opening Local does not ask for.
     let ssh = match &this.installed {
         Some(_) if lists.profiles.contains(&Profile::Private) => format!(
-            "on · Tailscale address, port {} · forwards: this Mac{}",
+            "on · {}, port {} · forwards: this Mac{}",
+            lists
+                .address
+                .map_or_else(|| "Tailscale address".to_owned(), |a| a.to_string()),
             lists.port.map_or(2222, u16::from),
             (lists.forwards.iter()).fold(String::new(), |all, f| format!("{all}, {f}"))
         ),
@@ -213,9 +218,9 @@ impl Screen {
     pub(super) fn local_bar(&self) -> &'static str {
         match &self.this_mac {
             Some(Ok(this)) if this.recorded => {
-                "Tab cloud   u update toolchain   p profiles   q quit"
+                "Tab cloud   u update toolchain   p profiles   a address   q quit"
             }
-            Some(Ok(_)) => "Tab cloud   p profiles   q quit",
+            Some(Ok(_)) => "Tab cloud   p profiles   a address   q quit",
             _ => "Tab cloud   q quit",
         }
     }
@@ -240,7 +245,13 @@ impl Screen {
                 self.local = Page::Profiles(Profiles::new(purpose, &this.lists.profiles));
                 Step::Stay
             }
+            (Page::Local, Some('a'), Some(this)) => {
+                self.local = Page::Address(AddressPage::new(this.mac.clone(), this.lists.address));
+                Step::Stay
+            }
             (Page::Profiles(_), _, _) => self.profiles_key(code, letter),
+            (Page::Address(_), _, _) => self.address_key(code, letter),
+            (Page::AddressList(_), _, _) => self.address_list_key(code, letter),
             (Page::Review(_) | Page::Run(_), _, _) => self.plan_run_key(code, letter),
             _ => Step::Stay,
         }
@@ -252,6 +263,39 @@ impl Screen {
         let step = asked.plan_step();
         self.local = Page::Review(Box::new(Review::new(Kept::Home, asked)));
         step
+    }
+
+    // A key on the address page: Esc goes back to Local as it was, Space on its choice opens the
+    // list, and Enter plans this Mac with what was chosen, unless that is refused.
+    fn address_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let Page::Address(page) = &mut self.local else {
+            return Step::Stay;
+        };
+        match page.key(code, letter) {
+            Heard::Nothing => {}
+            Heard::Back => self.local = Page::Local,
+            Heard::List => {
+                if let Page::Address(page) = std::mem::replace(&mut self.local, Page::Local) {
+                    self.local = Page::AddressList(Box::new(ChoiceList::new(page)));
+                }
+            }
+            Heard::Plan(mac) => return self.plan_mac(mac),
+        }
+        Step::Stay
+    }
+
+    // A key on the choice of the address page: the list ends with a choice made or without one,
+    // and the page comes back.
+    fn address_list_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let Page::AddressList(list) = &mut self.local else {
+            return Step::Stay;
+        };
+        if list.key(code, letter)
+            && let Page::AddressList(list) = std::mem::replace(&mut self.local, Page::Local)
+        {
+            self.local = Page::Address(list.form);
+        }
+        Step::Stay
     }
 
     // A key on the profile list of either tab: it ends with the marks given to what the list was
