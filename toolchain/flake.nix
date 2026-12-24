@@ -1,9 +1,12 @@
 {
   description = "The toolchain drydock puts on a machine";
 
-  # The same inputs as server/flake.nix, locked at the same revisions.
+  # nixpkgs and Home Manager are server/flake.nix's inputs, locked at the same revisions.
+  # nixpkgs-agents is the toolchain's own: the coding agents of the agents profile come from a
+  # channel that moves faster, so they know new models sooner.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs-agents.url = "github:NixOS/nixpkgs/nixos-unstable-small";
     home-manager = {
       url = "github:nix-community/home-manager/master";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -15,7 +18,12 @@
   # packages (nixpkgs attribute paths) and private ({address, port (2222 if left out), forwards
   # ([] if left out)} or null).
   outputs =
-    { nixpkgs, home-manager, ... }:
+    {
+      nixpkgs,
+      nixpkgs-agents,
+      home-manager,
+      ...
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -58,6 +66,10 @@
             extraSpecialArgs = {
               inherit values;
               isDarwin = s == "aarch64-darwin";
+              agents = import nixpkgs-agents {
+                system = s;
+                config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "claude-code";
+              };
             };
             modules = [
               (

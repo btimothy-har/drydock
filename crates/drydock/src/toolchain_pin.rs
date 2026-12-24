@@ -1,7 +1,8 @@
-//! The pin a toolchain is switched with: the lock of nixpkgs and Home Manager on the repository's
-//! main, read once for a plan and its run and taken only when it pins the same inputs as the lock
-//! this program carries, each at a full revision with its hash, and none under 3 days old. Else
-//! the newer of the lock the machine holds and the carried one, with the reason.
+//! The pin a toolchain is switched with: the lock of nixpkgs, Home Manager and the agents'
+//! nixpkgs on the repository's main, read once for a plan and its run and taken only when it pins
+//! the same inputs as the lock this program carries, each at a full revision with its hash, and
+//! none newer than its hold. Else the newer of the lock the machine holds and the carried one,
+//! with the reason.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,7 +17,15 @@ use crate::toolchain_tree;
 const MAIN_LOCK: &str =
     "https://raw.githubusercontent.com/btimothy-har/drydock/main/toolchain/flake.lock";
 
-const HOLD: u64 = 3 * 86400;
+// How long ago an input must have been committed for a pin to be taken: a day for the agents'
+// faster channel, so they know new models soon, and 3 days for the rest.
+fn hold(input: &str) -> u64 {
+    if input == "nixpkgs-agents" {
+        86400
+    } else {
+        3 * 86400
+    }
+}
 
 // What may differ between two locks of the same inputs.
 const PINNED: [&str; 3] = ["rev", "narHash", "lastModified"];
@@ -62,7 +71,7 @@ fn nixpkgs_date(lock: &Value) -> Option<u64> {
 }
 
 /// `candidate` as a pin when it locks the inputs of `carried`, each at a full revision with its
-/// hash and committed at least 3 days before `now`; else why not.
+/// hash and committed at least its hold before `now`; else why not.
 fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, &'static str> {
     let lock: Value = serde_json::from_slice(candidate)
         .ok()
@@ -72,11 +81,11 @@ fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, &'static st
     if inputs(&lock) != inputs(&carried) {
         return Err("its inputs are not drydock's");
     }
-    let pinned: Vec<&Value> = (lock["nodes"].as_object().into_iter())
-        .flat_map(|nodes| nodes.values())
-        .filter_map(|node| node.get("locked"))
+    let pinned: Vec<(&String, &Value)> = (lock["nodes"].as_object().into_iter())
+        .flat_map(|nodes| nodes.iter())
+        .filter_map(|(input, node)| Some((input, node.get("locked")?)))
         .collect();
-    let full = |locked: &&Value| {
+    let full = |(_, locked): &(&String, &Value)| {
         let rev = locked["rev"].as_str().unwrap_or_default();
         let hash = locked["narHash"].as_str().unwrap_or_default();
         rev.len() == 40
@@ -90,10 +99,10 @@ fn accept(candidate: &[u8], carried: &[u8], now: u64) -> Result<Pin, &'static st
     if !pinned.iter().all(full) {
         return Err("an input lacks a full revision, hash or date");
     }
-    if (pinned.iter())
-        .any(|locked| locked["lastModified"].as_u64() > Some(now.saturating_sub(HOLD)))
-    {
-        return Err("it is under 3 days old");
+    if (pinned.iter()).any(|(input, locked)| {
+        locked["lastModified"].as_u64() > Some(now.saturating_sub(hold(input)))
+    }) {
+        return Err("an input is newer than its hold (3 days, 1 for the agents' nixpkgs)");
     }
     Ok(Pin {
         bytes: candidate.to_vec(),
