@@ -13,7 +13,7 @@ use super::{Step, VolumeRow, Wanted};
 
 pub const LABELS: [&str; 5] = ["Name", "Region", "Size", "Storage", "Profiles"];
 
-// The Storage row is a choice, not text: its keys pick, and digits set a new volume's size.
+// The Storage row is a choice, not text: it is picked in a list, and digits set a new volume's size.
 pub const STORAGE: usize = 3;
 pub const PROFILES: usize = 4;
 
@@ -103,24 +103,32 @@ impl NewServer {
         .collect()
     }
 
-    // The next choice, or the one before it, round the offered ones.
-    fn pick(&mut self, forward: bool) {
-        let offered = self.offered();
-        let at = offered
-            .iter()
-            .position(|c| *c == self.storage())
-            .unwrap_or(0);
-        let next = if forward {
-            at + 1
-        } else {
-            at + offered.len() - 1
-        };
-        self.storage = offered[next % offered.len()];
+    /// The words of each choice the Storage list offers, in order.
+    pub fn storage_choices(&self) -> Vec<String> {
+        self.offered()
+            .into_iter()
+            .map(|c| self.words_of(c))
+            .collect()
+    }
+
+    /// Where the choice as it stands is among those the Storage list offers.
+    pub fn storage_at(&self) -> usize {
+        let now = self.storage();
+        self.offered().iter().position(|c| *c == now).unwrap_or(0)
+    }
+
+    /// Takes the `at`th of the choices the Storage list offers.
+    pub fn choose_storage(&mut self, at: usize) {
+        self.storage = self.offered()[at];
     }
 
     /// The words of the Storage row.
     pub fn storage_shown(&self) -> String {
-        match self.storage() {
+        self.words_of(self.storage())
+    }
+
+    fn words_of(&self, choice: Storage) -> String {
+        match choice {
             Storage::Off => "off".to_owned(),
             Storage::New(kind) => {
                 let gb = if self.gb.is_empty() { "_" } else { &self.gb };
@@ -143,12 +151,12 @@ impl NewServer {
         self.focus == STORAGE && matches!(self.storage(), Storage::New(_))
     }
 
-    /// Whether `key` opens the profile list: Enter or Space on the Profiles row.
-    pub fn opens_profiles(&self, key: &KeyEvent) -> bool {
+    /// Whether `key` opens the list of the row in focus: Space on Storage or Profiles.
+    pub fn opens_list(&self, key: &KeyEvent) -> bool {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        self.focus == PROFILES && plain && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+        matches!(self.focus, STORAGE | PROFILES) && plain && key.code == KeyCode::Char(' ')
     }
 
     /// The words of the Profiles row: those every server has, then the choice made.
@@ -168,10 +176,6 @@ impl NewServer {
             KeyCode::BackTab | KeyCode::Up => {
                 self.focus = (self.focus + LABELS.len() - 1) % LABELS.len();
             }
-            KeyCode::Right | KeyCode::Char(' ') if self.focus == STORAGE && !held => {
-                self.pick(true);
-            }
-            KeyCode::Left if self.focus == STORAGE && !held => self.pick(false),
             // The Profiles row is a choice made in the list; nothing is typed into it.
             KeyCode::Backspace | KeyCode::Char(_) if self.focus == PROFILES => {}
             KeyCode::Backspace if self.focus == STORAGE => {
@@ -189,9 +193,7 @@ impl NewServer {
                 self.edited[self.focus] = true;
             }
             KeyCode::Enter => return self.submit(),
-            KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                return self.list();
-            }
+            KeyCode::Char(' ') if matches!(self.focus, 1 | 2) && !held => return self.list(),
             KeyCode::Char(c) if !held && !c.is_control() => {
                 self.values[self.focus].push(c);
                 self.edited[self.focus] = true;

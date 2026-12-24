@@ -618,6 +618,13 @@ fn pressed(screen: &mut Screen, code: KeyCode, times: usize) {
     }
 }
 
+// The Storage list opened, moved `down` rows from the choice as it stands, and entered.
+fn choose(screen: &mut Screen, down: usize) {
+    screen.key(press(' '));
+    pressed(screen, KeyCode::Down, down);
+    screen.key(key(KeyCode::Enter));
+}
+
 #[test]
 fn the_form_has_a_storage_row_after_size_that_starts_off() {
     let screen = form_over(volumes());
@@ -632,66 +639,82 @@ fn the_form_has_a_storage_row_after_size_that_starts_off() {
                 "  Name      orchard",
                 "  Region    sgp",
                 "  Size      vc2-1c-2gb",
-                "  Storage   off",
+                "> Storage   off",
                 "  Profiles  base, private",
             ],
-            "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
+            "Tab next field   Space list   Enter review   Esc cancel",
         )
     );
 }
 
 #[test]
-fn space_cycles_off_new_performance_new_standard_and_each_free_volume_of_the_region() {
+fn space_opens_the_list_of_off_a_new_volume_of_each_kind_and_each_free_volume_of_the_region() {
     let mut screen = form_over(volumes());
 
+    screen.key(press(' '));
+
+    let rule = rule();
+    assert_eq!(
+        text(&screen),
+        page(
+            &[
+                " drydock ─ storage                                                   new server",
+                &rule,
+                "  Enter chooses the storage; a new volume's size is typed on its row.",
+                "",
+                "> off",
+                "  new: 40 GB performance",
+                "  new: 40 GB standard",
+                "  use: scratch (100 GB standard)",
+                "  use: data2 (25 GB performance)",
+            ],
+            "Up/Down move   Enter choose   Esc back",
+        )
+    );
+}
+
+#[test]
+fn the_choice_entered_in_the_list_is_on_the_row_and_esc_leaves_the_row_as_it_was() {
     let mut seen = Vec::new();
-    for _ in 0..5 {
-        screen.key(press(' '));
+    for down in 0..5 {
+        let mut screen = form_over(volumes());
+        choose(&mut screen, down);
         seen.push(storage_row(&screen));
     }
+    let mut screen = form_over(volumes());
+    screen.key(press(' '));
+    screen.key(key(KeyCode::Down));
+    screen.key(key(KeyCode::Esc));
 
     assert_eq!(
         seen,
         [
-            "  Storage   new: 40 GB performance",
-            "  Storage   new: 40 GB standard",
-            "  Storage   use: scratch (100 GB standard)",
-            "  Storage   use: data2 (25 GB performance)",
-            "  Storage   off",
+            "> Storage   off",
+            "> Storage   new: 40 GB performance",
+            "> Storage   new: 40 GB standard",
+            "> Storage   use: scratch (100 GB standard)",
+            "> Storage   use: data2 (25 GB performance)",
         ]
     );
+    assert_eq!(storage_row(&screen), "> Storage   off");
 }
 
 #[test]
 fn a_volume_the_store_records_on_an_instance_only_is_never_offered() {
     let mut screen = form_over(on_instance_only().volumes);
 
-    let mut seen = Vec::new();
-    for _ in 0..3 {
-        screen.key(press(' '));
-        seen.push(storage_row(&screen));
-    }
+    screen.key(press(' '));
 
+    let shown = rows(&screen, 80, 24);
     assert_eq!(
-        seen,
+        shown[4..8],
         [
-            "  Storage   new: 40 GB performance",
-            "  Storage   new: 40 GB standard",
-            "  Storage   off",
+            "> off",
+            "  new: 40 GB performance",
+            "  new: 40 GB standard",
+            ""
         ]
     );
-}
-
-#[test]
-fn the_arrows_pick_forward_and_back_round_the_choices() {
-    let mut screen = form_over(volumes());
-
-    screen.key(key(KeyCode::Left));
-    let back = storage_row(&screen);
-    screen.key(key(KeyCode::Right));
-
-    assert_eq!(back, "  Storage   use: data2 (25 GB performance)");
-    assert_eq!(storage_row(&screen), "  Storage   off");
 }
 
 #[test]
@@ -702,21 +725,21 @@ fn only_the_free_volumes_of_the_region_typed_are_offered() {
     type_text(&mut screen, "ewr");
     pressed(&mut screen, KeyCode::Tab, 2);
 
-    pressed(&mut screen, KeyCode::Right, 3);
+    choose(&mut screen, 3);
 
     assert_eq!(
         storage_row(&screen),
-        "  Storage   use: spare (20 GB performance)"
+        "> Storage   use: spare (20 GB performance)"
     );
 }
 
 #[test]
 fn a_volume_chosen_is_off_again_when_the_region_changes_to_one_it_is_not_in() {
     let mut screen = form_over(volumes());
-    pressed(&mut screen, KeyCode::Right, 3);
+    choose(&mut screen, 3);
     assert_eq!(
         storage_row(&screen),
-        "  Storage   use: scratch (100 GB standard)"
+        "> Storage   use: scratch (100 GB standard)"
     );
 
     pressed(&mut screen, KeyCode::BackTab, 2);
@@ -728,41 +751,41 @@ fn a_volume_chosen_is_off_again_when_the_region_changes_to_one_it_is_not_in() {
 #[test]
 fn digits_typed_on_a_new_choice_set_its_size_and_backspace_takes_one_away() {
     let mut screen = form_over(volumes());
-    screen.key(press(' '));
+    choose(&mut screen, 1);
 
     pressed(&mut screen, KeyCode::Backspace, 2);
     let emptied = storage_row(&screen);
     type_text(&mut screen, "25");
-    screen.key(press(' '));
+    choose(&mut screen, 1);
 
-    assert_eq!(emptied, "  Storage   new: _ GB performance");
-    assert_eq!(storage_row(&screen), "  Storage   new: 25 GB standard");
+    assert_eq!(emptied, "> Storage   new: _ GB performance");
+    assert_eq!(storage_row(&screen), "> Storage   new: 25 GB standard");
 }
 
 #[test]
 fn a_new_choice_names_its_digits_in_the_bar() {
     let mut screen = form_over(volumes());
 
-    screen.key(press(' '));
+    choose(&mut screen, 1);
 
     let bar = rows(&screen, 80, 24).pop().unwrap();
     assert_eq!(
         bar.trim(),
-        "Tab next field   Space/←/→ pick   0-9 size in GB   Enter review   Esc cancel"
+        "Tab next field   Space list   0-9 size in GB   Enter review   Esc cancel"
     );
 }
 
 #[test]
 fn a_size_is_typed_with_at_most_nine_digits() {
     let mut screen = form_over(volumes());
-    screen.key(press(' '));
+    choose(&mut screen, 1);
     pressed(&mut screen, KeyCode::Backspace, 2);
 
     type_text(&mut screen, "9999999999");
 
     assert_eq!(
         storage_row(&screen),
-        "  Storage   new: 999999999 GB performance"
+        "> Storage   new: 999999999 GB performance"
     );
 }
 
@@ -773,18 +796,18 @@ fn a_free_volume_is_offered_when_the_region_is_left_empty_for_the_settings_defau
     pressed(&mut screen, KeyCode::Backspace, 3);
     pressed(&mut screen, KeyCode::Tab, 2);
 
-    pressed(&mut screen, KeyCode::Right, 3);
+    choose(&mut screen, 3);
 
     assert_eq!(
         storage_row(&screen),
-        "  Storage   use: scratch (100 GB standard)"
+        "> Storage   use: scratch (100 GB standard)"
     );
 }
 
 #[test]
 fn enter_after_the_region_changed_away_from_a_chosen_volume_submits_no_storage() {
     let mut screen = form_over(volumes());
-    pressed(&mut screen, KeyCode::Right, 3);
+    choose(&mut screen, 3);
     pressed(&mut screen, KeyCode::BackTab, 2);
     type_text(&mut screen, "x");
 
@@ -801,14 +824,15 @@ fn enter_after_the_region_changed_away_from_a_chosen_volume_submits_no_storage()
 }
 
 #[test]
-fn space_and_the_arrows_with_control_or_alt_held_pick_nothing() {
+fn the_arrows_and_space_with_control_or_alt_held_leave_the_row_as_it_is() {
     let mut screen = form_over(volumes());
 
     screen.key(ctrl(' '));
-    screen.key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
-    screen.key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+    screen.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::ALT));
+    screen.key(key(KeyCode::Right));
+    screen.key(key(KeyCode::Left));
 
-    assert_eq!(storage_row(&screen), "  Storage   off");
+    assert_eq!(storage_row(&screen), "> Storage   off");
 }
 
 #[test]
@@ -817,13 +841,13 @@ fn digits_and_letters_typed_with_no_new_volume_chosen_change_nothing() {
 
     type_text(&mut screen, "7x");
     let off = storage_row(&screen);
-    pressed(&mut screen, KeyCode::Right, 3);
+    choose(&mut screen, 3);
     type_text(&mut screen, "7x");
 
-    assert_eq!(off, "  Storage   off");
+    assert_eq!(off, "> Storage   off");
     assert_eq!(
         storage_row(&screen),
-        "  Storage   use: scratch (100 GB standard)"
+        "> Storage   use: scratch (100 GB standard)"
     );
 }
 
@@ -846,12 +870,13 @@ fn enter_submits_the_choice_with_the_servers_name_region_and_size() {
         ))
     };
     let new = |size_gb, kind| Some(StorageChoice::New { size_gb, kind });
-    // The keys pressed on the Storage row, and what Enter then asks for.
-    let cases: [(&[KeyCode], Option<StorageChoice>); 6] = [
-        (&[], None),
+    // How far down the list the choice is, the keys pressed on the row after it, and what Enter
+    // then asks for.
+    let cases: [(usize, &[KeyCode], Option<StorageChoice>); 6] = [
+        (0, &[], None),
         (
+            1,
             &[
-                KeyCode::Right,
                 KeyCode::Backspace,
                 KeyCode::Backspace,
                 KeyCode::Char('1'),
@@ -859,29 +884,18 @@ fn enter_submits_the_choice_with_the_servers_name_region_and_size() {
             ],
             new(10, Performance),
         ),
-        (&[KeyCode::Right], new(40, Performance)),
-        (&[KeyCode::Right, KeyCode::Right], new(40, Standard)),
+        (1, &[], new(40, Performance)),
+        (2, &[], new(40, Standard)),
         (
-            &[
-                KeyCode::Right,
-                KeyCode::Backspace,
-                KeyCode::Char('5'),
-                KeyCode::Char('0'),
-            ],
+            1,
+            &[KeyCode::Backspace, KeyCode::Char('5'), KeyCode::Char('0')],
             new(450, Performance),
         ),
-        (
-            &[
-                KeyCode::Right,
-                KeyCode::Right,
-                KeyCode::Right,
-                KeyCode::Right,
-            ],
-            existing("data2"),
-        ),
+        (4, &[], existing("data2")),
     ];
-    for (keys, asked) in cases {
+    for (down, keys, asked) in cases {
         let mut screen = form_over(volumes());
+        choose(&mut screen, down);
         for code in keys {
             screen.key(key(*code));
         }
@@ -889,9 +903,9 @@ fn enter_submits_the_choice_with_the_servers_name_region_and_size() {
         let step = screen.key(key(KeyCode::Enter));
 
         let Step::PlanServer(action) = step else {
-            panic!("{step:?} after {keys:?}")
+            panic!("{step:?} after {down} {keys:?}")
         };
-        assert_eq!(action, new_server(asked), "after {keys:?}");
+        assert_eq!(action, new_server(asked), "after {down} {keys:?}");
     }
 }
 
@@ -899,7 +913,7 @@ fn enter_submits_the_choice_with_the_servers_name_region_and_size() {
 fn a_new_volume_of_less_than_ten_gb_is_refused_on_the_storage_row() {
     for typed in ["", "9"] {
         let mut screen = form_over(volumes());
-        screen.key(press(' '));
+        choose(&mut screen, 1);
         pressed(&mut screen, KeyCode::Backspace, 2);
         type_text(&mut screen, typed);
 

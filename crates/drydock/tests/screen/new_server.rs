@@ -9,7 +9,7 @@ use drydock_core::types::{ServerName, VendorWord};
 use super::*;
 
 const FORM_BAR: &str = "Tab next field   Enter review   Esc cancel";
-const LIST_BAR: &str = "Tab next field   Ctrl-l Vultr's list   Enter review   Esc cancel";
+const LIST_BAR: &str = "Tab next field   Space list   Enter review   Esc cancel";
 pub const HINT: &str = "(empty: the settings' default)";
 const TITLE: &str = "New server orchard (sgp, vc2-1c-2gb)";
 
@@ -444,7 +444,7 @@ fn on_profiles_row() -> Screen {
     screen
 }
 
-const CHOOSE_BAR: &str = "Tab next field   Enter/Space choose profiles   Esc cancel";
+const CHOOSE_BAR: &str = "Tab next field   Space list   Enter review   Esc cancel";
 
 #[test]
 fn the_profiles_row_starts_as_base_and_private_and_its_bar_names_the_key() {
@@ -452,38 +452,50 @@ fn the_profiles_row_starts_as_base_and_private_and_its_bar_names_the_key() {
 
     let shown = rows(&screen, 80, 24);
 
-    assert_eq!(shown[6], "  Profiles  base, private");
+    assert_eq!(shown[6], "> Profiles  base, private");
     assert_eq!(shown[23], format!("  {CHOOSE_BAR}"));
 }
 
 #[test]
-fn enter_or_space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
-    for opener in [key(KeyCode::Enter), press(' ')] {
+fn space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
+    let mut screen = on_profiles_row();
+
+    assert!(is_stay(screen.key(press(' '))));
+
+    let shown = rows(&screen, 80, 24);
+    assert_eq!(shown[0], header(" drydock ─ profiles", "new server"));
+    assert_eq!(
+        shown[2],
+        "  Space turns a profile on or off; Enter keeps them for the new server."
+    );
+    assert_eq!(shown[4], "> [x] base          always on");
+    assert_eq!(shown[8], "  [x] private       always on");
+    assert_eq!(
+        shown[23],
+        "  Up/Down move   Space on/off   Enter keep   Esc back"
+    );
+    screen.key(press(' '));
+    assert_eq!(rows(&screen, 80, 24)[4], shown[4]);
+}
+
+#[test]
+fn enter_makes_the_plan_on_every_row_of_the_form() {
+    for row in 0..5 {
         let mut screen = on_profiles_row();
+        for _ in 0..(row + 1) % 5 {
+            screen.key(key(KeyCode::Tab));
+        }
 
-        assert!(is_stay(screen.key(opener)), "{opener:?}");
+        let step = screen.key(key(KeyCode::Enter));
 
-        let shown = rows(&screen, 80, 24);
-        assert_eq!(shown[0], header(" drydock ─ profiles", "new server"));
-        assert_eq!(
-            shown[2],
-            "  Space turns a profile on or off; Enter keeps them for the new server."
-        );
-        assert_eq!(shown[4], "> [x] base          always on");
-        assert_eq!(shown[8], "  [x] private       always on");
-        assert_eq!(
-            shown[23],
-            "  Up/Down move   Space on/off   Enter keep   Esc back"
-        );
-        screen.key(press(' '));
-        assert_eq!(rows(&screen, 80, 24)[4], shown[4]);
+        assert!(matches!(step, Step::PlanServer(_)), "row {row}: {step:?}");
     }
 }
 
 #[test]
 fn enter_on_the_list_comes_back_to_the_form_with_the_row_showing_the_choice() {
     let mut screen = on_profiles_row();
-    screen.key(key(KeyCode::Enter));
+    screen.key(press(' '));
     for _ in 0..3 {
         screen.key(key(KeyCode::Down));
     }
@@ -493,14 +505,14 @@ fn enter_on_the_list_comes_back_to_the_form_with_the_row_showing_the_choice() {
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[0], " drydock ─ new server");
-    assert_eq!(shown[6], "  Profiles  base, private, desk");
+    assert_eq!(shown[6], "> Profiles  base, private, desk");
 }
 
 #[test]
 fn esc_on_the_list_comes_back_to_the_form_unchanged() {
     let mut screen = on_profiles_row();
     let before = text(&screen);
-    screen.key(key(KeyCode::Enter));
+    screen.key(press(' '));
     for _ in 0..3 {
         screen.key(key(KeyCode::Down));
     }
@@ -514,7 +526,7 @@ fn esc_on_the_list_comes_back_to_the_form_unchanged() {
 #[test]
 fn the_form_submits_the_chosen_profiles() {
     let mut screen = on_profiles_row();
-    screen.key(key(KeyCode::Enter));
+    screen.key(press(' '));
     for _ in 0..3 {
         screen.key(key(KeyCode::Down));
     }

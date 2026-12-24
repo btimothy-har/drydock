@@ -20,6 +20,7 @@ mod run;
 mod scroll;
 mod select;
 mod server;
+mod storage_list;
 mod volume_form;
 mod work;
 mod workers;
@@ -48,13 +49,14 @@ use form::Form;
 pub use load::{HeldItem, read_home};
 use local::{Profiles, Purpose};
 use new_app::NewApp;
-use new_server::NewServer;
+use new_server::{NewServer, STORAGE};
 use pick::Pick;
 use plan_run::{Asked, Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
 pub use server::ServerLogin;
 use server::ServerPage;
+use storage_list::StorageList;
 use volume_form::VolumeForm;
 pub use work::{
     check_server_action, create_action, create_worker, keep_action, list_action, plan_action,
@@ -275,6 +277,8 @@ enum Page {
     Local,
     /// The profiles of this Mac, of a server or of the new-server form, picked from a list.
     Profiles(Profiles),
+    /// The Storage choices of the new-server form, which is kept behind the list.
+    Storage(Box<StorageList>),
 }
 
 impl Page {
@@ -713,13 +717,25 @@ impl Screen {
                 self.page = Page::home();
                 Step::Stay
             }
-            (Page::New(form), _) if form.opens_profiles(&key) => {
-                let held = form.profiles.clone().unwrap_or_default();
-                let purpose = Purpose::New(Box::new(std::mem::take(form)));
-                self.page = Page::Profiles(Profiles::new(purpose, &held));
+            (Page::New(form), _) if form.opens_list(&key) => {
+                let form = std::mem::take(form);
+                self.page = if form.focus == STORAGE {
+                    Page::Storage(Box::new(StorageList::new(form)))
+                } else {
+                    let held = form.profiles.clone().unwrap_or_default();
+                    Page::Profiles(Profiles::new(Purpose::New(Box::new(form)), &held))
+                };
                 Step::Stay
             }
             (Page::Profiles(_), _) => self.profiles_key(key.code, letter),
+            (Page::Storage(list), _) => {
+                if list.key(key.code, letter)
+                    && let Page::Storage(list) = self.swap_page(Page::home())
+                {
+                    self.page = Page::New(list.form);
+                }
+                Step::Stay
+            }
             (Page::New(form), _) => {
                 let step = form.key(&key);
                 match &step {

@@ -1,4 +1,4 @@
-//! The new-server form's pick lists: opened with Ctrl-l in Region or Size, read from Vultr by the
+//! The new-server form's pick lists: opened with Space in Region or Size, read from Vultr by the
 //! caller, shown, chosen from or left.
 
 use drydock::screen::{Msg, Screen, Step, Wanted};
@@ -85,12 +85,12 @@ fn a_region_and_a_size_picked_from_the_lists_go_on_as_picked() {
     let mut screen = prefilled_form();
     type_text(&mut screen, "orchard");
     screen.key(key(KeyCode::Tab));
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
     screen.on(Msg::Listed(Wanted::Regions, Ok(regions())));
     screen.key(key(KeyCode::Up));
     screen.key(key(KeyCode::Enter));
     screen.key(key(KeyCode::Tab));
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
     screen.on(Msg::Listed(sizes_of("ewr"), Ok(sizes())));
     screen.key(key(KeyCode::Up));
     screen.key(key(KeyCode::Enter));
@@ -107,7 +107,7 @@ fn a_region_and_a_size_picked_from_the_lists_go_on_as_picked() {
 fn the_list_key_in_region_asks_for_the_regions_and_the_page_waits_for_them() {
     let mut screen = region_form("sgp");
 
-    let step = screen.key(ctrl('l'));
+    let step = screen.key(press(' '));
 
     assert!(matches!(step, Step::List(Wanted::Regions)), "{step:?}");
     assert_eq!(text(&screen), reading("region", "regions"));
@@ -124,7 +124,7 @@ fn the_list_key_in_size_asks_for_the_sizes_of_the_regions_text_else_the_default_
         ("the default region", to_size(region_form("")), "sgp"),
     ];
     for (case, mut screen, region) in table {
-        let step = screen.key(ctrl('l'));
+        let step = screen.key(press(' '));
 
         assert!(
             matches!(&step, Step::List(asked) if *asked == sizes_of(region)),
@@ -145,7 +145,7 @@ fn the_list_key_in_size_without_any_region_reads_nothing_and_says_to_give_one() 
     screen.key(key(KeyCode::Tab));
     screen.key(key(KeyCode::Tab));
 
-    let step = screen.key(ctrl('l'));
+    let step = screen.key(press(' '));
 
     assert!(is_stay(step));
     assert_eq!(
@@ -160,9 +160,8 @@ fn the_list_key_in_size_without_any_region_reads_nothing_and_says_to_give_one() 
 }
 
 #[test]
-fn the_list_key_does_nothing_in_name_or_on_any_other_page() {
+fn the_list_key_does_nothing_on_any_other_page() {
     let table = [
-        ("the Name field", prefilled_form()),
         ("Home", unlocked()),
         ("the planning page", asked()),
         ("the plan page", planned(orchard_plan())),
@@ -170,7 +169,7 @@ fn the_list_key_does_nothing_in_name_or_on_any_other_page() {
     for (case, mut screen) in table {
         let before = text(&screen);
 
-        let step = screen.key(ctrl('l'));
+        let step = screen.key(press(' '));
 
         assert!(is_stay(step), "{case}");
         assert_eq!(text(&screen), before, "{case}");
@@ -208,7 +207,7 @@ fn the_list_starts_on_the_row_of_the_fields_text_and_tags_that_row_and_the_defau
     ];
     for (case, typed, rows) in table {
         let mut screen = region_form(typed);
-        screen.key(ctrl('l'));
+        screen.key(press(' '));
 
         screen.on(Msg::Listed(Wanted::Regions, Ok(regions())));
 
@@ -220,7 +219,7 @@ fn the_list_starts_on_the_row_of_the_fields_text_and_tags_that_row_and_the_defau
 fn the_sizes_list_names_its_region_and_its_rows_carry_the_disk_and_the_price() {
     let mut screen = region_form("sgp");
     screen.key(key(KeyCode::Tab));
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
 
     screen.on(Msg::Listed(sizes_of("sgp"), Ok(sizes())));
 
@@ -287,7 +286,7 @@ fn kinds_opened(size: &str) -> Screen {
         screen.key(key(KeyCode::Backspace));
     }
     type_text(&mut screen, size);
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
     screen.on(Msg::Listed(sizes_of("sgp"), Ok(kinds())));
     screen
 }
@@ -385,7 +384,7 @@ fn an_id_longer_than_the_column_widens_the_column_of_its_group_only() {
     });
     let mut screen = region_form("sgp");
     screen.key(key(KeyCode::Tab));
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
 
     screen.on(Msg::Listed(sizes_of("sgp"), Ok(sized.to_vec())));
 
@@ -431,7 +430,7 @@ fn a_long_sizes_list_scrolls_with_its_headings_among_the_rows_and_stops_at_both_
         .collect();
     let mut screen = region_form("sgp");
     screen.key(key(KeyCode::Tab));
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
     screen.on(Msg::Listed(sizes_of("sgp"), Ok(many)));
 
     for _ in 0..200 {
@@ -456,7 +455,7 @@ fn a_long_sizes_list_scrolls_with_its_headings_among_the_rows_and_stops_at_both_
 #[test]
 fn a_failed_read_goes_back_to_the_form_with_the_cause_and_typing_works() {
     let mut screen = region_form("sgp");
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
 
     screen.on(Msg::Listed(
         Wanted::Regions,
@@ -492,7 +491,7 @@ fn a_read_that_lists_nothing_goes_back_to_the_form_and_says_so() {
         if wanted != Wanted::Regions {
             screen.key(key(KeyCode::Tab));
         }
-        screen.key(ctrl('l'));
+        screen.key(press(' '));
 
         screen.on(Msg::Listed(wanted.clone(), Ok(Vec::new())));
 
@@ -512,7 +511,7 @@ fn opened_with(n: usize) -> Screen {
         })
         .collect();
     let mut screen = region_form("r00");
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
     screen.on(Msg::Listed(Wanted::Regions, Ok(many)));
     screen
 }
@@ -571,7 +570,7 @@ fn the_sizes_list_uses_the_terminals_width_and_at_80_columns_cuts_a_notes_end_no
             screen.key(key(KeyCode::Backspace));
         }
         type_text(&mut screen, id);
-        screen.key(ctrl('l'));
+        screen.key(press(' '));
         screen.on(Msg::Listed(sizes_of("sgp"), Ok(sized.to_vec())));
         rows(&screen, width, 24)
     };
@@ -600,7 +599,7 @@ fn the_sizes_list_uses_the_terminals_width_and_at_80_columns_cuts_a_notes_end_no
 #[test]
 fn a_row_longer_than_78_columns_loses_the_end_of_its_note_and_never_its_tag() {
     let mut screen = region_form("ewr");
-    screen.key(ctrl('l'));
+    screen.key(press(' '));
     // `ewr` is the value in the field, `sgp` the settings' default, `abc` neither.
     let long = ["ewr", "sgp", "abc"].map(|id| Listed {
         id: id.to_owned(),
@@ -624,9 +623,9 @@ fn a_row_longer_than_78_columns_loses_the_end_of_its_note_and_never_its_tag() {
 #[test]
 fn ctrl_c_quits_from_the_waiting_and_the_shown_list() {
     let mut waiting = region_form("sgp");
-    waiting.key(ctrl('l'));
+    waiting.key(press(' '));
     let mut on_show = region_form("sgp");
-    on_show.key(ctrl('l'));
+    on_show.key(press(' '));
     on_show.on(Msg::Listed(Wanted::Regions, Ok(regions())));
 
     for mut screen in [waiting, on_show] {
@@ -637,9 +636,9 @@ fn ctrl_c_quits_from_the_waiting_and_the_shown_list() {
 #[test]
 fn keys_that_mean_nothing_to_the_waiting_or_the_shown_list_change_nothing() {
     let mut waiting = region_form("sgp");
-    waiting.key(ctrl('l'));
+    waiting.key(press(' '));
     let mut on_show = region_form("sgp");
-    on_show.key(ctrl('l'));
+    on_show.key(press(' '));
     on_show.on(Msg::Listed(Wanted::Regions, Ok(regions())));
 
     for (case, mut screen, keys) in [
@@ -656,7 +655,12 @@ fn keys_that_mean_nothing_to_the_waiting_or_the_shown_list_change_nothing() {
         (
             "shown",
             on_show,
-            [press('x'), key(KeyCode::Tab), key(KeyCode::Left), ctrl('l')],
+            [
+                press('x'),
+                key(KeyCode::Tab),
+                key(KeyCode::Left),
+                press(' '),
+            ],
         ),
     ] {
         let before = text(&screen);
@@ -684,7 +688,7 @@ fn pressed(code: KeyEvent) -> Event {
 fn opens(wanted: Wanted) -> Event {
     Event {
         asks: Some(wanted),
-        ..pressed(ctrl('l'))
+        ..pressed(press(' '))
     }
 }
 
