@@ -211,9 +211,7 @@ fn apply(screen: &mut Screen, ev: Ev) -> Option<Step> {
             return act(screen, |s| s.on(Msg::Planned(Ok(orchard_plan()))));
         }
         Ev::PlannedErr => {
-            return act(screen, |s| {
-                s.on(Msg::ServerPlanned(Err(Error::failure("boom"))))
-            });
+            return act(screen, |s| s.on(Msg::Planned(Err(Error::failure("boom")))));
         }
         Ev::Y => screen.key(press('y')),
         Ev::Prepare => return act(screen, |s| s.on(progress(Event::Preparing))),

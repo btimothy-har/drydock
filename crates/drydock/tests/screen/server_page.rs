@@ -651,10 +651,7 @@ fn once_the_server_is_gone_the_screen_shows_cloud() {
     };
     let mut confirm: Vec<Act> = "orchard".chars().map(|c| Press(press(c))).collect();
     confirm.push(Press(key(KeyCode::Enter)));
-    let mut destroyed = vec![
-        Press(press('D')),
-        hear(Msg::ServerPlanned(Ok(orchard_plan()))),
-    ];
+    let mut destroyed = vec![Press(press('D')), hear(Msg::Planned(Ok(orchard_plan())))];
     destroyed.extend(confirm);
     destroyed.extend([hear(done()), hear(Msg::Ran(Ok(gone()))), Press(press('q'))]);
     // (case, what is pressed and heard on the page)
