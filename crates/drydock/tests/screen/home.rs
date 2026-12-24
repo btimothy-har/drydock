@@ -161,6 +161,20 @@ fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_the_s
 }
 
 #[test]
+fn the_grow_form_shows_the_instance_id_as_the_store_has_it_not_as_the_table_cuts_it() {
+    let mut screen = shown(on_instance_only("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"));
+
+    screen.key(key(crossterm::event::KeyCode::Down));
+    screen.key(press('g'));
+
+    assert!(
+        text(&screen).contains("on instance 0a1b2c3d-"),
+        "{}",
+        text(&screen)
+    );
+}
+
+#[test]
 fn a_note_is_shown_under_the_cloudflare_row_and_wrapped_at_76_characters() {
     let noted = |note: &str| {
         let screen = shown(Home {

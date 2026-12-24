@@ -76,7 +76,7 @@ impl Home {
                 // name its record kept.
                 server: match (&row.record.server, &row.record.instance) {
                     (Some(server), Some(_)) => Some(server.to_string()),
-                    (None, Some(instance)) => Some(instance_label(&instance.to_string())),
+                    (None, Some(instance)) => Some(format!("instance {instance}")),
                     (_, None) => None,
                 },
             })
@@ -98,14 +98,6 @@ impl Home {
     /// The Home of what the store holds, which is what `read_home` shows.
     pub fn read(store: &dyn Store, vault: &str) -> Result<Home> {
         Ok(Home::from_snapshot(&store.load(&Want::default())?, vault))
-    }
-}
-
-// An instance id is a uuid, longer than the table's column: the start of it names it.
-fn instance_label(id: &str) -> String {
-    match id.char_indices().nth(8) {
-        Some((end, _)) => format!("instance {}…", &id[..end]),
-        None => format!("instance {id}"),
     }
 }
 
