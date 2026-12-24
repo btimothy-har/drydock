@@ -119,10 +119,10 @@ fn the_cloud_tab_shows_its_servers_with_their_profiles_and_apps_its_volumes_and_
 }
 
 /// The Home the store gives for one volume, data1 (40 GB, performance, sgp), recorded on the
-/// instance inst-1 with no server name.
-pub(super) fn on_instance_only() -> Home {
+/// instance `id` with no server name.
+pub(super) fn on_instance_only(id: &str) -> Home {
     let record = serde_json::json!({"region": "sgp", "size_gb": 40, "kind": "performance",
-                                    "mount_id": "data1", "instance": "inst-1"});
+                                    "mount_id": "data1", "instance": id});
     let row = drydock::store::VolumeRow {
         record: serde_json::from_value(record).unwrap(),
         state_serial: 1,
@@ -145,13 +145,19 @@ pub(super) fn on_instance_only() -> Home {
 }
 
 #[test]
-fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_its_id() {
-    let screen = shown(on_instance_only());
+fn a_volume_recorded_on_an_instance_with_no_server_name_reads_instance_and_the_start_of_its_id() {
+    for (id, shown_id) in [
+        ("inst-1", "inst-1"),
+        ("12345678", "12345678"),
+        ("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9", "0a1b2c3d…"),
+    ] {
+        let screen = shown(on_instance_only(id));
 
-    assert_eq!(
-        rows(&screen, 80, 24)[6],
-        "  data1             40 GB     performance   instance inst-1"
-    );
+        assert_eq!(
+            rows(&screen, 80, 24)[6],
+            format!("  data1             40 GB     performance   instance {shown_id}")
+        );
+    }
 }
 
 #[test]
