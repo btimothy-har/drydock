@@ -25,11 +25,7 @@ pub fn form_rows(form: &NewServer) -> Vec<String> {
                 shown
             }
         };
-        let lead = if i == form.focus && matches!(i, STORAGE | PROFILES) {
-            ">"
-        } else {
-            " "
-        };
+        let lead = if i == form.focus { ">" } else { " " };
         rows.push(format!("{lead} {label:<10}{shown}"));
     }
     if let Some(error) = &form.error {

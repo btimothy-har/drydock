@@ -51,14 +51,20 @@ pub fn retype(screen: &mut Screen, [region, size]: [&str; 2]) {
     }
 }
 
+fn field(label: &str, value: &str) -> String {
+    let lead = if value.ends_with('_') { ">" } else { " " };
+    format!("{lead} {label:<10}{value}")
+}
+
+// The row whose value ends in the `_` cursor is the one in focus, and has the `>` marker.
 pub fn form_page(name: &str, region: &str, size: &str, tail: &[&str]) -> String {
     let rule = rule();
     let mut top = vec![
         " drydock ─ new server".to_owned(),
         rule,
-        format!("  Name      {name}"),
-        format!("  Region    {region}"),
-        format!("  Size      {size}"),
+        field("Name", name),
+        field("Region", region),
+        field("Size", size),
         "  Storage   off".to_owned(),
         "  Profiles  base, private".to_owned(),
     ];
@@ -332,7 +338,23 @@ fn a_field_longer_than_49_characters_shows_its_last_49() {
 
     let shown = rows(&screen, 80, 24);
 
-    assert_eq!(shown[2], format!("  Name      {}_", "b".repeat(49)));
+    assert_eq!(shown[2], format!("> Name      {}_", "b".repeat(49)));
+}
+
+#[test]
+fn the_row_in_focus_is_marked_with_an_arrow_on_every_row_of_the_form() {
+    let mut screen = prefilled_form();
+
+    for focus in 0..5 {
+        let marked: Vec<usize> = rows(&screen, 80, 24)[2..7]
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.starts_with("> "))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(marked, [focus]);
+        screen.key(key(KeyCode::Tab));
+    }
 }
 
 #[test]
