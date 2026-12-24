@@ -39,7 +39,7 @@ use crate::model::{App, ServerFile, ServerLists, Settings};
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
 use crate::store::{ServerRow, Store, Want, Write};
-use crate::tofu::address::{Addresses, describe, first_address};
+use crate::tofu::address::{Addresses, describe, first_address, outside};
 use crate::tofu::machine::{Machine, inputs};
 use crate::tofu::{self, Inputs, Mode, SERVER_OWN, Summary, Tofu};
 use crate::toolchain_pin::MainPin;
@@ -798,9 +798,18 @@ impl<'a> Engine<'a> {
                 "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
             )));
         }
-        // The apps' addresses are not applied by an update, so it only says when one differs.
+        // The apps' addresses are not applied by an update, so it only says when one differs. An
+        // object that is neither theirs nor the server's own part is one this drydock does not
+        // know: skipping it would leave a drift no command applies.
         let address = if update {
-            first_address(&tofu.plan_everything()?).map(|r| describe(&r.addr))
+            let everything = tofu.plan_everything()?;
+            if let Some(other) = outside(&everything, &SERVER_OWN) {
+                return Err(Error::failure(format!(
+                    "OpenTofu's plan for {name} also changes {}, which is neither the server's own part nor an app's address: nothing was done; server update does not know that object of the recipe, which is a bug of this drydock: report it with this message",
+                    other.addr
+                )));
+            }
+            first_address(&everything).map(|r| describe(&r.addr))
         } else {
             None
         };
