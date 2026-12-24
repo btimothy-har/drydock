@@ -27,7 +27,7 @@
         s:
         nixpkgs.legacyPackages.${s}.rustPlatform.buildRustPackage {
           pname = "drydock-server";
-          version = "0.2.0";
+          version = "0.2.1";
           doCheck = false;
           src = nixpkgs.lib.fileset.toSource {
             root = ./.;
