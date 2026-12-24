@@ -6,6 +6,7 @@
 mod address_page;
 mod agent;
 mod check;
+mod choice_list;
 mod cloudflare_page;
 mod draw;
 mod draw_plan_run;
@@ -21,7 +22,6 @@ mod run;
 mod scroll;
 mod select;
 mod server;
-mod storage_list;
 mod volume_form;
 mod work;
 mod workers;
@@ -46,6 +46,7 @@ use crate::vendor::{Check, Listed};
 use address_page::AddressPage;
 use agent::Agent;
 pub use check::Toolchain;
+use choice_list::ChoiceList;
 use cloudflare_page::{CloudflarePage, Heard};
 use form::Form;
 pub use load::{HeldItem, read_home};
@@ -58,7 +59,6 @@ pub use run::run;
 pub use select::Selected;
 pub use server::ServerLogin;
 use server::ServerPage;
-use storage_list::StorageList;
 use volume_form::VolumeForm;
 pub use work::{
     check_server_action, create_action, create_worker, keep_action, list_action, plan_action,
@@ -279,10 +279,12 @@ enum Page {
     Local,
     /// The profiles of this Mac, of a server or of the new-server form, picked from a list.
     Profiles(Profiles),
-    /// The address of this Mac's sshd, typed on a line.
+    /// What the ssh server of this Mac listens on: a choice, and the address typed.
     Address(AddressPage),
+    /// The choice of the address page, which is kept behind the list.
+    AddressList(Box<ChoiceList<AddressPage>>),
     /// The Storage choices of the new-server form, which is kept behind the list.
-    Storage(Box<StorageList>),
+    Storage(Box<ChoiceList<NewServer>>),
 }
 
 impl Page {
@@ -722,7 +724,7 @@ impl Screen {
             (Page::New(form), _) if form.opens_list(&key) => {
                 let form = std::mem::take(form);
                 self.page = if form.focus == STORAGE {
-                    Page::Storage(Box::new(StorageList::new(form)))
+                    Page::Storage(Box::new(ChoiceList::new(form)))
                 } else {
                     let held = form.profiles.clone().unwrap_or_default();
                     Page::Profiles(Profiles::new(Purpose::New(Box::new(form)), &held))

@@ -8,7 +8,8 @@ use crate::engine::plan::StorageChoice;
 use crate::engine::toolchain::words;
 use crate::model::Defaults;
 
-use super::draw::kind_word;
+use super::choice_list::Choice;
+use super::draw::{kind_word, right_aligned};
 use super::{Step, VolumeRow, Wanted};
 
 pub const LABELS: [&str; 5] = ["Name", "Region", "Size", "Storage", "Profiles"];
@@ -101,25 +102,6 @@ impl NewServer {
         .into_iter()
         .chain(here.map(Storage::Existing))
         .collect()
-    }
-
-    /// The words of each choice the Storage list offers, in order.
-    pub fn storage_choices(&self) -> Vec<String> {
-        self.offered()
-            .into_iter()
-            .map(|c| self.words_of(c))
-            .collect()
-    }
-
-    /// Where the choice as it stands is among those the Storage list offers.
-    pub fn storage_at(&self) -> usize {
-        let now = self.storage();
-        self.offered().iter().position(|c| *c == now).unwrap_or(0)
-    }
-
-    /// Takes the `at`th of the choices the Storage list offers.
-    pub fn choose_storage(&mut self, at: usize) {
-        self.storage = self.offered()[at];
     }
 
     /// The words of the Storage row.
@@ -291,5 +273,31 @@ impl NewServer {
                 .map(|name| Some(StorageChoice::Existing(name)))
                 .map_err(|why| format!("Storage: {why}")),
         }
+    }
+}
+
+// The Storage row's list: off, a new volume of each kind, then each free volume of the region.
+impl Choice for NewServer {
+    fn list_header(&self) -> String {
+        right_aligned(" drydock ─ storage", "new server")
+    }
+
+    fn list_note(&self) -> &'static str {
+        "Enter chooses the storage; a new volume's size is typed on its row."
+    }
+
+    fn choices(&self) -> Vec<String> {
+        (self.offered().into_iter())
+            .map(|c| self.words_of(c))
+            .collect()
+    }
+
+    fn choice_at(&self) -> usize {
+        let now = self.storage();
+        self.offered().iter().position(|c| *c == now).unwrap_or(0)
+    }
+
+    fn choose(&mut self, at: usize) {
+        self.storage = self.offered()[at];
     }
 }

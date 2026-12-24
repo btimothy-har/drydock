@@ -107,7 +107,7 @@ The file is one JSON object. You can edit it, then run `drydock toolchain --loca
 | `port` | with `private`: the port the ssh server listens on, as a number; `2222` without it |
 | `forwards` | with `private`: more places an ssh login may forward to, besides any port on your Mac itself, which is always open; a list of `host:port` or `host:*` with a literal host; none without it |
 
-drydock keeps `address`, `port` and `forwards` when it writes the file, and never makes `port` or `forwards`. On the Local tab of the screen, `a` sets or clears `address`: an empty field goes back to the Tailscale address. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, an `address` that isn't one specific IP address, or a file that isn't valid JSON, stops the plan and says which file and where in it.
+drydock keeps `address`, `port` and `forwards` when it writes the file, and never makes `port` or `forwards`. On the Local tab of the screen, `a` opens the page "SSH server address": Space on "Listen on" chooses `Tailscale address` or `Custom IP`, and Custom IP shows a row for the address. Enter plans the toolchain with it; Tailscale address removes `address` from the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, an `address` that isn't one specific IP address, or a file that isn't valid JSON, stops the plan and says which file and where in it.
 
 ## Old versions
 

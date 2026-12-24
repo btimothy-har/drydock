@@ -13,7 +13,7 @@ use super::draw::{TEXT_WIDTH, broken, right_aligned, rule, wrapped};
 use super::draw_plan_run::indented;
 use super::new_server::NewServer;
 use super::plan_run::{Asked, Kept, Review, Shown};
-use super::{AddressPage, Msg, Page, Screen, Step, Tab};
+use super::{AddressPage, ChoiceList, Msg, Page, Screen, Step, Tab};
 
 /// What a profile list is for, and what it is told to give back to.
 pub enum Purpose {
@@ -251,6 +251,7 @@ impl Screen {
             }
             (Page::Profiles(_), _, _) => self.profiles_key(code, letter),
             (Page::Address(_), _, _) => self.address_key(code, letter),
+            (Page::AddressList(_), _, _) => self.address_list_key(code, letter),
             (Page::Review(_) | Page::Run(_), _, _) => self.plan_run_key(code, letter),
             _ => Step::Stay,
         }
@@ -264,20 +265,37 @@ impl Screen {
         step
     }
 
-    // A key on the address page: Esc goes back to Local as it was, and Enter plans this Mac with
-    // the address typed, unless that is refused.
+    // A key on the address page: Esc goes back to Local as it was, Space on its choice opens the
+    // list, and Enter plans this Mac with what was chosen, unless that is refused.
     fn address_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
         let Page::Address(page) = &mut self.local else {
             return Step::Stay;
         };
         match page.key(code, letter) {
-            Heard::Nothing => Step::Stay,
-            Heard::Back => {
-                self.local = Page::Local;
-                Step::Stay
+            Heard::Nothing => {}
+            Heard::Back => self.local = Page::Local,
+            Heard::List => {
+                if let Page::Address(page) = std::mem::replace(&mut self.local, Page::Local) {
+                    self.local = Page::AddressList(Box::new(ChoiceList::new(page)));
+                }
             }
-            Heard::Plan(mac) => self.plan_mac(mac),
+            Heard::Plan(mac) => return self.plan_mac(mac),
         }
+        Step::Stay
+    }
+
+    // A key on the choice of the address page: the list ends with a choice made or without one,
+    // and the page comes back.
+    fn address_list_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let Page::AddressList(list) = &mut self.local else {
+            return Step::Stay;
+        };
+        if list.key(code, letter)
+            && let Page::AddressList(list) = std::mem::replace(&mut self.local, Page::Local)
+        {
+            self.local = Page::Address(list.form);
+        }
+        Step::Stay
     }
 
     // A key on the profile list of either tab: it ends with the marks given to what the list was
