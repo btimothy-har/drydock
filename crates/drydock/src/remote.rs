@@ -24,8 +24,7 @@ use drydock_core::types::{
 };
 use serde::Deserialize;
 
-use crate::engine::toolchain::{kept_profiles, unique};
-use crate::model::{ServerLists, pretty};
+use crate::model::{LISTS_FILE, ServerLists, pretty};
 use crate::server_tree;
 use crate::ssh::Login;
 use crate::toolchain_tree;
@@ -86,6 +85,13 @@ pub struct Switched {
     pub lock: Option<Vec<u8>>,
 }
 
+/// What one read of a server's marker tells: the marker and the lock beside it, and the lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerAndLists {
+    pub held: Held,
+    pub lists: HeldLists,
+}
+
 /// What one read of a server tells of its toolchain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerToolchain {
@@ -116,7 +122,6 @@ struct TreeLists {
     packages: Vec<Package>,
 }
 
-const LISTS_FILE: &str = "~/.config/drydock/toolchain.json";
 const TREE_VALUES: &str = "~/.local/state/drydock/toolchain/machine/values.json";
 
 pub struct Remote<'a> {
@@ -197,15 +202,19 @@ impl<'a> Remote<'a> {
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
-    /// The lists of the login account's toolchain, its marker and the lock of the tree it names.
-    pub fn toolchain_marker(&self) -> Result<(Held, HeldLists)> {
+    /// The marker of the login account's toolchain, the lock of the tree it names, and the
+    /// account's lists.
+    pub fn read_marker_and_lists(&self) -> Result<MarkerAndLists> {
         const UNREAD: &str = "the toolchain marker could not be read";
         let out = self.login.run(&toolchain_marker_cmd())?;
         self.step(&out, UNREAD)?;
         let (lists, rest) = self
             .held_lists(&out.stdout)
             .ok_or_else(|| Error::failure(UNREAD))?;
-        Ok((Held::of(rest.to_vec()), lists))
+        Ok(MarkerAndLists {
+            held: Held::of(rest.to_vec()),
+            lists,
+        })
     }
 
     /// Puts `lists` in place of the login account's lists file.
@@ -251,10 +260,6 @@ impl<'a> Remote<'a> {
         let end = printed.iter().position(|b| *b == b'\n')?;
         let (source, length) = std::str::from_utf8(&printed[..end]).ok()?.split_once(' ')?;
         let (text, rest) = printed[end + 1..].split_at_checked(length.parse().ok()?)?;
-        let kept = |profiles: &[Profile], packages: &[Package]| ServerLists {
-            profiles: kept_profiles(profiles),
-            packages: unique(packages),
-        };
         // What the server's file says reaches the person's terminal.
         let invalid = |file: &str, e: serde_json::Error| {
             HeldLists::Invalid(plain(&format!("{}:{file}: {e}", self.server())))
@@ -265,11 +270,11 @@ impl<'a> Remote<'a> {
                 HeldLists::Invalid(format!("{}:{LISTS_FILE}: cannot be read", self.server()))
             }
             "file" => match serde_json::from_slice::<ServerLists>(text) {
-                Ok(file) => HeldLists::Recorded(kept(&file.profiles, &file.packages)),
+                Ok(file) => HeldLists::Recorded(ServerLists::kept(&file.profiles, &file.packages)),
                 Err(e) => invalid(LISTS_FILE, e),
             },
             "tree" => match serde_json::from_slice::<TreeLists>(text) {
-                Ok(tree) => HeldLists::Installed(kept(&tree.profiles, &tree.packages)),
+                Ok(tree) => HeldLists::Installed(ServerLists::kept(&tree.profiles, &tree.packages)),
                 Err(e) => invalid(TREE_VALUES, e),
             },
             _ => return None,
