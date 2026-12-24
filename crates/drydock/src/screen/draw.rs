@@ -103,6 +103,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             screen.local_bar().to_owned(),
         ),
         Page::Profiles(list) => (list.header(), list.rows(), list.bar().to_owned()),
+        Page::Storage(list) => (list.header(), list.rows(), list.bar().to_owned()),
         Page::Unlock(unlock) => (
             tab_header(Tab::Cloud, &vault),
             unlock_rows(unlock),

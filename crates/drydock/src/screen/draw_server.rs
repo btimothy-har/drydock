@@ -25,7 +25,8 @@ pub fn form_rows(form: &NewServer) -> Vec<String> {
                 shown
             }
         };
-        rows.push(format!("  {label:<10}{shown}"));
+        let lead = if i == form.focus { ">" } else { " " };
+        rows.push(format!("{lead} {label:<10}{shown}"));
     }
     if let Some(error) = &form.error {
         rows.push(String::new());
@@ -39,12 +40,11 @@ pub fn form_rows(form: &NewServer) -> Vec<String> {
 pub fn form_bar(form: &NewServer) -> &'static str {
     match (form.focus, form.sizing()) {
         (0, _) => "Tab next field   Enter review   Esc cancel",
-        (STORAGE, false) => "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
+        (STORAGE, false) => "Tab next field   Space list   Enter review   Esc cancel",
         (STORAGE, true) => {
-            "Tab next field   Space/←/→ pick   0-9 size in GB   Enter review   Esc cancel"
+            "Tab next field   Space list   0-9 size in GB   Enter review   Esc cancel"
         }
-        (PROFILES, _) => "Tab next field   Enter/Space choose profiles   Esc cancel",
-        _ => "Tab next field   Ctrl-l Vultr's list   Enter review   Esc cancel",
+        _ => "Tab next field   Space list   Enter review   Esc cancel",
     }
 }
 
