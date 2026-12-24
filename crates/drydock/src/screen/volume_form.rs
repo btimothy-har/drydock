@@ -6,9 +6,9 @@ use drydock_core::types::{ServerName, VolumeKind, VolumeName};
 
 use crate::engine::VolumeAction;
 
-use super::draw::{kind_word, right_aligned};
+use super::draw::kind_word;
 use super::new_server::{FIRST_GB, LEAST_GB, MOST_DIGITS};
-use super::{Home, VolumeRow};
+use super::{Home, Step, VolumeRow};
 
 pub enum Shape {
     New {
@@ -42,8 +42,8 @@ pub struct VolumeForm {
 
 // The fields of a new volume, in the order of the form.
 const NAME: usize = 0;
-const SIZE: usize = 1;
-const KIND: usize = 2;
+pub(super) const SIZE: usize = 1;
+pub(super) const KIND: usize = 2;
 
 impl Home {
     /// The volume row of `name`, when the mark is on a volume no server Home lists holds: a free
@@ -105,14 +105,6 @@ impl VolumeForm {
         }
     }
 
-    pub fn header(&self) -> String {
-        match &self.shape {
-            Shape::New { .. } => " drydock ─ new volume".to_owned(),
-            Shape::Attach { name, .. } => right_aligned(" drydock ─ attach volume", name.as_str()),
-            Shape::Grow { name, .. } => right_aligned(" drydock ─ grow volume", name.as_str()),
-        }
-    }
-
     /// Each row's label and what it shows, the text in focus followed by `_`.
     pub fn fields(&self) -> Vec<(&'static str, String)> {
         let cursor = |field: usize| if self.focus == field { "_" } else { "" };
@@ -144,23 +136,8 @@ impl VolumeForm {
         }
     }
 
-    /// The keys of the field in focus.
-    pub fn bar(&self) -> &'static str {
-        match (&self.shape, self.focus) {
-            (Shape::New { .. }, SIZE) => {
-                "Tab next field   0-9 size in GB   Enter review   Esc cancel"
-            }
-            (Shape::New { .. }, KIND) => {
-                "Tab next field   Space/←/→ pick   Enter review   Esc cancel"
-            }
-            (Shape::New { .. }, _) => "Tab next field   Enter review   Esc cancel",
-            (Shape::Attach { .. }, _) => "Space/←/→ pick   Enter review   Esc cancel",
-            (Shape::Grow { .. }, _) => "0-9 size in GB   Enter review   Esc cancel",
-        }
-    }
-
-    /// What a key does to the form; the action when it was an Enter the form takes.
-    pub fn key(&mut self, key: &KeyEvent) -> Option<VolumeAction> {
+    /// What a key does to the form: `Step::PlanVolume` for an Enter the form takes.
+    pub fn key(&mut self, key: &KeyEvent) -> Step {
         self.error = None;
         let held = key
             .modifiers
@@ -175,7 +152,7 @@ impl VolumeForm {
         ) && !held;
         let forward = key.code != KeyCode::Left;
         match (&mut self.shape, key.code) {
-            (_, KeyCode::Enter) => return self.submit(),
+            (_, KeyCode::Enter) => return self.submit().map_or(Step::Stay, Step::PlanVolume),
             (_, KeyCode::Tab | KeyCode::Down) => self.focus = (self.focus + 1) % fields,
             (_, KeyCode::BackTab | KeyCode::Up) => self.focus = (self.focus + fields - 1) % fields,
             (Shape::New { kind, .. }, _) if self.focus == KIND && pick => {
@@ -214,7 +191,7 @@ impl VolumeForm {
             }
             _ => {}
         }
-        None
+        Step::Stay
     }
 
     // The first field the types refuse is named and given the focus.

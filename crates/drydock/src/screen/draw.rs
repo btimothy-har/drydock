@@ -138,9 +138,9 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             draw_server::app_form_bar(form).to_owned(),
         ),
         Page::Volume(form) => (
-            form.header(),
+            draw_server::volume_form_header(form),
             draw_server::volume_form_rows(form),
-            form.bar().to_owned(),
+            draw_server::volume_form_bar(form).to_owned(),
         ),
         Page::Pick(pick) => (
             draw_server::pick_header(pick),

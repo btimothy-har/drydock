@@ -76,7 +76,7 @@ pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<
 /// Asks the engine for the plan of a server's or a volume's action and sends the answer: exactly
 /// one message.
 pub fn plan_action(engine: &Engine, action: &dyn Order, send: &mut dyn FnMut(Msg)) {
-    send(Msg::ServerPlanned(action.plan(engine)));
+    send(Msg::Planned(action.plan(engine)));
 }
 
 /// Runs `plan`, sending each event as it happens, then the Home read again from `store`, or the
@@ -223,7 +223,7 @@ pub fn plan_server(
     send: &mut dyn FnMut(Msg),
     then: impl FnOnce(&Item, &mut dyn FnMut(Msg)) -> Result<()>,
 ) {
-    server_worker(held, op, |error| Msg::ServerPlanned(Err(error)), send, then);
+    server_worker(held, op, |error| Msg::Planned(Err(error)), send, then);
 }
 
 /// The worker of a run: `then` runs with the item, or the run page hears of the refusal.

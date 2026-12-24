@@ -124,7 +124,7 @@ pub fn orchard_plan() -> Plan {
 // The form filled in for `orchard`, entered, and the answer of the engine heard.
 pub fn planned(plan: Plan) -> Screen {
     let mut screen = asked();
-    screen.on(Msg::ServerPlanned(Ok(plan)));
+    screen.on(Msg::Planned(Ok(plan)));
     screen
 }
 
@@ -439,7 +439,7 @@ fn a_plan_that_cannot_be_made_returns_to_the_form_with_its_values_and_the_messag
     type_in(&mut screen, ["orchard", "sgp", ""]);
     screen.key(key(KeyCode::Enter));
 
-    screen.on(Msg::ServerPlanned(Err(Error::failure(
+    screen.on(Msg::Planned(Err(Error::failure(
         "1Password refused the read (op exit 1)",
     ))));
 
@@ -642,7 +642,7 @@ fn a_server_name_longer_than_the_place_column_widens_it_and_is_not_cut() {
     let mut screen = form();
     type_text(&mut screen, name);
     screen.key(key(KeyCode::Enter));
-    screen.on(Msg::ServerPlanned(Ok(orchard_plan())));
+    screen.on(Msg::Planned(Ok(orchard_plan())));
 
     let shown = rows(&screen, 80, 24);
 
@@ -765,7 +765,7 @@ fn the_foot_counts_the_hand_steps_and_the_1password_writes_and_deletes() {
             steps,
         };
         let mut screen = asked_from(unlock());
-        screen.on(Msg::ServerPlanned(Ok(plan)));
+        screen.on(Msg::Planned(Ok(plan)));
 
         let shown = rows(&screen, 80, 24);
 
@@ -818,7 +818,7 @@ fn whatever_the_text_the_new_pages_keep_to_80_columns_and_the_rule_and_the_key_b
         .collect();
     many.title = words.clone();
     let mut refused = asked();
-    refused.on(Msg::ServerPlanned(Err(Error::failure(words.clone()))));
+    refused.on(Msg::Planned(Err(Error::failure(words.clone()))));
     let mut typed = form();
     type_text(&mut typed, &"n".repeat(200));
     typed.key(key(KeyCode::Enter));

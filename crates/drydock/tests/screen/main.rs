@@ -26,6 +26,10 @@ mod tabs;
 mod toolchain;
 mod unlock;
 mod views;
+mod volume_attach;
+mod volume_destroy;
+mod volume_grow;
+mod volume_new;
 mod volumes;
 
 #[path = "../support/mod.rs"]

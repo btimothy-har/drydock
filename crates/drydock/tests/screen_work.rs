@@ -68,7 +68,7 @@ fn a_plan_that_can_be_made_is_sent_once_as_the_engines_plan_at_the_engines_cost_
     let sent = planned(&world);
     let new_server_calls = world.op_calls() - before;
 
-    let [Msg::ServerPlanned(Ok(plan))] = &sent[..] else {
+    let [Msg::Planned(Ok(plan))] = &sent[..] else {
         panic!("expected one plan, got {} messages", sent.len());
     };
     assert_eq!(plan, &world.engine().plan(&orchard()).unwrap());
@@ -86,7 +86,7 @@ fn a_plan_the_engine_refuses_is_sent_once_as_its_error() {
 
     let sent = planned(&world);
 
-    let [Msg::ServerPlanned(Err(refused))] = &sent[..] else {
+    let [Msg::Planned(Err(refused))] = &sent[..] else {
         panic!("expected one refusal, got {} messages", sent.len());
     };
     assert!(
@@ -168,5 +168,5 @@ fn the_plan_of_a_volume_is_the_one_its_command_makes_and_is_sent_once() {
     plan_action(&world.engine(), &new_data(40), &mut |msg| sent.push(msg));
 
     let wanted = world.engine().plan_volume(&new_data(40)).unwrap();
-    assert!(matches!(sent.as_slice(), [Msg::ServerPlanned(Ok(plan))] if *plan == wanted));
+    assert!(matches!(sent.as_slice(), [Msg::Planned(Ok(plan))] if *plan == wanted));
 }

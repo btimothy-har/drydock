@@ -21,7 +21,7 @@ fn kind(msg: &Msg) -> &'static str {
         Msg::Unlocked(Ok(None)) => "first start",
         Msg::Unlocked(Err(_)) => "unlock failed",
         Msg::AgentFile(Ok(Some(_))) => "agent file offered",
-        Msg::ServerPlanned(Err(_)) => "plan refused",
+        Msg::Planned(Err(_)) => "plan refused",
         Msg::Ran(Err(_)) => "run refused",
         _ => "other",
     }

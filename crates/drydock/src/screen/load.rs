@@ -72,13 +72,7 @@ impl Home {
                 region: row.record.region.to_string(),
                 size_gb: row.record.size_gb,
                 kind: row.record.kind,
-                // As `storage list` says it: a volume with no instance is free, whatever server
-                // name its record kept.
-                server: match (&row.record.server, &row.record.instance) {
-                    (Some(server), Some(_)) => Some(server.to_string()),
-                    (None, Some(instance)) => Some(format!("instance {instance}")),
-                    (_, None) => None,
-                },
+                server: row.record.holder(),
             })
             .collect();
         Home {

@@ -122,7 +122,7 @@ fn destroy_review(home: Home) -> Screen {
     let mut screen = unlock();
     screen.on(Msg::Unlocked(Ok(Some(home))));
     assert!(matches!(screen.key(press('D')), Step::PlanServer(_)));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::Planned(Ok(destroy_plan())));
     screen
 }
 
@@ -172,7 +172,7 @@ fn p_plans_the_destroy_again_with_the_purge_and_says_the_volume_is_deleted() {
 
     let step = screen.key(press('P'));
     let planning = text(&screen);
-    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    screen.on(Msg::Planned(Ok(purge_plan())));
 
     let Step::PlanServer(action) = step else {
         panic!("{step:?}")
@@ -223,7 +223,7 @@ fn p_on_the_destroy_of_a_server_without_a_volume_does_nothing_and_is_not_offered
     screen.on(Msg::Unlocked(Ok(Some(home_with_a_volume()))));
     screen.key(key(KeyCode::Down));
     assert!(matches!(screen.key(press('D')), Step::PlanServer(_)));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::Planned(Ok(destroy_plan())));
     let before = text(&screen);
 
     let step = screen.key(press('P'));
@@ -255,7 +255,7 @@ fn the_help_page_of_a_destroy_with_a_volume_says_what_p_does_now() {
     let keeping_rows = rows(&screen, 80, 24);
     screen.key(press('x'));
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    screen.on(Msg::Planned(Ok(purge_plan())));
     screen.key(press('?'));
     let purging = text(&screen);
     let purging_rows = rows(&screen, 80, 24);
@@ -317,7 +317,7 @@ fn r_after_a_failed_destroy_keeps_the_volume_note_and_p() {
         let mut screen = destroy_review(home_with_a_volume());
         if pressed_p {
             screen.key(press('P'));
-            screen.on(Msg::ServerPlanned(Ok(plan())));
+            screen.on(Msg::Planned(Ok(plan())));
         }
         type_text(&mut screen, "orchard");
         screen.key(key(KeyCode::Enter));
@@ -337,7 +337,7 @@ fn r_after_a_failed_destroy_keeps_the_volume_note_and_p() {
         screen.on(Msg::Ran(Ok(home_with_a_volume())));
 
         screen.key(press('r'));
-        screen.on(Msg::ServerPlanned(Ok(plan())));
+        screen.on(Msg::Planned(Ok(plan())));
 
         let shown = text(&screen);
         assert!(shown.contains(note), "{case}: {shown}");
@@ -354,7 +354,7 @@ fn purging_review_of(home: Home) -> Screen {
     let deleted = home.volumes[0].name.clone();
     let mut screen = destroy_review(home);
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan_of(&deleted))));
+    screen.on(Msg::Planned(Ok(purge_plan_of(&deleted))));
     screen
 }
 
@@ -415,10 +415,10 @@ fn p_at_the_volumes_name_plans_the_destroy_again_from_the_servers_name() {
     entered(&mut screen, "orchard");
 
     let keep = screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::Planned(Ok(destroy_plan())));
     let keeping = bar(&screen);
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    screen.on(Msg::Planned(Ok(purge_plan())));
 
     assert!(
         matches!(keep, Step::PlanServer(Action::Destroy { purge: false, .. })),
@@ -483,7 +483,7 @@ fn the_name_bars_keep_the_typed_name_in_view_whatever_the_names_are() {
 fn the_volume_asked_is_the_one_the_plan_deletes_whatever_home_lists() {
     let mut screen = destroy_review(home_with_a_volume());
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan_of("other"))));
+    screen.on(Msg::Planned(Ok(purge_plan_of("other"))));
     let shown = text(&screen);
     entered(&mut screen, "orchard");
     let asking = bar(&screen);
@@ -524,7 +524,7 @@ fn r_after_a_failed_purge_asks_both_names_again_when_home_now_lists_the_volume_f
     screen.on(Msg::Ran(Ok(freed)));
 
     screen.key(press('r'));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    screen.on(Msg::Planned(Ok(purge_plan())));
     let at_server = bar(&screen);
     let shown = text(&screen);
     entered(&mut screen, "orchard");
@@ -545,7 +545,7 @@ fn r_after_a_failed_purge_asks_both_names_again_when_home_now_lists_the_volume_f
 fn a_purge_whose_plan_deletes_no_volume_asks_only_the_servers_name() {
     let mut screen = destroy_review(home_with_a_volume());
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(destroy_plan())));
+    screen.on(Msg::Planned(Ok(destroy_plan())));
     let asking = bar(&screen);
     let shown = text(&screen);
     screen.key(press('?'));

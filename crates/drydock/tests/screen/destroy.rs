@@ -90,7 +90,7 @@ fn plan_of(steps: usize) -> Plan {
 fn planned(home: Home, plan: Plan) -> Screen {
     let mut screen = unlocked(home);
     assert!(matches!(screen.key(press('D')), Step::PlanServer(_)));
-    screen.on(Msg::ServerPlanned(Ok(plan)));
+    screen.on(Msg::Planned(Ok(plan)));
     screen
 }
 
@@ -307,7 +307,7 @@ fn a_second_plan_message_changes_nothing_of_the_page_that_shows_one() {
     type_text(&mut screen, "orc");
     let before = text(&screen);
 
-    screen.on(Msg::ServerPlanned(Ok(plan_of(5))));
+    screen.on(Msg::Planned(Ok(plan_of(5))));
 
     assert_eq!(text(&screen), before);
 }
@@ -359,7 +359,7 @@ fn esc_goes_back_to_home_with_the_mark_where_it_was() {
     screen.key(key(KeyCode::Down));
     screen.key(key(KeyCode::Down));
     screen.key(press('D'));
-    screen.on(Msg::ServerPlanned(Ok(plan_of(2))));
+    screen.on(Msg::Planned(Ok(plan_of(2))));
     type_text(&mut screen, "harb");
     assert_eq!(
         bar_of(&screen),
@@ -395,7 +395,7 @@ fn letters_typed_before_the_plan_arrives_are_not_part_of_the_name() {
     assert!(is_stay(screen.key(key(KeyCode::Enter))));
     assert_eq!(text(&screen), planning_page());
 
-    screen.on(Msg::ServerPlanned(Ok(plan_of(2))));
+    screen.on(Msg::Planned(Ok(plan_of(2))));
 
     assert_eq!(bar_of(&screen), prompt(""));
 }
@@ -405,7 +405,7 @@ fn when_no_plan_can_be_made_home_says_so() {
     let mut screen = unlocked(home());
     screen.key(press('D'));
 
-    screen.on(Msg::ServerPlanned(Err(Error::failure(
+    screen.on(Msg::Planned(Err(Error::failure(
         "1Password is not answering",
     ))));
 
@@ -455,6 +455,6 @@ fn r_after_a_failed_destroy_plans_again_and_asks_for_the_name_again() {
         matches!(&step, Step::PlanServer(a) if *a == destroy("orchard")),
         "{step:?}"
     );
-    screen.on(Msg::ServerPlanned(Ok(plan_of(2))));
+    screen.on(Msg::Planned(Ok(plan_of(2))));
     assert_eq!(bar_of(&screen), prompt(""));
 }

@@ -1,11 +1,11 @@
 //! What the new-server, add-app and volume forms and the pick list look like.
 
-use super::draw::{VALUE_WIDTH, chars, clipped, rule};
+use super::draw::{VALUE_WIDTH, chars, clipped, right_aligned, rule};
 use super::draw_plan_run::indented;
 use super::new_app::{self, LABEL_WIDTH, NewApp};
 use super::new_server::{LABELS, NewServer, PROFILES, STORAGE};
 use super::pick::Pick;
-use super::volume_form::{Shape, VolumeForm};
+use super::volume_form::{KIND, SIZE, Shape, VolumeForm};
 
 pub fn form_rows(form: &NewServer) -> Vec<String> {
     let mut rows = vec![rule()];
@@ -85,6 +85,25 @@ pub fn app_form_bar(form: &NewApp) -> &'static str {
         (false, _) => "Tab next field   Enter review   Esc cancel",
         (true, false) => "Tab next field   Space on/off   Enter review   Esc cancel",
         (true, true) => "Tab next field   Space on/off   ←/→ domain   Enter review   Esc cancel",
+    }
+}
+
+pub fn volume_form_header(form: &VolumeForm) -> String {
+    match &form.shape {
+        Shape::New { .. } => " drydock ─ new volume".to_owned(),
+        Shape::Attach { name, .. } => right_aligned(" drydock ─ attach volume", name.as_str()),
+        Shape::Grow { name, .. } => right_aligned(" drydock ─ grow volume", name.as_str()),
+    }
+}
+
+/// The keys of the field in focus.
+pub fn volume_form_bar(form: &VolumeForm) -> &'static str {
+    match (&form.shape, form.focus) {
+        (Shape::New { .. }, SIZE) => "Tab next field   0-9 size in GB   Enter review   Esc cancel",
+        (Shape::New { .. }, KIND) => "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
+        (Shape::New { .. }, _) => "Tab next field   Enter review   Esc cancel",
+        (Shape::Attach { .. }, _) => "Space/←/→ pick   Enter review   Esc cancel",
+        (Shape::Grow { .. }, _) => "0-9 size in GB   Enter review   Esc cancel",
     }
 }
 

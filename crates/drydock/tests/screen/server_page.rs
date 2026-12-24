@@ -428,7 +428,7 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
     use Act::Press;
     let add: fn(&Step) -> bool = |step| matches!(step, Step::ReadCloudflare { fresh: false });
     let esc = Press(key(KeyCode::Esc));
-    let planned = || hear(Msg::ServerPlanned(Ok(orchard_plan())));
+    let planned = || hear(Msg::Planned(Ok(orchard_plan())));
     let table: [Away; 4] = [
         ("add form", 'a', add, " drydock ─ add app", vec![esc]),
         (
@@ -481,7 +481,7 @@ fn a_refused_plan_comes_back_to_the_page_with_its_note_and_no_new_read() {
     let read = rows(&screen, 80, 24);
     screen.key(press('u'));
 
-    screen.on(Msg::ServerPlanned(Err(Error::failure("boom"))));
+    screen.on(Msg::Planned(Err(Error::failure("boom"))));
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[..14], read[..14]);
@@ -607,7 +607,7 @@ fn a_refused_toolchain_plan_from_the_list_comes_back_to_the_page_with_why() {
     screen.key(press('p'));
     screen.key(key(KeyCode::Enter));
 
-    screen.on(Msg::ServerPlanned(Err(Error::failure("boom"))));
+    screen.on(Msg::Planned(Err(Error::failure("boom"))));
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[..14], read[..14]);
@@ -619,7 +619,7 @@ fn esc_on_the_plan_of_the_list_goes_back_to_the_page_and_reads_the_server_again(
     let mut screen = read_opened();
     screen.key(press('p'));
     screen.key(key(KeyCode::Enter));
-    screen.on(Msg::ServerPlanned(Ok(orchard_plan())));
+    screen.on(Msg::Planned(Ok(orchard_plan())));
 
     let step = screen.key(key(KeyCode::Esc));
 
@@ -651,10 +651,7 @@ fn once_the_server_is_gone_the_screen_shows_cloud() {
     };
     let mut confirm: Vec<Act> = "orchard".chars().map(|c| Press(press(c))).collect();
     confirm.push(Press(key(KeyCode::Enter)));
-    let mut destroyed = vec![
-        Press(press('D')),
-        hear(Msg::ServerPlanned(Ok(orchard_plan()))),
-    ];
+    let mut destroyed = vec![Press(press('D')), hear(Msg::Planned(Ok(orchard_plan())))];
     destroyed.extend(confirm);
     destroyed.extend([hear(done()), hear(Msg::Ran(Ok(gone()))), Press(press('q'))]);
     // (case, what is pressed and heard on the page)
