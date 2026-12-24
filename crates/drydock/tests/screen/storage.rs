@@ -824,7 +824,7 @@ fn enter_after_the_region_changed_away_from_a_chosen_volume_submits_no_storage()
 }
 
 #[test]
-fn the_arrows_and_space_with_control_or_alt_held_leave_the_row_as_it_is() {
+fn space_with_control_or_alt_held_and_the_arrows_leave_the_row_as_it_is() {
     let mut screen = form_over(volumes());
 
     screen.key(ctrl(' '));
