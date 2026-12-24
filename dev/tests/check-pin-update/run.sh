@@ -25,10 +25,18 @@ repos/example/drydock/tarball/*) cat "$here/release.tgz" ;;
 *) exit 1 ;;
 esac
 EOF
-# nix fails when the case says so, and otherwise only accepts a tree whose lock is the new one.
+# nix prefetches a revision with the hash its hash-<rev> file holds, and fails when there is none.
+# To evaluate, it fails when the case says so, and otherwise only accepts a tree whose lock is the
+# new one.
 cat >"$dir/nix" <<'EOF'
 #!/usr/bin/env bash
 here=$(dirname "$0")
+if [ "$3 $4" = "flake prefetch" ]; then
+  rev=${5##*/}
+  [ -f "$here/hash-$rev" ] || { echo "error: cannot fetch $rev" >&2; exit 1; }
+  jq -n --arg h "$(cat "$here/hash-$rev")" '{hash: $h, locked: {}}'
+  exit
+fi
 [ ! -f "$here/nix-fails" ] || { echo "error: attribute 'git' missing" >&2; exit 1; }
 tree=${@: -1}
 echo "$tree" >>"$here/evaluated"
@@ -44,7 +52,7 @@ new_rev() { printf '%040d' "$1"; }
 # A repository whose lock files are committed, then moved the way the updater moves them; the
 # release answers as if its tag carries a toolchain with the profiles base and desk.
 setup() {
-  rm -rf "$dir/root" "$dir"/carries-* "$dir/nix-fails" "$dir/release" "$dir/release.tgz"
+  rm -rf "$dir/root" "$dir"/carries-* "$dir"/hash-* "$dir/nix-fails" "$dir/release" "$dir/release.tgz"
   mkdir -p "$dir/root/dev" "$dir/root/server" "$dir/root/toolchain"
   cp "$repo/dev/check-pin-update.sh" "$dir/root/dev/"
   cp "$repo/server/flake.lock" "$dir/root/server/"
@@ -58,6 +66,8 @@ setup() {
       | .nodes["home-manager"].locked += {rev: $b, narHash: "sha256-new-b", lastModified: 1790000001}' \
       "$repo/server/flake.lock" >"$dir/root/$lock/flake.lock"
   done
+  echo sha256-new-a >"$dir/hash-$(new_rev 1)"
+  echo sha256-new-b >"$dir/hash-$(new_rev 2)"
   mkdir -p "$dir/release/drydock-abc/toolchain/profiles" "$dir/release/drydock-abc/toolchain/machine"
   cp "$repo/server/flake.lock" "$dir/release/drydock-abc/toolchain/flake.lock"
   touch "$dir/release/drydock-abc/toolchain/profiles/base.nix" "$dir/release/drydock-abc/toolchain/profiles/desk.nix"
@@ -107,6 +117,20 @@ done
 setup
 rm "$dir/compare-home-manager"
 check "a revision GitHub cannot place fails" 1 "GitHub could not say whether"
+
+# Nix 2.35 takes a wrong narHash without a word when the store already holds the path it names, so
+# the check computes the hash of each rev and compares; it does so whether a release is evaluated or not.
+for carried in yes no; do
+  setup
+  [ "$carried" = yes ] || rm "$dir"/carries-*
+  echo sha256-other >"$dir/hash-$(new_rev 2)"
+  check "a narHash that is not the hash of its rev fails (release with a toolchain: $carried)" 1 \
+    "the narHash of nix-community/home-manager at $(new_rev 2) in the lock is sha256-new-b, but nix computes sha256-other"
+done
+
+setup
+rm "$dir/hash-$(new_rev 1)"
+check "a revision nix cannot fetch fails" 1 "nix could not fetch NixOS/nixpkgs at $(new_rev 1)"
 
 setup
 touch "$dir/nix-fails"

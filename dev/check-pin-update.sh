@@ -5,7 +5,9 @@
 #      and lastModified of an input;
 #   2. each new rev is on the branch its input follows (GitHub's compare API says behind or
 #      identical), because a revision that exists only in a fork resolves just the same;
-#   3. the profiles of the newest published release that carries a toolchain still evaluate on
+#   3. each narHash is the hash nix computes for its rev. Evaluating is no substitute: Nix 2.35
+#      takes a wrong narHash without a word when the store already holds the path it names;
+#   4. the profiles of the newest published release that carries a toolchain still evaluate on
 #      every system with the new pin. While no release carries one, this is skipped.
 # Needs git, jq, gh, nix and tar, and GH_REPO (owner/name); GH and NIX replace gh and nix (the tests
 # use that).
@@ -41,9 +43,9 @@ for lock in "${locks[@]}"; do
     fail "the update changes $lock beyond the rev, narHash and lastModified of an input"
 done
 
-# owner, repo, branch and new rev of every GitHub input, once.
-inputs=$(jq -r '.nodes[] | select(.locked.type == "github") | [.locked.owner, .locked.repo, (.original.ref // ""), .locked.rev] | @tsv' "${locks[@]}" | sort -u)
-while IFS=$'\t' read -r owner repo ref rev; do
+# owner, repo, branch, new rev and narHash of every GitHub input, once.
+inputs=$(jq -r '.nodes[] | select(.locked.type == "github") | [.locked.owner, .locked.repo, (.original.ref // ""), .locked.rev, .locked.narHash] | @tsv' "${locks[@]}" | sort -u)
+while IFS=$'\t' read -r owner repo ref rev narhash; do
   [ -n "$ref" ] || fail "$owner/$repo follows no branch, so $rev cannot be checked against one"
   status=$("$gh" api "repos/$owner/$repo/compare/$ref...$rev" --jq .status) ||
     fail "GitHub could not say whether $rev is on $ref of $owner/$repo"
@@ -51,6 +53,10 @@ while IFS=$'\t' read -r owner repo ref rev; do
     behind | identical) ;;
     *) fail "$rev is not on $ref of $owner/$repo (GitHub says $status)" ;;
   esac
+  hash=$("$nix" --extra-experimental-features 'nix-command flakes' flake prefetch "github:$owner/$repo/$rev" --json </dev/null | jq -er .hash) ||
+    fail "nix could not fetch $owner/$repo at $rev"
+  [ "$hash" = "$narhash" ] ||
+    fail "the narHash of $owner/$repo at $rev in the lock is $narhash, but nix computes $hash"
 done <<<"$inputs"
 
 tags=$("$gh" api "repos/$GH_REPO/releases" --jq '.[] | select(.draft | not) | .tag_name') ||

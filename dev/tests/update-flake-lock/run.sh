@@ -7,7 +7,8 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
 # gh answers each endpoint from a file of the case; nix prints a prefetch file when the case has
-# one for that repository, else a fresh lock entry for the revision it is asked for.
+# one for that repository, else a fresh prefetch of the revision it is asked for, shaped as Nix
+# 2.35 prints it: the hash at the top, none in the lock entry.
 cat >"$dir/gh" <<'EOF'
 #!/usr/bin/env bash
 case $2 in
@@ -27,7 +28,7 @@ if [ -f "$(dirname "$0")/prefetch-$name.json" ]; then
   cat "$(dirname "$0")/prefetch-$name.json"
 else
   jq -n --arg o "$owner" --arg n "$name" --arg r "$rev" \
-    '{locked: {lastModified: 1790000000, narHash: ("sha256-new-" + $n), owner: $o, repo: $n, rev: $r, type: "github"}}'
+    '{hash: ("sha256-new-" + $n), locked: {lastModified: 1790000000, owner: $o, repo: $n, rev: $r, type: "github"}}'
 fi
 EOF
 chmod +x "$dir/gh" "$dir/nix"
@@ -80,7 +81,7 @@ run || fail "a missing toolchain lock is no error"
 # The locks' own revisions come back as they are: the file is not reformatted.
 setup with-toolchain
 for node in nixpkgs home-manager; do
-  jq --arg n "$node" '{locked: .nodes[$n].locked}' "$repo/server/flake.lock" >"$dir/prefetch-${node}.json"
+  jq --arg n "$node" '{hash: .nodes[$n].locked.narHash, locked: (.nodes[$n].locked | del(.narHash))}' "$repo/server/flake.lock" >"$dir/prefetch-${node}.json"
 done
 jq -s . <(jq -n --arg t "$(days_ago 6)" --arg a "$(jq -r .nodes.nixpkgs.locked.rev "$repo/server/flake.lock")" '{timestamp: $t, after: $a}') >"$dir/nixpkgs.json"
 jq -s . <(jq -n --arg d "$(days_ago 6)" --arg s "$(jq -r '.nodes["home-manager"].locked.rev' "$repo/server/flake.lock")" '{sha: $s, commit: {committer: {date: $d}}}') >"$dir/home-manager.json"
@@ -107,7 +108,8 @@ bad_case "no Home Manager commit" home-manager.json '[]'
 bad_case "only Home Manager commits under 3 days old" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"$(days_ago 2.9)\"}}}]"
 bad_case "a Home Manager commit with no date" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{}}]"
 bad_case "a Home Manager commit with a malformed date" home-manager.json "[{\"sha\":\"$(rev 7)\",\"commit\":{\"committer\":{\"date\":\"0\"}}}]"
-bad_case "a prefetch of another revision" prefetch-home-manager.json "{\"locked\":{\"rev\":\"$(rev 9)\"}}"
+bad_case "a prefetch of another revision" prefetch-home-manager.json "{\"hash\":\"sha256-x\",\"locked\":{\"rev\":\"$(rev 9)\"}}"
+bad_case "a prefetch with no hash" prefetch-home-manager.json "{\"locked\":{\"rev\":\"$(rev 7)\",\"narHash\":\"sha256-x\"}}"
 for input in nixpkgs home-manager; do
   bad_case "a lock with no $input input" root/toolchain/flake.lock "$(jq --arg i "$input" 'del(.nodes[$i])' "$repo/server/flake.lock")"
 done
