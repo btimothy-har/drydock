@@ -477,7 +477,7 @@ fn an_answer_that_comes_while_the_plan_is_made_is_on_the_form_the_refusal_return
         answer: Cloudflare::Domains(zones(&["example.test"])),
     });
 
-    screen.on(Msg::ServerPlanned(Err(Error::failure("no plan today"))));
+    screen.on(Msg::Planned(Err(Error::failure("no plan today"))));
 
     assert_eq!(rows(&screen, 80, 24)[5], "  Public        [ ]  off");
 }
@@ -569,7 +569,7 @@ fn a_public_add_refused_for_want_of_cloudflare_is_the_forms_error_and_opens_no_p
         Step::PlanServer(_)
     ));
 
-    screen.on(Msg::ServerPlanned(Err(Error::failure(REFUSAL))));
+    screen.on(Msg::Planned(Err(Error::failure(REFUSAL))));
 
     let shown = text(&screen);
     assert!(shown.contains("The plan could not be made: Cloudflare is not set up"));

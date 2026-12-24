@@ -211,14 +211,14 @@ fn purge_plan() -> Plan {
 fn add_planned(answer: Result<Plan>) -> Screen {
     let mut screen = filled("loom", None);
     screen.key(key(KeyCode::Enter));
-    screen.on(Msg::ServerPlanned(answer));
+    screen.on(Msg::Planned(answer));
     screen
 }
 
 fn remove_planned(answer: Result<Plan>) -> Screen {
     let mut screen = on_tally();
     screen.key(press('x'));
-    screen.on(Msg::ServerPlanned(answer));
+    screen.on(Msg::Planned(answer));
     screen
 }
 
@@ -302,7 +302,7 @@ fn x_on_an_app_asks_for_its_removal_plan_which_says_what_stays_and_asks_for_no_n
         panic!("{step:?}")
     };
     assert_eq!(action, remove_tally());
-    screen.on(Msg::ServerPlanned(Ok(remove_plan())));
+    screen.on(Msg::Planned(Ok(remove_plan())));
     let header = header(" drydock ─ remove app ─ plan, 2 steps", "tally");
     let top = [
         &header,
@@ -332,7 +332,7 @@ fn p_on_the_plan_of_a_remove_asks_for_the_plan_of_the_full_removal_and_shows_it_
     };
     assert_eq!(action, purge_tally());
     assert!(text(&screen).contains("Reading 1Password and the accounts"));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    screen.on(Msg::Planned(Ok(purge_plan())));
     let header = header(" drydock ─ remove app ─ plan, 4 steps", "tally");
     let top = [
         &header,
@@ -364,7 +364,7 @@ fn the_plan_of_the_full_removal_must_be_looked_through_again_after_the_plan_befo
     let mut screen = remove_planned(Ok(long("app tally")));
     screen.key(key(KeyCode::PageDown));
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(long("purge tally"))));
+    screen.on(Msg::Planned(Ok(long("purge tally"))));
 
     let step = screen.key(press('y'));
 
@@ -376,7 +376,7 @@ fn the_plan_of_the_full_removal_must_be_looked_through_again_after_the_plan_befo
 fn y_on_the_plan_of_the_full_removal_runs_the_purge() {
     let mut screen = remove_planned(Ok(remove_plan()));
     screen.key(press('P'));
-    screen.on(Msg::ServerPlanned(Ok(purge_plan())));
+    screen.on(Msg::Planned(Ok(purge_plan())));
 
     let step = screen.key(press('y'));
 
@@ -392,10 +392,10 @@ fn p_asks_for_no_plan_where_the_plan_is_not_a_removal_that_keeps_or_is_not_shown
     reading.key(press('x'));
     let mut destroy = on_home();
     destroy.key(press('D'));
-    destroy.on(Msg::ServerPlanned(Ok(remove_plan())));
+    destroy.on(Msg::Planned(Ok(remove_plan())));
     let mut full = remove_planned(Ok(remove_plan()));
     full.key(press('P'));
-    full.on(Msg::ServerPlanned(Ok(purge_plan())));
+    full.on(Msg::Planned(Ok(purge_plan())));
     let cases = [
         ("a plan not shown yet", reading),
         ("the plan of an add", add_planned(Ok(add_plan()))),
@@ -740,7 +740,7 @@ fn the_header_of_an_add_of_the_longest_app_name_fits_beside_its_plan() {
     type_text(&mut screen, &"a".repeat(21));
     screen.key(key(KeyCode::Enter));
 
-    screen.on(Msg::ServerPlanned(Ok(add_plan())));
+    screen.on(Msg::Planned(Ok(add_plan())));
 
     let app = "a".repeat(21);
     assert_eq!(
@@ -878,7 +878,7 @@ fn a_removal_that_is_done_says_what_it_kept_or_deleted_and_one_that_stopped_says
     ran(&mut kept, 2, Ending::Done, home_of(&[]));
     let mut deleted = remove_planned(Ok(remove_plan()));
     deleted.key(press('P'));
-    deleted.on(Msg::ServerPlanned(Ok(purge_plan())));
+    deleted.on(Msg::Planned(Ok(purge_plan())));
     deleted.key(press('y'));
     ran(&mut deleted, 4, Ending::Done, home_of(&[]));
     let mut stopped = remove_planned(Ok(remove_plan()));
@@ -911,7 +911,7 @@ fn a_removal_that_is_done_says_what_it_kept_or_deleted_and_one_that_stopped_says
 fn the_help_of_a_removal_plan_lists_p_only_where_the_removal_keeps_the_apps_data() {
     let mut full = remove_planned(Ok(remove_plan()));
     full.key(press('P'));
-    full.on(Msg::ServerPlanned(Ok(purge_plan())));
+    full.on(Msg::Planned(Ok(purge_plan())));
     let cases = [
         (
             "a removal that keeps",

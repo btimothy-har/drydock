@@ -181,7 +181,7 @@ fn a_y_before_the_last_row_was_on_screen_does_nothing_and_says_why() {
 fn a_scroll_key_before_the_plan_arrives_does_not_count_as_having_seen_its_end() {
     let mut screen = asked();
     pressed(&mut screen, &[key(KeyCode::Down), key(KeyCode::PageDown)]);
-    screen.on(Msg::ServerPlanned(Ok(long_plan())));
+    screen.on(Msg::Planned(Ok(long_plan())));
 
     let step = screen.key(press('y'));
 

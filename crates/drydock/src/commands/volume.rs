@@ -118,11 +118,7 @@ pub fn list(store: &dyn Store, out: &mut impl Write) -> Result<()> {
             .iter()
             .map(|(name, row)| {
                 let volume = &row.record;
-                let on = match (&volume.server, &volume.instance) {
-                    (Some(server), Some(_)) => server.to_string(),
-                    (None, Some(instance)) => format!("instance {instance}"),
-                    (_, None) => "free".to_owned(),
-                };
+                let on = volume.holder().unwrap_or_else(|| "free".to_owned());
                 format!(
                     "{:<width$}  {:>5} GB  {:<11}  {on}",
                     name.as_str(),

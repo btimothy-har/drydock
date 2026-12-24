@@ -70,7 +70,7 @@ fn a_toolchain_run_whose_switch_failed_says_it_saved_so_far_after_its_lists_row_
     ] {
         let mut screen = home(vec![server("orchard", Vec::new())]);
         screen.key(press('u'));
-        screen.on(Msg::ServerPlanned(Ok(Plan {
+        screen.on(Msg::Planned(Ok(Plan {
             title: "Toolchain of server orchard".to_owned(),
             steps: vec![
                 plan_step(Account::Server, Verb::Record, first, None),

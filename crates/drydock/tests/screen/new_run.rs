@@ -888,8 +888,8 @@ fn r_plans_the_same_action_again_and_what_the_engine_answers_is_heard_as_for_a_n
         let mut error = make();
         error.key(press('r'));
 
-        shown.on(Msg::ServerPlanned(Ok(orchard_plan())));
-        error.on(Msg::ServerPlanned(Err(Error::failure(
+        shown.on(Msg::Planned(Ok(orchard_plan())));
+        error.on(Msg::Planned(Err(Error::failure(
             "another drydock is working",
         ))));
 
@@ -911,8 +911,8 @@ fn r_plans_the_same_action_again_and_what_the_engine_answers_is_heard_as_for_a_n
 
 fn others_messages() -> Vec<Msg> {
     vec![
-        Msg::ServerPlanned(Ok(orchard_plan())),
-        Msg::ServerPlanned(Err(Error::failure("late"))),
+        Msg::Planned(Ok(orchard_plan())),
+        Msg::Planned(Err(Error::failure("late"))),
         waiting(5.0),
         Msg::Unlocked(Ok(Some(Home::default()))),
         Msg::Unlocked(Ok(None)),

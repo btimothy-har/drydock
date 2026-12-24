@@ -36,11 +36,7 @@ pub enum Asked {
 impl Asked {
     /// What the rows on the machine itself name in their left column.
     pub fn name(&self) -> &dyn Display {
-        match self {
-            Asked::Server(action) => action.name(),
-            Asked::Volume(action) => action.subject(),
-            Asked::Mac(_) => &"this Mac",
-        }
+        self.order().subject()
     }
 
     /// The tab the plan was asked from, which its pages go back to.

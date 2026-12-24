@@ -208,7 +208,7 @@ fn apply(screen: &mut Screen, ev: Ev) -> Option<Step> {
             Step::Stay
         }
         Ev::PlannedOk => {
-            return act(screen, |s| s.on(Msg::ServerPlanned(Ok(orchard_plan()))));
+            return act(screen, |s| s.on(Msg::Planned(Ok(orchard_plan()))));
         }
         Ev::PlannedErr => {
             return act(screen, |s| {

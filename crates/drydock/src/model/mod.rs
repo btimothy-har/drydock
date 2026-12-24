@@ -125,6 +125,18 @@ pub struct VolumeFile {
     pub server: Option<ServerName>,
 }
 
+impl VolumeFile {
+    /// What holds the volume: its server's name, or `instance <id>` when the record names no
+    /// server; none when it is free, whatever server name the record kept.
+    pub fn holder(&self) -> Option<String> {
+        match (&self.server, &self.instance) {
+            (Some(server), Some(_)) => Some(server.to_string()),
+            (None, Some(instance)) => Some(format!("instance {instance}")),
+            (_, None) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {

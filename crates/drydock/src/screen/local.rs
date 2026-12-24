@@ -291,7 +291,8 @@ impl Screen {
                     profiles: Some(profiles),
                     packages: None,
                 };
-                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                let asked = Asked::Server(action.clone());
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
             _ => Step::Stay,

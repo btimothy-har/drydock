@@ -147,7 +147,7 @@ pub enum Msg {
     Checked(Vec<Check>),
     /// The engine's plan for the server's or the volume's action asked for, or why no plan could
     /// be made.
-    ServerPlanned(Result<Plan>),
+    Planned(Result<Plan>),
     /// One event of the run in progress, Cloud's or this Mac's (only one runs at a time), as the
     /// engine reports it.
     Progress(Event),
@@ -206,7 +206,7 @@ pub enum Step {
     /// The caller asks the engine to plan the server: the form was filled in.
     PlanServer(Action),
     /// The caller asks the engine to plan the volume's action, and answers with exactly one
-    /// `Msg::ServerPlanned`.
+    /// `Msg::Planned`.
     PlanVolume(VolumeAction),
     /// The caller starts the run of this plan, the one the page showed.
     Run(Action, Plan),
@@ -404,7 +404,7 @@ impl Screen {
                     self.leave_pick(Some(message));
                 }
             }
-            (Page::Review(review), Msg::ServerPlanned(planned)) if review.shown.is_none() => {
+            (Page::Review(review), Msg::Planned(planned)) if review.shown.is_none() => {
                 match planned {
                     Ok(plan) => review.shown = Some(Shown { plan }),
                     Err(error) => {
@@ -531,11 +531,7 @@ impl Screen {
             _ => return Step::Stay,
         };
         let step = asked.plan_step();
-        let review = match asked {
-            Asked::Server(action) => self.review_of(kept, action),
-            Asked::Volume(action) => self.volume_review(kept, action),
-            Asked::Mac(_) => Review::new(kept, asked),
-        };
+        let review = self.review_of(kept, asked);
         *self.shown_mut() = Page::Review(Box::new(review));
         step
     }
@@ -564,12 +560,14 @@ impl Screen {
                     profiles: None,
                     packages: None,
                 };
-                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                let asked = Asked::Server(action.clone());
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
             (Some('D'), Selected::Server(name)) => {
                 let action = Action::Destroy { name, purge: false };
-                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                let asked = Asked::Server(action.clone());
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
             (Some('x'), Selected::App(server, app)) => {
@@ -610,8 +608,8 @@ impl Screen {
             }
             (Some('D'), Selected::Volume(name)) if self.home.unheld(&name).is_some() => {
                 let action = VolumeAction::Destroy { name };
-                let review = self.volume_review(Kept::Home, action.clone());
-                self.page = Page::Review(Box::new(review));
+                let asked = Asked::Volume(action.clone());
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanVolume(action)
             }
             (None, Selected::Cloudflare) if code == KeyCode::Enter => {
@@ -772,14 +770,13 @@ impl Screen {
                 Step::Stay
             }
             (Page::Volume(form), _) => {
-                let Some(action) = form.key(&key) else {
-                    return Step::Stay;
-                };
-                let asked = Asked::Volume(action);
-                let step = asked.plan_step();
-                // The form goes with the page, to come back to if the plan is refused.
-                if let Page::Volume(form) = self.swap_page(Page::home()) {
-                    self.page = Page::Review(Box::new(Review::new(Kept::Volume(form), asked)));
+                let step = form.key(&key);
+                if let Step::PlanVolume(action) = &step {
+                    let asked = Asked::Volume(action.clone());
+                    // The form goes with the page, to come back to if the plan is refused.
+                    if let Page::Volume(form) = self.swap_page(Page::home()) {
+                        self.page = Page::Review(Box::new(Review::new(Kept::Volume(form), asked)));
+                    }
                 }
                 step
             }
@@ -811,7 +808,8 @@ impl Screen {
                     name,
                     purge: !purge,
                 };
-                self.page = Page::Review(Box::new(self.review_of(Kept::Home, action.clone())));
+                let asked = Asked::Server(action.clone());
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
             (Page::Review(_) | Page::Run(_), _) => self.plan_run_key(key.code, letter),
@@ -819,28 +817,19 @@ impl Screen {
         }
     }
 
-    // The review of `action`; a destroy's knows the volume of the server, from Home's rows.
-    fn review_of(&self, kept: Kept, action: Action) -> Review {
-        let volume = match &action {
-            Action::Destroy { name, .. } => (self.home.volumes.iter())
+    // The review of `asked`; a destroy's knows the volume's row, which its note names: the one of
+    // the volume, or the one the destroyed server holds.
+    fn review_of(&self, kept: Kept, asked: Asked) -> Review {
+        let volume = match &asked {
+            Asked::Server(Action::Destroy { name, .. }) => (self.home.volumes.iter())
                 .find(|volume| volume.server.as_deref() == Some(name.as_str()))
                 .cloned(),
-            _ => None,
-        };
-        let mut review = Review::new(kept, Asked::Server(action));
-        review.volume = volume;
-        review
-    }
-
-    // The review of a volume's action; a destroy's knows the volume's row, which its note names.
-    fn volume_review(&self, kept: Kept, action: VolumeAction) -> Review {
-        let volume = match &action {
-            VolumeAction::Destroy { name } => (self.home.volumes.iter())
+            Asked::Volume(VolumeAction::Destroy { name }) => (self.home.volumes.iter())
                 .find(|volume| volume.name == name.as_str())
                 .cloned(),
             _ => None,
         };
-        let mut review = Review::new(kept, Asked::Volume(action));
+        let mut review = Review::new(kept, asked);
         review.volume = volume;
         review
     }
