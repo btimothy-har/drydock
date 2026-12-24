@@ -15,9 +15,8 @@ use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::types::{ServerName, VolumeName};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
-use crate::model::{ServerFile, VolumeFile, pretty};
+use crate::model::{RETIRED_LISTS, ServerFile, VolumeFile, pretty};
 use crate::recipe::{self, RecipeHash};
 use crate::store::{ServerRow, StateFile, Store, VolumeRow, VolumeWrite, Write};
 use crate::tofu;
@@ -298,26 +297,30 @@ impl<N, R> Dir<'_, N, R> {
         files::write_atomic(&self.path.join(RECORD_FILE), json.as_bytes(), 0o600, 0o700)
     }
 
-    /// The record a run left. A server's lists are kept on the server, never in its record: lists
-    /// a record holds are dropped as it is read.
-    pub fn record(&self) -> Result<Option<R>>
-    where
-        R: DeserializeOwned,
-    {
+    // The record a run left, as it is kept.
+    fn read_record(&self) -> Result<Option<serde_json::Value>> {
         files::read_optional(&self.path.join(RECORD_FILE))?
-            .map(|json| {
-                let mut record: serde_json::Value = serde_json::from_str(&json)?;
-                if let Some(fields) = record.as_object_mut() {
-                    fields.remove("profiles");
-                    fields.remove("packages");
-                }
-                Ok(serde_json::from_value(record)?)
-            })
+            .map(|json| Ok(serde_json::from_str(&json)?))
             .transpose()
     }
 }
 
 impl ServerDir<'_> {
+    /// The record a run left. A server's lists are kept on the server, never in its record: lists
+    /// a record holds are dropped as it is read.
+    pub fn record(&self) -> Result<Option<ServerFile>> {
+        self.read_record()?
+            .map(|mut record| {
+                if let Some(fields) = record.as_object_mut() {
+                    for retired in RETIRED_LISTS {
+                        fields.remove(retired);
+                    }
+                }
+                Ok(serde_json::from_value(record)?)
+            })
+            .transpose()
+    }
+
     /// Writes to the store and then ends the folder by the same rule as a drop, so it goes only
     /// when the store holds the state in it. A write for another server is refused: it would
     /// clear the recovery material of this one.
@@ -338,6 +341,13 @@ impl ServerDir<'_> {
 }
 
 impl VolumeDir<'_> {
+    /// The record a run left.
+    pub fn record(&self) -> Result<Option<VolumeFile>> {
+        self.read_record()?
+            .map(|record| Ok(serde_json::from_value(record)?))
+            .transpose()
+    }
+
     /// `write_through` for a volume.
     pub fn write_through(mut self, store: &dyn Store, write: VolumeWrite) -> Result<()> {
         if write.volume != self.name {

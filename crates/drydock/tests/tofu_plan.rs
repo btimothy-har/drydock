@@ -256,6 +256,44 @@ fn drift_is_one_line_per_object_found_changed_outside_drydock() {
     assert_eq!(drift(&Summary::default()), Vec::<String>::new());
 }
 
+const SERVICE: &str = r#"tailscale_service.private["tally"]"#;
+
+#[test]
+fn a_planned_change_of_a_kind_the_reader_does_not_know_fails_the_plan_and_noop_and_read_do_not() {
+    let unknown = ["move", "remove", "import", "forget"];
+    for action in unknown {
+        let world = world();
+        world.reply(
+            "last",
+            &format!("{}\n{SUMMARY_LINE}", planned(SERVICE, action)),
+            "",
+            0,
+        );
+
+        let error = world.tofu("").plan(Mode::Apply).unwrap_err();
+
+        assert_eq!(
+            error.message,
+            format!(
+                "the plan holds a change of a kind drydock does not know, `{action}` of svc:tally: nothing was applied"
+            ),
+            "{action}"
+        );
+    }
+
+    let world = world();
+    let out = format!(
+        "{}\n{}\n{SUMMARY_LINE}",
+        planned("data.vultr_region.sgp", "read"),
+        planned(SERVICE, "noop")
+    );
+    world.reply("last", &out, "", 0);
+
+    let summary = world.tofu("").plan(Mode::Apply).unwrap();
+
+    assert!(summary.resources.is_empty());
+}
+
 #[test]
 fn an_object_that_already_exists_is_named_as_its_vendor_names_it() {
     let rows = [
