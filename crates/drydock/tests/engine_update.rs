@@ -32,11 +32,21 @@ const CREATES_THE_JOIN_KEY: &str = concat!(
     r#"{"type":"change_summary","changes":{"add":1,"change":0,"remove":0}}"#,
 );
 
-// What `tofu plan` prints when it changes an object of the recipe that the update does not know.
+// What `tofu plan` prints when it changes an object of the recipe that the update does not know,
+// after an app's address that it does know.
 const CHANGES_A_FIREWALL: &str = concat!(
+    r#"{"type":"planned_change","change":{"resource":{"addr":"tailscale_service.private[\"tally\"]"},"action":"update"}}"#,
+    "\n",
     r#"{"type":"planned_change","change":{"resource":{"addr":"vultr_firewall_group.server"},"action":"create"}}"#,
     "\n",
-    r#"{"type":"change_summary","changes":{"add":1,"change":0,"remove":0}}"#,
+    r#"{"type":"change_summary","changes":{"add":1,"change":1,"remove":0}}"#,
+);
+
+// What `tofu plan` prints when it changes the machine in place.
+const CHANGES_THE_MACHINE: &str = concat!(
+    r#"{"type":"planned_change","change":{"resource":{"addr":"vultr_instance.server"},"action":"update"}}"#,
+    "\n",
+    r#"{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}"#,
 );
 
 fn update() -> Action {
@@ -66,7 +76,7 @@ fn folder_of(world: &World) -> Vec<(String, String)> {
 #[test]
 fn a_difference_in_place_is_applied_to_a_made_server_which_keeps_its_machine() {
     let (world, record, _) = made(World::in_memory());
-    world.set("plan-summary", ONE_CHANGE);
+    world.set("plan-summary", CHANGES_THE_MACHINE);
 
     let ran = world.go_with(&update(), &|| false);
 
