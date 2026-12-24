@@ -5,7 +5,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 - **Private by default.** A VM is not exposed to the internet; it is reachable only inside a tailnet.
 - **One account per app.** Each app runs under its own user account on the VM.
 - **Public only when you choose.** Public access to an app goes through a Cloudflare Tunnel.
-- **Nothing in git.** All secrets and server configuration are kept in 1Password.
+- **Nothing in git.** All secrets and server configuration are kept in 1Password; a server's toolchain lists are kept on the server itself.
 
 ## Stack
 
