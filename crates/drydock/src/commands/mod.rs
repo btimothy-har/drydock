@@ -81,17 +81,8 @@ fn storage_command(args: &[String]) -> Result<()> {
         volume::Storage::Change(request) => run_plain(request),
         volume::Storage::List => {
             let runner = Runner::mac();
-            let op = OpClient::from_environment().shielded_with(&runner);
-            let store = OnePasswordStore::new(
-                OpClient::from_environment()
-                    .with_approvals(op.approvals())
-                    .shielded_with(&runner),
-            );
-            let listed = volume::list(&store, &mut std::io::stdout().lock());
-            if let Some(line) = op.approvals().line() {
-                say(line);
-            }
-            listed
+            let store = OnePasswordStore::new(OpClient::from_environment().shielded_with(&runner));
+            volume::list(&store, &mut std::io::stdout().lock())
         }
     }
 }

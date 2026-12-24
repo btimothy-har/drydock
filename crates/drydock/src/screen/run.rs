@@ -112,16 +112,9 @@ fn start_plan<A: Order + Send + 'static>(
             let _ = tx.send(msg);
         };
         plan_server(&held, &op, &mut send, |item, send| {
-            with_engine(
-                &cancel,
-                &zones,
-                &main_pin,
-                true,
-                item,
-                |engine, _, _| {
-                    plan_action(engine, &action, send);
-                },
-            )
+            with_engine(&cancel, &zones, &main_pin, true, item, |engine, _, _| {
+                plan_action(engine, &action, send);
+            })
         });
     });
 }
