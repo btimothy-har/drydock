@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{FakeOp, runner_of};
-use drydock::engine::{Installed, Mac, ThisMac, read_mac};
+use drydock::engine::{AddressGiven, Installed, Mac, ThisMac, read_mac};
 use drydock::model::MacFile;
 use drydock::toolchain_tree::name_with;
 use drydock::workdir::Workdir;
@@ -76,6 +76,7 @@ fn read(held: &Found) -> Seen {
     let mac = Mac {
         profiles: None,
         packages: None,
+        address: AddressGiven::Keep,
         user: "test1".to_owned(),
         home: "/home/test1".to_owned(),
         file: folder.join("config/drydock/toolchain.json"),

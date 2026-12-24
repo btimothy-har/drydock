@@ -72,7 +72,7 @@ pub struct ServerFile {
 }
 
 /// The Mac's own record, kept in a file on that Mac: drydock writes its lists, and the person may
-/// edit them and set the port and forwards of the profile `private`.
+/// edit them and set the address, port and forwards of the profile `private`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MacFile {
@@ -81,6 +81,9 @@ pub struct MacFile {
     pub profiles: Vec<Profile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<Package>,
+    /// The address of the Mac's sshd; Tailscale's when it is not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<ListenAddress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<SshPort>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

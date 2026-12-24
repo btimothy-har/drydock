@@ -2,9 +2,10 @@
 //! are kept in a file on the Mac, never in 1Password; the tree is written to
 //! drydock's folder and switched there by the same
 //! `toolchain.sh` a server runs, and the marker beside it says what the last switch that ended
-//! well left, with the tree's lock. With the profile `private`, the Mac's own address is read
-//! from Tailscale at each plan and never kept in 1Password; with the profile `identity`, git's
-//! name and email are set in the plain `~/.gitconfig` before the switch.
+//! well left, with the tree's lock. With the profile `private`, the Mac's own address is the
+//! file's when it has one, else read from Tailscale at each plan and never kept in 1Password;
+//! with the profile `identity`, git's name and email are set in the plain `~/.gitconfig` before
+//! the switch.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, TryLockError};
@@ -17,7 +18,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::files::{read_optional, remove_optional, write_atomic};
 use drydock_core::paths::NIX_BIN;
 use drydock_core::process::{Cmd, Program, Runner};
-use drydock_core::types::{Package, Profile};
+use drydock_core::types::{ListenAddress, Package, Profile};
 
 use super::Engine;
 use super::app::run::Course;
@@ -38,12 +39,24 @@ const MARKER: &str = "toolchain.applied";
 const OUT: &str = "toolchain.out";
 const ERR: &str = "toolchain.err";
 
-/// `drydock toolchain --local`: the lists given in place of the file's, whose Mac it is, and the
-/// file the lists are kept in.
+/// What a request gives of the address of the Mac's sshd.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AddressGiven {
+    /// None: the file's stays.
+    #[default]
+    Keep,
+    Set(ListenAddress),
+    /// Back to the Mac's Tailscale address: the file keeps none.
+    Clear,
+}
+
+/// `drydock toolchain --local`: the lists and address given in place of the file's, whose Mac it
+/// is, and the file the lists are kept in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mac {
     pub profiles: Option<Vec<Profile>>,
     pub packages: Option<Vec<Package>>,
+    pub address: AddressGiven,
     pub user: String,
     pub home: String,
     pub file: PathBuf,
@@ -67,6 +80,7 @@ impl Mac {
         Ok(Mac {
             profiles: None,
             packages: None,
+            address: AddressGiven::Keep,
             user,
             file: config.join("drydock/toolchain.json"),
             home,
@@ -214,7 +228,8 @@ fn write_lists(file: &Path, record: &MacFile) -> Result<()> {
 impl Engine<'_> {
     /// What `drydock toolchain --local` would do. It reads the file of lists, the marker and the
     /// tree's lock, main's lock (unless the engine's read of it was made already), with the profile
-    /// `private` Tailscale, and with the profile `identity` git's name and email; it writes nothing.
+    /// `private` and no address in the file Tailscale, and with the profile `identity` git's name
+    /// and email; it writes nothing.
     pub fn plan_mac(&self, mac: &Mac) -> Result<Plan> {
         require_own_account(self.runner, &mac.home)?;
         require_nix(self.runner)?;
@@ -296,11 +311,20 @@ impl Engine<'_> {
         if let Some(given) = &mac.packages {
             record.packages = unique(given);
         }
+        match mac.address {
+            AddressGiven::Keep => {}
+            AddressGiven::Set(address) => record.address = Some(address),
+            AddressGiven::Clear => record.address = None,
+        }
         let profiles = unique(&[&[Profile::Base][..], &record.profiles].concat());
         let git = GitIdentity::of(self.runner, &profiles)?;
         let private = if profiles.contains(&Profile::Private) {
+            let address = match record.address {
+                Some(address) => address.into(),
+                None => self.mac_address()?.into(),
+            };
             Some(Private {
-                address: self.mac_address()?,
+                address,
                 port: record.port,
                 forwards: record.forwards.clone(),
             })

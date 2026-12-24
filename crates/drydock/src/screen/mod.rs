@@ -3,6 +3,7 @@
 //! Mac's toolchain, and its plan and run. `Screen` is the state of the pages and what a key does
 //! to it; `run` is the terminal around it.
 
+mod address_page;
 mod agent;
 mod check;
 mod cloudflare_page;
@@ -42,6 +43,7 @@ use crate::engine::{Action, Mac, ThisMac, VolumeAction};
 use crate::model::Defaults;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
+use address_page::AddressPage;
 use agent::Agent;
 pub use check::Toolchain;
 use cloudflare_page::{CloudflarePage, Heard};
@@ -277,6 +279,8 @@ enum Page {
     Local,
     /// The profiles of this Mac, of a server or of the new-server form, picked from a list.
     Profiles(Profiles),
+    /// The address of this Mac's sshd, typed on a line.
+    Address(AddressPage),
     /// The Storage choices of the new-server form, which is kept behind the list.
     Storage(Box<StorageList>),
 }

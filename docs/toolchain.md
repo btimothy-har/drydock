@@ -12,7 +12,7 @@ A toolchain is the set of tools and settings drydock gives the account you work 
 | `development` | everything in `runtime`, and go, rust, ruby, gnupg, tlaplus, universal-ctags, overmind. cargo, go and gem have no release-age limit | cmake, ninja, act, actionlint |
 | `agents` | the coding agents omp, Pi and Claude Code. None of them can update itself: they move with the pinned packages. Claude Code and Pi have their own update check turned off; omp still says when a newer release is out, which only your own omp settings can turn off | |
 | `desk` | a prompt (starship), lsd, ov as the pager for git and bat, yazi as file manager (`y`), lazygit with its look set, carapace completions, vim settings, `cat` as bat, yubikey-manager, speedtest | monospace fonts, and settings files for the Ghostty terminal and Herdr. It doesn't install either app |
-| `private` | nothing on a server: a server is on your tailnet from its first start | an ssh server for your account, on your Mac's Tailscale address only, with key login only: `ssh -p 2222 <you>@<your Mac's Tailscale name>`, with a key listed in `~/.ssh/authorized_keys` on the Mac |
+| `private` | nothing on a server: a server is on your tailnet from its first start | an ssh server for your account, on your Mac's Tailscale address, or on the address you set, with key login only: `ssh -p 2222 <you>@<your Mac's Tailscale name or address>`, with a key listed in `~/.ssh/authorized_keys` on the Mac |
 
 `--package <name>` adds any other package from [nixpkgs](https://search.nixos.org/packages) by its attribute name. Unfree packages, marked so on that page, aren't allowed. Some tools are in no profile, such as herdr-core: add them with `--package`, as in `--package herdr-core`.
 
@@ -79,7 +79,7 @@ If `server new` fails at the toolchain, run the same `server new` again, with th
 Before the first run:
 
 1. Install [Nix](https://nixos.org/download/). drydock runs it from `/nix/var/nix/profiles/default/bin/nix`; if yours is elsewhere, set `DRYDOCK_NIX` to its absolute path.
-2. For `private`, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings. `DRYDOCK_TAILSCALE` names another `tailscale`.
+2. For `private` with the Tailscale address, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings. `DRYDOCK_TAILSCALE` names another `tailscale`. A Mac that isn't on a tailnet sets its own address instead, and needs none of this.
 3. For `identity`, set your name and email in git on your Mac, as in [your name and email in git](#your-name-and-email-in-git).
 4. If a shell file of yours holds a token or key in plain text, move it into a 1Password item and use it through `op`: a shell plugin, `op run` or an Environment.
 
@@ -91,7 +91,7 @@ drydock toolchain --local --profile identity --profile development --profile des
 
 Run it as your own account, without sudo. Without Nix, drydock stops before it reads anything and says where to get it.
 
-drydock shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, it reads your Mac's Tailscale address for every plan and never keeps it in 1Password. It refuses an address that isn't one Tailscale gives out.
+drydock shows the plan, waits for `y`, and switches your account's Home Manager profile. With `private`, the ssh server listens on the `address` of your Mac's file when it has one. Without one, drydock reads your Mac's Tailscale address for every plan, never keeps it in 1Password, and refuses an address that isn't one Tailscale gives out. An `address` of the file is used as it is: drydock doesn't check that it belongs to your Mac.
 
 If drydock is stopped during a switch, the switch keeps running. Until it ends, the next run says so and asks you to run the same command again when it ends.
 
@@ -103,10 +103,11 @@ The file is one JSON object. You can edit it, then run `drydock toolchain --loca
 |---|---|
 | `profiles` | the profiles besides `base`, as a list of names, such as `["desk"]` |
 | `packages` | the extra packages, as a list of names |
+| `address` | with `private`: the one address the ssh server listens on, IPv4 or IPv6, as text such as `"192.0.2.7"`; not `0.0.0.0` or `::`; your Mac's Tailscale address without it |
 | `port` | with `private`: the port the ssh server listens on, as a number; `2222` without it |
 | `forwards` | with `private`: more places an ssh login may forward to, besides any port on your Mac itself, which is always open; a list of `host:port` or `host:*` with a literal host; none without it |
 
-drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it.
+drydock keeps `address`, `port` and `forwards` when it writes the file, and never makes `port` or `forwards`. On the Local tab of the screen, `a` sets or clears `address`: an empty field goes back to the Tailscale address. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, an `address` that isn't one specific IP address, or a file that isn't valid JSON, stops the plan and says which file and where in it.
 
 ## Old versions
 

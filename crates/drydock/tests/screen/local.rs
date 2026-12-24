@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use crossterm::event::KeyCode;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Verb};
-use drydock::engine::{Installed, Mac, ThisMac};
+use drydock::engine::{AddressGiven, Installed, Mac, ThisMac};
 use drydock::model::MacFile;
 use drydock::screen::{Msg, Screen, Step};
 use drydock_core::error::Error;
-use drydock_core::types::Profile;
+use drydock_core::types::{ListenAddress, Profile};
 
 use super::home::{orchard, shown};
 use super::new_run::{done, finished, heard, started};
@@ -19,8 +19,8 @@ use super::*;
 
 pub(super) const HEADER: &str =
     " drydock     Cloud   [Local]                                           this Mac";
-pub(super) const BAR: &str = "Tab cloud   u update toolchain   p profiles   q quit";
-const BAR_NO_FILE: &str = "Tab cloud   p profiles   q quit";
+pub(super) const BAR: &str = "Tab cloud   u update toolchain   p profiles   a address   q quit";
+const BAR_NO_FILE: &str = "Tab cloud   p profiles   a address   q quit";
 const PLAN_BAR: &str = "y do it   n cancel   ? help";
 const RUN_DONE_BAR: &str = "Enter or q back to Local   d details   l output   ? help";
 
@@ -28,6 +28,7 @@ pub(super) fn mac() -> Mac {
     Mac {
         profiles: None,
         packages: None,
+        address: AddressGiven::Keep,
         user: "test1".to_owned(),
         home: "/home/test1".to_owned(),
         file: PathBuf::from("/home/test1/.config/drydock/toolchain.json"),
@@ -119,7 +120,7 @@ fn the_rows_say_what_this_mac_holds() {
         change(&mut this);
         this
     };
-    let table: [(&str, ThisMac, &[&str]); 6] = [
+    let table: [(&str, ThisMac, &[&str]); 7] = [
         (
             "installed",
             this_mac(),
@@ -204,6 +205,21 @@ fn the_rows_say_what_this_mac_holds() {
                 "  SSH SERVER        off",
             ],
         ),
+        (
+            "address set",
+            with(&|this| {
+                this.lists = lists(r#"{"profiles":["private"],"address":"2001:db8::7"}"#);
+            }),
+            &[
+                "  TOOLCHAIN         installed 23 Dec 15:27",
+                "  profiles          base, private",
+                "  extra packages    none",
+                "  versions          29 Nov",
+                "",
+                "  GIT               Test One <test1@example.test>",
+                "  SSH SERVER        on · 2001:db8::7, port 2222 · forwards: this Mac",
+            ],
+        ),
     ];
 
     for (case, this, expected) in table {
@@ -215,7 +231,7 @@ fn the_rows_say_what_this_mac_holds() {
 }
 
 #[test]
-fn a_failed_read_says_why_and_u_and_p_do_nothing() {
+fn a_failed_read_says_why_and_u_p_and_a_do_nothing() {
     let mut screen = shown(orchard());
     screen.key(key(KeyCode::Tab));
     screen.on(Msg::MacRead(Err(Error::failure(
@@ -233,7 +249,7 @@ fn a_failed_read_says_why_and_u_and_p_do_nothing() {
     );
     assert_eq!(text(&screen), expected);
 
-    for c in ['u', 'p'] {
+    for c in ['u', 'p', 'a'] {
         assert!(is_stay(screen.key(press(c))), "{c}");
         assert_eq!(text(&screen), expected, "{c}");
     }
@@ -694,4 +710,146 @@ fn mac_answers_heard_elsewhere_change_nothing() {
     assert_eq!(text(&local), local_before);
     local.key(key(KeyCode::Tab));
     assert_eq!(text(&local), cloud_before);
+}
+
+fn address_page(typed: &str, refused: &[&str]) -> String {
+    let rule = rule();
+    let header = header(" drydock ─ SSH server address", "this Mac");
+    let field = format!("  SSH server address   {typed}_");
+    let mut top = vec![
+        header.as_str(),
+        &rule,
+        "  The ssh server of this Mac listens on one address of this Mac, IPv4 or IPv6.",
+        "  Leave it empty for this Mac's Tailscale address.",
+        "",
+        &field,
+    ];
+    if !refused.is_empty() {
+        top.push("");
+        top.extend(refused);
+    }
+    page(&top, "Enter plan   Esc back")
+}
+
+fn address_of(text: &str) -> ListenAddress {
+    ListenAddress::try_from(text.to_owned()).unwrap()
+}
+
+// Local's rows of M, whose file holds `address`, and `a` pressed.
+fn addressing(address: Option<&str>) -> Screen {
+    let mut this = this_mac();
+    this.lists.address = address.map(address_of);
+    let mut screen = on_local(shown(orchard()), this);
+    assert!(is_stay(screen.key(press('a'))));
+    screen
+}
+
+#[test]
+fn a_opens_the_address_field_with_the_address_the_file_holds() {
+    for (case, held) in [("none", None), ("one", Some("2001:db8::7"))] {
+        assert_eq!(
+            text(&addressing(held)),
+            address_page(held.unwrap_or(""), &[]),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn enter_plans_this_mac_with_the_address_typed_or_with_none_when_the_field_is_empty() {
+    let (back, edit) = (key(KeyCode::Backspace), press);
+    // (case, the file's address, the keys, the address the plan is asked with)
+    for (case, held, keys, asked) in [
+        ("none typed", None, vec![], AddressGiven::Clear),
+        (
+            "IPv4",
+            None,
+            "192.0.2.7".chars().map(edit).collect(),
+            AddressGiven::Set(address_of("192.0.2.7")),
+        ),
+        (
+            "IPv6",
+            None,
+            "2001:db8::7".chars().map(edit).collect(),
+            AddressGiven::Set(address_of("2001:db8::7")),
+        ),
+        (
+            "the file's, edited",
+            Some("192.0.2.7"),
+            vec![back, edit('8')],
+            AddressGiven::Set(address_of("192.0.2.8")),
+        ),
+        (
+            "the file's, erased",
+            Some("192.0.2.7"),
+            vec![back; 9],
+            AddressGiven::Clear,
+        ),
+    ] {
+        let mut screen = addressing(held);
+        for k in keys {
+            assert!(is_stay(screen.key(k)), "{case}");
+        }
+
+        let step = screen.key(key(KeyCode::Enter));
+
+        let Step::PlanMac(planned) = step else {
+            panic!("{case}: {step:?}")
+        };
+        assert_eq!(
+            planned,
+            Mac {
+                address: asked,
+                ..mac()
+            },
+            "{case}"
+        );
+        assert_eq!(text(&screen), waiting_plan_page(), "{case}");
+    }
+}
+
+#[test]
+fn enter_on_an_address_that_is_refused_stays_with_why_until_the_next_key() {
+    for (case, typed, why) in [
+        (
+            "a name",
+            "mac.example.com",
+            r#"address "mac.example.com" must be an IPv4 or IPv6 address"#,
+        ),
+        (
+            "every interface",
+            "0.0.0.0",
+            r#"address "0.0.0.0" must be one specific address, not 0.0.0.0 or ::"#,
+        ),
+    ] {
+        let mut screen = addressing(None);
+        type_text(&mut screen, typed);
+
+        assert!(is_stay(screen.key(key(KeyCode::Enter))), "{case}");
+
+        assert_eq!(
+            text(&screen),
+            address_page(typed, &[&format!("  {why}")]),
+            "{case}"
+        );
+        assert!(is_stay(screen.key(key(KeyCode::Backspace))), "{case}");
+        assert_eq!(
+            text(&screen),
+            address_page(&typed[..typed.len() - 1], &[]),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn esc_on_the_address_page_goes_back_to_local() {
+    let held = Some("192.0.2.7");
+    let mut screen = addressing(held);
+    type_text(&mut screen, "8");
+
+    assert!(is_stay(screen.key(key(KeyCode::Esc))));
+
+    let mut this = this_mac();
+    this.lists.address = held.map(address_of);
+    assert_eq!(text(&screen), local_page(this));
 }
