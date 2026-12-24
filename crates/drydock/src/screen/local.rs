@@ -180,9 +180,9 @@ fn mac_rows(this: &ThisMac) -> Vec<String> {
     // Tailscale's, which opening Local does not ask for.
     let ssh = match &this.installed {
         Some(_) if lists.profiles.contains(&Profile::Private) => format!(
-            "on · Tailscale address, port {} · forwards: {}",
+            "on · Tailscale address, port {} · forwards: this Mac{}",
             lists.port.map_or(2222, u16::from),
-            listed(&lists.forwards)
+            (lists.forwards.iter()).fold(String::new(), |all, f| format!("{all}, {f}"))
         ),
         _ => "off".to_owned(),
     };

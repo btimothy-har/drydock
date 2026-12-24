@@ -153,13 +153,14 @@ done
 values "$mac_private"
 config=$(sshd) || fail "private on the Mac evaluates: $(tail -5 "$dir/err")"
 for line in "ListenAddress 192.0.2.1" "Port 2222" "HostKey /home/check/.local/state/drydock/sshd/ssh_host_ed25519_key" \
-  "PasswordAuthentication no" "AllowAgentForwarding no" "AllowTcpForwarding no" "/usr/sbin/sshd -D -e -f CONFIG"; do
+  "PasswordAuthentication no" "AllowAgentForwarding no" "AllowTcpForwarding local" \
+  "PermitOpen localhost:* 127.0.0.1:* [::1]:*" "/usr/sbin/sshd -D -e -f CONFIG"; do
   grep -qxF "$line" <<<"$config" || fail "the Mac's sshd has '$line': $config"
 done
-values '{"profiles":["base","private"],"private":{"address":"192.0.2.1","forwards":["127.0.0.1:8080","127.0.0.1:*"]}}'
+values '{"profiles":["base","private"],"private":{"address":"192.0.2.1","forwards":["db.example.com:5432","192.0.2.9:*"]}}'
 config=$(sshd) || fail "private with forwards evaluates: $(tail -5 "$dir/err")"
-grep -qxF "AllowTcpForwarding local" <<<"$config" || fail "forwards allow local forwarding: $config"
-grep -qxF "PermitOpen 127.0.0.1:8080 127.0.0.1:*" <<<"$config" || fail "forwards are the only places open: $config"
+grep -qxF "PermitOpen localhost:* 127.0.0.1:* [::1]:* db.example.com:5432 192.0.2.9:*" <<<"$config" ||
+  fail "forwards add to the Mac's own ports: $config"
 
 # private adds nothing on Linux, set or not.
 values '{}'

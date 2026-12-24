@@ -13,6 +13,14 @@ let
   address = if p == null then "" else p.address;
   port = p.port or 2222;
   forwards = p.forwards or [ ];
+  # Any port on the Mac itself is open to a login, as apps such as Moshi reach their daemon on
+  # the Mac through the login; `forwards` adds places beyond the Mac.
+  permitOpen = [
+    "localhost:*"
+    "127.0.0.1:*"
+    "[::1]:*"
+  ]
+  ++ forwards;
   home = config.home.homeDirectory;
   dir = "${home}/.local/state/drydock/sshd";
   hostKey = "${dir}/ssh_host_ed25519_key";
@@ -46,12 +54,8 @@ let
     PermitTunnel no
     X11Forwarding no
     AllowAgentForwarding no
-    ${
-      if forwards == [ ] then
-        "AllowTcpForwarding no"
-      else
-        "AllowTcpForwarding local\nPermitOpen ${lib.concatStringsSep " " forwards}"
-    }
+    AllowTcpForwarding local
+    PermitOpen ${lib.concatStringsSep " " permitOpen}
     AllowStreamLocalForwarding no
     StrictModes yes
     LogLevel VERBOSE
