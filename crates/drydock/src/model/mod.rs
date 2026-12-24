@@ -87,7 +87,15 @@ pub struct MacFile {
     pub forwards: Vec<Forward>,
 }
 
-/// A server's lists, kept in admin's `~/.config/drydock/toolchain.json` on that server: drydock
+/// Where a server's lists are kept, on the server.
+pub(crate) const LISTS_FILE: &str = "~/.config/drydock/toolchain.json";
+
+/// Fields of a record or an item that once held a server's lists: lists are kept on the server,
+/// so these are dropped when a record is read and deleted when an item is written, and never
+/// written.
+pub(crate) const RETIRED_LISTS: [&str; 2] = ["profiles", "packages"];
+
+/// A server's lists, kept in admin's `LISTS_FILE` on that server: drydock
 /// writes them, and the person may edit them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +105,35 @@ pub struct ServerLists {
     pub profiles: Vec<Profile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packages: Vec<Package>,
+}
+
+impl ServerLists {
+    /// The lists a person gave, as a server keeps them: `base` and `private` are every
+    /// server's and never kept, and nothing is kept twice.
+    pub(crate) fn kept(profiles: &[Profile], packages: &[Package]) -> ServerLists {
+        ServerLists {
+            profiles: Self::kept_profiles(profiles),
+            packages: unique(packages),
+        }
+    }
+
+    pub(crate) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
+        unique(given)
+            .into_iter()
+            .filter(|p| !matches!(p, Profile::Base | Profile::Private))
+            .collect()
+    }
+}
+
+/// `given` without the repeats, in its order.
+pub(crate) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::new();
+    for item in given {
+        if !kept.contains(item) {
+            kept.push(item.clone());
+        }
+    }
+    kept
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,7 +241,7 @@ pub(crate) fn pretty(value: &impl Serialize) -> String {
 }
 
 // Records `value` for `owner`; two owners of one value are an error naming both.
-fn unique<'a, T: Ord + Display>(
+fn claim<'a, T: Ord + Display>(
     seen: &mut BTreeMap<T, &'a AppName>,
     what: &str,
     value: T,
@@ -236,12 +273,12 @@ impl ServerFile {
                 )));
             }
             if let Some(host) = &app.public {
-                unique(&mut public, "public name", host.as_str(), name)?;
+                claim(&mut public, "public name", host.as_str(), name)?;
             }
             if let Some(service) = &app.private {
-                unique(&mut private, "private name", service.as_str(), name)?;
+                claim(&mut private, "private name", service.as_str(), name)?;
             }
-            unique(&mut ports, "port", u32::from(app.port), name)?;
+            claim(&mut ports, "port", u32::from(app.port), name)?;
         }
         Ok(())
     }

@@ -23,34 +23,14 @@ use super::event::{Ending, Event};
 use super::git::GitIdentity;
 use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
-use crate::model::ServerLists;
-use crate::remote::{Held, HeldLists, Remote};
+use crate::model::{LISTS_FILE, ServerLists, unique};
+use crate::remote::{Held, HeldLists, MarkerAndLists, Remote};
 use crate::server_tree::{File, tar_of};
 use crate::ssh::Login;
 use crate::toolchain_pin::{Chosen, Pin, date, date_of};
 use crate::toolchain_tree;
 
 const VALUES: &str = "machine/values.json";
-
-/// The profiles a server's lists keep of those a person gave: `base` and `private` are every
-/// server's and never kept, nor is a profile given twice.
-pub(crate) fn kept_profiles(given: &[Profile]) -> Vec<Profile> {
-    unique(given)
-        .into_iter()
-        .filter(|p| !matches!(p, Profile::Base | Profile::Private))
-        .collect()
-}
-
-/// `given` without the repeats, in its order.
-pub(crate) fn unique<T: PartialEq + Clone>(given: &[T]) -> Vec<T> {
-    let mut kept: Vec<T> = Vec::new();
-    for item in given {
-        if !kept.contains(item) {
-            kept.push(item.clone());
-        }
-    }
-    kept
-}
 
 /// The profiles the server's toolchain is switched to: `base` and `private`, then the lists'.
 pub(super) fn switched_profiles(lists: &ServerLists) -> Vec<Profile> {
@@ -69,7 +49,7 @@ pub(super) fn listed(held: &ServerLists, action: &Action) -> ServerLists {
     } = action
     {
         if let Some(given) = profiles {
-            lists.profiles = kept_profiles(given);
+            lists.profiles = ServerLists::kept_profiles(given);
         }
         if let Some(given) = packages {
             lists.packages = unique(given);
@@ -77,9 +57,6 @@ pub(super) fn listed(held: &ServerLists, action: &Action) -> ServerLists {
     }
     lists
 }
-
-// Where the server's lists are kept, as a plan row says it.
-const LISTS: &str = "lists: ~/.config/drydock/toolchain.json";
 
 /// A list as a row says it.
 pub(crate) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
@@ -187,7 +164,7 @@ impl<'a> Engine<'a> {
         let name = action.name();
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
-        if !remote.toolchain_marker()?.0.marker.is_empty() {
+        if !remote.read_marker_and_lists()?.held.marker.is_empty() {
             return Ok(vec![format!(
                 "{name} already holds a toolchain: it is left as it is; drydock toolchain {name} changes it"
             )]);
@@ -216,7 +193,7 @@ impl<'a> Engine<'a> {
     ) -> Result<()> {
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
-        if !remote.toolchain_marker()?.0.marker.is_empty() {
+        if !remote.read_marker_and_lists()?.held.marker.is_empty() {
             return Ok(());
         }
         git.set_on_server(self.runner, &remote, &self.git_scratch())
@@ -260,7 +237,7 @@ impl<'a> Engine<'a> {
             if !went && step.verb != Verb::Record && !lists.packages.is_empty() {
                 c.emit(Event::Note {
                     message: format!(
-                        r#"{server} holds the packages {}, and a name the server does not know fails the switch: give the right ones with drydock toolchain {server} --package <name>, or edit "packages" in ~/.config/drydock/toolchain.json on {server}"#,
+                        r#"{server} holds the packages {}, and a name the server does not know fails the switch: give the right ones with drydock toolchain {server} --package <name>, or edit "packages" in {LISTS_FILE} on {server}"#,
                         words(lists.packages.iter().map(|p| p.as_str()))
                     ),
                 });
@@ -279,7 +256,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, Login<'a>, ServerLists, Wanted, Option<GitIdentity>)> {
         let server = action.name();
         let login = self.admin_login(p, server)?;
-        let (held, found) = Remote::new(&login).toolchain_marker()?;
+        let MarkerAndLists { held, lists: found } = Remote::new(&login).read_marker_and_lists()?;
         let (kept, recorded) = match found {
             HeldLists::Recorded(lists) => (lists, true),
             HeldLists::Installed(lists) => (lists, false),
@@ -292,7 +269,11 @@ impl<'a> Engine<'a> {
         let wanted = server_wanted(&lists, chosen)?;
         let mut steps = Vec::new();
         if !recorded || kept != lists {
-            steps.push(row(Account::Server, Verb::Record, LISTS.to_owned()));
+            steps.push(row(
+                Account::Server,
+                Verb::Record,
+                format!("lists: {LISTS_FILE}"),
+            ));
         }
         steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
         steps.push(switch_row(Account::Server, &held, &wanted));

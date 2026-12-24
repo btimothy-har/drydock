@@ -19,7 +19,7 @@ use super::{
     Write, refuse_stale, refuse_without_the_volume,
 };
 use crate::cloudflare;
-use crate::model::{ServerFile, Settings, VolumeFile};
+use crate::model::{RETIRED_LISTS, ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
 
@@ -62,11 +62,6 @@ const MACHINE_ROWS: [Row; 9] = [
     ("volume instance", &["volume", "instance"], Kind::Text),
     ("making", &["making"], Kind::Json),
 ];
-
-// Fields of the section machine drydock deletes at a write and never writes: an item may hold a
-// server's lists there, which are kept on the server, and such a field would look as if it set
-// them.
-const MACHINE_RETIRED: [&str; 2] = ["profiles", "packages"];
 
 const VOLUME_ROWS: [Row; 6] = [
     ("region", &["region"], Kind::Text),
@@ -264,7 +259,7 @@ fn owned(title: &str, section: &str, label: &str) -> bool {
     } else if title.starts_with(VOLUME_PREFIX) && section == VOLUME {
         &VOLUME_ROWS
     } else if title.starts_with(SERVER_PREFIX) && section == MACHINE {
-        if MACHINE_RETIRED.contains(&label) {
+        if RETIRED_LISTS.contains(&label) {
             return true;
         }
         &MACHINE_ROWS
