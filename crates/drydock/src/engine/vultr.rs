@@ -1,7 +1,5 @@
 //! What a creation or a destroy asks of Vultr before it starts: whether a server of the name is
-//! already there, and whether the region and size a person gave are ones Vultr sells. An update
-//! of a server whose state holds no machine meets the creation's refusal too, before anything is
-//! done.
+//! already there, and whether the region and size a person gave are ones Vultr sells.
 
 use std::collections::BTreeSet;
 

@@ -66,7 +66,7 @@ pub struct Tofu<'a> {
     dir: PathBuf,
     state: PathBuf,
     inputs: Inputs<'a>,
-    targets: Vec<String>,
+    targets: &'static [&'static str],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,8 +228,10 @@ fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
 // - `apply_complete`: an address, a time and the object's id (an id names an object, as in the
 //   state's own address list; no attribute value is in it).
 // - `change_summary`: the counts of added, changed and destroyed objects.
-// - `diagnostic`: "Error: <summary>"; the detail and the snippet, which can quote configuration
-//   values, are other fields. The summary is what a failed step's own text already shows.
+// - `diagnostic`: "Error: <summary>", for an error only (a warning, such as a targeted apply's
+//   "Applied changes may be incomplete", is not a step's output); the detail and the snippet,
+//   which can quote configuration values, are other fields. The summary is what a failed
+//   step's own text already shows.
 // Left out, so that a new kind says nothing until it is judged: `outputs` (its value field can
 // hold the tunnel's run token), `version`, `log`, `planned_change`, `resource_drift`, `refresh_*`,
 // `provision_*`, `test_*`.
@@ -247,7 +249,10 @@ fn said(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| message["type"].as_str().is_some_and(|k| SAID.contains(&k)))
+        .filter(|message| {
+            message["type"].as_str().is_some_and(|k| SAID.contains(&k))
+                && (message["type"] != "diagnostic" || message["diagnostic"]["severity"] == "error")
+        })
         .filter_map(|message| message["@message"].as_str().map(str::to_owned))
         .collect()
 }
@@ -313,14 +318,14 @@ impl<'a> Tofu<'a> {
             dir,
             state,
             inputs,
-            targets: Vec::new(),
+            targets: &[],
         }
     }
 
     /// Limits the plans and the plans kept for an apply to the objects at `targets`, as
     /// OpenTofu's `-target`; what they depend on is planned with them.
-    pub fn only(mut self, targets: &[&str]) -> Self {
-        self.targets = targets.iter().map(|t| (*t).to_owned()).collect();
+    pub fn only(mut self, targets: &'static [&'static str]) -> Self {
+        self.targets = targets;
         self
     }
 
@@ -395,7 +400,7 @@ impl<'a> Tofu<'a> {
     }
 
     // `tofu plan` for `mode`, limited to `targets`, and `tail` after them.
-    fn plan_cmd(&self, mode: Mode, targets: &[String], tail: &[&str]) -> Result<Cmd> {
+    fn plan_cmd(&self, mode: Mode, targets: &[&str], tail: &[&str]) -> Result<Cmd> {
         let mut args = vec!["plan", "-json", "-input=false", "-no-color"];
         if mode == Mode::Destroy {
             args.push("-destroy");
@@ -410,7 +415,7 @@ impl<'a> Tofu<'a> {
 
     /// What applying, or destroying, would change; reads the accounts, changes nothing.
     pub fn plan(&self, mode: Mode) -> Result<Summary> {
-        self.run_json("plan", self.plan_cmd(mode, &self.targets, &[])?)
+        self.run_json("plan", self.plan_cmd(mode, self.targets, &[])?)
     }
 
     /// What applying would change in the whole description, whatever `only` limited this to;
@@ -429,7 +434,7 @@ impl<'a> Tofu<'a> {
                 .map_err(|e| Error::failure(format!("{}: {e}", dir.display())))?;
         }
         let out = format!("-out={}", self.plan_file().display());
-        self.run_json("plan", self.plan_cmd(mode, &self.targets, &[&out])?)
+        self.run_json("plan", self.plan_cmd(mode, self.targets, &[&out])?)
     }
 
     // In the server's folder, beside the state, and removed with the folder.
