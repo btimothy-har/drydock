@@ -143,12 +143,10 @@ impl Engine<'_> {
     }
 
     /// Removes the machine the server's record holds from Tailscale, and only that one: another
-    /// server's machine can carry the same name. A replace (`sole`) takes no other machine of the
-    /// name beside it, for the new machine would be taken for one of them. It returns no error:
-    /// when the record holds no machine, or none listed is it, or `sole` and another is listed,
-    /// or Tailscale is in trouble, drydock removes none and the note tells a person what to do in
-    /// the console. A destroy goes on with the note, and a replace stops on it. No machine of
-    /// the name at all is a note too, and not by hand: it is gone already. A removal Tailscale
+    /// server's machine can carry the same name. It returns no error: when the record holds no
+    /// machine, or none listed is it, or Tailscale is in trouble, drydock removes none and the
+    /// note tells a person what to do in the console. A destroy goes on with the note. No machine
+    /// of the name at all is a note too, and not by hand: it is gone already. A removal Tailscale
     /// carried out but did not answer in time ends by hand too; the machine is then gone, and a
     /// run again finds none.
     pub(super) fn remove_machine(
@@ -156,9 +154,8 @@ impl Engine<'_> {
         name: &ServerName,
         tag: &str,
         recorded: Option<&NonEmpty>,
-        sole: bool,
     ) -> Removal {
-        self.try_remove(name, tag, recorded, sole)
+        self.try_remove(name, tag, recorded)
             .unwrap_or_else(|e| by_hand(name, &e.message))
     }
 
@@ -175,7 +172,6 @@ impl Engine<'_> {
         name: &ServerName,
         tag: &str,
         recorded: Option<&NonEmpty>,
-        sole: bool,
     ) -> Result<Removal> {
         let client = self.tailscale()?;
         let listed = client.find(name.as_str(), tag)?;
@@ -186,11 +182,7 @@ impl Engine<'_> {
         }
         let found = recorded.and_then(|id| listed.iter().find(|d| d.id == id.as_str()));
         let device = match (found, recorded) {
-            (Some(device), _) if !sole || listed.len() == 1 => device,
-            (Some(_), _) => {
-                let which = ", besides the one recorded for this server, and the new machine would be taken for one of the others";
-                return Ok(left_alone(name, tag, which));
-            }
+            (Some(device), _) => device,
             (None, Some(_)) => {
                 let which = ", and none is the machine recorded for this server";
                 return Ok(left_alone(name, tag, which));

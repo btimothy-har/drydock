@@ -144,7 +144,7 @@ fn vultr_is_asked_for_a_region_or_size_only_when_one_was_given_and_for_the_serve
 #[test]
 fn a_server_the_store_holds_costs_no_vultr_call_and_keeps_its_own_refusal() {
     let world = World::in_memory();
-    world.go(&|| false);
+    world.go_half_way();
     world.records_curl();
 
     let again = refusal(&world, Some("sgp"), None);
@@ -153,7 +153,7 @@ fn a_server_the_store_holds_costs_no_vultr_call_and_keeps_its_own_refusal() {
     assert_eq!(again, "");
     assert_eq!(
         changed,
-        "orchard is already made in region sgp, size vc2-1c-2gb; its region and size cannot be changed"
+        "orchard was started in region sgp, size vc2-1c-2gb; its region and size cannot be changed"
     );
     // The toolchain row reads main's pin with curl too, which is not this test's.
     assert!(
@@ -229,7 +229,7 @@ fn a_plan_over_a_state_a_killed_run_left_asks_vultr_nothing_says_the_same_twice_
 #[test]
 fn what_a_killed_run_left_is_in_the_store_when_its_step_is_done_and_not_before() {
     let world = World::in_memory();
-    world.go(&|| false);
+    world.go_half_way();
     world.leave_next_state();
     let engine = world.engine();
     let plan = engine.plan(&orchard()).unwrap();
@@ -275,7 +275,7 @@ fn a_rest_that_cannot_follow_what_a_killed_run_left_fails_the_step_after_it_and_
     ];
     for (case, spoil, said) in rows {
         let world = World::in_memory();
-        world.go(&|| false);
+        world.go_half_way();
         world.leave_next_state();
         let engine = world.engine();
         let mut shown = engine.plan(&orchard()).unwrap();

@@ -5,11 +5,21 @@ mod common;
 mod engine_rig;
 mod support;
 
+use std::cell::Cell;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
-use drydock::engine::plan::{Account, Verb};
-use engine_rig::{NEW_DONE as DONE, REPLACE_MACHINE, World, story, what_failed};
+use drydock::engine::plan::Verb;
+use drydock_core::types::{Package, Profile};
+use engine_rig::{
+    NEW_DONE as DONE, REPLACE_MACHINE, World, half_made, orchard, orchard_in, orchard_name,
+    state_text, story, what_failed,
+};
 
 const LOGIN_NOTE: &str = "to log in, run ssh admin@orchard";
+const REFUSED: &str = "server orchard already exists: change its toolchain with drydock toolchain orchard, or run drydock server destroy orchard to start over";
 
 #[test]
 fn a_run_does_the_steps_in_order_and_ends_by_telling_how_to_log_in() {
@@ -51,9 +61,9 @@ fn a_run_stores_the_state_and_the_host_key_it_learned_and_leaves_no_server_folde
 }
 
 #[test]
-fn a_second_run_over_a_held_server_logs_in_trusting_the_recorded_host_key_only() {
+fn a_run_over_a_half_made_server_logs_in_trusting_the_recorded_host_key_only() {
     let world = World::in_memory();
-    world.go(&|| false);
+    world.go_half_way();
 
     let ran = world.go(&|| false);
 
@@ -66,9 +76,169 @@ fn a_second_run_over_a_held_server_logs_in_trusting_the_recorded_host_key_only()
 }
 
 #[test]
-fn a_server_that_shows_another_host_key_than_the_recorded_one_fails_the_login() {
+fn a_server_new_over_a_made_server_is_refused_before_anything_is_done() {
+    let with_lists = Action::New {
+        name: orchard_name(),
+        region: None,
+        size: None,
+        storage: None,
+        profiles: Some(vec![Profile::Desk]),
+        packages: Some(vec![Package::try_from("jq".to_owned()).unwrap()]),
+    };
+    // (what the second `server new` is given)
+    let rows = [
+        ("no flags", orchard()),
+        ("toolchain lists", with_lists),
+        ("a region", orchard_in(Some("sgp"), None)),
+    ];
+    for (case, action) in rows {
+        let world = World::in_memory();
+        world.records_curl();
+        world.go(&|| false);
+        let calls = || {
+            ["tofu-args", "ssh-calls", "install-calls", "curl-args"]
+                .map(|file| world.recorded(file))
+        };
+        let (written, called) = (world.row().unwrap().version, calls());
+
+        let refused = world.engine().plan(&action).unwrap_err();
+
+        assert_eq!(refused.message, REFUSED, "{case}");
+        assert_eq!(calls(), called, "{case}: no call was made");
+        assert_eq!(world.row().unwrap().version, written, "{case}: no write");
+        assert!(!world.server_folder_exists(), "{case}");
+    }
+}
+
+// The state left is older than the row's: a settle that ran before the refusal would put the
+// row's state over it, and a claim would write the vault mark beside it.
+#[test]
+fn the_refusal_of_a_made_server_leaves_a_folder_another_command_left_as_it_is() {
     let world = World::in_memory();
     world.go(&|| false);
+    let row = world.row().unwrap();
+    world.leave(
+        &state_text(row.state_serial - 1, &row.state_lineage, "older"),
+        &row.record,
+    );
+    let folder = world.server_folder();
+    let held = || {
+        let mut files: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let text = std::fs::read_to_string(&path).unwrap();
+                (path.file_name().unwrap().to_owned(), text)
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let before = held();
+
+    let refused = world.engine().plan(&orchard()).unwrap_err();
+
+    assert_eq!(refused.message, REFUSED);
+    assert_eq!(held(), before);
+}
+
+// A first run that stopped, failed or was killed leaves the server marked as being made, and the
+// same command finishes it; only then is it made.
+#[test]
+fn a_first_run_that_did_not_end_is_finished_by_the_same_command_and_the_server_is_then_made() {
+    type First = fn(&World);
+    // (how the first run ended)
+    let rows: [(&str, First); 7] = [
+        ("stopped after the apply", |w| {
+            w.go_asking_during(0);
+        }),
+        ("stopped after the login", |w| {
+            w.go_asking_during(2);
+        }),
+        ("stopped after the install", |w| {
+            w.go_half_way();
+        }),
+        ("failed at the install", |w| {
+            w.set("build-fails", "error: out of memory\n");
+            w.go(&|| false);
+            w.unset("build-fails");
+        }),
+        ("failed at the toolchain", |w| {
+            w.set("toolchain-fails", "error: builder failed\n");
+            w.go(&|| false);
+            w.unset("toolchain-fails");
+        }),
+        ("killed after the apply", |w| {
+            w.leave_next_state();
+        }),
+        // The switch is done, and the run was killed before it ended the making.
+        ("killed after the switch", |w| {
+            w.go_half_way();
+            w.set("marker", "a switch\n");
+        }),
+    ];
+    for (case, first) in rows {
+        let world = World::in_memory();
+        first(&world);
+
+        let rerun = world.go(&|| false);
+
+        assert_eq!(rerun.ending, Ending::Done, "{case}");
+        assert!(!world.row().unwrap().record.making, "{case}");
+        let refused = world.engine().plan(&orchard()).unwrap_err();
+        assert_eq!(refused.message, REFUSED, "{case}");
+    }
+}
+
+#[test]
+fn a_run_whose_last_write_the_store_refuses_fails_its_record_and_leaves_the_server_unfinished() {
+    let (world, _, _) = half_made(World::in_memory());
+    let world = world.refusing_writes("1Password said no");
+
+    let ran = world.go(&|| false);
+
+    assert_eq!(
+        story(&ran.events),
+        "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, failed 4, Failed"
+    );
+    assert!(what_failed(&ran.events).contains("1Password said no"));
+    assert!(world.row().unwrap().record.making);
+    world.mend();
+    assert_eq!(world.go(&|| false).ending, Ending::Done);
+    assert!(!world.row().unwrap().record.making);
+}
+
+// The rerun the failure asks for must be allowed: the mark that lets it in is cleared only once the
+// folder has ended.
+#[test]
+fn a_run_whose_folder_cannot_end_fails_its_record_and_leaves_the_mark_for_the_rerun() {
+    let (world, _, _) = half_made(World::in_memory());
+    let folder = world.server_folder();
+    let asked = Cell::new(0);
+    // The rerun has four steps before its record, each asking at its top.
+    const LAST_ASK: i32 = 4;
+    let lock_the_folder = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == LAST_ASK {
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        false
+    };
+
+    let ran = world.go_with(&orchard(), &lock_the_folder);
+
+    assert_eq!(ran.ending, Ending::Failed);
+    assert!(what_failed(&ran.events).contains("cannot remove"));
+    assert!(world.row().unwrap().record.making);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(world.go(&|| false).ending, Ending::Done);
+    assert!(!world.row().unwrap().record.making);
+}
+
+#[test]
+fn a_server_that_shows_another_host_key_than_the_recorded_one_fails_the_login() {
+    let world = World::in_memory();
+    world.go_half_way();
     world.set("shows", "AAAAC3other");
 
     let ran = world.go(&|| false);
@@ -85,144 +255,36 @@ fn a_server_that_shows_another_host_key_than_the_recorded_one_fails_the_login() 
     );
 }
 
-// A replace leaves the old machine's device on the tailnet unless it is removed: the new machine
-// would join as another name and the wait would be answered by the old device. So the Vultr step
-// removes it, right before the apply, by the id the record holds, and the new machine joins under
-// the name; the id of the new machine, which Tailscale lists as n2, replaces it in the record.
+// A rerun may make again a machine no login ever reached (a creation cut after the apply), and
+// never one that answered a login: its host key is on record.
 #[test]
-fn replacing_the_machine_of_a_held_server_logs_in_afresh_and_records_the_new_host_key() {
-    const JOINED_AS_N2: &str =
-        r#"{"devices":[{"nodeId":"n2","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
-    let world = World::in_memory().tailscale_removes_devices();
-    world.go(&|| false);
+fn a_rerun_whose_plan_replaces_a_machine_that_answered_a_login_is_refused() {
+    let (world, _, _) = half_made(World::in_memory());
     world.set("plan-summary", REPLACE_MACHINE);
-    world.set("devices-after-removal", JOINED_AS_N2);
-    world.set("shows", "AAAAC3second");
+
+    let refused = world.engine().plan(&orchard()).unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "the plan would replace the machine of orchard, which already answered a login: a server new never replaces one; run drydock server destroy orchard, then drydock server new orchard"
+    );
+    assert_eq!(world.applies(), 1);
+}
+
+#[test]
+fn a_rerun_whose_plan_replaces_a_machine_no_login_reached_makes_it_again_and_finishes() {
+    let world = World::in_memory();
+    world.go_asking_during(0);
+    world.set("plan-summary", REPLACE_MACHINE);
+    // The machine of the cut creation never joined the tailnet.
+    world.unset("applied");
 
     let ran = world.go(&|| false);
 
-    let shape: Vec<_> = ran.plan.steps.iter().map(|s| (s.account, s.verb)).collect();
-    assert_eq!(
-        shape,
-        [
-            (Account::Vultr, Verb::Replace),
-            (Account::Tailscale, Verb::Wait),
-            (Account::Server, Verb::Check),
-            (Account::Server, Verb::Install),
-            (Account::Server, Verb::Install),
-            (Account::OnePassword, Verb::Record),
-        ]
-    );
-    assert_eq!(
-        ran.plan.steps[0].target,
-        "server: orchard (add 1, change 0, destroy 1)"
-    );
-    assert_eq!(
-        ran.plan.steps[0].footnote.as_deref(),
-        Some("orchard is offline until the new machine joins")
-    );
-    assert_eq!(ran.plan.steps[2].target, "admin login");
+    assert_eq!(ran.plan.steps[0].verb, Verb::Replace);
     assert_eq!(ran.ending, Ending::Done);
-    assert_eq!(
-        world.recorded("device-removed"),
-        "https://api.tailscale.com/api/v2/device/n1\n"
-    );
-    assert_eq!(
-        world.host_key().as_deref(),
-        Some("ssh-ed25519 AAAAC3second")
-    );
-    assert_eq!(
-        world
-            .row()
-            .unwrap()
-            .record
-            .device_id
-            .as_ref()
-            .map(|d| d.as_str()),
-        Some("n2")
-    );
-}
-
-// The old machine is still alive when the apply fails, and its device is gone: the rerun plans the
-// replace again, finds no device to remove, says so, and goes on.
-#[test]
-fn a_replace_run_again_after_its_apply_failed_finds_no_device_and_goes_on() {
-    let world = World::in_memory().tailscale_removes_devices();
-    world.go(&|| false);
-    world.set("plan-summary", REPLACE_MACHINE);
-    world.set("apply-fails", "the vendor said no");
-    let failed = world.go(&|| false);
-    assert_eq!(failed.ending, Ending::Failed);
-    world.unset("apply-fails");
-    world.unset("applied"); // the removal took the device off the tailnet; the stand-in apply put it back
-
-    let rerun = world.go(&|| false);
-
-    assert_eq!(rerun.plan.steps[0].verb, Verb::Replace);
-    assert_eq!(rerun.ending, Ending::Done);
-    let said: Vec<_> = rerun
-        .events
-        .iter()
-        .filter_map(|e| match e {
-            Event::Note { message } => Some(message.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        said[0],
-        "no machine named orchard with the tag tag:drydock-server was on the tailnet"
-    );
-}
-
-// A device that was not taken off the tailnet would answer the wait for the new machine: the run
-// stops before the apply, which a destroy, with no machine to wait for, does not. A device that
-// is not the recorded one is not taken off: it can be another vault's machine of the name. And
-// the recorded one is not taken off while another of the name stays: the new machine would be
-// taken for that one.
-#[test]
-fn a_replace_whose_old_device_cannot_be_removed_stops_before_the_apply() {
-    const ANOTHER: &str =
-        r#"{"devices":[{"nodeId":"n9","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
-    const BESIDE: &str = r#"{"devices":[{"nodeId":"n1","hostname":"orchard","tags":["tag:drydock-server"]},{"nodeId":"n9","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
-    type Setup = fn(&World);
-    // (what is the matter, what the stand-in does, how the failure starts)
-    let rows: [(&str, Setup, &str); 3] = [
-        (
-            "a removal Tailscale refuses",
-            |w| w.unset("curl-out.remove"),
-            "remove machine orchard by hand in Tailscale's console (Tailscale refused to remove the machine",
-        ),
-        (
-            "a machine of the name that is not the recorded one",
-            |w| w.set("curl-out.devices", ANOTHER),
-            "Tailscale lists machines named orchard with the tag tag:drydock-server, and none is the machine recorded for this server",
-        ),
-        (
-            "another machine of the name beside the recorded one",
-            |w| w.set("curl-out.devices", BESIDE),
-            "Tailscale lists machines named orchard with the tag tag:drydock-server, besides the one recorded for this server",
-        ),
-    ];
-    for (case, setup, start) in rows {
-        let world = World::in_memory().tailscale_removes_devices();
-        world.go(&|| false);
-        world.set("plan-summary", REPLACE_MACHINE);
-        setup(&world);
-        let serial = world.row().unwrap().state_serial;
-
-        let ran = world.go(&|| false);
-
-        assert_eq!(ran.ending, Ending::Failed, "{case}");
-        let failed = what_failed(&ran.events);
-        assert!(failed.starts_with(start), "{case}: {failed}");
-        assert!(
-            failed.ends_with(", then run this again: the machine has not been replaced"),
-            "{case}: {failed}"
-        );
-        assert_eq!(world.applies(), 1, "{case}: the replace was not applied");
-        assert_eq!(world.row().unwrap().state_serial, serial, "{case}");
-        assert!(!world.server_folder_exists(), "{case}");
-    }
+    assert_eq!(world.applies(), 2);
+    assert_eq!(world.host_key().as_deref(), Some("ssh-ed25519 AAAAC3first"));
 }
 
 // A wait that finds several machines of the name records none, and keeps what the record holds.
@@ -249,15 +311,21 @@ fn the_wait_records_the_one_machine_it_finds_and_none_when_the_name_is_listed_tw
     ];
     for (case, lists, recorded) in rows {
         let world = World::in_memory();
-        for devices in lists {
+        let (last, earlier) = lists.split_last().unwrap();
+        let set = |devices: &Option<&str>| {
             if let Some(devices) = devices {
                 world.set("curl-out.devices", devices);
             }
-
-            let ran = world.go(&|| false);
-
-            assert_eq!(ran.ending, Ending::Done, "{case}");
+        };
+        for devices in earlier {
+            set(devices);
+            world.go_half_way();
         }
+        set(last);
+
+        let ran = world.go(&|| false);
+
+        assert_eq!(ran.ending, Ending::Done, "{case}");
         let device = world.row().unwrap().record.device_id;
         assert_eq!(device.as_ref().map(|d| d.as_str()), recorded, "{case}");
     }
@@ -270,7 +338,7 @@ fn the_id_of_a_machine_whose_login_fails_is_not_recorded() {
     const OTHER_MACHINE: &str =
         r#"{"devices":[{"nodeId":"n9","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
     let world = World::in_memory();
-    world.go(&|| false);
+    world.go_half_way();
     world.set("curl-out.devices", OTHER_MACHINE);
     world.set("shows", "AAAAC3other");
 
@@ -279,18 +347,6 @@ fn the_id_of_a_machine_whose_login_fails_is_not_recorded() {
     assert_eq!(ran.ending, Ending::Failed);
     let device = world.row().unwrap().record.device_id;
     assert_eq!(device.as_ref().map(|d| d.as_str()), Some("n1"));
-}
-
-#[test]
-fn a_replace_stopped_after_its_apply_leaves_the_record_without_the_id_of_the_removed_machine() {
-    let world = World::in_memory().tailscale_removes_devices();
-    world.go(&|| false);
-    world.set("plan-summary", REPLACE_MACHINE);
-
-    let ran = world.go_asking_during(0);
-
-    assert_eq!(ran.ending, Ending::Stopped);
-    assert_eq!(world.row().unwrap().record.device_id, None);
 }
 
 #[test]

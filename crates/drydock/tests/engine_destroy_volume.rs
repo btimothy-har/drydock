@@ -12,7 +12,7 @@ use drydock::engine::plan::{Account, Verb};
 use drydock::store::VolumeWrite;
 use drydock_core::types::VolumeName;
 use engine_rig::destroy::destroy_orchard;
-use engine_rig::volume::{destroy_data, holding_data};
+use engine_rig::volume::{destroy_data, holding_data, holding_data_on, with_half_made_orchard};
 use engine_rig::{Ran, World, orchard, orchard_name, story, what_failed};
 
 const KEPT: &str = "Kept: volume data (40 GB, performance), now free. storage attach puts it on another server; storage destroy removes it.";
@@ -153,10 +153,11 @@ fn a_machine_row_refused_after_the_release_says_the_apps_stay_stopped() {
     );
 }
 
-// Only a destroy is refused: the server's other actions go on.
+// Only a destroy is refused: the server's other actions go on, a `server new` that finishes a
+// server included.
 #[test]
 fn a_destroy_of_a_machine_two_volumes_are_on_is_refused() {
-    let world = holding_data();
+    let world = holding_data_on(with_half_made_orchard());
     let logs = VolumeName::try_from("logs".to_owned()).unwrap();
     let data = world.data_row().unwrap();
     let write = VolumeWrite {

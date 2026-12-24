@@ -12,7 +12,9 @@ use drydock::engine::plan::{Account, StorageChoice, Verb};
 use drydock::model::VolumeFile;
 use drydock::store::{VolumeRow, VolumeWrite};
 use drydock_core::types::{NonEmpty, ServerName, VendorWord, VolumeKind, VolumeName};
-use engine_rig::volume::{attach_data_to, data, holding_data, new_data, with_orchard};
+use engine_rig::volume::{
+    attach_data_to, data, holding_data_on, new_data, with_half_made_orchard, with_orchard,
+};
 use engine_rig::{World, orchard_name};
 use serde_json::json;
 
@@ -37,6 +39,9 @@ fn forty_gb() -> StorageChoice {
 fn named(name: &str) -> StorageChoice {
     StorageChoice::Existing(VolumeName::try_from(name.to_owned()).unwrap())
 }
+
+// What a server that does not mount the volume answers: the run ends at the mount.
+const NO_MOUNT: &str = r#"{"version":1,"steps":[],"notes":[],"failed":null}"#;
 
 /// A world whose machine, once made, has the id `inst-orchard`.
 fn world_making_inst_orchard() -> World {
@@ -295,7 +300,7 @@ fn a_volume_that_cannot_go_with_the_server_is_refused_before_anything_is_made() 
         (
             "the server holds another volume",
             || {
-                let world = with_orchard();
+                let world = with_half_made_orchard();
                 world.volume(&new_data(40)).unwrap();
                 world.volume(&attach_data_to("orchard")).unwrap();
                 world
@@ -432,10 +437,7 @@ fn a_run_that_failed_at_the_mount_is_finished_by_running_it_again() {
     let world = world_making_inst_orchard();
     world.volume(&new_data(40)).unwrap();
     let action = new_orchard(None, named("data"));
-    world.set(
-        "server-says",
-        r#"{"version":1,"steps":[],"notes":[],"failed":null}"#,
-    );
+    world.set("server-says", NO_MOUNT);
     let failed = world.go_with(&action, &|| false);
     world.unset("server-says");
 
@@ -450,6 +452,7 @@ fn a_run_that_failed_at_the_mount_is_finished_by_running_it_again() {
 fn a_server_that_already_holds_its_volume_is_only_asked_to_mount_it_again() {
     let world = world_making_inst_orchard();
     let action = new_orchard(None, forty_gb());
+    world.set("server-says", NO_MOUNT);
     world.go_with(&action, &|| false);
 
     let again = rows(&world, &action);
@@ -466,7 +469,7 @@ fn a_server_that_already_holds_its_volume_is_only_asked_to_mount_it_again() {
 
 #[test]
 fn a_volume_that_still_names_a_machine_destroyed_earlier_does_not_count_as_held() {
-    let world = holding_data();
+    let world = holding_data_on(with_half_made_orchard());
     world.set("destroy-empties", "");
     world.set("attached-at-vultr", "inst-orchard");
     world.destroy();
@@ -518,15 +521,12 @@ fn a_run_stopped_after_the_install_leaves_a_free_volume_and_runs_again_to_the_sa
 #[test]
 fn a_run_that_ends_before_the_volume_is_mounted_and_only_that_says_it_is_not_mounted() {
     let unmounted =
-        "orchard is made and volume data is not mounted on it: run the same command again";
+        "orchard is installed and volume data is not mounted on it: run the same command again";
     let cases = [
         ("stopped before the attach", None, true),
         (
             "a server that does not say it mounted",
-            Some((
-                "server-says",
-                r#"{"version":1,"steps":[],"notes":[],"failed":null}"#,
-            )),
+            Some(("server-says", NO_MOUNT)),
             true,
         ),
         (

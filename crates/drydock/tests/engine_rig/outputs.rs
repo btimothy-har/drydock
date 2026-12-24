@@ -95,6 +95,7 @@ impl World {
         let unlearned = ServerFile {
             host_key: None,
             apps: BTreeMap::new(),
+            making: true,
             ..server()
         };
         let record = row.map_or(unlearned, |row| row.record);

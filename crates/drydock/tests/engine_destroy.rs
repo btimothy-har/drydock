@@ -191,6 +191,10 @@ fn a_name_that_was_destroyed_makes_a_server_again() {
 
     assert_eq!(made_again.ending, Ending::Done);
     assert_eq!(
+        made_again.plan.steps[2].target, "admin login",
+        "no host key of the earlier server is trusted"
+    );
+    assert_eq!(
         world.row().unwrap().state_serial,
         1,
         "the state starts again"

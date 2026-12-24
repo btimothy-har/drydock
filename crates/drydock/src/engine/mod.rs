@@ -175,17 +175,19 @@ impl Prepared<'_> {
     }
 }
 
-// The record step: started, the folder ended by `end` (the rule of its drop, or a destroy's
-// forget), and ended `StepDone` or `StepFailed`. Whether the step failed.
+// The record step: started, the server's end done by `end` (the rule of the folder's drop, a
+// destroy's forget, or a new server's mark cleared after the folder ends), and ended `StepDone`
+// or `StepFailed`.
+// Whether the step failed.
 fn finish_record(
     p: Prepared,
     step: usize,
     emit: &mut dyn FnMut(Event),
-    end: impl FnOnce(ServerDir) -> Result<()>,
+    end: impl FnOnce(Prepared) -> Result<()>,
 ) -> bool {
     emit(Event::StepStarted { step });
-    match p.dir.map(end).transpose() {
-        Ok(_) => {
+    match end(p) {
+        Ok(()) => {
             emit(Event::StepDone { step });
             false
         }
@@ -397,8 +399,6 @@ impl<'a> Engine<'a> {
         let lock = self.workdir.lock()?;
         let mut p = self.prepare(&lock, action)?;
         let (tofu, renewed, git) = self.start(&lock, &p, action, shown)?;
-        // A replace makes a new machine over a state that holds the old one.
-        let replaces = renewed && p.dir().state()?.is_some_and(|s| s.holds_the_machine());
 
         let record = shown.steps.len() - 1;
         let mut ending = Ending::Done;
@@ -459,20 +459,14 @@ impl<'a> Engine<'a> {
             let done = match s.account {
                 _ if by_the_apply => {
                     applied = true;
-                    let ready = if replaces {
-                        self.remove_old_device(&p, name, &mut notes)
-                    } else {
-                        Ok(())
-                    };
-                    ready
-                        .and_then(|()| self.apply(&mut p, &tofu, action, renewed, step, emit))
+                    self.apply(&mut p, &tofu, action, renewed, step, emit)
                         .map_err(|e| {
                             let e = if destroy && any_public(&p.record.apps) {
                                 explain_the_refusal(&tofu, name, &p.record.apps, e)
                             } else {
                                 e
                             };
-                            self.after_release(&p, action, e)
+                            self.after_release(&p, e)
                         })
                 }
                 Account::Server if s.verb == Verb::Release => {
@@ -486,7 +480,7 @@ impl<'a> Engine<'a> {
                 }
                 Account::Tailscale if s.removes_the_machine() => {
                     let tag = p.settings.tags.server.as_str();
-                    match self.remove_machine(name, tag, p.record.device_id.as_ref(), false) {
+                    match self.remove_machine(name, tag, p.record.device_id.as_ref()) {
                         Removal::Removed => Ok(()),
                         Removal::Absent(note) => {
                             notes.push(note);
@@ -537,12 +531,29 @@ impl<'a> Engine<'a> {
         }
         notes.extend(self.volume_note(&p, action));
         let destroyed = destroy && ending == Ending::Done;
-        if finish_record(p, record, emit, |dir| {
-            if destroyed {
-                self.forget(dir, name)
-            } else {
-                dir.release()
+        // The server is made once its first run ended done: the mark that lets a rerun finish it
+        // goes in a write of its own, for the apply took the folder that could have carried it. It
+        // goes last: a folder that cannot end fails the run, and the rerun that asks for must
+        // still be allowed.
+        let made =
+            matches!(action, Action::New { .. }) && ending == Ending::Done && p.record.making;
+        if finish_record(p, record, emit, |p| {
+            match p.dir {
+                Some(dir) if destroyed => self.forget(dir, name)?,
+                Some(dir) => dir.release()?,
+                None => {}
             }
+            if made {
+                self.store.write(Write {
+                    server: name.clone(),
+                    record: ServerFile {
+                        making: false,
+                        ..p.record.clone()
+                    },
+                    state: None,
+                })?;
+            }
+            Ok(())
         }) {
             ending = Ending::Failed;
         }
@@ -571,6 +582,12 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
+        // Before the folder is taken: a made server is refused with nothing on disk changed.
+        if matches!(action, Action::New { .. }) && row.as_ref().is_some_and(|r| !r.record.making) {
+            return Err(Error::failure(format!(
+                "server {name} already exists: change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
+            )));
+        }
         let others = snapshot
             .servers
             .into_iter()
@@ -616,7 +633,7 @@ impl<'a> Engine<'a> {
             &settings.defaults.region,
             &record.region,
         )?;
-        // A volume the old machine left is taken again when it is the one asked for, and not
+        // A volume left off the machine is taken again when it is the one asked for, and not
         // told of as left behind.
         let volume = volume.filter(|v| chosen.as_ref().is_none_or(|c| !c.is(&v.name)));
         // The volume the server holds, read before the first write ends the folder; only an
@@ -739,6 +756,15 @@ impl<'a> Engine<'a> {
         } else {
             tofu.plan(mode)?
         };
+        if !destroy && held && changes.machine_made {
+            // A machine that answered a login is the server's: `server new` never replaces it.
+            if p.record.host_key.is_some() {
+                return Err(Error::failure(format!(
+                    "the plan would replace the machine of {name}, which already answered a login: a server new never replaces one; run drydock server destroy {name}, then drydock server new {name}"
+                )));
+            }
+            self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
+        }
         let what = if destroy { "Remove" } else { "New" };
         let title = format!(
             "{what} server {name} ({}, {})",
@@ -752,7 +778,7 @@ impl<'a> Engine<'a> {
             server: None,
             footnote: None,
         };
-        let volume = self.volume_rows(lock, p, action, held && changes.machine_made)?;
+        let volume = self.volume_rows(lock, p, action)?;
         let (made, attached) = self.chosen_rows(lock, p)?;
         let mut steps: Vec<Step> = volume.before;
         steps.extend(made);
@@ -772,18 +798,9 @@ impl<'a> Engine<'a> {
             // leftover is stored first, so the plan after it words this step as the one before.
             let undo = (!destroy && p.row.is_none() && p.left.is_none())
                 .then(|| format!("drydock server destroy {name}"));
-            // A replace takes the old machine's device off the tailnet in this step, right before
-            // the apply: the new machine then joins under the name, and the wait finds it and not
-            // the old device.
             let target = server_counts(name, own);
-            steps.push(Step {
-                server: None,
-                footnote: (held && changes.machine_made)
-                    .then(|| format!("{name} is offline until the new machine joins")),
-                ..step(Account::Vultr, verb, target, undo)
-            });
+            steps.push(step(Account::Vultr, verb, target, undo));
         }
-        steps.extend(volume.after_machine);
         if destroy {
             let machine = format!("{MACHINE}{name}");
             steps.push(step(Account::Tailscale, Verb::Remove, machine, None));
@@ -904,10 +921,10 @@ impl<'a> Engine<'a> {
         })
     }
 
-    // The key and the device the store holds for a machine drydock makes in place of the one held are void: the
-    // record in the folder is cleared of them before the apply, so a crash after the apply leaves
-    // no old key to refuse the new machine with, nor the id of a machine already removed. A plan
-    // that leaves the machine as it is keeps them.
+    // A plan that makes a machine voids the key and the device the record holds, for they belong
+    // to a machine the state no longer holds: the record in the folder is cleared of them before
+    // the apply, so a crash after the apply leaves no old key to refuse the new machine with, nor
+    // the id of a machine already removed. A plan that leaves the machine as it is keeps them.
     fn apply(
         &self,
         p: &mut Prepared,
@@ -945,31 +962,6 @@ impl<'a> Engine<'a> {
             (Ok(_), stored) => stored,
             (Err(e), Ok(())) => Err(e),
             (Err(e), Err(more)) => Err(Error::failure(format!("{}; {}", e.message, more.message))),
-        }
-    }
-
-    // A replace takes the old machine's device off the tailnet in the step that applies, right
-    // before the apply: the new machine then joins under the name and the wait finds it, and no
-    // stop can fall between the two. A removal that was not carried out stops the run with
-    // nothing changed, for the new machine would join beside the old device. A failed apply after
-    // the removal leaves the old machine running and off the tailnet: it cannot be avoided, for
-    // the removal has to come first.
-    fn remove_old_device(
-        &self,
-        p: &Prepared,
-        name: &ServerName,
-        notes: &mut Vec<String>,
-    ) -> Result<()> {
-        let tag = p.settings.tags.server.as_str();
-        match self.remove_machine(name, tag, p.record.device_id.as_ref(), true) {
-            Removal::Removed => Ok(()),
-            Removal::Absent(note) => {
-                notes.push(note);
-                Ok(())
-            }
-            Removal::ByHand(note) => Err(Error::failure(format!(
-                "{note}, then run this again: the machine has not been replaced"
-            ))),
         }
     }
 

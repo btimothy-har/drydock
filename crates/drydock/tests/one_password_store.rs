@@ -254,6 +254,29 @@ fn an_edit_without_a_state_touches_no_file_and_deletes_the_fields_of_a_removed_a
 }
 
 #[test]
+fn a_server_still_being_made_has_a_making_field_and_the_edit_that_ends_it_deletes_it() {
+    let rig = rig();
+    let being_made = drydock::model::ServerFile {
+        making: true,
+        ..server()
+    };
+    let made = rig.calls() + 1;
+    write(&rig, being_made, Some(state(STATE)));
+    let ended = rig.calls() + 1;
+
+    write(&rig, server(), None);
+
+    assert!(
+        rig.argv(made)
+            .contains(&"machine.making[text]=true".to_owned())
+    );
+    assert!(
+        rig.argv(ended)
+            .contains(&"machine.making[delete]".to_owned())
+    );
+}
+
+#[test]
 fn a_failed_read_of_the_state_files_names_the_call() {
     let rig = rig();
     write(&rig, server(), Some(state(STATE)));

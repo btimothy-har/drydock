@@ -320,6 +320,17 @@ pub fn state_text(serial: u64, lineage: &str, body: &str) -> String {
 /// A world whose server was made, with the record and the lineage of the state its row holds.
 pub fn made(world: World) -> (World, ServerFile, String) {
     world.go(&|| false);
+    held(world)
+}
+
+/// The same for a server whose first run stopped after its install: it is still being made, so
+/// `server new` finishes it.
+pub fn half_made(world: World) -> (World, ServerFile, String) {
+    world.go_half_way();
+    held(world)
+}
+
+fn held(world: World) -> (World, ServerFile, String) {
     let row = world.row().unwrap();
     let lineage = row.state.unwrap().lineage().to_owned();
     (world, row.record, lineage)
@@ -525,6 +536,12 @@ impl World {
     /// `New orchard` whose person asks to stop from the start of step `step` on.
     pub fn go_asking_during(&self, step: usize) -> Ran {
         self.ran(&orchard(), Some(step), &|| false)
+    }
+
+    /// `New orchard` that stops after its install: the server is stored and its making has not
+    /// ended, so that `server new` finishes it.
+    pub fn go_half_way(&self) -> Ran {
+        self.go_asking_during(3)
     }
 
     fn ran(&self, action: &Action, asking: Option<usize>, stop: &dyn Fn() -> bool) -> Ran {

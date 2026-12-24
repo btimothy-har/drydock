@@ -191,7 +191,7 @@ impl Chosen {
                 size_gb: *size_gb,
                 kind: *kind,
             },
-            How::Read { .. } => VolumeAction::Free { name, then: None },
+            How::Read { .. } => VolumeAction::Free { name },
         }
     }
 
@@ -221,7 +221,7 @@ impl Chosen {
     /// What a run that ends after the install and before the mount tells.
     pub(super) fn unfinished(&self) -> String {
         format!(
-            "{} is made and volume {} is not mounted on it: run the same command again to finish it",
+            "{} is installed and volume {} is not mounted on it: run the same command again to finish it",
             self.server, self.name
         )
     }

@@ -9,7 +9,7 @@ mod support;
 use std::fs;
 
 use drydock::engine::plan::Plan;
-use engine_rig::{EDIT_MARKS, World, made, orchard, state_text};
+use engine_rig::{EDIT_MARKS, World, half_made, orchard, state_text};
 
 #[test]
 fn a_state_in_the_folder_that_cannot_be_told_from_the_stores_is_refused_by_name_and_left_as_it_is()
@@ -26,7 +26,7 @@ fn a_state_in_the_folder_that_cannot_be_told_from_the_stores_is_refused_by_name_
     ];
 
     for (case, left) in rows {
-        let (world, record, lineage) = made(World::in_memory());
+        let (world, record, lineage) = half_made(World::in_memory());
         let text = left(&lineage);
         let path = world.leave(&text, &record);
         let folder = world.server_folder().display().to_string();
@@ -56,7 +56,7 @@ fn a_state_in_the_folder_that_cannot_be_told_from_the_stores_is_refused_by_name_
 
 #[test]
 fn an_opentofu_still_at_work_refuses_the_plan_before_the_folder_is_touched() {
-    let (world, record, lineage) = made(World::in_memory());
+    let (world, record, lineage) = half_made(World::in_memory());
     // A stale state, which a plan would replace by the store's own, if it got that far.
     let stale = state_text(0, &lineage, "stale");
     let path = world.leave(&stale, &record);
@@ -75,7 +75,7 @@ fn an_opentofu_still_at_work_refuses_the_plan_before_the_folder_is_touched() {
 
 #[test]
 fn a_plan_says_in_its_first_row_that_the_state_in_1password_did_not_match_its_marks() {
-    let (world, record, lineage) = made(World::over_vault());
+    let (world, record, lineage) = half_made(World::over_vault());
     world.by_hand(&EDIT_MARKS);
     world.leave(&state_text(9, &lineage, "left"), &record);
 
@@ -90,7 +90,7 @@ fn a_plan_says_in_its_first_row_that_the_state_in_1password_did_not_match_its_ma
 #[test]
 fn a_state_in_1password_that_does_not_match_its_marks_is_refused_by_name_without_a_folder_to_replace_it()
  {
-    let (world, _, _) = made(World::over_vault());
+    let (world, _, _) = half_made(World::over_vault());
     world.by_hand(&EDIT_MARKS);
 
     let refused = world.engine().plan(&orchard()).unwrap_err();
@@ -104,7 +104,7 @@ fn a_state_in_1password_that_does_not_match_its_marks_is_refused_by_name_without
 
 #[test]
 fn a_record_in_the_folder_that_cannot_be_read_is_refused_by_name_and_the_folder_stays() {
-    let (world, record, lineage) = made(World::in_memory());
+    let (world, record, lineage) = half_made(World::in_memory());
     let left = state_text(2, &lineage, "left");
     let state = world.leave(&left, &record);
     fs::write(

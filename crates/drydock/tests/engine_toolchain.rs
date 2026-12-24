@@ -563,6 +563,24 @@ fn a_run_over_what_a_killed_run_left_stores_it_first_then_records_the_lists_and_
 }
 
 #[test]
+fn a_new_server_whose_switch_failed_is_finished_by_the_same_command_with_the_lists_it_was_given() {
+    let world = World::in_memory();
+    let action = new_with(Some(&["desk"]), Some(&["jq"]));
+    world.set("toolchain-fails", "error: builder failed\n");
+    let failed = world.go_with(&action, &|| false);
+    assert_eq!(failed.ending, Ending::Failed);
+    world.unset("toolchain-fails");
+
+    let rerun = world.go_with(&action, &|| false);
+
+    assert_eq!(rerun.ending, Ending::Done);
+    assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
+    let calls = world.recorded("install-calls");
+    assert_eq!(calls.matches("toolchain\n").count(), 2, "{calls}");
+    assert!(!world.row().unwrap().record.making);
+}
+
+#[test]
 fn identity_sets_gits_name_and_email_in_admins_gitconfig_before_the_switch_and_keeps_the_rest() {
     type Case = (&'static str, fn() -> World, Action);
     let cases: [Case; 2] = [
@@ -711,39 +729,26 @@ fn a_new_server_gets_its_lists_written_and_its_toolchain_switched_before_the_rec
 }
 
 #[test]
-fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
+fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is_and_says_so() {
     let identity = new_with(Some(&["identity"]), None);
     let other = new_with(Some(&["desk"]), Some(&["jq"]));
-    for (case, held, action, target) in [
+    for (case, action, target) in [
         (
             "the toolchain it would switch to",
-            None,
-            &identity,
-            "toolchain: base, private, identity · versions from 17 Dec",
-        ),
-        (
-            "another, an older drydock's",
-            Some("another switch\n"),
             &identity,
             "toolchain: base, private, identity · versions from 17 Dec",
         ),
         (
             "other lists given",
-            None,
             &other,
             "toolchain: base, private, desk · versions from 17 Dec",
         ),
     ] {
         let world = World::in_memory();
         world.git_has(GIT_SET);
-        world.go_with(&identity, &|| false);
-        if let Some(marker) = held {
-            world.set("marker", marker);
-        }
-        let marker = world.recorded("marker");
-        let lists = world.recorded("server-lists");
-        // git's name and email changed since, so a sent identity would be a second put.
-        world.git_has("[user]\n\tname = Test Two\n\temail = test2@example.test\n");
+        world.go_half_way();
+        // A run killed after its switch left the marker, and had no time to end its making.
+        world.set("marker", "a switch\n");
 
         let again = world.go_with(action, &|| false);
 
@@ -756,10 +761,17 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is() {
         );
         let calls = world.recorded("install-calls");
         for sent in ["\ntoolchain\n", "put-lists", "put-gitconfig"] {
-            assert_eq!(calls.matches(sent).count(), 1, "{case}: {calls}");
+            assert!(!calls.contains(sent), "{case}: {calls}");
         }
-        assert_eq!(world.recorded("marker"), marker, "{case}");
-        assert_eq!(world.recorded("server-lists"), lists, "{case}");
+        assert_eq!(world.recorded("marker"), "a switch\n", "{case}");
+        assert_eq!(
+            notes(&again.events),
+            [
+                "orchard already holds a toolchain: it is left as it is; drydock toolchain orchard changes it",
+                "to log in, run ssh admin@orchard"
+            ],
+            "{case}"
+        );
     }
 }
 
@@ -782,9 +794,7 @@ fn a_new_whose_toolchain_fails_keeps_the_server_and_says_how_to_finish_it() {
     let said = what_failed(&ran.events);
     assert!(
         said.starts_with("the toolchain switch on the server failed")
-            && said.ends_with(
-                "; run drydock toolchain orchard or the same server new again to finish it"
-            ),
+            && said.ends_with("; run the same server new again, with the same flags, to finish it"),
         "{said}"
     );
     assert!(world.row().unwrap().record.host_key.is_some());

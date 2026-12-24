@@ -1,7 +1,7 @@
-//! What a server's destroy or replace does with the volume its machine holds: the release on the
-//! server before the machine goes (best effort, as the tunnel connector's stop), then, right after
-//! the machine rows, the wait for Vultr to free it and its record; a destroy's purge then removes
-//! it, a replace attaches it to the new machine, and the server mounts it after its install.
+//! What a server's destroy does with the volume its machine holds: the release on the server
+//! before the machine goes (best effort, as the tunnel connector's stop), then, right after the
+//! machine rows, the wait for Vultr to free it and its record; a purge then removes it. A `server
+//! new` mounts the volume its machine holds after its install.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,7 +30,7 @@ pub(super) struct ServerVolume {
     // A second volume seen on the machine: a destroy is refused, for a server holds one.
     also: Option<VolumeName>,
     // The item still names the server, but the volume is not on its machine: the machine went
-    // in an earlier run of a destroy, or an earlier replace did not attach it to the new one.
+    // in an earlier run of a destroy.
     pub(super) gone: bool,
     // The release on the server stopped the apps and unmounted the volume.
     released: Cell<bool>,
@@ -45,11 +45,10 @@ impl ServerVolume {
     }
 }
 
-/// A server action's rows for its volume: before every other row, right after the machine's,
-/// and before the server's last row.
+/// A server action's rows for its volume: before every other row, and before the server's last
+/// row.
 pub(super) struct VolumeRows {
     pub before: Vec<Step>,
-    pub after_machine: Vec<Step>,
     pub last: Vec<Step>,
 }
 
@@ -136,32 +135,24 @@ impl Engine<'_> {
         Ok(held)
     }
 
-    /// The rows of the volume a destroy or a replace keeps. A destroy releases it, waits for it
-    /// free and records it after the machine rows, and with a purge removes it; once the machine
-    /// is gone only the wait and the record are left. A replace releases it, waits for it free,
-    /// attaches it to the new machine and records it right after the machine row, so a failed
-    /// join, login or install leaves it attached; the server mounts it after its install, on
-    /// every `server new` that finds it on the machine.
+    /// The rows of the volume a destroy keeps: it releases it, waits for it free and records it
+    /// after the machine rows, and with a purge removes it; once the machine is gone only the wait
+    /// and the record are left. A `server new` mounts the volume its machine holds after its
+    /// install.
     pub(super) fn volume_rows(
         &self,
         lock: &Lock,
         p: &Prepared,
         action: &Action,
-        replaces: bool,
     ) -> Result<VolumeRows> {
         let mut rows = VolumeRows {
             before: Vec::new(),
-            after_machine: Vec::new(),
             last: Vec::new(),
         };
         let Some(volume) = &p.volume else {
             return Ok(rows);
         };
         let (name, server) = (&volume.name, &volume.server);
-        let free = |then| VolumeAction::Free {
-            name: name.clone(),
-            then,
-        };
         match action {
             Action::Destroy { purge, .. } => {
                 if let Some(other) = &volume.also {
@@ -169,7 +160,8 @@ impl Engine<'_> {
                         "volumes {name} and {other} are both on the machine of {server}: a server holds one volume; storage list shows them"
                     )));
                 }
-                rows.last = self.volume_plan_under(lock, &free(None))?.steps;
+                let free = VolumeAction::Free { name: name.clone() };
+                rows.last = self.volume_plan_under(lock, &free)?.steps;
                 if volume.gone {
                     return Ok(rows);
                 }
@@ -182,21 +174,13 @@ impl Engine<'_> {
                 }
             }
             _ if volume.gone => {}
-            _ if replaces => {
-                rows.before.push(Step::release(name));
-                rows.after_machine = self
-                    .volume_plan_under(lock, &free(Some(server.clone())))?
-                    .steps;
-                rows.after_machine.extend(attach_rows(name, server));
-                rows.last.push(Step::mount(name));
-            }
             _ => rows.last.push(Step::mount(name)),
         }
         Ok(rows)
     }
 
-    /// What a `server new` says of the volume it bound as gone: an earlier replace left it off
-    /// the machine.
+    /// What a `server new` says of the volume it bound as gone: the machine it was seen on is not
+    /// this one.
     pub(super) fn volume_note(&self, p: &Prepared, action: &Action) -> Option<String> {
         let volume = p.volume.as_ref().filter(|v| v.gone)?;
         let (name, server) = (&volume.name, &volume.server);
@@ -206,20 +190,14 @@ impl Engine<'_> {
     }
 
     /// A machine row refused after the release: while the stored state still shows the machine
-    /// the volume was on, the machine is as it was, with its apps stopped; a replace that already
-    /// took the old machine says how to get the volume back.
-    pub(super) fn after_release(&self, p: &Prepared, action: &Action, e: Error) -> Error {
+    /// the volume was on, the machine is as it was, with its apps stopped.
+    pub(super) fn after_release(&self, p: &Prepared, e: Error) -> Error {
         let Some(volume) = p.volume.as_ref().filter(|v| v.released.get()) else {
             return e;
         };
-        let (name, server) = (&volume.name, &volume.server);
-        match self.stored_instance(server) {
+        match self.stored_instance(&volume.server) {
             Ok(now) if now == volume.machine => Error::failure(format!(
                 "{}; the apps stay stopped and /data unmounted until the next apply",
-                e.message
-            )),
-            Ok(_) if matches!(action, Action::New { .. }) => Error::failure(format!(
-                "{}; the old machine is gone: once {server} is up, storage attach {name} {server} puts the volume on it",
                 e.message
             )),
             _ => e,
@@ -254,10 +232,10 @@ impl Engine<'_> {
     }
 
     /// Runs the volume's rows that start at `first` up to the first that ends in 1Password, as
-    /// the volume action their first row is: the wait and its record, a replace's attach, or a
-    /// purge's removal, whose own plan read refuses a volume attached since. Says how the rows
-    /// ended and how many it took: a wait that finds Vultr no longer lists the volume takes the
-    /// purge's or the attach's rows too, with nothing left to do at Vultr.
+    /// the volume action their first row is: the wait and its record, or a purge's removal, whose
+    /// own plan read refuses a volume attached since. Says how the rows ended and how many it
+    /// took: a wait that finds Vultr no longer lists the volume takes the purge's rows too, with
+    /// nothing left to do at Vultr.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn volume_group(
         &self,
@@ -274,27 +252,21 @@ impl Engine<'_> {
             .volume
             .as_ref()
             .expect("a volume row comes with the server's volume");
-        let (name, server) = (volume.name.clone(), volume.server.clone());
+        let name = volume.name.clone();
         let group = |rows: &[Step]| {
             rows.iter()
                 .position(|s| s.account == Account::OnePassword && !s.is_left_behind())
                 .map_or(rows.len(), |last| last + 1)
         };
         let n = group(rows);
-        let next = rows.get(n);
-        let purged = next.is_some_and(|s| s.deletes_a_volume().is_some());
-        let attached = next.is_some_and(|s| s.verb == Verb::Change);
+        let purged = rows.get(n).is_some_and(|s| s.deletes_a_volume().is_some());
         let own = match rows[..n]
             .iter()
             .find(|s| !s.is_left_behind())
             .map(|s| s.verb)
         {
             Some(Verb::Remove) => VolumeAction::Destroy { name },
-            Some(Verb::Change) => VolumeAction::Attach { name, server },
-            _ => VolumeAction::Free {
-                name,
-                then: attached.then_some(server),
-            },
+            _ => VolumeAction::Free { name },
         };
         let (ending, lost) = match self.volume_steps(lock, &own, &rows[..n], first, emit, stop) {
             Ok(ran) => ran,
@@ -307,29 +279,22 @@ impl Engine<'_> {
                 (Ending::Failed, false)
             }
         };
-        let (described, name, server) = (volume.described(), &volume.name, &volume.server);
+        let (described, name) = (volume.described(), &volume.name);
         if lost {
             volume.lost.set(true);
             notes.push(format!(
                 "Vultr no longer has volume {name}: its item in 1Password is stale, and was left as it was"
             ));
-            if ending != Ending::Done || !(purged || attached) {
+            if ending != Ending::Done || !purged {
                 return (ending, n);
             }
-            // The rows that follow have nothing to do: an attach's are done, and a purge's are
-            // left without a mark, for its item stays.
-            let more = group(&rows[n..]);
-            if attached {
-                for step in first + n..first + n + more {
-                    emit(Event::StepStarted { step });
-                    emit(Event::StepDone { step });
-                }
-            }
-            return (ending, n + more);
+            // The rows of the purge that follow have nothing to do: they are left without a
+            // mark, for its item stays.
+            return (ending, n + group(&rows[n..]));
         }
-        // The purge or the attach that follows the wait runs on in the same call, so a stop
-        // answered before it still says what is left to do.
-        if ending == Ending::Done && (purged || attached) {
+        // The purge that follows the wait runs on in the same call, so a stop answered before it
+        // still says what is left to do.
+        if ending == Ending::Done && purged {
             let (ending, more) =
                 self.volume_group(lock, p, action, &rows[n..], first + n, notes, emit, stop);
             return (ending, n + more);
@@ -349,15 +314,11 @@ impl Engine<'_> {
                     "volume {name} was not deleted: the machine it was on went in an earlier run, so this run only freed it; storage destroy {name} removes it"
                 )
             }
-            (_, Ending::Done) => return (ending, n),
             (VolumeAction::Destroy { .. }, _) => format!(
                 "volume {name} was not deleted, or only at Vultr: storage destroy {name} finishes it"
             ),
             (VolumeAction::Free { .. }, _) if purged => format!(
                 "volume {name} was not deleted: storage destroy {name} removes it once Vultr shows it free"
-            ),
-            (VolumeAction::Attach { .. }, _) => format!(
-                "volume {name} is not attached to the new machine of {server}: storage attach {name} {server} puts it on"
             ),
             _ => return (ending, n),
         };
@@ -365,9 +326,9 @@ impl Engine<'_> {
         (ending, n)
     }
 
-    /// The server's apply that mounts the volume on its machine, read from the stored state:
-    /// after a replace the machine is new, and only the store knows its id. A volume Vultr no
-    /// longer lists has nothing to mount.
+    /// The server's apply that mounts the volume on its machine, read from the stored state: the
+    /// folder no longer holds it once the apply stored it. A volume Vultr no longer lists has
+    /// nothing to mount.
     pub(super) fn mount_held(
         &self,
         p: &Prepared,

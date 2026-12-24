@@ -182,13 +182,15 @@ impl<'a> Engine<'a> {
 
     /// The toolchain of a new server, over a login that trusts the host key the check before it
     /// recorded: the lists its run gives are written, then switched to. Nothing is sent when the
-    /// server holds a toolchain a switch left.
+    /// server holds a toolchain a switch left, and the note says so.
     pub(super) fn switch_new_server(&self, p: &Prepared, action: &Action) -> Result<Vec<String>> {
         let name = action.name();
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
         if !remote.toolchain_marker()?.0.marker.is_empty() {
-            return Ok(Vec::new());
+            return Ok(vec![format!(
+                "{name} already holds a toolchain: it is left as it is; drydock toolchain {name} changes it"
+            )]);
         }
         let lists = listed(&ServerLists::default(), action);
         let chosen = self.main_pin.chosen(self.runner, None)?;
@@ -198,7 +200,7 @@ impl<'a> Engine<'a> {
             .and_then(|()| remote.apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values))
             .map_err(|e| {
                 Error::failure(format!(
-                    "{}; run drydock toolchain {name} or the same server new again to finish it",
+                    "{}; run the same server new again, with the same flags, to finish it",
                     e.message
                 ))
             })
