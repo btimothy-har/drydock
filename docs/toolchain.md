@@ -104,7 +104,7 @@ The file is one JSON object. You can edit it, then run `drydock toolchain --loca
 | `profiles` | the profiles besides `base`, as a list of names, such as `["desk"]` |
 | `packages` | the extra packages, as a list of names |
 | `port` | with `private`: the port the ssh server listens on, as a number; `2222` without it |
-| `forwards` | with `private`: the places an ssh login may forward to, as a list of `host:port` or `host:*` with a literal host; none without it |
+| `forwards` | with `private`: more places an ssh login may forward to, besides any port on your Mac itself, which is always open; a list of `host:port` or `host:*` with a literal host; none without it |
 
 drydock never makes `port` or `forwards`, and keeps them when it writes the file. A list you give on the command line replaces the one in the file; a list you leave out stays. A field that isn't one of these, or a file that isn't valid JSON, stops the plan and says which file and where in it.
 

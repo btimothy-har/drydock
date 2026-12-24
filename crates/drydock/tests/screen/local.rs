@@ -130,7 +130,7 @@ fn the_rows_say_what_this_mac_holds() {
                 "  versions          29 Nov",
                 "",
                 "  GIT               Test One <test1@example.test>",
-                "  SSH SERVER        on · Tailscale address, port 2222 · forwards: none",
+                "  SSH SERVER        on · Tailscale address, port 2222 · forwards: this Mac",
             ],
         ),
         (
@@ -148,7 +148,7 @@ fn the_rows_say_what_this_mac_holds() {
                 "  versions          29 Nov",
                 "",
                 "  GIT               Test One <test1@example.test>",
-                "  SSH SERVER        on · Tailscale address, port 2200 · forwards:",
+                "  SSH SERVER        on · Tailscale address, port 2200 · forwards: this Mac,",
                 "                    localhost:5432, db.example.com:*",
             ],
         ),
@@ -175,7 +175,7 @@ fn the_rows_say_what_this_mac_holds() {
                 "  versions          unknown",
                 "",
                 "  GIT               Test One <test1@example.test>",
-                "  SSH SERVER        on · Tailscale address, port 2222 · forwards: none",
+                "  SSH SERVER        on · Tailscale address, port 2222 · forwards: this Mac",
             ],
         ),
         (
@@ -188,7 +188,7 @@ fn the_rows_say_what_this_mac_holds() {
                 "  versions          29 Nov",
                 "",
                 "  GIT               Test One <test1@example.test>",
-                "  SSH SERVER        on · Tailscale address, port 2222 · forwards: none",
+                "  SSH SERVER        on · Tailscale address, port 2222 · forwards: this Mac",
             ],
         ),
         (
