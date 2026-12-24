@@ -701,7 +701,7 @@ fn the_choice_entered_in_the_list_is_on_the_row_and_esc_leaves_the_row_as_it_was
 
 #[test]
 fn a_volume_the_store_records_on_an_instance_only_is_never_offered() {
-    let mut screen = form_over(on_instance_only().volumes);
+    let mut screen = form_over(on_instance_only("inst-1").volumes);
 
     screen.key(press(' '));
 

@@ -497,13 +497,25 @@ fn volume_table(volumes: &[VolumeRow], marked: &Selected) -> Vec<String> {
     volumes
         .iter()
         .map(|volume| {
-            let server = volume.server.as_deref().unwrap_or("free");
+            let server = instance_cut(volume.server.as_deref().unwrap_or("free"));
             let size = format!("{} GB", volume.size_gb);
-            let row = volume_row(&volume.name, &size, kind_word(volume.kind), server);
+            let row = volume_row(&volume.name, &size, kind_word(volume.kind), &server);
             let on = matches!(marked, Selected::Volume(name) if name.as_str() == volume.name);
             marked_if(row, on)
         })
         .collect()
+}
+
+// A volume on an instance only reads `instance <id>`, and an id is a uuid, longer than the column:
+// the start of it names it. A server's name has no space, so it is never taken for one.
+fn instance_cut(server: &str) -> String {
+    match server.strip_prefix("instance ") {
+        Some(id) => match id.char_indices().nth(8) {
+            Some((end, _)) => format!("instance {}…", &id[..end]),
+            None => server.to_owned(),
+        },
+        None => server.to_owned(),
+    }
 }
 
 // `row` with `> ` in its two leading columns when it is the marked one.

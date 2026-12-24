@@ -71,8 +71,8 @@ impl Agent {
         let mut rows = vec![rule(), "  Keys on this page".to_owned(), String::new()];
         rows.extend(
             [
-                ("y", "write the file as shown, then go to Home"),
-                ("n or Esc", "go to Home and leave the file as it is"),
+                ("y", "write the file as shown, then go to Cloud"),
+                ("n or Esc", "go to Cloud and leave the file as it is"),
                 ("?", "this page; any key closes it"),
             ]
             .map(|(key, what)| format!("  {key:<13}{what}")),
@@ -82,7 +82,7 @@ impl Agent {
         rows
     }
 
-    /// Writes the file, and says on Home how it went.
+    /// Writes the file, and says on the Cloud tab how it went.
     pub fn write(&self, home: &mut Home) {
         let note = match self.change.write() {
             Ok(()) => format!("wrote {SHOWN}"),
@@ -92,7 +92,7 @@ impl Agent {
     }
 }
 
-/// Says on Home that the file could not be read.
+/// Says on the Cloud tab that the file could not be read.
 pub fn unreadable(home: &mut Home, error: Error) {
     add_note(home, format!("could not read {SHOWN}: {}", error.message));
 }

@@ -177,7 +177,7 @@ impl CloudflarePage {
             | State::Refused(_)
             | State::Unreadable(_)
             | State::Kept
-            | State::Existing => "Enter or Esc back to Home",
+            | State::Existing => "Enter or Esc back to Cloud",
         }
     }
 
