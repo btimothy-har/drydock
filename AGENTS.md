@@ -1,6 +1,6 @@
 # AGENTS.md
 
-drydock deploys virtual machines and the apps on them as a personal cloud: private by default, each app under its own account, public only when asked, and every secret and all server configuration in 1Password, never in git. Every change must keep that, and keep every command safe to run again after it stops halfway.
+drydock deploys virtual machines and the apps on them as a personal cloud: private by default, each app under its own account, public only when asked, and every secret and all server configuration in 1Password, never in git (a server's toolchain lists are kept on the server itself). Every change must keep that, and keep every command safe to run again after it stops halfway.
 
 ## Layout
 
