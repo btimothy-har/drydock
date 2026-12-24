@@ -768,7 +768,7 @@ impl<'a> Engine<'a> {
             BTreeSet::new()
         };
         let held = p.dir().state()?.is_some_and(|s| s.holds_the_machine());
-        if !held && !update {
+        if !held {
             self.refuse_a_server_vultr_holds(name, destroy, &keys)?;
             if !destroy {
                 self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
@@ -784,8 +784,7 @@ impl<'a> Engine<'a> {
         } else {
             tofu.plan(mode)?
         };
-        // Straight after the plan: the "already holds" refusals above are for a creation, and a
-        // server new's message below is not for an update.
+        // Straight after the plan, for server new's message below is not for an update.
         if update && changes.machine_made {
             return Err(Error::failure(format!(
                 "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
