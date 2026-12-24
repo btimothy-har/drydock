@@ -23,7 +23,7 @@ drydock server new test1 --region sgp --size vc2-1c-2gb
 
 It creates the machine at Vultr, on your private network only, waits for it to join your tailnet, installs drydock's server program on it, gives its `admin` account a [toolchain](toolchain.md) and records the server in 1Password. Region and size default to the ones in your `settings` item. When it's done, log in with `ssh admin@test1`.
 
-If it fails after the machine exists, run the same command again. It won't make a second machine: it waits for the server to join, logs in and installs. Once the server is made, the command stops without changing anything: bring it up to date with `drydock server update <name>`, change its toolchain with `drydock toolchain <name>`, or run `drydock server destroy <name>` to start over.
+If a run stops, fails or is cut off before it's done, run the same command again, with the same flags. It won't make a second machine: it finishes the server. Once a server is made, `server new` refuses its name and changes nothing: bring it up to date with `drydock server update <name>`, change its toolchain with `drydock toolchain <name>`, or run `drydock server destroy <name>` to start over. A name you destroyed makes a new server, with nothing of the old one.
 
 The install depends on how you got drydock. An installed release has the server download a program, checked against a hash built into drydock. A build from a clone has the server build the program, which takes several minutes on a small server. See [setup](setup.md#the-server-program).
 
