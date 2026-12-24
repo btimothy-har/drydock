@@ -37,7 +37,7 @@ home_manager_rev=$("$gh" api "repos/nix-community/home-manager/commits?sha=maste
 prefetch() { # owner/repo rev
   "$nix" flake prefetch "github:$1/$2" --json |
     jq -ec --arg rev "$2" 'select(.locked.rev == $rev and (.hash | type == "string")) | .locked + {narHash: .hash}' ||
-    fail "nix did not lock $1 at $2"
+    fail "nix did not lock $1 at $2 with a hash"
 }
 nixpkgs=$(prefetch NixOS/nixpkgs "$nixpkgs_rev")
 home_manager=$(prefetch nix-community/home-manager "$home_manager_rev")

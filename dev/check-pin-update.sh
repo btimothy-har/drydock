@@ -53,10 +53,10 @@ while IFS=$'\t' read -r owner repo ref rev narhash; do
     behind | identical) ;;
     *) fail "$rev is not on $ref of $owner/$repo (GitHub says $status)" ;;
   esac
-  hash=$("$nix" --extra-experimental-features 'nix-command flakes' flake prefetch "github:$owner/$repo/$rev" --json </dev/null | jq -er .hash) ||
+  computed=$("$nix" --extra-experimental-features 'nix-command flakes' flake prefetch "github:$owner/$repo/$rev" --json </dev/null | jq -er .hash) ||
     fail "nix could not fetch $owner/$repo at $rev"
-  [ "$hash" = "$narhash" ] ||
-    fail "the narHash of $owner/$repo at $rev in the lock is $narhash, but nix computes $hash"
+  [ "$computed" = "$narhash" ] ||
+    fail "the narHash of $owner/$repo at $rev in the lock is $narhash, but nix computes $computed"
 done <<<"$inputs"
 
 tags=$("$gh" api "repos/$GH_REPO/releases" --jq '.[] | select(.draft | not) | .tag_name') ||
