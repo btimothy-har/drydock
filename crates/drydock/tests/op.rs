@@ -53,7 +53,7 @@ fn the_operator_item_is_read_by_its_fixed_name_then_the_ssh_key_item_and_keeps_t
         words("item|get|admin key|--vault|drydock|--format|json")
     );
     assert_eq!(op.stdin(1), "");
-    assert_eq!(client.calls(), 2);
+    assert_eq!(op.calls(), 2);
     assert_eq!(op.reveal(item.field("vultr api key").unwrap()), "vk123");
     assert!(item.field("notes").is_err());
 }
@@ -304,7 +304,7 @@ fn any_other_failure_names_the_call_and_the_line_op_gave_and_is_not_asked_again(
         let error = client.operator_item(|_| {}).err().unwrap();
 
         assert_eq!((error.code, error.message.as_str()), (1, message), "{case}");
-        assert_eq!(client.calls(), 1, "{case}");
+        assert_eq!(op.calls(), 1, "{case}");
     }
 }
 
@@ -349,7 +349,7 @@ fn listing_a_vault_asks_for_its_titles() {
 
     assert_eq!(client.items("orchard").unwrap(), titles());
 
-    assert_eq!(client.calls(), 1);
+    assert_eq!(op.calls(), 1);
     assert_eq!(
         op.argv(1).unwrap(),
         words("item|list|--vault|orchard|--format|json")
@@ -384,24 +384,8 @@ fn an_unanswered_prompt_is_asked_again_after_the_pause_and_the_wait_is_told_the_
     let item = client.operator_item(|time| left.push(time)).unwrap();
 
     assert!(item.is_some() && started.elapsed() >= Duration::from_millis(100));
-    assert_eq!(client.calls(), 4);
-    assert_eq!(client.approvals().expected(), 1);
+    assert_eq!(op.calls(), 4);
     assert_eq!(left, [Duration::from_secs(50), Duration::from_secs(40)]);
-}
-
-#[test]
-fn a_repeat_of_an_unanswered_call_long_after_its_start_is_not_a_new_approval() {
-    let op = FakeOp::new(&[("", TIMEOUT, 1), (ITEM, "", 0)]);
-    let client = op
-        .client(wait(30 * 60_000, 0), &[])
-        .with_clock(stepping(11 * 60_000));
-
-    client.item("tally").unwrap();
-
-    assert_eq!(
-        (client.approvals().expected(), client.approvals().calls()),
-        (1, 2)
-    );
 }
 
 #[test]
@@ -415,7 +399,7 @@ fn when_the_window_has_passed_the_error_says_no_one_approved_and_names_op_accoun
     let text = error.message;
     assert!(text.contains("1Password did not approve this Mac in 0 seconds"));
     assert!(text.contains("OP_ACCOUNT"));
-    assert_eq!((error.code, client.calls(), told), (1, 1, false));
+    assert_eq!((error.code, op.calls(), told), (1, 1, false));
 }
 
 #[test]
@@ -426,7 +410,7 @@ fn a_window_that_runs_out_after_repeats_ends_the_waiting() {
     let error = client.operator_item(|_| {}).err().unwrap();
 
     assert!(error.message.contains("did not approve this Mac"));
-    assert_eq!(client.calls(), 3);
+    assert_eq!(op.calls(), 3);
 }
 
 #[test]
@@ -506,67 +490,21 @@ fn a_write_waiting_for_the_prompt_is_made_again_like_a_read() {
 
         act(&client).unwrap();
 
-        assert_eq!(client.calls(), 2, "{args}");
+        assert_eq!(op.calls(), 2, "{args}");
         assert_eq!(op.stdin(2), op.stdin(1), "{args}");
     }
 }
 
 #[test]
-fn a_call_after_more_than_ten_idle_minutes_is_a_new_approval_and_one_before_that_is_not() {
-    let minutes = 60_000;
-    for (gap, approvals) in [(9 * minutes, 1), (10 * minutes, 1), (11 * minutes, 3)] {
-        let op = FakeOp::new(&[(ITEM, "", 0)]);
-        let client = op.child().with_clock(stepping(gap));
-
-        for _ in 0..3 {
-            client.item("tally").unwrap();
-        }
-
-        assert_eq!(
-            (client.approvals().expected(), client.approvals().calls()),
-            (approvals, 3),
-            "{gap} ms apart"
-        );
-    }
-}
-
-#[test]
-fn a_cancelled_call_is_neither_a_call_nor_an_approval() {
+fn a_cancelled_call_never_starts_op() {
     let op = FakeOp::new(&[(ITEM, "", 0)]);
     let cancel = Cancel::new();
-    // Far enough apart that a counted second call would be a new approval.
-    let client = op
-        .child()
-        .with_clock(stepping(11 * 60_000))
-        .with_cancel(&cancel);
+    let client = op.child().with_cancel(&cancel);
     client.item("tally").unwrap();
     cancel.cancel();
 
     let refused = client.item("tally");
 
     assert!(refused.is_err());
-    assert_eq!(
-        (client.approvals().expected(), client.approvals().calls()),
-        (1, 1)
-    );
-}
-
-#[test]
-fn clients_sharing_the_tally_add_to_one_line_that_says_it_is_expected() {
-    let op = FakeOp::new(&[(ITEM, "", 0)]);
-    let first = op.child();
-    assert_eq!(first.approvals().line(), None);
-
-    first.item("tally").unwrap();
-    let alone = first.approvals().line();
-    let second = op.child().with_approvals(first.approvals());
-    second.item("tally").unwrap();
-
-    assert_eq!(
-        (alone.as_deref(), first.approvals().line().as_deref()),
-        (
-            Some("1Password approvals expected: 1 (1 op call)"),
-            Some("1Password approvals expected: 1 (2 op calls)")
-        )
-    );
+    assert_eq!(op.calls(), 1);
 }

@@ -231,6 +231,12 @@ impl FakeOp {
             .map(|text| text.lines().map(str::to_owned).collect())
     }
 
+    /// How many times the stand-in `op` was started.
+    pub fn calls(&self) -> u32 {
+        self.recorded("count")
+            .map_or(0, |count| count.trim().parse().unwrap())
+    }
+
     pub fn stdin(&self, n: u32) -> String {
         self.standins.recorded(&format!("stdin.{n}")).unwrap()
     }

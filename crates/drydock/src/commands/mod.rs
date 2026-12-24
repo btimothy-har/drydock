@@ -101,15 +101,7 @@ fn run_plain<A: server::Order>(request: server::Request<A>) -> Result<()> {
     let cancel = Cancel::new();
     let runner = Runner::mac().with_cancel(&cancel);
     let op = OpClient::from_environment().shielded_with(&runner);
-    let result = plan_and_run(&request, &workdir, &op, &runner, &cancel);
-    // Unless a script reads the output, say how many 1Password approvals the run is expected to
-    // have asked: the store's calls count into the client's.
-    if !request.json
-        && let Some(line) = op.approvals().line()
-    {
-        say(line);
-    }
-    result
+    plan_and_run(&request, &workdir, &op, &runner, &cancel)
 }
 
 // The plan, the one question and the run of an engine action.
@@ -128,7 +120,6 @@ fn plan_and_run<A: server::Order>(
     let store = OnePasswordStore::new(
         OpClient::from_environment()
             .with_cancel(cancel)
-            .with_approvals(op.approvals())
             .shielded_with(runner),
     );
     interrupt::install(cancel.clone())?;

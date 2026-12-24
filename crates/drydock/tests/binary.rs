@@ -152,7 +152,7 @@ impl Rig {
 
 #[test]
 fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
-    // What standard error starts with: an approvals line would come before the message.
+    // What standard error starts with.
     let rows = [
         ("frobnicate", "drydock: unknown command \"frobnicate\"\n"),
         ("cloudflare", "drydock: unknown command \"cloudflare\"\n"),
@@ -216,16 +216,7 @@ fn a_dry_run_prints_the_plan_and_reads_the_vault_in_two_calls_and_the_operator_i
         "{out}"
     );
     assert_eq!(rig.world.op_calls() - before, 2, "the store's calls");
-    assert_eq!(err, "1Password approvals expected: 1 (4 op calls)\n");
-}
-
-#[test]
-fn a_json_run_says_no_approvals_line() {
-    let rig = Rig::new();
-
-    let (_, err, code) = rig.drydock("server new orchard --dry-run --json");
-
-    assert_eq!((err.as_str(), code), ("", Some(0)));
+    assert_eq!(err, "");
 }
 
 #[test]
@@ -237,8 +228,7 @@ fn a_confirmed_new_records_the_server_and_leaves_no_state_in_the_state_folder() 
     assert_eq!(code, Some(0), "{err}");
     let ends = "note: to log in, run ssh admin@orchard\nfinished: done\n";
     assert!(out.ends_with(ends), "{out}");
-    // The operator item in two calls, the plan in two, the run in six.
-    assert_eq!(err, "1Password approvals expected: 1 (10 op calls)\n");
+    assert_eq!(err, "");
     assert!(rig.world.row().is_some());
     assert_eq!(rig.server_folders(), 0);
 }
@@ -265,8 +255,7 @@ fn a_destroy_deletes_the_servers_item_and_leaves_no_state_in_the_state_folder() 
 
     assert_eq!(code, Some(0), "{err}");
     assert!(out.ends_with("finished: done\n"), "{out}");
-    // The operator item in two calls, the plan in four, the run in four reads and the delete.
-    assert_eq!(err, "1Password approvals expected: 1 (11 op calls)\n");
+    assert_eq!(err, "");
     assert_eq!(rig.world.vault_titles(), ["settings"]);
     assert_eq!(rig.server_folders(), 0);
 }
@@ -278,7 +267,7 @@ fn a_vault_with_no_operator_item_is_refused_and_nothing_is_changed() {
 
     let (out, err, code) = rig.drydock("server new orchard --yes");
 
-    let said = "1Password approvals expected: 1 (1 op call)\ndrydock: there is no operator item in vault drydock: the first start has not been done (run drydock with no arguments to do it)\n";
+    let said = "drydock: there is no operator item in vault drydock: the first start has not been done (run drydock with no arguments to do it)\n";
     assert_eq!((out.as_str(), err.as_str(), code), ("", said, Some(1)));
     assert_eq!(rig.world.vault_titles(), ["settings"]);
 }
@@ -334,11 +323,9 @@ fn ctrl_c_during_a_step_ends_the_run_stopped_after_the_record_and_cuts_nothing()
             !out.contains("2/4"),
             "{times}: no step after the one running"
         );
-        // The login step, which would write the host key, never ran: one write less than a run.
-        let approvals = "1Password approvals expected: 1 (8 op calls)\n";
         let stopped =
             "drydock: the run stopped after a step: run the same command again to finish it\n";
-        assert_eq!(err, format!("{said}{approvals}{stopped}"), "{times}");
+        assert_eq!(err, format!("{said}{stopped}"), "{times}");
         assert_eq!(code, Some(1), "{times}");
         assert_eq!(rig.world.applies(), 1, "{times}");
     }
