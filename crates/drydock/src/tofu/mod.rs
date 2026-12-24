@@ -174,9 +174,11 @@ struct Diagnostic {
     address: Option<String>,
 }
 
-// The lines of `-json` output that matter: the last count of changes and the errors.
-fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
-    let (mut summary, mut errors) = (Summary::default(), Vec::new());
+// The lines of `-json` output that matter: the last count of changes and the errors, and the
+// planned changes of an action drydock does not know (`move`, `remove`, `import`, ...), by
+// object. `noop` and `read` (a data source) change nothing and are left out.
+fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>, Vec<(String, String)>) {
+    let (mut summary, mut errors, mut unknown) = (Summary::default(), Vec::new(), Vec::new());
     for line in String::from_utf8_lossy(stdout).lines() {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -191,7 +193,14 @@ fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
             Some(kind @ ("planned_change" | "resource_drift")) => {
                 let change = &message["change"];
                 let addr = change["resource"]["addr"].as_str();
-                let action = change["action"].as_str().and_then(Action::parse);
+                let word = change["action"].as_str();
+                let action = word.and_then(Action::parse);
+                if let (Some(addr), Some(word), None) = (addr, word, action)
+                    && kind == "planned_change"
+                    && !matches!(word, "noop" | "read")
+                {
+                    unknown.push((addr.to_owned(), word.to_owned()));
+                }
                 if let (Some(addr), Some(action)) = (addr, action) {
                     let resource = Resource {
                         addr: addr.to_owned(),
@@ -217,7 +226,7 @@ fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
             _ => {}
         }
     }
-    (summary, errors)
+    (summary, errors, unknown)
 }
 
 // The kinds of `-json` message whose `@message` is reported as a line of a step's output.
@@ -257,13 +266,19 @@ fn said(stdout: &[u8]) -> Vec<String> {
         .collect()
 }
 
-// The summary of a finished `-json` command, or the words for how it failed.
-fn judge(what: &str, out: &Output) -> Result<Summary> {
-    let (summary, errors) = read(&out.stdout);
-    if out.status == 0 {
-        Ok(summary)
-    } else {
-        Err(failure(what, out, errors))
+// The summary of a finished `-json` command, or the words for how it failed. A plan (`plan`)
+// that holds a change of an action drydock does not know fails too, before anything was done.
+fn judge(what: &str, out: &Output, plan: bool) -> Result<Summary> {
+    let (summary, errors, unknown) = read(&out.stdout);
+    if out.status != 0 {
+        return Err(failure(what, out, errors));
+    }
+    match unknown.first() {
+        Some((addr, action)) if plan => Err(Error::failure(format!(
+            "the plan holds a change of a kind drydock does not know, `{action}` of {}: nothing was applied",
+            describe(addr)
+        ))),
+        _ => Ok(summary),
     }
 }
 
@@ -396,7 +411,7 @@ impl<'a> Tofu<'a> {
     }
 
     fn run_json(&self, what: &str, cmd: Cmd) -> Result<Summary> {
-        judge(what, &self.runner.run(cmd)?)
+        judge(what, &self.runner.run(cmd)?, true)
     }
 
     // `tofu plan` for `mode`, limited to `targets`, and `tail` after them.
@@ -451,7 +466,7 @@ impl<'a> Tofu<'a> {
         let cmd = self.stated(&args, false, &[&plan.display().to_string()])?;
         let applied = self.runner.run(self.detached(cmd)).and_then(|out| {
             lines.extend(said(&out.stdout));
-            judge("apply", &out)
+            judge("apply", &out, false)
         });
         let _ = std::fs::remove_file(&plan);
         applied
@@ -514,7 +529,7 @@ impl<'a> Tofu<'a> {
         let cmd = self.stated(&args, true, &[&state_out])?;
         let out = self.runner.run(self.detached(cmd))?;
         lines.extend(said(&out.stdout));
-        judge("refresh", &out)?;
+        judge("refresh", &out, false)?;
         Ok(copy)
     }
 

@@ -144,7 +144,7 @@ fn an_action_that_would_lose_data_or_go_where_it_was_not_asked_is_refused_and_ch
             Some(("plan-action", "forget")),
             grow_data(80),
             Run,
-            "the plan for volume data is forget, not the update asked: nothing was applied",
+            "the plan holds a change of a kind drydock does not know, `forget` of vultr_block_storage.volume: nothing was applied",
         ),
         (
             "new whose plan replaces the volume",

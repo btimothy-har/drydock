@@ -243,6 +243,15 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             lantern(),
             "the token cannot see the domain example.test in Cloudflare: check the token's zone and DNS permissions and its domain list",
         ),
+        (
+            "a plan that moves an object",
+            |apps| {
+                apps.world
+                    .set("plan-summary", &plans(SERVICE_TALLY, "move"))
+            },
+            tally(),
+            "the plan holds a change of a kind drydock does not know, `move` of svc:tally: nothing was applied",
+        ),
     ];
     for (case, given, action, said) in rows {
         let apps = Apps::new();
