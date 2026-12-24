@@ -21,7 +21,7 @@ use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
 use engine_rig::{World, orchard, orchard_in, orchard_name, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
@@ -34,6 +34,12 @@ const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
+}
+
+fn update_orchard() -> Action {
+    Action::Update {
+        name: orchard_name(),
+    }
 }
 
 // What `server new` or `server destroy` printed and returned for `line`, answered `input` on a
@@ -125,6 +131,11 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("new orchard --base main", "unknown option --base"),
         ("destroy orchard --profile desk", USAGE),
         ("new orchard --region --profile desk", USAGE),
+        ("update", USAGE),
+        ("update orchard --purge", USAGE),
+        ("update orchard --size vc2-2c-4gb", USAGE),
+        ("update orchard --standard", USAGE),
+        ("update orchard --package jq", USAGE),
     ];
     for (line, message) in rows {
         assert_eq!(
@@ -195,6 +206,12 @@ fn the_words_of_a_new_or_a_destroy_make_the_request() {
             },
             (false, true, false),
         ),
+        (
+            "update orchard --dry-run --yes --json",
+            update_orchard(),
+            (true, true, true),
+        ),
+        ("update orchard", update_orchard(), (false, false, false)),
     ];
     for (line, action, (dry_run, yes, json)) in rows {
         let wanted = Request {
@@ -366,6 +383,28 @@ fn a_dry_run_prints_the_plan_as_lines_or_as_one_json_line_and_changes_nothing() 
         .find(|row| row["target"].as_str().unwrap().starts_with("toolchain"))
         .unwrap();
     assert_eq!(switch["account"], "server");
+}
+
+#[test]
+fn an_update_with_nothing_to_change_says_so_in_a_plain_run_asks_nothing_and_succeeds() {
+    let world = World::in_memory();
+    world.go(&|| false);
+    let applies = world.applies();
+
+    // On a terminal with no input: a question would be answered no, and its text printed.
+    let (text, done) = run(&world, "update orchard", Some(""));
+    let (json, _) = run(&world, "update orchard --json", Some(""));
+
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        text,
+        "Update server orchard (sgp, vc2-1c-2gb)\nnothing to change: orchard is as this drydock's recipe makes it\n"
+    );
+    assert_eq!(
+        json,
+        "{\"title\":\"Update server orchard (sgp, vc2-1c-2gb)\",\"steps\":[]}\n"
+    );
+    assert_eq!(world.applies(), applies);
 }
 
 #[test]

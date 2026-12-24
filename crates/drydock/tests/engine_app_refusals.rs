@@ -146,7 +146,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "a plan that also changes the machine",
             |apps| apps.world.set("plan-summary", REPLACE_MACHINE),
             tally(),
-            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; the plan of drydock server new orchard shows that change before it does anything",
+            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; drydock server update orchard shows that change and, when it is in place, makes it",
         ),
         (
             "a remove whose plan also changes the machine",
@@ -155,7 +155,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 apps.world.set("plan-summary", REPLACE_MACHINE);
             },
             remove_tally(false),
-            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; the plan of drydock server new orchard shows that change before it does anything",
+            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; drydock server update orchard shows that change and, when it is in place, makes it",
         ),
         (
             "a remove of a public app and no Cloudflare item",

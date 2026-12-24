@@ -18,8 +18,9 @@ pub(super) struct Left {
 
 // The record of the server the action makes: the known one (the folder's when a leftover is
 // stored first, else the row's), which what a person gave may not change, or a new one made of
-// what they gave and the settings' defaults. A destroy's is the known one. The record holds no
-// toolchain lists: they are kept on the server. A server not known yet starts marked as being made.
+// what they gave and the settings' defaults. A destroy's and an update's is the known one. The
+// record holds no toolchain lists: they are kept on the server. A server not known yet starts
+// marked as being made.
 pub(super) fn record_of(
     known: Option<&ServerFile>,
     settings: &Settings,
@@ -29,7 +30,7 @@ pub(super) fn record_of(
         Action::New {
             name, region, size, ..
         } => (name, region, size),
-        Action::Destroy { name, .. } => {
+        Action::Destroy { name, .. } | Action::Update { name } => {
             return known
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));

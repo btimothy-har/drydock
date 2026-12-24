@@ -18,6 +18,7 @@ mod service;
 mod storage;
 pub(crate) mod toolchain;
 mod volume;
+mod vultr;
 
 pub mod event;
 pub mod plan;
@@ -34,7 +35,6 @@ use drydock_core::types::{
 
 use crate::cloudflare::{self, Credential, Zones};
 use crate::model::{App, ServerFile, ServerLists, Settings};
-use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
 use crate::store::{ServerRow, StateFile, Store, Want, Write};
@@ -93,6 +93,9 @@ pub enum Action {
     },
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
+    /// Brings a server drydock made up to date with this drydock's recipe, in place: OpenTofu
+    /// applies what differs, and a plan that would make or replace the machine is refused.
+    Update { name: ServerName },
     /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
     /// given, replace the lists kept on the server.
     Toolchain {
@@ -106,7 +109,9 @@ impl Action {
     /// The server the action is about.
     pub fn name(&self) -> &ServerName {
         match self {
-            Action::New { name, .. } | Action::Destroy { name, .. } => name,
+            Action::New { name, .. } | Action::Destroy { name, .. } | Action::Update { name } => {
+                name
+            }
             Action::AddApp { server, .. }
             | Action::RemoveApp { server, .. }
             | Action::Toolchain { server, .. } => server,
@@ -368,6 +373,13 @@ impl<'a> Engine<'a> {
         match action {
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
+            // An update with nothing to change has a plan of no steps and nothing to run.
+            Action::Update { .. } if shown.steps.is_empty() => {
+                emit(Event::Finished {
+                    ending: Ending::Done,
+                });
+                Ok(Ending::Done)
+            }
             _ => self.run_steps(action, shown, emit, stop),
         }
     }
@@ -588,6 +600,21 @@ impl<'a> Engine<'a> {
                 "server {name} already exists: change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
             )));
         }
+        if matches!(action, Action::Update { .. }) {
+            match &row {
+                None => {
+                    return Err(Error::failure(format!(
+                        "1Password holds no server named {name}: drydock server new {name} makes it"
+                    )));
+                }
+                Some(row) if row.record.making => {
+                    return Err(Error::failure(format!(
+                        "server {name} is not finished: run the same drydock server new {name} again, with the same flags, to finish it"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
         let others = snapshot
             .servers
             .into_iter()
@@ -733,6 +760,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, bool, Option<GitIdentity>)> {
         let name = action.name();
         let destroy = matches!(action, Action::Destroy { .. });
+        let update = matches!(action, Action::Update { .. });
         // A destroy lists the vault for the server's login keys, whatever its record holds.
         let keys = if destroy {
             self.need_op()?.login_keys_of(name)?
@@ -740,7 +768,7 @@ impl<'a> Engine<'a> {
             BTreeSet::new()
         };
         let held = p.dir().state()?.is_some_and(|s| s.holds_the_machine());
-        if !held {
+        if !held && !update {
             self.refuse_a_server_vultr_holds(name, destroy, &keys)?;
             if !destroy {
                 self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
@@ -756,6 +784,13 @@ impl<'a> Engine<'a> {
         } else {
             tofu.plan(mode)?
         };
+        // Straight after the plan: the "already holds" refusals above are for a creation, and a
+        // server new's message below is not for an update.
+        if update && changes.machine_made {
+            return Err(Error::failure(format!(
+                "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
+            )));
+        }
         if !destroy && held && changes.machine_made {
             // A machine that answered a login is the server's: `server new` never replaces it.
             if p.record.host_key.is_some() {
@@ -765,11 +800,19 @@ impl<'a> Engine<'a> {
             }
             self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
         }
-        let what = if destroy { "Remove" } else { "New" };
+        let what = match action {
+            Action::Destroy { .. } => "Remove",
+            Action::Update { .. } => "Update",
+            _ => "New",
+        };
         let title = format!(
             "{what} server {name} ({}, {})",
             p.record.region, p.record.size
         );
+        if update && changes.is_empty() {
+            let steps = Vec::new();
+            return Ok((Plan { title, steps }, false, None));
+        }
         let step = |account, verb, target: String, undo| Step {
             account,
             verb,
@@ -808,7 +851,7 @@ impl<'a> Engine<'a> {
                 let key = format!("{SSH_KEY}{app}");
                 steps.push(step(Account::OnePassword, Verb::Remove, key, None));
             }
-        } else {
+        } else if !update {
             let log_in = if known {
                 format!("{ADMIN_LOGIN} (host key known)")
             } else {
@@ -831,7 +874,7 @@ impl<'a> Engine<'a> {
         steps.extend(attached);
         steps.extend(volume.last);
         let mut git = None;
-        if !destroy {
+        if !destroy && !update {
             let lists = toolchain::listed(&ServerLists::default(), action);
             git = GitIdentity::of(self.runner, &toolchain::switched_profiles(&lists))?;
             steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
@@ -845,58 +888,6 @@ impl<'a> Engine<'a> {
             None,
         ));
         Ok((Plan { title, steps }, changes.machine_made, git))
-    }
-
-    // A machine no state holds is one the account may still hold (a creation cut after Vultr made
-    // it leaves a state with the tailnet key and no instance): a creation would make a second
-    // beside it, and a destroy would forget the row, the one record of it.
-    fn refuse_a_server_vultr_holds(
-        &self,
-        name: &ServerName,
-        destroy: bool,
-        keys: &BTreeSet<AppName>,
-    ) -> Result<()> {
-        let key = self.item.field("vultr api key")?;
-        let held = Vendors::new(self.runner).vultr_servers_labelled(key, name.as_str())?;
-        if held.is_empty() {
-            return Ok(());
-        }
-        let ids = held.join(", ");
-        Err(Error::failure(if destroy {
-            let items: Vec<String> = [format!("\"server {name}\"")]
-                .into_iter()
-                .chain(
-                    keys.iter()
-                        .map(|app| format!("\"{}\"", login_key_title(name, app))),
-                )
-                .collect();
-            format!(
-                "Vultr holds a server labelled {name} (id {ids}), and no state, in 1Password or in the folder, holds it: nothing was deleted. If it is another vault's and in use, finish this vault's destroy by hand: delete the items {} from vault {} in 1Password, and remove {name} in Tailscale's console only if no machine in use is named so. If nothing uses it, remove it in Vultr, then run this again",
-                items.join(", "),
-                self.item.vault()
-            )
-        } else {
-            format!(
-                "Vultr already holds a server labelled {name} (id {ids}), and no state, in 1Password or in the folder, holds it: it may be another vault's, left by a run, or made by hand. Choose another name, or remove it in Vultr if nothing uses it, then run again"
-            )
-        }))
-    }
-
-    // A region or size a person gave for a new server is one Vultr sells: told here in a sentence,
-    // not by OpenTofu failing later. What the settings default to is not asked.
-    fn refuse_an_id_vultr_lacks(&self, action: &Action, record: &ServerFile) -> Result<()> {
-        let Action::New { region, size, .. } = action else {
-            return Ok(());
-        };
-        let key = self.item.field("vultr api key")?;
-        let vendors = Vendors::new(self.runner);
-        if let Some(region) = region {
-            vendors.vultr_region(key, region.as_str())?;
-        }
-        if let Some(size) = size {
-            vendors.vultr_size(key, record.region.as_str(), size.as_str())?;
-        }
-        Ok(())
     }
 
     // Stores the folder's state with the record, and removes the folder once the store holds it.

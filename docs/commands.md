@@ -43,6 +43,18 @@ drydock server new test1 --storage data          # the free volume called data
 
 A new volume is made in your default region (the one in your `settings` item), so the server has to be in that region too. drydock attaches the volume once the server is installed, and the server mounts it at `/data`. It stops without changing anything if no volume has that name, if the volume is in another region than the server, or if you ask for a size and kind that don't match a volume that already exists. A server holds one volume. More in [storage](#storage).
 
+## server update
+
+Brings a server up to date with this drydock's recipe.
+
+```sh
+drydock server update <name> [--dry-run] [--yes] [--json]
+```
+
+It applies, in place, what differs between the server and the recipe: a setting changed by hand, or a join key that was recreated. The plan shows what changes. When nothing differs, it says there is nothing to change and asks nothing.
+
+It stops without changing anything if the plan would make or replace the machine: run `drydock server destroy`, then `drydock server new`. It also stops if 1Password holds no server of that name (`server new` makes it) or one that isn't finished (run the same `server new` again). It never touches the toolchain: use [`drydock toolchain`](toolchain.md).
+
 ## server destroy
 
 Removes a server.
@@ -77,7 +89,7 @@ It stops without changing anything if:
 
 - another server's app has the name
 - a Service or DNS record with that name already exists in your accounts and drydock didn't make it
-- OpenTofu's plan would change more than the addresses
+- OpenTofu's plan would change more than the addresses: `drydock server update <server>` shows that change and, when it is in place, makes it
 - you gave `--public` and Cloudflare isn't set up, doesn't answer or refuses the token, or the host isn't `<app>.<one of your token's domains>`
 
 ## app remove
@@ -92,7 +104,7 @@ It removes the app's Service, Cloudflare route and DNS record, and the tunnel if
 
 `--purge` deletes the account, the home and the login key too. On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
 
-It stops without changing anything if OpenTofu's plan would also change the machine, if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (run the add or the remove for that app again first).
+It stops without changing anything if OpenTofu's plan would also change the machine (`drydock server update <server>` shows that change), if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (run the add or the remove for that app again first).
 
 ## storage
 

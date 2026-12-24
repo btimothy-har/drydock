@@ -1,5 +1,5 @@
-//! `drydock server new` and `drydock server destroy`: the engine's plan and run, printed as lines
-//! and asked about once. `drive` does the same for an app's action and a volume's.
+//! `drydock server new`, `destroy` and `update`: the engine's plan and run, printed as lines and
+//! asked about once. `drive` does the same for an app's action and a volume's.
 
 use std::fmt::Display;
 use std::io::{BufRead, Write};
@@ -16,7 +16,7 @@ use crate::engine::plan::{Plan, StorageChoice};
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json", "purge", "standard"],
@@ -96,6 +96,7 @@ impl Order for Action {
         match self {
             Action::Destroy { name, .. } => Yes::Name(name.as_str()),
             Action::New { .. }
+            | Action::Update { .. }
             | Action::AddApp { .. }
             | Action::RemoveApp { .. }
             | Action::Toolchain { .. } => Yes::Asked,
@@ -128,6 +129,13 @@ pub fn parse(args: &[String]) -> Result<Request> {
     let purge = parsed.flags.contains("purge");
     let standard = parsed.flags.contains("standard");
     let storage = parsed.values.get("storage");
+    // `destroy` and `update` take none of the options that `new` does.
+    let only_flags = !standard
+        && profiles.is_none()
+        && packages.is_none()
+        && ["region", "size", "storage"]
+            .iter()
+            .all(|option| !parsed.values.contains_key(*option));
     let action = match command.as_str() {
         "new" if !purge && (storage.is_some() || !standard) => Action::New {
             name,
@@ -139,16 +147,8 @@ pub fn parse(args: &[String]) -> Result<Request> {
             profiles,
             packages,
         },
-        "destroy"
-            if !standard
-                && profiles.is_none()
-                && packages.is_none()
-                && ["region", "size", "storage"]
-                    .iter()
-                    .all(|option| !parsed.values.contains_key(*option)) =>
-        {
-            Action::Destroy { name, purge }
-        }
+        "destroy" if only_flags => Action::Destroy { name, purge },
+        "update" if only_flags && !purge => Action::Update { name },
         _ => return Err(Error::usage(USAGE)),
     };
     Ok(Request {
@@ -267,6 +267,18 @@ pub fn drive<A: Order>(
         plan_lines(&plan, request.action.subject())
     };
     emit(out, &shown)?;
+    // An update with nothing to change asks nothing; a script reads the plan alone.
+    if plan.steps.is_empty() {
+        let said = format!(
+            "nothing to change: {} is as this drydock's recipe makes it",
+            request.action.subject()
+        );
+        return if request.json {
+            Ok(())
+        } else {
+            emit(out, &said)
+        };
+    }
     if request.dry_run {
         return Ok(());
     }

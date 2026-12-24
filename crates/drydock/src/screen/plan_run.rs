@@ -104,6 +104,7 @@ pub fn action(asked: &Asked) -> &'static str {
         Asked::Server(Action::AddApp { .. }) => "add app",
         Asked::Server(Action::RemoveApp { .. }) => "remove app",
         Asked::Server(Action::Destroy { .. }) => "destroy server",
+        Asked::Server(Action::Update { .. }) => "update server",
         Asked::Server(Action::Toolchain { .. }) | Asked::Mac(_) => "update toolchain",
         Asked::Volume(VolumeAction::New { .. }) => "new volume",
         Asked::Volume(VolumeAction::Attach { .. }) => "attach volume",
