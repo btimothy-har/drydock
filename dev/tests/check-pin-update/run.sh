@@ -14,8 +14,10 @@ cat >"$dir/gh" <<'EOF'
 here=$(dirname "$0")
 r1=$(printf '%040d' 1)
 r2=$(printf '%040d' 2)
+r3=$(printf '%040d' 3)
 case $2 in
 repos/NixOS/nixpkgs/compare/nixpkgs-unstable...$r1) cat "$here/compare-nixpkgs" ;;
+repos/NixOS/nixpkgs/compare/nixos-unstable-small...$r3) cat "$here/compare-nixpkgs-agents" ;;
 repos/nix-community/home-manager/compare/master...$r2) cat "$here/compare-home-manager" ;;
 repos/example/drydock/releases) jq -r "$4" "$here/releases.json" ;;
 repos/example/drydock/contents/toolchain\?ref=*)
@@ -28,7 +30,7 @@ EOF
 # nix prefetches a reference with the hash its hash-<owner>-<repo>-<rev> file holds, and fails when
 # there is none.
 # To evaluate, it fails when the case says so, and otherwise only accepts a tree whose lock is the
-# new one.
+# one the case wants (want.lock).
 cat >"$dir/nix" <<'EOF'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -43,39 +45,45 @@ tree=${@: -1}
 echo "$tree" >>"$here/evaluated"
 tree=${tree#path:}
 tree=${tree%%#*}
-cmp -s "$tree/flake.lock" "$here/root/toolchain/flake.lock" || { echo "evaluated with another lock" >&2; exit 1; }
+[ "$(jq -S . "$tree/flake.lock")" = "$(jq -S . "$here/want.lock")" ] || { echo "evaluated with another lock" >&2; exit 1; }
 [ "$(jq -r '.profiles | join(" ")' "$tree/machine/values.json")" = "base desk" ] || { echo "wrong profiles" >&2; exit 1; }
 EOF
 chmod +x "$dir/gh" "$dir/nix"
 
 new_rev() { printf '%040d' "$1"; }
 
-# A repository whose lock files are committed, then moved the way the updater moves them; the
-# release answers as if its tag carries a toolchain with the profiles base and desk.
-setup() {
+# A repository whose real lock files are committed, then moved the way the updater moves them; the
+# release answers as if its tag carries a toolchain with the profiles base and desk, locked as the
+# server is, without the agents' input of the toolchain lock. Evaluating it wants the server's new
+# lock: the new pins of the inputs the release holds.
+setup() { # the lock the release carries (the server's if left out)
   rm -rf "$dir/root" "$dir"/carries-* "$dir"/hash-* "$dir/nix-fails" "$dir/release" "$dir/release.tgz"
   mkdir -p "$dir/root/dev" "$dir/root/server" "$dir/root/toolchain"
   cp "$repo/dev/check-pin-update.sh" "$dir/root/dev/"
   cp "$repo/server/flake.lock" "$dir/root/server/"
-  cp "$repo/server/flake.lock" "$dir/root/toolchain/"
+  cp "$repo/toolchain/flake.lock" "$dir/root/toolchain/"
   git -C "$dir/root" init -q
   git -C "$dir/root" add .
   git -C "$dir/root" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -q -m base
   for lock in server toolchain; do
-    jq --arg a "$(new_rev 1)" --arg b "$(new_rev 2)" '
+    jq --arg a "$(new_rev 1)" --arg b "$(new_rev 2)" --arg c "$(new_rev 3)" '
       .nodes.nixpkgs.locked += {rev: $a, narHash: "sha256-new-a", lastModified: 1790000000}
-      | .nodes["home-manager"].locked += {rev: $b, narHash: "sha256-new-b", lastModified: 1790000001}' \
-      "$repo/server/flake.lock" >"$dir/root/$lock/flake.lock"
+      | .nodes["home-manager"].locked += {rev: $b, narHash: "sha256-new-b", lastModified: 1790000001}
+      | if .nodes["nixpkgs-agents"] then .nodes["nixpkgs-agents"].locked += {rev: $c, narHash: "sha256-new-c", lastModified: 1790000002} else . end' \
+      "$repo/$lock/flake.lock" >"$dir/root/$lock/flake.lock"
   done
+  cp "$dir/root/server/flake.lock" "$dir/want.lock"
   echo sha256-new-a >"$dir/hash-NixOS-nixpkgs-$(new_rev 1)"
   echo sha256-new-b >"$dir/hash-nix-community-home-manager-$(new_rev 2)"
+  echo sha256-new-c >"$dir/hash-NixOS-nixpkgs-$(new_rev 3)"
   mkdir -p "$dir/release/drydock-abc/toolchain/profiles" "$dir/release/drydock-abc/toolchain/machine"
-  cp "$repo/server/flake.lock" "$dir/release/drydock-abc/toolchain/flake.lock"
+  cp "${1:-$repo/server/flake.lock}" "$dir/release/drydock-abc/toolchain/flake.lock"
   touch "$dir/release/drydock-abc/toolchain/profiles/base.nix" "$dir/release/drydock-abc/toolchain/profiles/desk.nix"
   echo '{}' >"$dir/release/drydock-abc/toolchain/machine/values.json"
   tar -czf "$dir/release.tgz" -C "$dir/release" drydock-abc
   echo behind >"$dir/compare-nixpkgs"
   echo identical >"$dir/compare-home-manager"
+  echo behind >"$dir/compare-nixpkgs-agents"
   echo '[{"tag_name":"v2.0.0","draft":true},{"tag_name":"v1.1.0","draft":false},{"tag_name":"v1.0.0","draft":false}]' >"$dir/releases.json"
   rm -f "$dir/evaluated" "$dir/contents-error"
   touch "$dir/carries-v2.0.0" "$dir/carries-v1.1.0" "$dir/carries-v1.0.0"
@@ -96,6 +104,10 @@ check "a move of the revisions on their branches, with the profiles evaluating, 
 systems=$(sed 's/.*toolchain@\([^"]*\)".*/\1/' "$dir/evaluated" | sort | tr '\n' ' ')
 [ "$systems" = "aarch64-darwin aarch64-linux x86_64-linux " ] ||
   { echo "FAIL: the profiles are evaluated on every system, got: $systems" >&2; failures=$((failures + 1)); }
+
+setup "$repo/toolchain/flake.lock"
+cp "$dir/root/toolchain/flake.lock" "$dir/want.lock"
+check "a release that carries the agents' input evaluates with all of the new toolchain lock" 0 ""
 
 setup
 git -C "$dir/root" checkout -q -- .

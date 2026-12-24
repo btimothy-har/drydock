@@ -1,10 +1,10 @@
 name: Update Nix pins
 
-# Once a day, moves the pinned Nix packages to the newest revisions at least 3 days old
-# (dev/update-flake-lock.sh), checks the change (dev/check-pin-update.sh) and keeps the branch
-# automation/update-flake-lock at it. Only a schedule or a person starts it, so nothing a fork
-# sends can. It merges the change only when the repository variable UPDATE_FLAKE_LOCK_MERGE is
-# "true", which it is not unless the owner sets it.
+# Once a day, moves the pinned Nix packages to the newest revisions at least 3 days old, and the
+# agents' to the newest at least 1 day old (dev/update-flake-lock.sh), checks the change
+# (dev/check-pin-update.sh) and keeps the branch automation/update-flake-lock at it. Only a
+# schedule or a person starts it, so nothing a fork sends can. It merges the change only when the
+# repository variable UPDATE_FLAKE_LOCK_MERGE is "true", which it is not unless the owner sets it.
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -114,7 +114,7 @@ jobs:
           done | jq -s .)
           tree=$(jq -n --arg base "$(git rev-parse 'HEAD^{tree}')" --argjson tree "$entries" '{base_tree: $base, tree: $tree}' |
             gh api "repos/$GH_REPO/git/trees" --input - --jq .sha)
-          commit=$(gh api "repos/$GH_REPO/git/commits" -f message="Move the pinned Nix packages to revisions at least 3 days old" \
+          commit=$(gh api "repos/$GH_REPO/git/commits" -f message="Move the pinned Nix packages to newer revisions" \
             -f tree="$tree" -f "parents[]=$base" --jq .sha)
           echo "commit=$commit" >>"$GITHUB_OUTPUT"
           if gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
@@ -174,7 +174,7 @@ jobs:
           number=$(list)
           if [ -z "$number" ]; then
             gh pr create --head "$BRANCH" --base "$DEFAULT" \
-              --title "Move the pinned Nix packages to revisions at least 3 days old" \
+              --title "Move the pinned Nix packages to newer revisions" \
               --body "The daily move of the pinned Nix packages. dev/check-pin-update.sh and the three workflows passed on this commit."
             number=$(list)
           fi

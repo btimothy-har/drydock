@@ -8,7 +8,10 @@
 #   3. each narHash is the hash nix computes for its rev. Evaluating is no substitute: Nix 2.35
 #      takes a wrong narHash without a word when the store already holds the path it names;
 #   4. the profiles of the newest published release that carries a toolchain still evaluate on
-#      every system with the new pin. While no release carries one, this is skipped.
+#      every system with the new pin. While no release carries one, this is skipped. A release
+#      evaluates with the new pins of the inputs its own lock holds: one made before an input was
+#      added refuses main's lock and keeps its own, so the new input is checked only once a
+#      release carries it.
 # Needs git, jq, gh, nix and tar, and GH_REPO (owner/name); GH and NIX replace gh and nix (the tests
 # use that).
 set -euo pipefail
@@ -82,7 +85,10 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir "$dir/tree"
 "$gh" api "repos/$GH_REPO/tarball/$tag" | tar -xz -C "$dir/tree" --strip-components=1
-cp toolchain/flake.lock "$dir/tree/toolchain/flake.lock"
+jq --slurpfile release "$dir/tree/toolchain/flake.lock" '($release[0].nodes | keys) as $held
+  | .nodes |= with_entries(select(.key | IN($held[])))
+  | .nodes.root.inputs |= with_entries(select(.value | IN($held[])))' toolchain/flake.lock >"$dir/flake.lock"
+mv "$dir/flake.lock" "$dir/tree/toolchain/flake.lock"
 profiles=$(cd "$dir/tree/toolchain/profiles" && printf '%s\n' *.nix | sed 's/\.nix$//' | jq -R . | jq -sc .)
 jq --argjson profiles "$profiles" '. + {profiles: $profiles, identity: {name: "Test One", email: "test1@example.test", signing_key: null},
   private: {address: "192.0.2.1"}}' "$dir/tree/toolchain/machine/values.json" >"$dir/values.json"

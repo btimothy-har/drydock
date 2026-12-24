@@ -392,6 +392,8 @@ fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_o
     let refused = |reason: &str| kept(&format!("main's pin was refused ({reason})"));
     let incomplete = refused("an input lacks a full revision, hash or date");
     let hm = |field: &str| format!("/nodes/home-manager/locked/{field}");
+    let agents = |field: &str| format!("/nodes/nixpkgs-agents/locked/{field}");
+    let young = "an input is newer than its hold (3 days, 1 for the agents' nixpkgs)";
     for (case, served, status, target) in [
         (
             "main's lock",
@@ -439,7 +441,23 @@ fn a_plan_names_the_pin_main_serves_by_its_day_or_says_why_it_kept_the_carried_o
             "a lock not quite 3 days old",
             main_lock(now() - 3 * 86_400 + 600),
             "0",
-            refused("it is under 3 days old"),
+            refused(young),
+        ),
+        (
+            "the agents' nixpkgs 2 days old",
+            edited(|l| {
+                *l.pointer_mut(&agents("lastModified")).unwrap() = (now() - 2 * 86_400).into()
+            }),
+            "0",
+            "toolchain: base · versions from 17 Dec".to_owned(),
+        ),
+        (
+            "the agents' nixpkgs not quite 1 day old",
+            edited(|l| {
+                *l.pointer_mut(&agents("lastModified")).unwrap() = (now() - 86_400 + 600).into()
+            }),
+            "0",
+            refused(young),
         ),
         (
             "main out of reach",
