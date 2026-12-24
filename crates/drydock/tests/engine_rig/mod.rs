@@ -4,7 +4,8 @@
 //! `mod common; mod support; mod engine_rig;`.
 //!
 //! Knobs are files the test writes beside the stand-ins (`World::set`):
-//! - `plan-summary`: what `tofu plan` prints instead of its own count;
+//! - `plan-summary`: what `tofu plan` prints instead of its own count; `plan-summary-targeted`
+//!   instead of that when the plan is given a `-target`;
 //! - `apply-fails`: the apply writes its state, says this and fails; `apply-writes-nothing`
 //!   leaves the state out;
 //! - `run-token`: the tunnel's run token that `tofu output` holds;
@@ -78,7 +79,9 @@ for a in "$@"; do case $a in -state=*) state=${a#-state=} ;; -out=*) out=${a#-ou
 case $1 in
 plan)
     [ -n "$out" ] && echo "$*" >"$out"
-    if [ -e "$d/plan-summary" ]; then cat "$d/plan-summary"
+    summary=$d/plan-summary
+    case "$*" in *-target=*) [ -e "$d/plan-summary-targeted" ] && summary=$d/plan-summary-targeted ;; esac
+    if [ -e "$summary" ]; then cat "$summary"
     elif [ -s "$state" ]; then echo '{"type":"change_summary","changes":{"add":0,"change":0,"remove":0}}'
     else
         echo '{"type":"planned_change","change":{"resource":{"addr":"vultr_instance.server"},"action":"create"}}'

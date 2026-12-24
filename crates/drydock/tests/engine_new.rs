@@ -19,7 +19,7 @@ use engine_rig::{
 };
 
 const LOGIN_NOTE: &str = "to log in, run ssh admin@orchard";
-const REFUSED: &str = "server orchard already exists: change its toolchain with drydock toolchain orchard, or run drydock server destroy orchard to start over";
+const REFUSED: &str = "server orchard already exists: bring it up to date with drydock server update orchard, change its toolchain with drydock toolchain orchard, or run drydock server destroy orchard to start over";
 
 #[test]
 fn a_run_does_the_steps_in_order_and_ends_by_telling_how_to_log_in() {

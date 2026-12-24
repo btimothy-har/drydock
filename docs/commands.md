@@ -23,7 +23,7 @@ drydock server new test1 --region sgp --size vc2-1c-2gb
 
 It creates the machine at Vultr, on your private network only, waits for it to join your tailnet, installs drydock's server program on it, gives its `admin` account a [toolchain](toolchain.md) and records the server in 1Password. Region and size default to the ones in your `settings` item. When it's done, log in with `ssh admin@test1`.
 
-If it fails after the machine exists, run the same command again. It won't make a second machine: it waits for the server to join, logs in and installs.
+If it fails after the machine exists, run the same command again. It won't make a second machine: it waits for the server to join, logs in and installs. Once the server is made, the command stops without changing anything: bring it up to date with `drydock server update <name>`, change its toolchain with `drydock toolchain <name>`, or run `drydock server destroy <name>` to start over.
 
 The install depends on how you got drydock. An installed release has the server download a program, checked against a hash built into drydock. A build from a clone has the server build the program, which takes several minutes on a small server. See [setup](setup.md#the-server-program).
 
@@ -51,9 +51,9 @@ Brings a server up to date with this drydock's recipe.
 drydock server update <name> [--dry-run] [--yes] [--json]
 ```
 
-It applies, in place, what differs between the server and the recipe: a setting changed by hand, or a join key that was recreated. The plan shows what changes. When nothing differs, it asks nothing: a plain run prints `nothing to change: <name> is as this drydock's recipe makes it` instead of `finished: done`, and `--json` prints only the plan, with no steps and no event lines.
+It applies, in place, what differs between the server and the recipe: a setting changed by hand, or a join key that was recreated. The plan shows what changes. It applies only the server's own part: when an app's address differs too, the plan says so, and the app's add or remove settles it; when only an address differs, it stops and says so. When nothing differs, it asks nothing: a plain run prints `nothing to change: <name> is as this drydock's recipe makes it` instead of `finished: done`, and `--json` prints only the plan, with no steps and no event lines.
 
-It stops without changing anything if the plan would make or replace the machine: run `drydock server destroy`, then `drydock server new`. It also stops if the plan changes an app's address (run that app's add or remove again), if 1Password holds no server of that name (`server new` makes it) or one that isn't finished (run the same `server new` again). It never touches the toolchain: use [`drydock toolchain`](toolchain.md).
+It stops without changing anything if the plan would make or replace the machine: run `drydock server destroy`, then `drydock server new`. It also stops if 1Password holds no server of that name (`server new` makes it) or one that isn't finished (run the same `server new` again). It never touches the toolchain: use [`drydock toolchain`](toolchain.md).
 
 ## server destroy
 

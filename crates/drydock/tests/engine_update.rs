@@ -1,6 +1,7 @@
-//! `server update` as the engine does it: what it applies in place to a made server, that it has
-//! nothing to do when nothing differs, and what it refuses before touching anything. Stand-ins for
-//! `tofu`, `ssh` and `curl`; no account is read, no machine made.
+//! `server update` as the engine does it: what it applies in place to a made server, that it
+//! leaves an app's address to the app actions, that it has nothing to do when nothing differs, and
+//! what it refuses before touching anything. Stand-ins for `tofu`, `ssh` and `curl`; no account
+//! is read, no machine made.
 
 mod common;
 mod engine_rig;
@@ -15,12 +16,14 @@ use engine_rig::{
     ONE_CHANGE, REPLACE_MACHINE, World, half_made, made, orchard_name, state_text, story,
 };
 
-// What `tofu plan` prints when the plan also changes the Service of `tally`, an app's address.
+// What `tofu plan` prints when the plan changes the Service of `tally`, an app's address.
 const CHANGES_AN_ADDRESS: &str = concat!(
     r#"{"type":"planned_change","change":{"resource":{"addr":"tailscale_service.private[\"tally\"]"},"action":"update"}}"#,
     "\n",
     r#"{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}"#,
 );
+
+const NO_CHANGE: &str = r#"{"type":"change_summary","changes":{"add":0,"change":0,"remove":0}}"#;
 
 // What `tofu plan` prints when it only creates the join key: no address, not the machine.
 const CREATES_THE_JOIN_KEY: &str = concat!(
@@ -147,20 +150,60 @@ fn a_plan_that_would_make_or_replace_the_machine_is_refused_with_the_store_and_f
 }
 
 #[test]
-fn a_plan_that_also_changes_an_apps_address_is_refused_with_the_store_and_folder_unchanged() {
+fn an_address_that_differs_alone_is_refused_with_the_store_and_folder_unchanged() {
     let (world, _, _) = made(World::in_memory());
     world.set("plan-summary", CHANGES_AN_ADDRESS);
+    world.set("plan-summary-targeted", NO_CHANGE);
     let written = world.row().unwrap().version;
 
     let refused = world.engine().plan(&update()).unwrap_err();
 
     assert_eq!(
         refused.message,
-        "OpenTofu's plan for orchard also changes svc:tally, an app's address, which server update does not touch: nothing was done; run the add or the remove of the app it belongs to again"
+        "nothing of server orchard itself differs; svc:tally, an app's address, does: run the add or the remove of the app it belongs to again"
     );
     assert_eq!(world.row().unwrap().version, written);
     assert_eq!(world.applies(), 1, "only the apply that made the server");
     assert!(!world.server_folder_exists());
+}
+
+#[test]
+fn an_update_applies_the_servers_own_part_and_says_an_address_that_differs_is_left() {
+    let (world, _, _) = made(World::in_memory());
+    world.set("plan-summary", CHANGES_AN_ADDRESS);
+    world.set("plan-summary-targeted", ONE_CHANGE);
+    // What the server's making asked of tofu is not what this test reads.
+    world.set("tofu-args", "");
+
+    let ran = world.go_with(&update(), &|| false);
+
+    assert_eq!(
+        rows(&ran.plan),
+        [
+            (Account::Vultr, Verb::Change),
+            (Account::OnePassword, Verb::Record)
+        ]
+    );
+    assert_eq!(
+        ran.plan.steps[0].footnote.as_deref(),
+        Some(
+            "svc:tally, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
+        )
+    );
+    assert_eq!(story(&ran.events), "start 0, done 0, start 1, done 1, Done");
+    let args = world.recorded("tofu-args");
+    let plans: Vec<&str> = args.lines().filter(|l| l.starts_with("plan ")).collect();
+    let kept = plans.iter().find(|l| l.contains(" -out=")).unwrap();
+    assert!(
+        kept.contains("-target=vultr_instance.server -target=tailscale_tailnet_key.join"),
+        "the plan kept for the apply is limited to the server's own part: {kept}"
+    );
+    assert!(
+        plans
+            .iter()
+            .any(|l| !l.contains(" -out=") && !l.contains("-target=")),
+        "the plan that finds the address is of the whole description"
+    );
 }
 
 // The refusal comes before the folder is taken: a taken folder would be claimed and settled.

@@ -40,7 +40,7 @@ use crate::server_request::storage_of;
 use crate::store::{ServerRow, StateFile, Store, Want, Write};
 use crate::tofu::address::{Addresses, describe, first_address};
 use crate::tofu::machine::{Machine, inputs};
-use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
+use crate::tofu::{self, Inputs, Mode, SERVER_OWN, Summary, Tofu};
 use crate::toolchain_pin::MainPin;
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
@@ -94,7 +94,8 @@ pub enum Action {
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
     /// Brings a server drydock made up to date with this drydock's recipe, in place: OpenTofu
-    /// applies what differs, and a plan that would make or replace the machine is refused.
+    /// applies what differs in the server's own resources, never the apps' addresses, and a plan
+    /// that would make or replace the machine is refused.
     Update { name: ServerName },
     /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
     /// given, replace the lists kept on the server.
@@ -598,7 +599,7 @@ impl<'a> Engine<'a> {
         // Before the folder is taken: a made server is refused with nothing on disk changed.
         if matches!(action, Action::New { .. }) && row.as_ref().is_some_and(|r| !r.record.making) {
             return Err(Error::failure(format!(
-                "server {name} already exists: change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
+                "server {name} already exists: bring it up to date with drydock server update {name}, change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
             )));
         }
         if matches!(action, Action::Update { .. }) {
@@ -694,7 +695,12 @@ impl<'a> Engine<'a> {
         // The apps' addresses are in every plan, for OpenTofu would plan to destroy what an
         // earlier run made if a run left them out.
         let credential = self.credential_of(&p.record.apps)?;
-        self.tofu_over(lock, p, inputs, &p.record.apps, credential)
+        let tofu = self.tofu_over(lock, p, inputs, &p.record.apps, credential)?;
+        // An update applies the server's own part and leaves the addresses to the app actions.
+        Ok(match action {
+            Action::Update { .. } => tofu.only(&SERVER_OWN),
+            _ => tofu,
+        })
     }
 
     fn machine_inputs(&self, p: &Prepared, name: &ServerName) -> Result<Inputs<'a>> {
@@ -791,10 +797,17 @@ impl<'a> Engine<'a> {
                 "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
             )));
         }
-        if update && let Some(r) = first_address(&changes) {
+        // The apps' addresses are not applied by an update, so it only says when one differs.
+        let address = if update {
+            first_address(&tofu.plan_everything()?).map(|r| describe(&r.addr))
+        } else {
+            None
+        };
+        if changes.is_empty()
+            && let Some(addr) = &address
+        {
             return Err(Error::failure(format!(
-                "OpenTofu's plan for {name} also changes {}, an app's address, which server update does not touch: nothing was done; run the add or the remove of the app it belongs to again",
-                describe(&r.addr)
+                "nothing of server {name} itself differs; {addr}, an app's address, does: run the add or the remove of the app it belongs to again"
             )));
         }
         if !destroy && held && changes.machine_made {
@@ -852,7 +865,13 @@ impl<'a> Engine<'a> {
             let undo = (!destroy && p.row.is_none() && p.left.is_none())
                 .then(|| format!("drydock server destroy {name}"));
             let target = server_counts(name, own);
-            steps.push(step(Account::Vultr, verb, target, undo));
+            let mut row = step(Account::Vultr, verb, target, undo);
+            row.footnote = address.map(|addr| {
+                format!(
+                    "{addr}, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
+                )
+            });
+            steps.push(row);
         }
         if destroy {
             let machine = format!("{MACHINE}{name}");
