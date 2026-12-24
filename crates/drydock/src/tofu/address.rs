@@ -177,6 +177,13 @@ pub fn first_address(plan: &Summary) -> Option<&Resource> {
     plan.resources.iter().find(|r| is_address(r))
 }
 
+/// The first object the plan changes that is neither an app's address nor one of `own`.
+pub fn outside<'p>(plan: &'p Summary, own: &[&str]) -> Option<&'p Resource> {
+    plan.resources
+        .iter()
+        .find(|r| !is_address(r) && !own.contains(&r.addr.as_str()))
+}
+
 /// The first object the plan makes, by creating it or replacing it.
 pub fn first_made(plan: &Summary) -> Option<&Resource> {
     plan.resources

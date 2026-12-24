@@ -32,6 +32,23 @@ const CREATES_THE_JOIN_KEY: &str = concat!(
     r#"{"type":"change_summary","changes":{"add":1,"change":0,"remove":0}}"#,
 );
 
+// What `tofu plan` prints when it changes an object of the recipe that the update does not know,
+// after an app's address that it does know.
+const CHANGES_A_FIREWALL: &str = concat!(
+    r#"{"type":"planned_change","change":{"resource":{"addr":"tailscale_service.private[\"tally\"]"},"action":"update"}}"#,
+    "\n",
+    r#"{"type":"planned_change","change":{"resource":{"addr":"vultr_firewall_group.server"},"action":"create"}}"#,
+    "\n",
+    r#"{"type":"change_summary","changes":{"add":1,"change":1,"remove":0}}"#,
+);
+
+// What `tofu plan` prints when it changes the machine in place.
+const CHANGES_THE_MACHINE: &str = concat!(
+    r#"{"type":"planned_change","change":{"resource":{"addr":"vultr_instance.server"},"action":"update"}}"#,
+    "\n",
+    r#"{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}"#,
+);
+
 fn update() -> Action {
     Action::Update {
         name: orchard_name(),
@@ -59,7 +76,7 @@ fn folder_of(world: &World) -> Vec<(String, String)> {
 #[test]
 fn a_difference_in_place_is_applied_to_a_made_server_which_keeps_its_machine() {
     let (world, record, _) = made(World::in_memory());
-    world.set("plan-summary", ONE_CHANGE);
+    world.set("plan-summary", CHANGES_THE_MACHINE);
 
     let ran = world.go_with(&update(), &|| false);
 
@@ -161,6 +178,24 @@ fn an_address_that_differs_alone_is_refused_with_the_store_and_folder_unchanged(
     assert_eq!(
         refused.message,
         "nothing of server orchard itself differs; svc:tally, an app's address, does: run the add or the remove of the app it belongs to again"
+    );
+    assert_eq!(world.row().unwrap().version, written);
+    assert_eq!(world.applies(), 1, "only the apply that made the server");
+    assert!(!world.server_folder_exists());
+}
+
+#[test]
+fn an_object_that_is_neither_the_servers_own_nor_an_address_is_refused_even_beside_a_change() {
+    let (world, _, _) = made(World::in_memory());
+    world.set("plan-summary", CHANGES_A_FIREWALL);
+    world.set("plan-summary-targeted", ONE_CHANGE);
+    let written = world.row().unwrap().version;
+
+    let refused = world.engine().plan(&update()).unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "OpenTofu's plan for orchard also changes vultr_firewall_group.server, which is neither the server's own part nor an app's address: nothing was done; server update does not know that object of the recipe, which is a bug of this drydock: report it with this message"
     );
     assert_eq!(world.row().unwrap().version, written);
     assert_eq!(world.applies(), 1, "only the apply that made the server");
