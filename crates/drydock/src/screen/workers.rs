@@ -8,13 +8,11 @@ use std::thread::{self, JoinHandle};
 use drydock_core::process::Cancel;
 
 use crate::cloudflare::Zones;
-use crate::op::Approvals;
 use crate::toolchain_pin::MainPin;
 
 #[derive(Default)]
 pub struct Workers {
     cancel: Cancel,
-    approvals: Approvals,
     zones: Zones,
     main_pin: MainPin,
     threads: Vec<JoinHandle<()>>,
@@ -23,11 +21,6 @@ pub struct Workers {
 impl Workers {
     pub fn new() -> Workers {
         Workers::default()
-    }
-
-    /// What every `op` call of every worker adds to: the screen is one terminal session.
-    pub fn approvals(&self) -> Approvals {
-        self.approvals.clone()
     }
 
     /// What Cloudflare said of the token lately, which every plan, run and read of the screen

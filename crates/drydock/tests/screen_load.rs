@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use common::{FakeOp, NO_WAIT, stepping, wait};
 use drydock::model::ServerFile;
-use drydock::op::Approvals;
 use drydock::operator::read_item;
 use drydock::screen::{Home, read_home};
 use drydock::store::{ServerRow, Snapshot, VolumeRow, Want};
@@ -249,7 +248,7 @@ fn reading_home_from_the_vault_costs_two_op_calls_and_one_when_the_vault_holds_n
     // (op calls of the read, servers read, whether defaults were read)
     fn read_of(held: &[&str]) -> (usize, usize, bool) {
         let fake = FakeOp::new(&[]);
-        let store = vault_store(&fake, vault::VAULT_OP, &Approvals::default());
+        let store = vault_store(&fake, vault::VAULT_OP);
         if !held.is_empty() {
             fill(&store, held);
         }
@@ -356,17 +355,17 @@ fn a_vault_without_the_operator_item_says_the_first_start_is_not_done() {
 }
 
 #[test]
-fn the_operator_item_and_the_store_count_their_op_calls_in_one_tally() {
+fn the_operator_item_and_the_store_make_four_op_calls_between_them_to_read_home() {
     let fake = operator_op(&[]);
-    let approvals = Approvals::default();
-    let store = vault_store(&fake, vault::VAULT_OP, &approvals);
+    let store = vault_store(&fake, vault::VAULT_OP);
     fill(&store, &["orchard"]);
-    let before = approvals.calls();
-    let client = fake.child().with_approvals(&approvals);
+    let calls = || op_calls(&fake) + vault_op_calls(&fake);
+    let before = calls();
+    let client = fake.child();
 
     read_home(&client, &store, |_| {}).unwrap().unwrap();
 
-    assert_eq!(approvals.calls() - before, 4);
+    assert_eq!(calls() - before, 4);
 }
 
 #[test]
@@ -374,7 +373,7 @@ fn home_says_whether_the_vault_holds_the_cloudflare_item_from_the_same_two_op_ca
     // (op calls of the read, what Home says of the item)
     fn read_of(with_item: bool) -> (usize, bool) {
         let fake = FakeOp::new(&[]);
-        let store = vault_store(&fake, vault::VAULT_OP, &Approvals::default());
+        let store = vault_store(&fake, vault::VAULT_OP);
         fill(&store, &["orchard"]);
         if with_item {
             // An item the owner's first start made: not one of the store's records.

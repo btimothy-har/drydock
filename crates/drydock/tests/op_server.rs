@@ -82,7 +82,7 @@ fn a_login_key_is_deleted_by_the_id_of_the_item_drydock_tagged_and_by_nothing_el
             .map_err(|e| e.message);
 
         assert_eq!(got, want, "{case}");
-        assert_eq!(client.calls() as usize, 1 + deletes.len(), "{case}");
+        assert_eq!(op.calls() as usize, 1 + deletes.len(), "{case}");
         assert_eq!(op.argv(1).unwrap(), words(LIST_DRYDOCK), "{case}");
         for (n, call) in deletes.iter().enumerate() {
             assert_eq!(op.argv(n as u32 + 2).unwrap(), words(call), "{case}");
@@ -112,7 +112,7 @@ fn the_login_keys_of_a_server_are_the_apps_of_the_items_drydock_tagged_for_it_in
         keys.into_iter().collect::<Vec<_>>(),
         apps(&["lantern", "tally"])
     );
-    assert_eq!(client.calls(), 1);
+    assert_eq!(op.calls(), 1);
     assert_eq!(op.argv(1).unwrap(), words(LIST_DRYDOCK));
 }
 

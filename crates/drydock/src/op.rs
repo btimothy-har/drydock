@@ -9,7 +9,7 @@ pub mod server;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -157,70 +157,11 @@ pub struct Field<'a> {
     pub value: Option<&'a Secret>,
 }
 
-// 1Password approves a terminal session and lets the approval lapse after ten idle minutes.
-const APPROVAL_LAPSE: Duration = Duration::from_secs(10 * 60);
-
-#[derive(Default)]
-struct Sitting {
-    calls: u32,
-    approvals: u32,
-    last: Option<Instant>,
-}
-
-/// The approvals the `op` calls of one terminal session are expected to have asked of the
-/// person: the first call, and each call that follows more than ten idle minutes. The program
-/// cannot see a prompt, so this is an estimate; the end sitting compares it with the prompts
-/// that were counted. Clones share the count.
-#[derive(Clone, Default)]
-pub struct Approvals(Arc<Mutex<Sitting>>);
-
-impl Approvals {
-    fn sitting(&self) -> MutexGuard<'_, Sitting> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    // A process that ran, so a call the runner refused or killed as cancelled is not counted. A
-    // call asks an approval when the last one was more than the lapse before; a repeat of an
-    // unanswered call has the start of the first run, so it never does.
-    fn ran(&self, started: Instant) {
-        let mut sitting = self.sitting();
-        sitting.calls += 1;
-        let lapsed = sitting
-            .last
-            .is_none_or(|last| started.saturating_duration_since(last) > APPROVAL_LAPSE);
-        sitting.approvals += u32::from(lapsed);
-        sitting.last = Some(started);
-    }
-
-    pub fn expected(&self) -> u32 {
-        self.sitting().approvals
-    }
-
-    /// The `op` processes that ran, repeats included; one the runner refused or killed as
-    /// cancelled is not counted.
-    pub fn calls(&self) -> u32 {
-        self.sitting().calls
-    }
-
-    /// The line that says it, or none when `op` was never run.
-    pub fn line(&self) -> Option<String> {
-        let sitting = self.sitting();
-        let noun = if sitting.calls == 1 { "call" } else { "calls" };
-        (sitting.calls > 0).then(|| {
-            format!(
-                "1Password approvals expected: {} ({} op {noun})",
-                sitting.approvals, sitting.calls
-            )
-        })
-    }
-}
-
 pub struct OpClient {
     runner: Runner,
     vault: String,
     wait: Wait,
     now: Box<dyn Fn() -> Instant>,
-    approvals: Approvals,
 }
 
 // `args` start with the noun and verb (or the verb alone), which name the call in an error.
@@ -280,7 +221,6 @@ impl OpClient {
             vault,
             wait,
             now: Box::new(Instant::now),
-            approvals: Approvals::default(),
         }
     }
 
@@ -321,7 +261,6 @@ impl OpClient {
         let started = (self.now)();
         loop {
             let out = self.runner.run(cmd()?)?;
-            self.approvals.ran(started);
             if out.status == 0 || !String::from_utf8_lossy(&out.stderr).contains(TIMEOUT) {
                 return Ok(out);
             }
@@ -500,21 +439,5 @@ impl OpClient {
         };
         let out = self.call_with(&cmd, &mut |_| {})?;
         succeeded(&args, out).map(drop)
-    }
-
-    /// The `op` processes that ran so far, repeats included.
-    pub fn calls(&self) -> u32 {
-        self.approvals.calls()
-    }
-
-    /// What this client's calls are expected to have asked of the person.
-    pub fn approvals(&self) -> &Approvals {
-        &self.approvals
-    }
-
-    /// Counts into `approvals`, which other clients of the same terminal session share.
-    pub fn with_approvals(mut self, approvals: &Approvals) -> OpClient {
-        self.approvals = approvals.clone();
-        self
     }
 }

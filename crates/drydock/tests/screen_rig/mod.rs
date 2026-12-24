@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 
 use drydock::model::ServerFile;
-use drydock::op::{Approvals, Item, OpClient};
+use drydock::op::{Item, OpClient};
 use drydock::store::{MemoryStore, OnePasswordStore, Snapshot, Store, Want, Write};
 use drydock_core::error::{Error, Result};
 use drydock_core::types::ServerName;
@@ -122,13 +122,13 @@ fn held(name: &str) -> Write {
 /// its own inside `fake`'s, so its calls are counted apart (`vault_op_calls`) and `fake` can
 /// answer the operator item in the same test. `vault_op` is that stand-in's script
 /// (`common/vault.rs`), which the test file includes: a file that has the engine's rig has it
-/// already, and a file may not include it twice. Its calls are counted in `approvals`.
-pub fn vault_store(fake: &FakeOp, vault_op: &str, approvals: &Approvals) -> OnePasswordStore {
+/// already, and a file may not include it twice.
+pub fn vault_store(fake: &FakeOp, vault_op: &str) -> OnePasswordStore {
     let dir = fake.path().parent().unwrap().join("vault");
     std::fs::create_dir_all(&dir).unwrap();
     let op = fake.script("vault/op", vault_op);
     let client = OpClient::new(runner_of(&[("DRYDOCK_OP", &op)]), NO_WAIT, |_| None);
-    OnePasswordStore::new(client.with_approvals(approvals))
+    OnePasswordStore::new(client)
 }
 
 /// A store that passes every call to `inner` and keeps what it was asked.
