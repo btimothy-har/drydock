@@ -32,10 +32,12 @@ home_manager_rev=$("$gh" api "repos/nix-community/home-manager/commits?sha=maste
     '[.[] | select((.commit.committer.date | test($iso)) and .commit.committer.date <= $cutoff)] | sort_by(.commit.committer.date) | last | .sha') ||
   fail "no Home Manager commit at least 3 days old"
 
-# A revision that is not a full hash is never locked: nix reports the full one, which differs.
+# A revision that is not a full hash is never locked: nix reports the full one, which differs. The
+# narHash comes from the top-level hash, since Nix 2.35 leaves it out of the lock entry it prints.
 prefetch() { # owner/repo rev
-  "$nix" flake prefetch "github:$1/$2" --json | jq -ec --arg rev "$2" '.locked | select(.rev == $rev)' ||
-    fail "nix did not lock $1 at $2"
+  "$nix" flake prefetch "github:$1/$2" --json |
+    jq -ec --arg rev "$2" 'select(.locked.rev == $rev and (.hash | type == "string")) | .locked + {narHash: .hash}' ||
+    fail "nix did not lock $1 at $2 with a hash"
 }
 nixpkgs=$(prefetch NixOS/nixpkgs "$nixpkgs_rev")
 home_manager=$(prefetch nix-community/home-manager "$home_manager_rev")
