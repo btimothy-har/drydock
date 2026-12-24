@@ -1,5 +1,7 @@
 //! What a creation or a destroy asks of Vultr before it starts: whether a server of the name is
-//! already there, and whether the region and size a person gave are ones Vultr sells.
+//! already there, and whether the region and size a person gave are ones Vultr sells. An update
+//! of a server whose state holds no machine meets the creation's refusal too, before anything is
+//! done.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +16,8 @@ use crate::vendor::Vendors;
 impl Engine<'_> {
     // A machine no state holds is one the account may still hold (a creation cut after Vultr made
     // it leaves a state with the tailnet key and no instance): a creation would make a second
-    // beside it, and a destroy would forget the row, the one record of it.
+    // beside it, and a destroy would forget the row, the one record of it. An update of such a
+    // server is refused as a creation is, before anything is done.
     pub(super) fn refuse_a_server_vultr_holds(
         &self,
         name: &ServerName,

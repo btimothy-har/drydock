@@ -172,6 +172,11 @@ pub fn not_an_address(plan: &Summary) -> Option<&Resource> {
     plan.resources.iter().find(|r| !is_address(r))
 }
 
+/// The first app address object (a Service, a tunnel, its route or a DNS record) the plan changes.
+pub fn first_address(plan: &Summary) -> Option<&Resource> {
+    plan.resources.iter().find(|r| is_address(r))
+}
+
 /// The first object the plan makes, by creating it or replacing it.
 pub fn first_made(plan: &Summary) -> Option<&Resource> {
     plan.resources

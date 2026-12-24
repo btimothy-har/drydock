@@ -10,9 +10,24 @@ use std::fs;
 
 use drydock::engine::Action;
 use drydock::engine::plan::{Account, Plan, Step, Verb};
+use engine_rig::volume::{holding_data_on, with_orchard};
 use engine_rig::{
     ONE_CHANGE, REPLACE_MACHINE, World, half_made, made, orchard_name, state_text, story,
 };
+
+// What `tofu plan` prints when the plan also changes the Service of `tally`, an app's address.
+const CHANGES_AN_ADDRESS: &str = concat!(
+    r#"{"type":"planned_change","change":{"resource":{"addr":"tailscale_service.private[\"tally\"]"},"action":"update"}}"#,
+    "\n",
+    r#"{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}"#,
+);
+
+// What `tofu plan` prints when it only creates the join key: no address, not the machine.
+const CREATES_THE_JOIN_KEY: &str = concat!(
+    r#"{"type":"planned_change","change":{"resource":{"addr":"tailscale_tailnet_key.join"},"action":"create"}}"#,
+    "\n",
+    r#"{"type":"change_summary","changes":{"add":1,"change":0,"remove":0}}"#,
+);
 
 fn update() -> Action {
     Action::Update {
@@ -61,6 +76,47 @@ fn a_difference_in_place_is_applied_to_a_made_server_which_keeps_its_machine() {
 }
 
 #[test]
+fn the_row_of_an_update_says_change_whatever_the_plan_does_to_the_object() {
+    let (world, _, _) = made(World::in_memory());
+    world.set("plan-summary", CREATES_THE_JOIN_KEY);
+
+    let plan = world.engine().plan(&update()).unwrap();
+
+    assert_eq!(
+        rows(&plan),
+        [
+            (Account::Vultr, Verb::Change),
+            (Account::OnePassword, Verb::Record)
+        ]
+    );
+}
+
+#[test]
+fn an_update_of_a_server_holding_a_volume_changes_in_place_and_leaves_the_volume_alone() {
+    let world = holding_data_on(with_orchard());
+    world.set("plan-summary", ONE_CHANGE);
+    let record = world.row().unwrap().record;
+    let volume = world.data_row().unwrap();
+
+    let ran = world.go_with(&update(), &|| false);
+
+    assert_eq!(
+        rows(&ran.plan),
+        [
+            (Account::Vultr, Verb::Change),
+            (Account::OnePassword, Verb::Record)
+        ]
+    );
+    assert_eq!(story(&ran.events), "start 0, done 0, start 1, done 1, Done");
+    assert_eq!(world.row().unwrap().record, record);
+    let after = world.data_row().unwrap();
+    assert_eq!(
+        (after.record, after.state_serial, after.version),
+        (volume.record, volume.state_serial, volume.version)
+    );
+}
+
+#[test]
 fn a_made_server_with_nothing_to_change_has_a_plan_of_no_steps_and_a_run_that_writes_nothing() {
     let (world, _, _) = made(World::in_memory());
     let written = world.row().unwrap().version;
@@ -84,6 +140,23 @@ fn a_plan_that_would_make_or_replace_the_machine_is_refused_with_the_store_and_f
     assert_eq!(
         refused.message,
         "the plan would make or replace the machine of orchard: server update never does; run drydock server destroy orchard, then drydock server new orchard"
+    );
+    assert_eq!(world.row().unwrap().version, written);
+    assert_eq!(world.applies(), 1, "only the apply that made the server");
+    assert!(!world.server_folder_exists());
+}
+
+#[test]
+fn a_plan_that_also_changes_an_apps_address_is_refused_with_the_store_and_folder_unchanged() {
+    let (world, _, _) = made(World::in_memory());
+    world.set("plan-summary", CHANGES_AN_ADDRESS);
+    let written = world.row().unwrap().version;
+
+    let refused = world.engine().plan(&update()).unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "OpenTofu's plan for orchard also changes svc:tally, an app's address, which server update does not touch: nothing was done; run the add or the remove of the app it belongs to again"
     );
     assert_eq!(world.row().unwrap().version, written);
     assert_eq!(world.applies(), 1, "only the apply that made the server");

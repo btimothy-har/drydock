@@ -38,7 +38,7 @@ use crate::model::{App, ServerFile, ServerLists, Settings};
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
 use crate::store::{ServerRow, StateFile, Store, Want, Write};
-use crate::tofu::address::Addresses;
+use crate::tofu::address::{Addresses, describe, first_address};
 use crate::tofu::machine::{Machine, inputs};
 use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
 use crate::toolchain_pin::MainPin;
@@ -373,7 +373,8 @@ impl<'a> Engine<'a> {
         match action {
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
-            // An update with nothing to change has a plan of no steps and nothing to run.
+            // An update with nothing to change has a plan of no steps and nothing to run;
+            // run_steps needs a record row last and must not see an empty plan.
             Action::Update { .. } if shown.steps.is_empty() => {
                 emit(Event::Finished {
                     ending: Ending::Done,
@@ -790,6 +791,12 @@ impl<'a> Engine<'a> {
                 "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
             )));
         }
+        if update && let Some(r) = first_address(&changes) {
+            return Err(Error::failure(format!(
+                "OpenTofu's plan for {name} also changes {}, an app's address, which server update does not touch: nothing was done; run the add or the remove of the app it belongs to again",
+                describe(&r.addr)
+            )));
+        }
         if !destroy && held && changes.machine_made {
             // A machine that answered a login is the server's: `server new` never replaces it.
             if p.record.host_key.is_some() {
@@ -835,7 +842,11 @@ impl<'a> Engine<'a> {
             &changes
         };
         if !own.is_empty() {
-            let verb = if destroy { Verb::Remove } else { own.verb() };
+            let verb = match (destroy, update) {
+                (true, _) => Verb::Remove,
+                (_, true) => Verb::Change,
+                _ => own.verb(),
+            };
             // A server the store holds before this step is not undone by destroying it; a
             // leftover is stored first, so the plan after it words this step as the one before.
             let undo = (!destroy && p.row.is_none() && p.left.is_none())

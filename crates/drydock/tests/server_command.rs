@@ -1,5 +1,5 @@
-//! `server new` and `server destroy` as the plain command drives the engine: what it accepts,
-//! what it prints and what it asks, and the words `drydock toolchain` accepts. Stand-ins for
+//! `server new`, `server destroy` and `server update` as the plain command drives the engine: what
+//! it accepts, what it prints and what it asks, and the words `drydock toolchain` accepts. Stand-ins for
 //! `tofu`, `ssh` and `curl`; the store is in memory.
 
 mod common;
@@ -42,7 +42,7 @@ fn update_orchard() -> Action {
     }
 }
 
-// What `server new` or `server destroy` printed and returned for `line`, answered `input` on a
+// What `server new`, `server destroy` or `server update` printed and returned for `line`, answered `input` on a
 // terminal (none: no terminal).
 fn run(world: &World, line: &str, input: Option<&str>) -> (String, Result<(), Error>) {
     drive(world, &server::parse(&words(line)).unwrap(), input)
@@ -147,7 +147,7 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
 }
 
 #[test]
-fn the_words_of_a_new_or_a_destroy_make_the_request() {
+fn the_words_of_a_server_command_make_the_request() {
     let new_with = |storage| Action::New {
         name: orchard_name(),
         region: None,
@@ -393,9 +393,10 @@ fn an_update_with_nothing_to_change_says_so_in_a_plain_run_asks_nothing_and_succ
 
     // On a terminal with no input: a question would be answered no, and its text printed.
     let (text, done) = run(&world, "update orchard", Some(""));
-    let (json, _) = run(&world, "update orchard --json", Some(""));
+    let (json, json_done) = run(&world, "update orchard --json", Some(""));
 
     assert_eq!(done, Ok(()));
+    assert_eq!(json_done, Ok(()));
     assert_eq!(
         text,
         "Update server orchard (sgp, vc2-1c-2gb)\nnothing to change: orchard is as this drydock's recipe makes it\n"

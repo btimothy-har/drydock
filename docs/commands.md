@@ -51,9 +51,9 @@ Brings a server up to date with this drydock's recipe.
 drydock server update <name> [--dry-run] [--yes] [--json]
 ```
 
-It applies, in place, what differs between the server and the recipe: a setting changed by hand, or a join key that was recreated. The plan shows what changes. When nothing differs, it says there is nothing to change and asks nothing.
+It applies, in place, what differs between the server and the recipe: a setting changed by hand, or a join key that was recreated. The plan shows what changes. When nothing differs, it asks nothing: a plain run prints `nothing to change: <name> is as this drydock's recipe makes it` instead of `finished: done`, and `--json` prints only the plan, with no steps and no event lines.
 
-It stops without changing anything if the plan would make or replace the machine: run `drydock server destroy`, then `drydock server new`. It also stops if 1Password holds no server of that name (`server new` makes it) or one that isn't finished (run the same `server new` again). It never touches the toolchain: use [`drydock toolchain`](toolchain.md).
+It stops without changing anything if the plan would make or replace the machine: run `drydock server destroy`, then `drydock server new`. It also stops if the plan changes an app's address (run that app's add or remove again), if 1Password holds no server of that name (`server new` makes it) or one that isn't finished (run the same `server new` again). It never touches the toolchain: use [`drydock toolchain`](toolchain.md).
 
 ## server destroy
 

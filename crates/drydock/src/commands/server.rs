@@ -244,7 +244,8 @@ pub fn plan_lines(plan: &Plan, name: &dyn Display) -> String {
 }
 
 /// Plans and shows the plan (stops there with `--dry-run`), asks once (for a destroy, the
-/// name typed), runs, and prints each event. A run that does not end done is an error.
+/// name typed), runs, and prints each event. A plan with no steps is reported as nothing to
+/// change and neither asked about nor run. A run that does not end done is an error.
 pub fn drive<A: Order>(
     request: &Request<A>,
     runner: &Runner,
@@ -267,7 +268,7 @@ pub fn drive<A: Order>(
         plan_lines(&plan, request.action.subject())
     };
     emit(out, &shown)?;
-    // An update with nothing to change asks nothing; a script reads the plan alone.
+    // Any empty plan (only an update makes one) asks nothing; a script reads the plan alone.
     if plan.steps.is_empty() {
         let said = format!(
             "nothing to change: {} is as this drydock's recipe makes it",
