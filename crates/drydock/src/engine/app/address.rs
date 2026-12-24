@@ -89,7 +89,7 @@ impl<'a> Engine<'a> {
         };
         if let Some(other) = not_an_address(&changes) {
             return Err(Error::failure(format!(
-                "OpenTofu's plan for {server} also changes {}, which an app does not touch: nothing was done; the plan of drydock server new {server} shows that change before it does anything",
+                "OpenTofu's plan for {server} also changes {}, which an app does not touch: nothing was done; drydock server update {server} shows that change and, when it is in place, makes it",
                 other.addr,
                 server = job.server
             )));

@@ -303,10 +303,20 @@ fn a_rest_that_cannot_follow_what_a_killed_run_left_fails_the_step_after_it_and_
     }
 }
 
-// The `-json` lines of an apply, one message each.
+// The `-json` lines of an apply, one message each. A `diagnostic` is an error and a `warning`
+// is a diagnostic of that severity.
 fn says(messages: &[(&str, &str)]) -> String {
-    let line = |(kind, text): &(&str, &str)| json!({"@message": text, "type": kind}).to_string();
-    messages.iter().map(line).collect::<Vec<_>>().join("\n")
+    let line = |(kind, text): &(&str, &str)| match *kind {
+        "diagnostic" => {
+            json!({"@message": text, "type": kind, "diagnostic": {"severity": "error"}})
+        }
+        "warning" => {
+            json!({"@message": text, "type": "diagnostic", "diagnostic": {"severity": "warning"}})
+        }
+        _ => json!({"@message": text, "type": kind}),
+    };
+    let lines = messages.iter().map(|m| line(m).to_string());
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 // What step 0 started, said and ended with.
@@ -339,6 +349,15 @@ fn the_step_that_applies_reports_what_the_apply_said_between_its_start_and_its_e
         (
             "an apply that fails",
             &[("diagnostic", "Error: no")],
+            true,
+            vec!["start", "Error: no", "failed"],
+        ),
+        (
+            "an apply that warns and fails",
+            &[
+                ("warning", "Warning: Applied changes may be incomplete"),
+                ("diagnostic", "Error: no"),
+            ],
             true,
             vec!["start", "Error: no", "failed"],
         ),

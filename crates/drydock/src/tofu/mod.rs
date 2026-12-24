@@ -66,6 +66,7 @@ pub struct Tofu<'a> {
     dir: PathBuf,
     state: PathBuf,
     inputs: Inputs<'a>,
+    targets: &'static [&'static str],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +161,10 @@ impl Summary {
 // The instance's address in the recipe's `main.tf`.
 const MACHINE: &str = "vultr_instance.server";
 
+/// The resources `main.tf` itself defines, the server's own part: the instance and the key it
+/// joins the tailnet with. The apps' addresses are other files' resources.
+pub const SERVER_OWN: [&str; 2] = [MACHINE, "tailscale_tailnet_key.join"];
+
 // The description's sensitive output holding the token that runs the tunnel.
 const RUN_TOKEN: &str = "tunnel_run_token";
 
@@ -223,8 +228,10 @@ fn read(stdout: &[u8]) -> (Summary, Vec<Diagnostic>) {
 // - `apply_complete`: an address, a time and the object's id (an id names an object, as in the
 //   state's own address list; no attribute value is in it).
 // - `change_summary`: the counts of added, changed and destroyed objects.
-// - `diagnostic`: "Error: <summary>"; the detail and the snippet, which can quote configuration
-//   values, are other fields. The summary is what a failed step's own text already shows.
+// - `diagnostic`: "Error: <summary>", for an error only (a warning, such as a targeted apply's
+//   "Applied changes may be incomplete", is not a step's output); the detail and the snippet,
+//   which can quote configuration values, are other fields. The summary is what a failed
+//   step's own text already shows.
 // Left out, so that a new kind says nothing until it is judged: `outputs` (its value field can
 // hold the tunnel's run token), `version`, `log`, `planned_change`, `resource_drift`, `refresh_*`,
 // `provision_*`, `test_*`.
@@ -242,7 +249,10 @@ fn said(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| message["type"].as_str().is_some_and(|k| SAID.contains(&k)))
+        .filter(|message| {
+            message["type"].as_str().is_some_and(|k| SAID.contains(&k))
+                && (message["type"] != "diagnostic" || message["diagnostic"]["severity"] == "error")
+        })
         .filter_map(|message| message["@message"].as_str().map(str::to_owned))
         .collect()
 }
@@ -308,7 +318,15 @@ impl<'a> Tofu<'a> {
             dir,
             state,
             inputs,
+            targets: &[],
         }
+    }
+
+    /// Limits the plans and the plans kept for an apply to the objects at `targets`, as
+    /// OpenTofu's `-target`; what they depend on is planned with them.
+    pub fn only(mut self, targets: &'static [&'static str]) -> Self {
+        self.targets = targets;
+        self
     }
 
     /// Fetches the providers the description names. It reads no account.
@@ -381,13 +399,29 @@ impl<'a> Tofu<'a> {
         judge(what, &self.runner.run(cmd)?)
     }
 
-    /// What applying, or destroying, would change; reads the accounts, changes nothing.
-    pub fn plan(&self, mode: Mode) -> Result<Summary> {
+    // `tofu plan` for `mode`, limited to `targets`, and `tail` after them.
+    fn plan_cmd(&self, mode: Mode, targets: &[&str], tail: &[&str]) -> Result<Cmd> {
         let mut args = vec!["plan", "-json", "-input=false", "-no-color"];
         if mode == Mode::Destroy {
             args.push("-destroy");
         }
-        self.run_json("plan", self.stated(&args, true, &[])?)
+        let cmd = targets
+            .iter()
+            .fold(self.stated(&args, true, &[])?, |cmd, target| {
+                cmd.arg(format!("-target={target}"))
+            });
+        Ok(cmd.args(tail))
+    }
+
+    /// What applying, or destroying, would change; reads the accounts, changes nothing.
+    pub fn plan(&self, mode: Mode) -> Result<Summary> {
+        self.run_json("plan", self.plan_cmd(mode, self.targets, &[])?)
+    }
+
+    /// What applying would change in the whole description, whatever `only` limited this to;
+    /// reads the accounts, changes nothing.
+    pub fn plan_everything(&self) -> Result<Summary> {
+        self.run_json("plan", self.plan_cmd(Mode::Apply, &[], &[])?)
     }
 
     /// The same plan as `plan(mode)`, kept in a file beside the state for `apply`.
@@ -400,11 +434,7 @@ impl<'a> Tofu<'a> {
                 .map_err(|e| Error::failure(format!("{}: {e}", dir.display())))?;
         }
         let out = format!("-out={}", self.plan_file().display());
-        let mut args = vec!["plan", "-json", "-input=false", "-no-color"];
-        if mode == Mode::Destroy {
-            args.push("-destroy");
-        }
-        self.run_json("plan", self.stated(&args, true, &[&out])?)
+        self.run_json("plan", self.plan_cmd(mode, self.targets, &[&out])?)
     }
 
     // In the server's folder, beside the state, and removed with the folder.

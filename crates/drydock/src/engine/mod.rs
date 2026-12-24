@@ -6,6 +6,7 @@
 //! again and refuses a plan that is not the one shown.
 
 mod app;
+mod apply;
 mod destroy;
 mod git;
 mod install;
@@ -18,6 +19,7 @@ mod service;
 mod storage;
 pub(crate) mod toolchain;
 mod volume;
+mod vultr;
 
 pub mod event;
 pub mod plan;
@@ -34,13 +36,12 @@ use drydock_core::types::{
 
 use crate::cloudflare::{self, Credential, Zones};
 use crate::model::{App, ServerFile, ServerLists, Settings};
-use crate::op::server::login_key_title;
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
-use crate::store::{ServerRow, StateFile, Store, Want, Write};
-use crate::tofu::address::Addresses;
+use crate::store::{ServerRow, Store, Want, Write};
+use crate::tofu::address::{Addresses, describe, first_address};
 use crate::tofu::machine::{Machine, inputs};
-use crate::tofu::{self, Inputs, Mode, Summary, Tofu};
+use crate::tofu::{self, Inputs, Mode, SERVER_OWN, Summary, Tofu};
 use crate::toolchain_pin::MainPin;
 use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
@@ -93,6 +94,10 @@ pub enum Action {
     },
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
+    /// Brings a server drydock made up to date with this drydock's recipe, in place: OpenTofu
+    /// applies what differs in the server's own resources, never the apps' addresses, and a plan
+    /// that would make or replace the machine is refused.
+    Update { name: ServerName },
     /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
     /// given, replace the lists kept on the server.
     Toolchain {
@@ -106,7 +111,9 @@ impl Action {
     /// The server the action is about.
     pub fn name(&self) -> &ServerName {
         match self {
-            Action::New { name, .. } | Action::Destroy { name, .. } => name,
+            Action::New { name, .. } | Action::Destroy { name, .. } | Action::Update { name } => {
+                name
+            }
             Action::AddApp { server, .. }
             | Action::RemoveApp { server, .. }
             | Action::Toolchain { server, .. } => server,
@@ -368,6 +375,14 @@ impl<'a> Engine<'a> {
         match action {
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
+            // An update with nothing to change has a plan of no steps and nothing to run;
+            // run_steps needs a record row last and must not see an empty plan.
+            Action::Update { .. } if shown.steps.is_empty() => {
+                emit(Event::Finished {
+                    ending: Ending::Done,
+                });
+                Ok(Ending::Done)
+            }
             _ => self.run_steps(action, shown, emit, stop),
         }
     }
@@ -585,8 +600,23 @@ impl<'a> Engine<'a> {
         // Before the folder is taken: a made server is refused with nothing on disk changed.
         if matches!(action, Action::New { .. }) && row.as_ref().is_some_and(|r| !r.record.making) {
             return Err(Error::failure(format!(
-                "server {name} already exists: change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
+                "server {name} already exists: bring it up to date with drydock server update {name}, change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
             )));
+        }
+        if matches!(action, Action::Update { .. }) {
+            match &row {
+                None => {
+                    return Err(Error::failure(format!(
+                        "1Password holds no server named {name}: drydock server new {name} makes it"
+                    )));
+                }
+                Some(row) if row.record.making => {
+                    return Err(Error::failure(format!(
+                        "server {name} is not finished: run the same drydock server new {name} again, with the same flags, to finish it"
+                    )));
+                }
+                Some(_) => {}
+            }
         }
         let others = snapshot
             .servers
@@ -666,7 +696,12 @@ impl<'a> Engine<'a> {
         // The apps' addresses are in every plan, for OpenTofu would plan to destroy what an
         // earlier run made if a run left them out.
         let credential = self.credential_of(&p.record.apps)?;
-        self.tofu_over(lock, p, inputs, &p.record.apps, credential)
+        let tofu = self.tofu_over(lock, p, inputs, &p.record.apps, credential)?;
+        // An update applies the server's own part and leaves the addresses to the app actions.
+        Ok(match action {
+            Action::Update { .. } => tofu.only(&SERVER_OWN),
+            _ => tofu,
+        })
     }
 
     fn machine_inputs(&self, p: &Prepared, name: &ServerName) -> Result<Inputs<'a>> {
@@ -733,6 +768,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, bool, Option<GitIdentity>)> {
         let name = action.name();
         let destroy = matches!(action, Action::Destroy { .. });
+        let update = matches!(action, Action::Update { .. });
         // A destroy lists the vault for the server's login keys, whatever its record holds.
         let keys = if destroy {
             self.need_op()?.login_keys_of(name)?
@@ -756,6 +792,25 @@ impl<'a> Engine<'a> {
         } else {
             tofu.plan(mode)?
         };
+        // Straight after the plan, for server new's message below is not for an update.
+        if update && changes.machine_made {
+            return Err(Error::failure(format!(
+                "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
+            )));
+        }
+        // The apps' addresses are not applied by an update, so it only says when one differs.
+        let address = if update {
+            first_address(&tofu.plan_everything()?).map(|r| describe(&r.addr))
+        } else {
+            None
+        };
+        if changes.is_empty()
+            && let Some(addr) = &address
+        {
+            return Err(Error::failure(format!(
+                "nothing of server {name} itself differs; {addr}, an app's address, does: run the add or the remove of the app it belongs to again"
+            )));
+        }
         if !destroy && held && changes.machine_made {
             // A machine that answered a login is the server's: `server new` never replaces it.
             if p.record.host_key.is_some() {
@@ -765,11 +820,19 @@ impl<'a> Engine<'a> {
             }
             self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
         }
-        let what = if destroy { "Remove" } else { "New" };
+        let what = match action {
+            Action::Destroy { .. } => "Remove",
+            Action::Update { .. } => "Update",
+            _ => "New",
+        };
         let title = format!(
             "{what} server {name} ({}, {})",
             p.record.region, p.record.size
         );
+        if update && changes.is_empty() {
+            let steps = Vec::new();
+            return Ok((Plan { title, steps }, false, None));
+        }
         let step = |account, verb, target: String, undo| Step {
             account,
             verb,
@@ -793,13 +856,23 @@ impl<'a> Engine<'a> {
             &changes
         };
         if !own.is_empty() {
-            let verb = if destroy { Verb::Remove } else { own.verb() };
+            let verb = match (destroy, update) {
+                (true, _) => Verb::Remove,
+                (_, true) => Verb::Change,
+                _ => own.verb(),
+            };
             // A server the store holds before this step is not undone by destroying it; a
             // leftover is stored first, so the plan after it words this step as the one before.
             let undo = (!destroy && p.row.is_none() && p.left.is_none())
                 .then(|| format!("drydock server destroy {name}"));
             let target = server_counts(name, own);
-            steps.push(step(Account::Vultr, verb, target, undo));
+            let mut row = step(Account::Vultr, verb, target, undo);
+            row.footnote = address.map(|addr| {
+                format!(
+                    "{addr}, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
+                )
+            });
+            steps.push(row);
         }
         if destroy {
             let machine = format!("{MACHINE}{name}");
@@ -808,7 +881,7 @@ impl<'a> Engine<'a> {
                 let key = format!("{SSH_KEY}{app}");
                 steps.push(step(Account::OnePassword, Verb::Remove, key, None));
             }
-        } else {
+        } else if !update {
             let log_in = if known {
                 format!("{ADMIN_LOGIN} (host key known)")
             } else {
@@ -831,7 +904,7 @@ impl<'a> Engine<'a> {
         steps.extend(attached);
         steps.extend(volume.last);
         let mut git = None;
-        if !destroy {
+        if !destroy && !update {
             let lists = toolchain::listed(&ServerLists::default(), action);
             git = GitIdentity::of(self.runner, &toolchain::switched_profiles(&lists))?;
             steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
@@ -845,161 +918,5 @@ impl<'a> Engine<'a> {
             None,
         ));
         Ok((Plan { title, steps }, changes.machine_made, git))
-    }
-
-    // A machine no state holds is one the account may still hold (a creation cut after Vultr made
-    // it leaves a state with the tailnet key and no instance): a creation would make a second
-    // beside it, and a destroy would forget the row, the one record of it.
-    fn refuse_a_server_vultr_holds(
-        &self,
-        name: &ServerName,
-        destroy: bool,
-        keys: &BTreeSet<AppName>,
-    ) -> Result<()> {
-        let key = self.item.field("vultr api key")?;
-        let held = Vendors::new(self.runner).vultr_servers_labelled(key, name.as_str())?;
-        if held.is_empty() {
-            return Ok(());
-        }
-        let ids = held.join(", ");
-        Err(Error::failure(if destroy {
-            let items: Vec<String> = [format!("\"server {name}\"")]
-                .into_iter()
-                .chain(
-                    keys.iter()
-                        .map(|app| format!("\"{}\"", login_key_title(name, app))),
-                )
-                .collect();
-            format!(
-                "Vultr holds a server labelled {name} (id {ids}), and no state, in 1Password or in the folder, holds it: nothing was deleted. If it is another vault's and in use, finish this vault's destroy by hand: delete the items {} from vault {} in 1Password, and remove {name} in Tailscale's console only if no machine in use is named so. If nothing uses it, remove it in Vultr, then run this again",
-                items.join(", "),
-                self.item.vault()
-            )
-        } else {
-            format!(
-                "Vultr already holds a server labelled {name} (id {ids}), and no state, in 1Password or in the folder, holds it: it may be another vault's, left by a run, or made by hand. Choose another name, or remove it in Vultr if nothing uses it, then run again"
-            )
-        }))
-    }
-
-    // A region or size a person gave for a new server is one Vultr sells: told here in a sentence,
-    // not by OpenTofu failing later. What the settings default to is not asked.
-    fn refuse_an_id_vultr_lacks(&self, action: &Action, record: &ServerFile) -> Result<()> {
-        let Action::New { region, size, .. } = action else {
-            return Ok(());
-        };
-        let key = self.item.field("vultr api key")?;
-        let vendors = Vendors::new(self.runner);
-        if let Some(region) = region {
-            vendors.vultr_region(key, region.as_str())?;
-        }
-        if let Some(size) = size {
-            vendors.vultr_size(key, record.region.as_str(), size.as_str())?;
-        }
-        Ok(())
-    }
-
-    // Stores the folder's state with the record, and removes the folder once the store holds it.
-    // When the store refuses the write, the folder stays, and the error says so.
-    fn store_folder(&self, p: &mut Prepared, name: &ServerName) -> Result<()> {
-        let dir = p
-            .dir
-            .take()
-            .expect("the folder is held until its first write");
-        let folder = dir.folder().to_owned();
-        let write = Write {
-            server: name.clone(),
-            record: p.record.clone(),
-            state: dir.state()?,
-        };
-        dir.write_through(self.store, write).map_err(|e| {
-            Error::failure(format!(
-                "{}; the state stays in {}: run the same command again",
-                e.message,
-                folder.display()
-            ))
-        })
-    }
-
-    // A plan that makes a machine voids the key and the device the record holds, for they belong
-    // to a machine the state no longer holds: the record in the folder is cleared of them before
-    // the apply, so a crash after the apply leaves no old key to refuse the new machine with, nor
-    // the id of a machine already removed. A plan that leaves the machine as it is keeps them.
-    fn apply(
-        &self,
-        p: &mut Prepared,
-        tofu: &Tofu,
-        action: &Action,
-        renewed: bool,
-        step: usize,
-        emit: &mut dyn FnMut(Event),
-    ) -> Result<()> {
-        if renewed {
-            p.record.host_key = None;
-            p.record.device_id = None;
-        }
-        p.dir().put_record(&p.record)?;
-        let mut said = Vec::new();
-        let applied = tofu.apply(&mut said);
-        // `tofu` has ended, so its lines come now, together, not while it ran.
-        for event in Event::output(step, said) {
-            emit(event);
-        }
-        // A failed read is no token: the run then says there is none.
-        if applied.is_ok() && matches!(action, Action::AddApp { .. }) && any_public(&p.record.apps)
-        {
-            p.run_token = tofu.run_token().ok().flatten();
-        }
-        // The state OpenTofu wrote is stored, whether or not it succeeded; but a destroy that
-        // succeeded has nothing worth storing, for its end forgets the server.
-        let destroyed = matches!(action, Action::Destroy { .. }) && applied.is_ok();
-        let stored = if destroyed {
-            Ok(())
-        } else {
-            self.store_applied(p, action.name())
-        };
-        match (applied, stored) {
-            (Ok(_), stored) => stored,
-            (Err(e), Ok(())) => Err(e),
-            (Err(e), Err(more)) => Err(Error::failure(format!("{}; {}", e.message, more.message))),
-        }
-    }
-
-    // Stores the folder's state when the store does not hold those bytes: a new server's, or one
-    // the apply moved on or rewrote. A failed apply that wrote no state stores nothing.
-    fn store_applied(&self, p: &mut Prepared, name: &ServerName) -> Result<()> {
-        let held = p
-            .row
-            .as_ref()
-            .and_then(|row| row.state.as_ref())
-            .map(StateFile::bytes);
-        let newer = p
-            .dir()
-            .state()?
-            .is_some_and(|state| held != Some(state.bytes()));
-        if newer {
-            self.store_folder(p, name)
-        } else {
-            Ok(())
-        }
-    }
-
-    // The machine answers a login; the host key it was trusted by and the device the wait found
-    // are recorded once it has, for only then is the machine known to be this server's.
-    fn log_in_and_record(&self, p: &mut Prepared, name: &ServerName) -> Result<()> {
-        let host = format!("{name}.{}", p.settings.tailnet);
-        let pinned = p.record.host_key.clone();
-        let seen = self.wait_for_login(name, &host, pinned.as_ref())?;
-        let stored = p.row.as_ref().and_then(|row| row.record.device_id.as_ref());
-        let device_changed = p.record.device_id.as_ref() != stored;
-        if pinned.as_ref() != Some(&seen) || device_changed {
-            p.record.host_key = Some(seen);
-            self.store.write(Write {
-                server: name.clone(),
-                record: p.record.clone(),
-                state: None,
-            })?;
-        }
-        Ok(())
     }
 }

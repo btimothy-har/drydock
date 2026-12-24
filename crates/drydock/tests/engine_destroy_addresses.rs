@@ -189,6 +189,13 @@ fn a_destroy_applies_once_for_the_services_the_cloudflare_objects_and_the_machin
         "{deleted:?}"
     );
     assert_eq!(deleted.len(), 3, "the two keys, then the server's item");
+    let args = world.recorded("tofu-args");
+    assert!(
+        args.lines()
+            .filter(|l| l.starts_with("plan "))
+            .all(|l| !l.contains("-target=")),
+        "a destroy's plan is of the whole description: {args}"
+    );
 }
 
 #[test]
