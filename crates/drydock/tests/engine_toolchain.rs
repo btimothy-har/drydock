@@ -318,7 +318,7 @@ fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_wa
             "a file a person edited",
             Some(r#"{"profiles":["development"]}"#),
             vec![],
-            "Change toolchain: base, private, development · versions from 17 Dec (230c98df → 227c09ce)",
+            "Change toolchain: base, private, development · versions from 17 Dec (844dcb61 → e263e261)",
         ),
         (
             "no file",
