@@ -62,7 +62,9 @@ plan)
     [ -e "$d/plan-action" ] && act=$(cat "$d/plan-action")
     # `show` is given no state: the plan file carries what it held.
     echo "$act ${ask:-0} $region $kind ${size:-0} ${on:--} ${attach:--}" >"$out"
-    echo "{\"type\":\"planned_change\",\"change\":{\"resource\":{\"addr\":\"vultr_block_storage.volume\"},\"action\":\"$act\"}}"
+    # `plan -json` spells it `noop`; only `show -json` says `no-op`.
+    [ "$act" = no-op ] && said=noop || said=$act
+    echo "{\"type\":\"planned_change\",\"change\":{\"resource\":{\"addr\":\"vultr_block_storage.volume\"},\"action\":\"$said\"}}"
     echo '{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}' ;;
 show)
     read -r act ask region kind size on to <"$last"
