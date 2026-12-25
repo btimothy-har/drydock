@@ -162,6 +162,22 @@ config=$(sshd) || fail "private with forwards evaluates: $(tail -5 "$dir/err")"
 grep -qxF "PermitOpen localhost:* 127.0.0.1:* [::1]:* db.example.com:5432 192.0.2.9:*" <<<"$config" ||
   fail "forwards add to the Mac's own ports: $config"
 
+# base: a Mac cleans its Nix store each week, by the tree's own script, with no option given that
+# could remove a generation; a server has no such job.
+values '{}'
+# shellcheck disable=SC2016 # a Nix expression
+job=$(cfg aarch64-darwin config.launchd.agents.drydock-store-clean-up 'a: {
+  inherit (a) enable;
+  time = a.config.StartCalendarInterval;
+  args = map (s: builtins.unsafeDiscardStringContext s) a.config.ProgramArguments; }') ||
+  fail "the weekly clean-up evaluates: $(tail -5 "$dir/err")"
+jq -e '.enable and (.time | tojson | test("\"Weekday\":0"))
+  and (.args | length == 4 and .[0] == "/bin/bash" and (.[1] | test("^/nix/store/[^/]*store-clean-up.sh$"))
+    and .[2:] == ["/home/check/.local/state/drydock/store", "/nix/var/nix/profiles/default/bin"])' \
+  <<<"$job" >/dev/null || fail "a Mac cleans its store once a week: $job"
+[ "$(cfg x86_64-linux config.launchd.agents 'a: a ? drydock-store-clean-up')" = false ] ||
+  fail "a server has no weekly clean-up"
+
 # private adds nothing on Linux, set or not.
 values '{}'
 base=$(drv x86_64-linux) || fail "the default evaluates"

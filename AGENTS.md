@@ -9,7 +9,7 @@ drydock deploys virtual machines and the apps on them as a personal cloud: priva
 - `crates/drydock-server/`: the program that runs on a server
 - `recipe/`: OpenTofu for a server (`recipe/server/`, with its cloud-init template) and for a volume (`recipe/volume/`), each with its own tests
 - `server/`: what a server is built from: a Nix flake (`flake.nix`), `home/`, `units/` and `setup.sh`. `server/drydock-core/` and `server/drydock-server/` link to the crates
-- `toolchain/`: the Nix tree drydock puts on a machine for its account's tools: `flake.nix`, the profiles under `profiles/`, what two profiles share under `shared/`, `machine/values.json` (what a machine is given) and `toolchain.sh`, which switches to it and removes old generations
+- `toolchain/`: the Nix tree drydock puts on a machine for its account's tools: `flake.nix`, the profiles under `profiles/`, what two profiles share and the script a Mac runs each week to clean its Nix store under `shared/`, `machine/values.json` (what a machine is given) and `toolchain.sh`, which switches to it and removes old generations
 - `dev/`: the repository's own checks and their tests, and `dev/build-server.sh`
 - `install.sh`: installs the released Mac program, with its test in `dev/tests/install/run.sh`
 - `.github/workflows/`: CI, and the release build (`release.yml`)
@@ -51,6 +51,7 @@ dev/tests/check-flake-age/run.sh
 dev/tests/check-pin-update/run.sh
 dev/tests/update-flake-lock/run.sh
 dev/tests/toolchain/run.sh                    # toolchain.sh against stand-in nix, nix-store and uname
+dev/tests/toolchain/store-clean-up.sh         # the weekly clean-up of a Mac's Nix store against stand-in Nix programs
 dev/check-crate-age.sh crates/<crate>/Cargo.lock
 dev/check-flake-age.sh                        # a Nix input under 3 days old (1 for nixpkgs-agents), or server/ and toolchain/ locks that differ
 shellcheck -x -P SCRIPTDIR <each script: install.sh, and those under dev/, recipe/, server/, toolchain/ and crates/drydock-server/tests/container/>

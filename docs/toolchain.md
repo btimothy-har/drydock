@@ -6,7 +6,7 @@ A toolchain is the set of tools and settings drydock gives the account you work 
 
 | Profile | Everywhere | On a Mac, also |
 |---|---|---|
-| `base`, always on | git with plain defaults and no name or email, delta; gh, op, curl, jq, ripgrep, fd, fzf, bat, tree, htop, zoxide, tldr, wget, ssh-copy-id; bash and zsh set up, with your login shell left as it is | Nix before Homebrew on the `PATH`; OpenTofu, which drydock needs |
+| `base`, always on | git with plain defaults and no name or email, delta; gh, op, curl, jq, ripgrep, fd, fzf, bat, tree, htop, zoxide, tldr, wget, ssh-copy-id; bash and zsh set up, with your login shell left as it is | Nix before Homebrew on the `PATH`; OpenTofu, which drydock needs; a weekly [clean-up of the Nix store](#cleaning-the-nix-store) |
 | `identity` | your name and email in git, taken from the Mac you run drydock on: see [your name and email in git](#your-name-and-email-in-git) | |
 | `runtime` | node with pnpm as `npm`, bun, uv, podman, podman-compose, git-lfs. npm, pnpm, bun, `uv tool`, `uvx` and `uv pip` install nothing released less than 5 days ago; uv's project commands have no such limit | |
 | `development` | everything in `runtime`, and go, rust, ruby, gnupg, tlaplus, universal-ctags, overmind. cargo, go and gem have no release-age limit | cmake, ninja, act, actionlint |
@@ -112,3 +112,16 @@ drydock keeps `address`, `port` and `forwards` when it writes the file, and neve
 ## Old versions
 
 Each time drydock installs or changes a toolchain, it keeps the current version, and the one before it for 30 days from the switch. It removes the other versions older than 30 days, along with the files only they used, and the links of old versions whose files are already gone. It never touches another account's files. If the removal fails, the switch still counts as done, and drydock shows the warning, with the last lines of what went wrong, as notes of the run.
+
+### Cleaning the Nix store
+
+Some files were never part of a version: what `nix build`, `nix run` and `nix develop` fetched or built, and the build recipes Nix writes each time it works out a toolchain. The rule above never reaches them. On your Mac, `base` therefore runs Nix's own `nix-collect-garbage` every Sunday at 04:30, or when the Mac next wakes if it was asleep then. A Mac that was shut down waits for the next Sunday.
+
+It deletes only what nothing uses. Every version of your toolchain or of any other Nix profile stays, and so does what a `result` link points to, what a running build uses, what a program has open, and the tools of an open `nix develop`.
+
+You can lose:
+
+- the tools of a `nix develop` or `nix shell` you have left, what `nix run` fetched, and builds made with `--no-link`. Nix downloads or builds them again the next time you use them, so they aren't there if you are offline. To keep a dev shell's tools, open it with `nix develop --profile <a file name>`
+- tools you aren't running at that moment in a shell that macOS itself supplies, such as `nix shell` or `nix develop -c zsh` with `/bin/zsh`: macOS hides what such a shell uses. Leave it and open it again
+
+The last run's log is `~/.local/state/drydock/store/clean-up.log`. If a run fails, nothing else changes, and the next one tries again. A server has no such clean-up.
