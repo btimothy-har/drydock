@@ -29,7 +29,7 @@ const NAMES: [&str; 7] = [
     "Cargo.toml",
     "Cargo.lock",
 ];
-const EXTENSIONS: [&str; 4] = ["rs", "nix", "service", "json"];
+const EXTENSIONS: [&str; 5] = ["rs", "nix", "service", "timer", "json"];
 
 #[derive(Debug)]
 pub struct Entry {

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Switches the toolchain of the account running it to what this tree describes, then removes
-# its generations older than 30 days and the store paths only they held.
+# its generations older than 30 days and the store paths only they held. On a server it also sets
+# up the weekly clean-up of the store, with sudo.
 # Reads HOME, USER (Home Manager needs it), PATH (for the base system's tools) and, when set,
 # XDG_STATE_HOME, which moves the folder of the account's Nix profiles, and NIX_STATE_DIR, which
 # moves Nix's own. DRYDOCK_NIX, an absolute path, says where nix is, for a test.
@@ -91,3 +92,22 @@ if ! clean_up 2>"$work/clean-up.err"; then
     tail -n 3 "$work/clean-up.err" | sed 's/^/toolchain.sh: warning: /'
   } >&2
 fi
+
+# A server cleans its whole store once a week, as root: what drydock's other accounts and the apps
+# leave behind is not this account's to remove. A Mac's own job comes with base.nix.
+case $system in *-linux)
+  # shellcheck disable=SC2016 # root's sh expands these
+  if ! sudo -n sh -c 'set -e
+    umask 022
+    install -d -m 0755 /usr/local/lib/drydock-store
+    install -m 0644 "$1/store-clean-up.sh" /usr/local/lib/drydock-store/
+    install -m 0644 "$1/drydock-store-clean-up.service" "$1/drydock-store-clean-up.timer" /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl --quiet enable drydock-store-clean-up.timer
+    systemctl restart drydock-store-clean-up.timer' sh "$tree/server" 2>"$work/server.err"; then
+    {
+      echo "toolchain.sh: warning: setting up the weekly clean-up of the Nix store failed; the switch is done"
+      tail -n 3 "$work/server.err" | sed 's/^/toolchain.sh: warning: /'
+    } >&2
+  fi ;;
+esac

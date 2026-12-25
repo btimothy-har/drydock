@@ -53,3 +53,6 @@ jobs:
           EOF
           nix build --no-update-lock-file --out-link /tmp/all-profiles \
             "path:/tmp/all#homeConfigurations.\"toolchain@x86_64-linux\".activationPackage"
+      # Last: it deletes what nothing uses from the runner's own store.
+      - name: A server's weekly clean-up, with real Nix and systemd
+        run: sudo --preserve-env=CI dev/tests/toolchain/server-store.sh

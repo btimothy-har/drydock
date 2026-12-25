@@ -1,0 +1,12 @@
+[Unit]
+Description=Clean the Nix store of old versions and of what nothing uses
+
+[Service]
+Type=oneshot
+# The lock of drydock's own stage, build and apply, made private to root as they make it: none of
+# them runs beside the collector.
+UMask=0077
+RuntimeDirectory=drydock-store-clean-up
+ExecStart=/usr/bin/flock -o -w 3600 /run/drydock-stage.lock /bin/bash /usr/local/lib/drydock-store/store-clean-up.sh /run/drydock-store-clean-up /nix/var/nix/profiles
+Nice=19
+IOSchedulingClass=idle
