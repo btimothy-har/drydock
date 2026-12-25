@@ -85,9 +85,9 @@ in
     ${nixFirst}
   '';
 
-  # Once a week, a Mac's Nix store loses what nothing uses, and no generation. It runs Nix's own
-  # program, not Home Manager's nix.gc, which brings a second Nix. A calendar time the Mac slept
-  # through runs on wake.
+  # Once a week, a Mac loses toolchain versions older than 30 days and what nothing in its Nix
+  # store uses. It runs Nix's own programs, not Home Manager's nix.gc, which brings a second Nix.
+  # A calendar time the Mac slept through runs on wake.
   launchd.agents = lib.mkIf isDarwin {
     drydock-store-clean-up = {
       enable = true;

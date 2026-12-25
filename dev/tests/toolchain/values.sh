@@ -162,8 +162,7 @@ config=$(sshd) || fail "private with forwards evaluates: $(tail -5 "$dir/err")"
 grep -qxF "PermitOpen localhost:* 127.0.0.1:* [::1]:* db.example.com:5432 192.0.2.9:*" <<<"$config" ||
   fail "forwards add to the Mac's own ports: $config"
 
-# base: a Mac cleans its Nix store each week, by the tree's own script, with no option given that
-# could remove a generation; a server has no such job.
+# base: a Mac cleans its Nix store each week, by the tree's own script; a server has no such job.
 values '{}'
 # shellcheck disable=SC2016 # a Nix expression
 job=$(cfg aarch64-darwin config.launchd.agents.drydock-store-clean-up 'a: {
