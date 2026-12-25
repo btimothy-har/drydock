@@ -70,7 +70,7 @@ drydock toolchain test1 --profile development
 - The plan says what changes: `install` the first time, `change` with the old and new versions, or `check … (unchanged)`, when nothing on the server changes.
 - Neither a newer drydock nor a newer pin touches a server's toolchain until you run `drydock toolchain` for it.
 
-The toolchain goes on the `admin` account only, without sudo. It doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
+The toolchain goes on the `admin` account only. It uses sudo for one thing, to set up the weekly [clean-up of the Nix store](#cleaning-the-nix-store), and doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
 
 If `server new` fails at the toolchain, run the same `server new` again, with the same flags, to finish it. A `server new` gives the server the lists of its own flags, which are kept nowhere before its toolchain step. Once the toolchain is switched, a run again leaves it as it is, whatever lists you give. Change them with `drydock toolchain`.
 
@@ -115,6 +115,8 @@ Each time drydock installs or changes a toolchain, it keeps the current version,
 
 ### Cleaning the Nix store
 
+#### On your Mac
+
 On your Mac, `base` cleans the Nix store every Sunday at 04:30, or when the Mac next wakes if it was asleep then. A Mac that was shut down waits for the next Sunday.
 
 It first applies the 30-day rule above to your own Nix profile as well as to Home Manager's versions: each switch adds a version to both, and each keeps nearly all the other's files. The current version always stays, and so does the one before it for 30 days from the switch. If you installed something with `nix profile` yourself, its old versions follow the same rule; what is installed now stays. The system's own profile is never touched.
@@ -128,4 +130,19 @@ You can lose:
 
 macOS lets only you change an app signed by a registered developer, such as Ghostty, so the job leaves an old one in the store. If an earlier clean-up stopped partway at such an app, the job stops there too, and its log says `Operation not permitted`. To clear old apps, run `sudo nix-collect-garbage` in your terminal once, and let the terminal change apps if macOS asks.
 
-The last run's log is `~/.local/state/drydock/store/clean-up.log`. If a run fails, nothing else changes, and the next one tries again. A server has no such clean-up.
+The last run's log is `~/.local/state/drydock/store/clean-up.log`. If a run fails, nothing else changes, and the next one tries again.
+
+#### On a server
+
+A server cleans its store every Sunday at about 04:30, in its own time zone, or after its next start if it was off then. It removes versions older than 30 days by the same rule, from the toolchain of `admin`, from drydock's own account and from the container tools the apps share. Then it runs `nix-collect-garbage` for the whole server.
+
+What running programs and containers use stays, and so does a store path that a running program was started with, or that is named in a unit file in an app's `~/.config/systemd/user`. A store path that an app names anywhere else, such as in a script, isn't kept: use the programs on its `PATH`, or give it a root with `nix build --out-link`.
+
+While it runs, a drydock command that changes the server stops and says another run holds it: run the command again a few minutes later.
+
+`drydock server new` sets the clean-up up on a new server, and `drydock toolchain <server>` on an older one. If that step fails, the toolchain is still switched, and drydock shows a warning. To see the last run, or to run it now:
+
+```sh
+ssh admin@<server> journalctl -u drydock-store-clean-up
+ssh admin@<server> sudo systemctl start drydock-store-clean-up
+```

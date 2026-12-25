@@ -1,0 +1,11 @@
+[Unit]
+Description=Clean the Nix store once a week
+
+[Timer]
+OnCalendar=Sun 04:30
+RandomizedDelaySec=30min
+# A server that was off at the time runs it after its next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

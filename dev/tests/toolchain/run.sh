@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs toolchain/toolchain.sh with stand-ins for nix, nix-store and uname. No real store is touched.
+# Runs toolchain/toolchain.sh with stand-ins for nix, nix-store, uname and sudo. No real store is
+# touched, and nothing runs as root.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -57,7 +58,16 @@ cat >"$dir/bin/uname" <<'EOF'
 #!/bin/sh
 echo "$FAKE_UNAME"
 EOF
-chmod +x "$dir/nix/nix" "$dir/nix/nix-store" "$dir/bin/uname"
+# What sudo is asked to run, without the script's text; the files it would install are there.
+cat >"$dir/bin/sudo" <<'EOF'
+#!/bin/sh
+d=${0%/*}/..
+[ -f "$6/store-clean-up.sh" ] && [ -f "$6/drydock-store-clean-up.service" ] &&
+  [ -f "$6/drydock-store-clean-up.timer" ] || exit 9
+echo "$1 $2 $3 $5 $6" >>"$d/sudo-calls"
+[ -z "${FAKE_SUDO:-}" ] || { echo "sudo: a password is required" >&2; exit "$FAKE_SUDO"; }
+EOF
+chmod +x "$dir/nix/nix" "$dir/nix/nix-store" "$dir/bin/uname" "$dir/bin/sudo"
 
 failures=0
 fail() {
@@ -79,11 +89,11 @@ delete() { printf '%s' "$dir/nix/nix $nix_flags [store] [delete] [--stdin]"; pri
 
 # A fresh home with no profile folder, nothing dead, and every step succeeding.
 fresh() {
-  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/closures" "$dir/referrers" "$dir/switch-env" "$dir/expired" \
+  rm -rf "$home" "$dir/xdg" "$dir/calls" "$dir/sudo-calls" "$dir/closures" "$dir/referrers" "$dir/switch-env" "$dir/expired" \
     "$dir/removes" "$dir"/says-*
   mkdir -p "$home" "$dir/closures" "$dir/referrers"
   : >"$dir/dead"
-  unset FAKE_SWITCH FAKE_EXPIRE FAKE_DELETE FAKE_DEAD FAKE_REFERRERS FAKE_QUERY_FAILS xdg nixstate
+  unset FAKE_SWITCH FAKE_EXPIRE FAKE_DELETE FAKE_DEAD FAKE_REFERRERS FAKE_QUERY_FAILS FAKE_SUDO xdg nixstate
   nix_profiles=$default_profiles
 }
 # Sets a link's own time to N days ago; N may be a fraction.
@@ -136,7 +146,24 @@ for row in "Linux x86_64|x86_64-linux" "Linux aarch64|aarch64-linux" "Darwin arm
   [ "$code" = 0 ] || fail "${row%%|*} exits 0, not $code: $output"
   expect_quiet "${row%%|*}"
   expect_calls "${row%%|*}" "$(switch "${row##*|}")" "$expire"
+  # A server gets its weekly clean-up of the store, as root and without a question; a Mac has its own.
+  asked=$(cat "$dir/sudo-calls" 2>/dev/null || true)
+  case $row in Linux*) want="-n sh -c sh $tree/server" ;; *) want= ;; esac
+  [ "$asked" = "$want" ] || fail "${row%%|*} asks sudo for '$want': $asked"
 done
+
+# A server whose clean-up can't be set up has switched all the same, and says why.
+fresh
+export FAKE_SUDO=1
+run
+[ "$code" = 0 ] || fail "a failed set-up of the clean-up exits 0, not $code"
+[ "$output" = "toolchain.sh: warning: setting up the weekly clean-up of the Nix store failed; the switch is done
+toolchain.sh: warning: sudo: a password is required" ] || fail "a failed set-up of the clean-up warns: $output"
+# A failed switch sets nothing up.
+fresh
+export FAKE_SWITCH=1
+run
+[ ! -e "$dir/sudo-calls" ] || fail "a failed switch sets up no clean-up"
 
 fresh
 run "Darwin x86_64"
