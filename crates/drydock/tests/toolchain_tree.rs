@@ -36,6 +36,24 @@ fn name_at(root: &Path) -> String {
     name_of(&files).to_string()
 }
 
+// A script or file a profile reads, but the walk leaves out, would fail the switch on the machine.
+#[test]
+fn the_program_carries_every_file_of_the_toolchain_folder() {
+    let listed = Command::new("git")
+        .arg("-C")
+        .arg(repository().join("toolchain"))
+        .arg("ls-files")
+        .output()
+        .unwrap();
+    assert!(listed.status.success());
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    let mut tracked: Vec<&str> = listed.lines().collect();
+    tracked.sort_unstable();
+    let mut carried: Vec<&str> = files().iter().map(|file| file.path).collect();
+    carried.sort_unstable();
+    assert_eq!(carried, tracked);
+}
+
 #[test]
 fn the_tar_unpacks_to_the_toolchain_folder_under_the_name_the_program_gives_it() {
     let scratch = Scratch::new();

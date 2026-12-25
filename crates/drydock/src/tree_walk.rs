@@ -18,13 +18,14 @@ pub const LINKS: [&str; 5] = [
 ];
 
 // A tree holds source, locks, values and its scripts; a stray editor or system file is not part
-// of it, and must not change its name. `server/` holds no `toolchain.sh` and no JSON, so the
-// server tree's name does not depend on them.
-const NAMES: [&str; 6] = [
+// of it, and must not change its name. `server/` holds none of the toolchain's scripts and
+// no JSON, so the server tree's name does not depend on them.
+const NAMES: [&str; 7] = [
     "flake.nix",
     "flake.lock",
     "setup.sh",
     "toolchain.sh",
+    "store-clean-up.sh",
     "Cargo.toml",
     "Cargo.lock",
 ];

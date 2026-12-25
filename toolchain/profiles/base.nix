@@ -84,4 +84,27 @@ in
     typeset -U path
     ${nixFirst}
   '';
+
+  # Once a week, a Mac loses toolchain versions older than 30 days and what nothing in its Nix
+  # store uses. It runs Nix's own programs, not Home Manager's nix.gc, which brings a second Nix.
+  # A calendar time the Mac slept through runs on wake.
+  launchd.agents = lib.mkIf isDarwin {
+    drydock-store-clean-up = {
+      enable = true;
+      config = {
+        ProgramArguments = [
+          "/bin/bash"
+          "${../shared/store-clean-up.sh}"
+          "${config.home.homeDirectory}/.local/state/drydock/store"
+          "/nix/var/nix/profiles/default/bin"
+        ];
+        StartCalendarInterval = {
+          Weekday = 0;
+          Hour = 4;
+          Minute = 30;
+        };
+        ProcessType = "Background";
+      };
+    };
+  };
 }
