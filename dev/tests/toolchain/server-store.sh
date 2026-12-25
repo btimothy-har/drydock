@@ -21,7 +21,9 @@ fail() {
 }
 
 for account in admin drydock app-alpha; do
-  id "$account" >/dev/null 2>&1 || useradd -m -s /bin/bash "$account"
+  # The machine may have a group of this name already.
+  groupadd -f "$account"
+  id "$account" >/dev/null 2>&1 || useradd -m -g "$account" -s /bin/bash "$account"
 done
 echo 'admin ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-admin
 as() { # account command...
