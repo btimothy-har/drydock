@@ -44,10 +44,14 @@ in
         nerd-fonts.monaspace
         nerd-fonts.fira-code
         nerd-fonts.geist-mono
-        nerd-fonts.iosevka
+        iosevka-bin
         nerd-fonts.symbols-only
         nerd-fonts.victor-mono
         nerd-fonts._0xproto
+        nerd-fonts.atkynson-mono
+        nerd-fonts.intone-mono
+        nerd-fonts.blex-mono
+        nerd-fonts.departure-mono
         cascadia-code
         source-code-pro
         maple-mono.NF
