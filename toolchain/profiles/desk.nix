@@ -47,6 +47,7 @@ in
         nerd-fonts.iosevka
         nerd-fonts.symbols-only
         nerd-fonts.victor-mono
+        nerd-fonts._0xproto
         cascadia-code
         source-code-pro
         maple-mono.NF
@@ -583,14 +584,10 @@ in
     text = ''
       config-file = ?~/.config/ghostty/theme
 
-      font-family = VictorMono Nerd Font Mono
-      font-family-bold = VictorMono Nerd Font Mono
-      font-family-italic = VictorMono Nerd Font Mono
-      font-family-bold-italic = VictorMono Nerd Font Mono
-      font-style = SemiBold
-      font-style-bold = Bold
-      font-style-italic = Bold
-      font-style-bold-italic = Bold
+      font-family = 0xProto Nerd Font Mono
+      font-family-bold = 0xProto Nerd Font Mono
+      font-family-italic = 0xProto Nerd Font Mono
+      font-family-bold-italic = 0xProto Nerd Font Mono
       font-size = 14
 
       window-padding-x = 10
