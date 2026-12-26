@@ -313,12 +313,13 @@ fn a_run_keeps_a_list_it_is_not_given_and_switches_only_when_a_list_changed() {
 
 #[test]
 fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_was_given() {
+    // The row's ids come from the markers the switch leaves and holds, as in the test above.
     let cases: [(&str, Option<&str>, Vec<Step>, &str); 2] = [
         (
             "a file a person edited",
             Some(r#"{"profiles":["development"]}"#),
             vec![],
-            "Change toolchain: base, private, development · versions from 17 Dec (36d186ba → b7517f68)",
+            "Change toolchain: base, private, development · versions from 17 Dec ({ids})",
         ),
         (
             "no file",
@@ -334,16 +335,18 @@ fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_wa
             Some(text) => apps.world.set("server-lists", text),
             None => apps.world.unset("server-lists"),
         }
+        let before = apps.world.recorded("marker");
 
-        let plan = apps.plan(&toolchain(None, None)).0.unwrap();
+        let went = apps.add(&toolchain(None, None));
 
-        let [rows @ .., switched] = plan.steps.as_slice() else {
-            panic!("{case}: {:?}", plan.steps);
+        let [rows @ .., switched] = went.plan.steps.as_slice() else {
+            panic!("{case}: {:?}", went.plan.steps);
         };
         assert_eq!(rows, first, "{case}");
+        let after = apps.world.recorded("marker");
         assert_eq!(
             format!("{:?} {}", switched.verb, switched.target),
-            switched_to,
+            switched_to.replace("{ids}", &ids(&before, &after)),
             "{case}"
         );
     }
