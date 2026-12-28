@@ -17,6 +17,7 @@ pub mod server_tree;
 pub mod ssh;
 pub mod store;
 pub mod tailscale;
+mod tailscale_pin;
 pub mod tofu;
 pub mod toolchain_pin;
 pub mod toolchain_tree;

@@ -87,7 +87,7 @@ pub(super) fn token_removal(app: &AppName) -> Step {
 }
 
 // How a step of the server's program is worded, as `kind: name`.
-pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
+pub(in crate::engine) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
     let (kind, name) = match (step.as_str(), app) {
         ("bundle", _) => ("program", "drydock-server"),
         ("tool", _) => ("command", "drydock-server"),

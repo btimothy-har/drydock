@@ -63,6 +63,14 @@ pub(crate) fn words<'w>(list: impl IntoIterator<Item = &'w str>) -> String {
     list.into_iter().collect::<Vec<_>>().join(", ")
 }
 
+/// What a switch of a server's toolchain is run with: the lists written there, what it is switched
+/// to, and git's name and email with the profile `identity`.
+pub(super) struct Switch {
+    lists: ServerLists,
+    wanted: Wanted,
+    git: Option<GitIdentity>,
+}
+
 // What the toolchain is switched to: the profiles, the values and the pin of the tree, why the
 // pin is not main's when it is not, and the names the marker holds once the switch ended well.
 pub(super) struct Wanted {
@@ -213,24 +221,45 @@ impl<'a> Engine<'a> {
         let server = action.name();
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
-        let (plan, login, lists, wanted, git) = self.toolchain_plan(&p, action)?;
+        let (plan, login, switch) = self.toolchain_plan(&p, action)?;
         refuse_unless_shown(&p, Some(&plan), shown)?;
         let mut c = Course::new(emit, stop);
-        // `asked` also ends the run once a step failed.
-        for (at, step) in plan.steps.iter().enumerate() {
-            if !c.asked() {
-                break;
+        self.switch_the_toolchain(server, &login, &switch, &plan.steps, 0, &mut c);
+        Ok(c.finish())
+    }
+
+    /// Runs the `steps` of a toolchain's plan, the first of which is row `first` of the plan
+    /// shown, until one fails or a stop is asked for.
+    pub(super) fn switch_the_toolchain(
+        &self,
+        server: &ServerName,
+        login: &Login,
+        switch: &Switch,
+        steps: &[Step],
+        first: usize,
+        c: &mut Course,
+    ) {
+        let Switch { lists, wanted, git } = switch;
+        for (n, step) in steps.iter().enumerate() {
+            let at = first + n;
+            if c.stopped() {
+                return;
             }
             let mut warnings = Vec::new();
-            let went = c.step(at, || match (step.verb, &git) {
-                (_, Some(git)) if step.records_git() => {
-                    git.set_on_server(self.runner, &Remote::new(&login), &self.git_scratch())
-                }
-                (Verb::Record, _) => Remote::new(&login).put_toolchain_lists(&lists),
-                (Verb::Check, _) => Ok(()),
-                _ => Remote::new(&login)
-                    .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
-                    .map(|said| warnings = said),
+            let mut went = false;
+            c.step(at, || {
+                let done = match (step.verb, git) {
+                    (_, Some(git)) if step.records_git() => {
+                        git.set_on_server(self.runner, &Remote::new(login), &self.git_scratch())
+                    }
+                    (Verb::Record, _) => Remote::new(login).put_toolchain_lists(lists),
+                    (Verb::Check, _) => Ok(()),
+                    _ => Remote::new(login)
+                        .apply_toolchain(wanted.tar()?, &wanted.tree, &wanted.values)
+                        .map(|said| warnings = said),
+                };
+                went = done.is_ok();
+                done
             });
             for message in warnings {
                 c.emit(Event::Note { message });
@@ -243,18 +272,19 @@ impl<'a> Engine<'a> {
                     ),
                 });
             }
+            if !went {
+                return;
+            }
         }
-        Ok(c.finish())
     }
 
-    /// The plan, with the login its run goes over, the lists it writes on the server, what the
-    /// switch is given, and git's name and email with the profile `identity`. The server's lists
+    /// The plan, with the login its run goes over and what the run is given. The server's lists
     /// are read with its marker: a server that does not answer gives no plan.
     pub(super) fn toolchain_plan(
         &self,
         p: &Prepared,
         action: &Action,
-    ) -> Result<(Plan, Login<'a>, ServerLists, Wanted, Option<GitIdentity>)> {
+    ) -> Result<(Plan, Login<'a>, Switch)> {
         let server = action.name();
         let login = self.admin_login(p, server)?;
         let MarkerAndLists { held, lists: found } = Remote::new(&login).read_marker_and_lists()?;
@@ -279,7 +309,7 @@ impl<'a> Engine<'a> {
         steps.extend(git.as_ref().map(|git| git.row(Account::Server)));
         steps.push(switch_row(Account::Server, &held, &wanted));
         let title = format!("Toolchain of server {server}");
-        Ok((Plan { title, steps }, login, lists, wanted, git))
+        Ok((Plan { title, steps }, login, Switch { lists, wanted, git }))
     }
 
     pub(super) fn admin_login(&self, p: &Prepared, server: &ServerName) -> Result<Login<'a>> {

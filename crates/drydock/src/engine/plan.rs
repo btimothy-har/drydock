@@ -28,6 +28,15 @@ pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
 /// What the target of the step that switches a server's toolchain starts with.
 pub const TOOLCHAIN: &str = "toolchain: ";
 
+/// What the target of the step that updates Ubuntu's packages on a server starts with.
+pub const PACKAGES: &str = "packages: ";
+
+/// What the target of the step that moves a server's Tailscale starts with.
+pub const TAILSCALE: &str = "tailscale: ";
+
+/// What the target of the step that follows an update a server is already doing starts with.
+pub const UNDER_WAY: &str = "the update under way";
+
 /// What the target of the step that records git's name and email on a machine starts with.
 pub const GIT: &str = "git: ";
 
@@ -73,6 +82,13 @@ const LEFT_BEHIND: &str = "(left by an earlier run";
 
 // What it says more when 1Password's own copy of a state did not match what its row says.
 const REPAIRS: &str = "; replaces a damaged copy";
+
+impl Plan {
+    /// Whether every row only says how things are, or what is left to a person.
+    pub fn changes_nothing(&self) -> bool {
+        (self.steps.iter()).all(|step| matches!(step.verb, Verb::Check | Verb::ByHand))
+    }
+}
 
 impl Step {
     /// The words of the row's left column: the server's own name for a row about it, else what
@@ -277,6 +293,7 @@ pub enum Verb {
     Mount,
     Release,
     Check,
+    Restart,
     /// A step only a person can take, such as one in a vendor's console: the run never
     /// takes it and ends on its words as a note.
     #[serde(rename = "by_hand")]

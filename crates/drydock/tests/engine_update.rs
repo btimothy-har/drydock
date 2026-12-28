@@ -1,6 +1,6 @@
-//! `server update` as the engine does it: what it applies in place to a made server, that it
-//! leaves an app's address to the app actions, that it has nothing to do when nothing differs, and
-//! what it refuses before touching anything. Stand-ins for `tofu`, `ssh` and `curl`; no account
+//! The recipe's part of `server update`: what it applies in place to a made server, that it
+//! leaves an app's address to the app actions, and what it refuses before touching anything. The
+//! server itself is up to date; its own parts are in `engine_update_system.rs`. Stand-ins for `tofu`, `ssh` and `curl`; no account
 //! is read, no machine made.
 
 mod common;
@@ -10,11 +10,10 @@ mod support;
 use std::fs;
 
 use drydock::engine::Action;
+use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Plan, Step, Verb};
 use engine_rig::volume::{holding_data_on, with_orchard};
-use engine_rig::{
-    ONE_CHANGE, REPLACE_MACHINE, World, half_made, made, orchard_name, state_text, story,
-};
+use engine_rig::{ONE_CHANGE, World, half_made, made, orchard_name, state_text, story};
 
 // What `tofu plan` prints when the plan changes the Service of `tally`, an app's address.
 const CHANGES_AN_ADDRESS: &str = concat!(
@@ -55,9 +54,17 @@ fn update() -> Action {
     }
 }
 
+// The rows about anything but the server itself, which is up to date.
 fn rows(plan: &Plan) -> Vec<(Account, Verb)> {
-    plan.steps.iter().map(|s| (s.account, s.verb)).collect()
+    (plan.steps.iter())
+        .filter(|s| (s.account, s.verb) != (Account::Server, Verb::Check))
+        .map(|s| (s.account, s.verb))
+        .collect()
 }
+
+// The packages, Tailscale and the toolchain are looked at first, then these.
+const DONE: &str =
+    "start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
 
 // Every file of the server's folder with its text, which a refusal must leave as it was.
 fn folder_of(world: &World) -> Vec<(String, String)> {
@@ -88,7 +95,7 @@ fn a_difference_in_place_is_applied_to_a_made_server_which_keeps_its_machine() {
             (Account::OnePassword, Verb::Record)
         ]
     );
-    assert_eq!(story(&ran.events), "start 0, done 0, start 1, done 1, Done");
+    assert_eq!(story(&ran.events), DONE);
     let row = world.row().unwrap();
     assert_eq!(row.state_serial, 2, "the state OpenTofu wrote");
     assert_eq!(row.record, record, "the host key and the device are kept");
@@ -127,7 +134,7 @@ fn an_update_of_a_server_holding_a_volume_changes_in_place_and_leaves_the_volume
             (Account::OnePassword, Verb::Record)
         ]
     );
-    assert_eq!(story(&ran.events), "start 0, done 0, start 1, done 1, Done");
+    assert_eq!(story(&ran.events), DONE);
     assert_eq!(world.row().unwrap().record, record);
     let after = world.data_row().unwrap();
     assert_eq!(
@@ -137,47 +144,37 @@ fn an_update_of_a_server_holding_a_volume_changes_in_place_and_leaves_the_volume
 }
 
 #[test]
-fn a_made_server_with_nothing_to_change_has_a_plan_of_no_steps_and_a_run_that_writes_nothing() {
+fn a_made_server_with_nothing_to_change_has_a_plan_that_says_so_and_a_run_that_writes_nothing() {
     let (world, _, _) = made(World::in_memory());
     let written = world.row().unwrap().version;
 
     let ran = world.go_with(&update(), &|| false);
 
-    assert!(ran.plan.steps.is_empty());
-    assert_eq!(story(&ran.events), "Done");
-    assert_eq!(world.row().unwrap().version, written);
-    assert!(!world.server_folder_exists());
-}
-
-#[test]
-fn a_plan_that_would_make_or_replace_the_machine_is_refused_with_the_store_and_folder_unchanged() {
-    let (world, _, _) = made(World::in_memory());
-    world.set("plan-summary", REPLACE_MACHINE);
-    let written = world.row().unwrap().version;
-
-    let refused = world.engine().plan(&update()).unwrap_err();
-
+    assert!(ran.plan.changes_nothing(), "{:?}", ran.plan.steps);
     assert_eq!(
-        refused.message,
-        "the plan would make or replace the machine of orchard: server update never does; run drydock server destroy orchard, then drydock server new orchard"
+        story(&ran.events),
+        "start 0, done 0, start 1, done 1, start 2, done 2, Done"
     );
     assert_eq!(world.row().unwrap().version, written);
-    assert_eq!(world.applies(), 1, "only the apply that made the server");
     assert!(!world.server_folder_exists());
 }
 
 #[test]
-fn an_address_that_differs_alone_is_refused_with_the_store_and_folder_unchanged() {
+fn an_address_that_differs_alone_is_left_to_a_person_and_named() {
     let (world, _, _) = made(World::in_memory());
     world.set("plan-summary", CHANGES_AN_ADDRESS);
     world.set("plan-summary-targeted", NO_CHANGE);
     let written = world.row().unwrap().version;
 
-    let refused = world.engine().plan(&update()).unwrap_err();
+    let ran = world.go_with(&update(), &|| false);
 
+    let left = ran.plan.steps.last().unwrap();
+    assert_eq!((left.account, left.verb), (Account::Vultr, Verb::ByHand));
     assert_eq!(
-        refused.message,
-        "nothing of server orchard itself differs; svc:tally, an app's address, does: run the add or the remove of the app it belongs to again"
+        left.footnote.as_deref(),
+        Some(
+            "svc:tally, an app's address, differs from the recipe: server update leaves it; run the add or the remove of the app it belongs to again"
+        )
     );
     assert_eq!(world.row().unwrap().version, written);
     assert_eq!(world.applies(), 1, "only the apply that made the server");
@@ -220,12 +217,12 @@ fn an_update_applies_the_servers_own_part_and_says_an_address_that_differs_is_le
         ]
     );
     assert_eq!(
-        ran.plan.steps[0].footnote.as_deref(),
+        ran.plan.steps[3].footnote.as_deref(),
         Some(
             "svc:tally, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
         )
     );
-    assert_eq!(story(&ran.events), "start 0, done 0, start 1, done 1, Done");
+    assert_eq!(story(&ran.events), DONE);
     let args = world.recorded("tofu-args");
     let plans: Vec<&str> = args.lines().filter(|l| l.starts_with("plan ")).collect();
     let kept = plans.iter().find(|l| l.contains(" -out=")).unwrap();
@@ -285,10 +282,11 @@ fn a_rerun_after_a_killed_apply_stores_what_it_left_and_then_has_nothing_to_chan
     let ran = world.go_with(&update(), &|| false);
 
     assert_eq!(
-        ran.plan.steps,
-        [Step::left_behind(&[orchard_name()], false)]
+        ran.plan.steps[0],
+        Step::left_behind(&[orchard_name()], false)
     );
-    assert_eq!(story(&ran.events), "start 0, done 0, Done");
+    assert_eq!(rows(&ran.plan), [(Account::OnePassword, Verb::Record)]);
+    assert_eq!(ran.ending, Ending::Done);
     let stored = world.row().unwrap().state.unwrap();
     assert_eq!(String::from_utf8_lossy(stored.bytes()), left);
     assert!(!world.server_folder_exists());
