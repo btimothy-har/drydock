@@ -94,6 +94,10 @@ jobs:
           nix store add --name drydock-server /tmp/musl-tool >/tmp/musl-store-path
       - name: Run the scenario with the musl program
         run: crates/drydock-server/tests/container/run.sh "$(cat /tmp/musl-store-path)/bin/drydock-server" /tmp/openssh
+      # The program under a real systemd, with Tailscale's real packages. As root: a systemd in a
+      # container needs a cgroup of its own.
+      - name: Move Tailscale to the pinned version, and back when nobody can log in
+        run: sudo crates/drydock-server/tests/container/system.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
       # The script a server runs to fetch its program, on the real store: only `curl` is a
       # stand-in, copying the file the URL names, because a runner has no release to download.
       # The right hash leaves a `result` in the store; another hash is refused and leaves none.

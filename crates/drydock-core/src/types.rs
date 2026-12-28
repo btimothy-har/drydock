@@ -211,6 +211,14 @@ string_type!(
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
 );
+string_type!(
+    TailscaleVersion,
+    "Tailscale version",
+    "must be three numbers joined by dots",
+    |s: &str| s.split('.').count() == 3
+        && s.split('.')
+            .all(|n| (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+);
 
 /// The server program of a release: the version its tag and assets carry and the SHA-256 of the
 /// program for each CPU a server can have.

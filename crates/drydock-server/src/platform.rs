@@ -108,14 +108,14 @@ fn stage_commit(ctx: &Ctx) -> Result<CommitSha> {
 }
 
 // The tool's own folder in the Nix store: the one above the `bin` this program runs from.
-fn tool_path<'a>(ctx: &'a Ctx) -> Result<&'a Path> {
-    let store = ctx.paths.nix_store();
-    let tool = ctx.exe.parent().and_then(Path::parent);
+pub(crate) fn tool_path<'a>(paths: &Paths, exe: &'a Path) -> Result<&'a Path> {
+    let store = paths.nix_store();
+    let tool = exe.parent().and_then(Path::parent);
     tool.filter(|tool| tool.parent() == Some(store.as_path()))
         .ok_or_else(|| {
             Error::failure(format!(
                 "{} is not in the Nix store, so it cannot be kept there",
-                ctx.exe.display()
+                exe.display()
             ))
         })
 }
@@ -142,7 +142,7 @@ pub fn profile_due(ctx: &Ctx) -> Result<bool> {
 
 fn find_due(ctx: &Ctx, commit: &CommitSha) -> Result<Due> {
     let paths = ctx.paths;
-    let tool = tool_path(ctx)?;
+    let tool = tool_path(paths, ctx.exe)?;
     let linked = |link: PathBuf| fs::read_link(link).is_ok_and(|target| target == tool);
     let unit_dir = paths.drydock_home().join(".config/systemd/user");
     let enabled = holds(
@@ -188,7 +188,7 @@ pub fn plan(ctx: &Ctx, report: &mut Report) -> Result<()> {
 // that points into the store keeps its target, while one outside `gcroots` keeps nothing.
 // The root goes first, so the path the unit runs never points at a folder nothing keeps.
 fn link_tool(ctx: &Ctx) -> Result<()> {
-    let tool = tool_path(ctx)?;
+    let tool = tool_path(ctx.paths, ctx.exe)?;
     for link in [ctx.paths.gcroot_link(), ctx.paths.tool_link()] {
         point(&link, tool).map_err(|e| Error::failure(format!("cannot link the tool: {e}")))?;
     }
@@ -197,7 +197,7 @@ fn link_tool(ctx: &Ctx) -> Result<()> {
 
 // Makes `link` point at `target` by renaming a new link over it, so the link is never
 // missing or half made.
-fn point(link: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn point(link: &Path, target: &Path) -> io::Result<()> {
     let new = link.with_extension("new");
     let _ = fs::remove_file(&new);
     symlink(target, &new)?;

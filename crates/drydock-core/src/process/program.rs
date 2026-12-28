@@ -36,6 +36,9 @@ pub enum Program {
     Date,
     DpkgQuery,
     SystemdRun,
+    Env,
+    Dpkg,
+    AptMark,
 }
 
 impl Program {
@@ -76,6 +79,9 @@ impl Program {
             Program::Date => "date",
             Program::DpkgQuery => "dpkg-query",
             Program::SystemdRun => "systemd-run",
+            Program::Env => "env",
+            Program::Dpkg => "dpkg",
+            Program::AptMark => "apt-mark",
         }
     }
 
@@ -116,6 +122,9 @@ impl Program {
             Program::Date => "DRYDOCK_DATE",
             Program::DpkgQuery => "DRYDOCK_DPKG_QUERY",
             Program::SystemdRun => "DRYDOCK_SYSTEMD_RUN",
+            Program::Env => "DRYDOCK_ENV",
+            Program::Dpkg => "DRYDOCK_DPKG",
+            Program::AptMark => "DRYDOCK_APT_MARK",
         }
     }
 }
