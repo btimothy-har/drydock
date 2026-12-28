@@ -262,6 +262,11 @@ fn an_environment_of_the_apps_own_name_is_offered_in_place_of_a_new_one_and_mark
             vec!["  blog", "> drydock test1 web"],
         ),
         (
+            "a blank name before it",
+            vec![("e1", " "), ("e2", "drydock test1 web")],
+            vec!["  without a name, e1", "> drydock test1 web"],
+        ),
+        (
             "two of the name",
             vec![("e1", "drydock test1 web"), ("e2", "drydock test1 web")],
             vec!["> drydock test1 web (e1)", "  drydock test1 web (e2)"],
@@ -351,6 +356,27 @@ fn a_long_reason_in_the_list_or_the_token_field_scrolls_to_its_end() {
 
         assert!(words.ends_with(&long), "{words}");
     }
+}
+
+#[test]
+fn the_page_opens_at_its_top_after_the_token_field_was_scrolled() {
+    let mut screen = typed(&token_of(400));
+    screen.key(key(KeyCode::Enter));
+    let long = "word ".repeat(400);
+    screen.on(Msg::TokenKept(Err(Error::failure(long))));
+    screen.key(key(KeyCode::PageDown));
+    screen.key(key(KeyCode::Enter));
+    screen.on(Msg::TokenKept(Ok(())));
+    screen.on(Msg::Planned(Err(Error::failure("test1 is offline"))));
+
+    let read = answer(&mut screen, &[("env1", "drydock test1 web")]);
+    let names = (0..200).map(|n| format!("SECRET_NAME_{n}")).collect();
+    screen.on(Msg::SecretNames(read, Ok(names)));
+
+    assert_eq!(
+        rows(&screen, 80, 24)[2],
+        "  The plan could not be made: test1 is offline"
+    );
 }
 
 #[test]

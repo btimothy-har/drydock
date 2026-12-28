@@ -90,6 +90,14 @@ fn stand(row: &AppRow) -> Stand<'_> {
     }
 }
 
+// The name a person knows an Environment by; one whose name is blank, by its id.
+fn name_words(environment: &Environment) -> String {
+    match environment.name.trim() {
+        "" => format!("without a name, {}", environment.id),
+        name => name.to_owned(),
+    }
+}
+
 impl AppPage {
     // The Environments to choose from, and the words of each. The app's own comes first while
     // there is none of its name; one that is there is a row like the others.
@@ -108,8 +116,8 @@ impl AppPage {
         new.into_iter()
             .chain(environments.iter().map(|environment| {
                 let words = match named(&environment.name) {
-                    1 => environment.name.clone(),
-                    _ => format!("{} ({})", environment.name, environment.id),
+                    1 => name_words(environment),
+                    _ => format!("{} ({})", name_words(environment), environment.id),
                 };
                 (EnvironmentChoice::Existing(environment.id.clone()), words)
             }))
@@ -117,20 +125,20 @@ impl AppPage {
     }
 
     // The name of the Environment `id`, once the list of them was read and holds it.
-    fn name_of(&self, id: &EnvironmentId) -> Option<&str> {
+    fn name_of(&self, id: &EnvironmentId) -> Option<String> {
         let Some(Ok(environments)) = &self.environments else {
             return None;
         };
         (environments.iter())
             .find(|environment| environment.id == *id)
-            .map(|environment| environment.name.as_str())
+            .map(name_words)
     }
 
     // What the page's Environment row says. One the person cannot open is shown by its id.
     fn environment_words(&self, id: &EnvironmentId) -> String {
         match (&self.environments, self.name_of(id)) {
             (None, _) => "reading …".to_owned(),
-            (_, Some(name)) => name.to_owned(),
+            (_, Some(name)) => name,
             _ => format!("{id}, which is not among those 1Password lists for you"),
         }
     }
@@ -338,8 +346,8 @@ impl Screen {
             }
             Msg::EnvironmentChosen(chosen) => {
                 if matches!(page.part, Part::Recording(_)) {
-                    page.part = Part::Seen;
                     page.fresh = false;
+                    self.app_part(Part::Seen);
                     match chosen {
                         Ok(id) => {
                             if let Some(row) = self.app_row_mut() {
@@ -381,11 +389,11 @@ impl Screen {
             field.error = Some(format!("The token was not kept: {}", error.message));
             return;
         }
-        page.part = Part::Seen;
         let asked = Asked::Server(Action::Secrets {
             server: page.server.clone(),
             app: page.app.clone(),
         });
+        self.app_part(Part::Seen);
         if let Some(row) = self.app_row_mut() {
             row.token_for = row.environment.clone();
         }
