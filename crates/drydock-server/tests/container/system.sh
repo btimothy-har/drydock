@@ -34,7 +34,7 @@ cp -R "$here/../../../../server/units" "$work/units"
 printf 'FROM %s\nCOPY drydock-server setup.sh /opt/\nCOPY units /opt/units\nRUN bash /opt/setup.sh %s\nCMD ["/sbin/init"]\n' "$ubuntu" "$new" \
 	>"$work/Containerfile"
 podman build -q -t "$behind" -f "$work/Containerfile" "$work" >/dev/null
-printf 'FROM %s\nRUN DEBIAN_FRONTEND=noninteractive apt-get -qq -y --with-new-pkgs -o DPkg::Options::=--force-confold upgrade >/dev/null 2>&1\n' "$behind" \
+printf 'FROM %s\nRUN apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq -y --with-new-pkgs -o DPkg::Options::=--force-confold upgrade >/dev/null 2>&1\n' "$behind" \
 	>"$work/Containerfile"
 podman build -q -t "$image_name" -f "$work/Containerfile" "$work" >/dev/null
 old=$(podman run --rm "$image_name" cat /opt/old-version)
@@ -246,7 +246,7 @@ case_nothing_touched() {
 # With no rights of its own.
 list() { inside runuser -u admin -- "$tool" system packages; }
 apt_files() { inside sh -c 'find /var/lib/apt /var/lib/dpkg /var/cache/apt -type f -exec sha256sum {} + | sort | sha256sum; ls -A /tmp'; }
-settings() { inside sh -c 'sha256sum /etc/nftables.conf /etc/ssh/sshd_config.d/*; cat /etc/drydock-behind.conf'; }
+settings() { inside sh -c 'set -e; sha256sum /etc/nftables.conf /etc/ssh/sshd_config.d/10-drydock.conf; cat /etc/drydock-behind.conf'; }
 names() { inside dpkg-query --show "--showformat=\${binary:Package}\n" | sort; }
 apply() {
 	local said
@@ -262,7 +262,8 @@ packages_are() {
 }
 
 case_packages_behind() {
-	local before files names
+	local before files names started
+	waits 10 60
 	apply
 	files=$(apt_files)
 	same "the list names what is behind, from fresh lists" '{"name":"drydock-behind","from":"1","to":"2"} false null' \
@@ -271,8 +272,11 @@ case_packages_behind() {
 	same "a list changes no file of apt or dpkg and leaves none" "$files" "$(apt_files)"
 	before=$(settings)
 	names=$(names)
+	started=$(tailscaled_started)
 	start_step "$old"
 	packages_are updated
+	same "the server is on the tailnet again, which the packages took it off" "yes" "$(inside sh -c '[ -e /opt/tailnet/lost ] || echo yes')"
+	[ "$(tailscaled_started)" -gt "$started" ] || fail "tailscaled is not restarted after the packages"
 	same "drydock's settings, and a file edited on the server" "$before" "$(settings)"
 	same "no package was removed" "" "$(comm -23 <(echo "$names") <(names))"
 	start_step "$old"
@@ -281,6 +285,7 @@ case_packages_behind() {
 }
 
 case_packages_cut_in_an_unpack() {
+	waits 10 60
 	inside touch /opt/stick-unpack
 	start_step "$old"
 	wait_for "the unpack" 240 stuck
@@ -303,6 +308,7 @@ take_lock() {
 }
 
 case_packages_locks() {
+	waits 10 60
 	take_lock /var/lib/apt/lists/lock 8
 	if inside apt-get -qq update 2>/dev/null; then fail "the lock of the lists is not taken"; fi
 	start_step "$old"

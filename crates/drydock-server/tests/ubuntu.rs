@@ -51,8 +51,12 @@ case "$*" in
 *--unpack*) [ ! -e "$last/libc6.deb" ] || rm "$d/half" ;;
 esac
 "#;
-const ONLINE: &str =
-    r#"echo '{"Version":"1.10.3","BackendState":"Running","Self":{"Online":true}}'"#;
+// The server is on the tailnet unless the file `lost` is there, until tailscaled restarts.
+const STATUS: &str = r#"
+online=true; [ ! -e "$d/lost" ] || online=false
+echo "{\"Version\":\"1.10.3\",\"BackendState\":\"Running\",\"Self\":{\"Online\":$online}}"
+"#;
+const SYSTEMCTL: &str = r#"[ "$*" != "restart tailscaled" ] || rm -f "$d/lost""#;
 
 fn server() -> World {
     let world = World::new();
@@ -60,7 +64,8 @@ fn server() -> World {
     world.standin("dpkg", DPKG);
     world.standin("apt-get", APT_GET);
     world.standin("apt-mark", ": >\"$d/held\"\n");
-    world.standin("tailscale", ONLINE);
+    world.standin("tailscale", STATUS);
+    world.standin("systemctl", SYSTEMCTL);
     world.standin("systemd-run", "");
     fs::create_dir_all(world.root.join("nix/var/nix/gcroots")).unwrap();
     fs::create_dir_all(world.paths.temp_dir()).unwrap();
@@ -178,6 +183,17 @@ fn an_update_says_how_it_ended_and_tailscale_has_its_turn_whatever_that_is() {
         let tailscale = tailscale::load(&world.paths).unwrap().unwrap();
         assert_eq!(tailscale.stage, Stage::Unchanged, "{case}");
     }
+}
+
+#[test]
+fn a_server_that_an_update_took_off_the_tailnet_has_tailscaled_restarted() {
+    let world = server();
+    put(&world, "lost", "");
+
+    update(&world);
+
+    assert_eq!(end(&world), (UbuntuStage::Updated, None));
+    assert!(!there(&world, "lost"));
 }
 
 #[test]

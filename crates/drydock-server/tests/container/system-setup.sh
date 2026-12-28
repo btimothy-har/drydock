@@ -92,7 +92,9 @@ if [ -e /opt/stick-unpack ]; then
 	sleep 1000
 fi
 SCRIPT
-	chmod 0755 "$folder/DEBIAN/postrm"
+	# What an upgrade of the firewall can do.
+	printf '#!/bin/sh\ntouch /opt/tailnet/lost\n' >"$folder/DEBIAN/postinst"
+	chmod 0755 "$folder/DEBIAN/postrm" "$folder/DEBIAN/postinst"
 	dpkg-deb --build "$folder" "/opt/repository/drydock-behind_${version}_all.deb" >/dev/null
 done
 dpkg -i /opt/repository/drydock-behind_1_all.deb >/dev/null
