@@ -323,15 +323,21 @@ case_packages_cut_and_replaced() {
 	same "the end without the other package" "updated installed 3" "$(packages_field stage) $(package drydock-behind)"
 }
 
-# apt takes one of the two out for a moment.
+# apt could update these two only by taking one out for a moment.
 case_packages_in_conflict() {
+	local blocking
 	waits 10 60
 	inside dpkg -i /opt/repository/drydock-one_1_all.deb /opt/repository/drydock-two_1_all.deb >/dev/null
-	same "the list names both, and none that blocks" '["drydock-one","drydock-two"] []' \
-		"$(list | jq -c '([.packages[].name | select(IN("drydock-one", "drydock-two"))] | sort), .blocked_by' | paste -sd' ' -)"
+	blocking=$(list | jq -r '.blocked_by | join(", ")')
+	[[ $blocking =~ ^drydock-(one|two)$ ]] || fail "the list names none of the two" "$blocking"
+	same "the list has nothing to update" "[]" "$(list | jq -c .packages)"
 	start_step "$old"
-	packages_are updated
-	same "both are updated" "installed 2, installed 2" "$(package drydock-one), $(package drydock-two)"
+	wait_for "the end of the update" 240 ended
+	wait_for "the end of the unit" 20 unit_quiet
+	same "the end of the packages" "failed no package was updated, for apt would have to remove $blocking, for good or for a moment" \
+		"$(packages_field stage) $(packages_field why)"
+	same "every package is as it was" "installed 1, installed 1, installed 1" \
+		"$(package drydock-one), $(package drydock-two), $(package drydock-behind)"
 }
 
 # unmet_is <status>: with drydock-unmet in this state, an update removes and updates nothing.
@@ -341,7 +347,7 @@ unmet_is() {
 	start_step "$old"
 	wait_for "the end of the update" 240 ended
 	wait_for "the end of the unit" 20 unit_quiet
-	same "the end of the packages" "failed no package was updated, for apt would remove drydock-unmet: what it depends on cannot be installed" \
+	same "the end of the packages" "failed no package was updated, for apt would have to remove drydock-unmet, for good or for a moment" \
 		"$(packages_field stage) $(packages_field why)"
 	same "both packages are as they were" "$1 1, installed 1" "$(package drydock-unmet), $(package drydock-behind)"
 }

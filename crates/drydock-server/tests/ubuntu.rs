@@ -202,14 +202,15 @@ fn a_package_apt_would_remove_stops_the_update_and_is_named() {
         (&listed["blocked_by"], &listed["packages"]),
         (&serde_json::json!(["owner-tool"]), &serde_json::json!([]))
     );
-    let why = "no package was updated, for apt would remove owner-tool: what it depends on cannot be installed";
+    let why =
+        "no package was updated, for apt would have to remove owner-tool, for good or for a moment";
     assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
     let left = fs::read_to_string(world.standins.dir.join("packages")).unwrap();
     assert_eq!(left, BEHIND);
 }
 
 #[test]
-fn a_package_that_is_out_for_a_moment_of_the_upgrade_does_not_stop_it() {
+fn a_package_apt_would_take_out_for_a_moment_stops_the_update_too() {
     let world = server();
     put(
         &world,
@@ -220,8 +221,14 @@ fn a_package_that_is_out_for_a_moment_of_the_upgrade_does_not_stop_it() {
     let listed = list(&world).unwrap();
     update(&world);
 
-    assert_eq!(listed["blocked_by"], serde_json::json!([]));
-    assert_eq!(end(&world), (UbuntuStage::Updated, None));
+    assert_eq!(
+        (&listed["blocked_by"], &listed["packages"]),
+        (&serde_json::json!(["tar"]), &serde_json::json!([]))
+    );
+    let why = "no package was updated, for apt would have to remove tar, for good or for a moment";
+    assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
+    let left = fs::read_to_string(world.standins.dir.join("packages")).unwrap();
+    assert_eq!(left, BEHIND);
 }
 
 #[test]

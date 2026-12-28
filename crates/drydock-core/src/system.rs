@@ -57,7 +57,8 @@ pub struct PackageList {
     pub packages: Vec<PackageChange>,
     /// dpkg was cut off before: the update has something to repair, whatever `packages` says.
     pub unfinished: bool,
-    /// Packages that apt would remove, for what they depend on cannot be installed. No package is
+    /// Packages that apt would have to remove: for good, for what they depend on cannot be
+    /// installed, or for a moment, for they conflict with another's new version. No package is
     /// updated while there is one, so `packages` is empty then.
     pub blocked_by: Vec<String>,
     /// Why the list may be old: a repository that could not be asked.

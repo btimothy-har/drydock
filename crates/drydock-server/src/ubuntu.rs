@@ -92,20 +92,15 @@ fn change(line: &str) -> Option<PackageChange> {
     })
 }
 
-/// The packages a simulated upgrade removes for good: `Remv <name> [<version>] ...`. One that
-/// conflicts with another's new version is taken out for a moment, and has an `Inst` line too.
+/// The packages a simulated upgrade removes: `Remv <name> [<version>] ...`. One that it installs
+/// again, for its old version conflicts with another's new one, counts too: a cut or a failed
+/// install while it is out would leave the server without it.
 fn removed(simulated: &Output) -> Vec<String> {
-    let said = String::from_utf8_lossy(&simulated.stdout);
-    let named = |what: &str| -> Vec<String> {
-        said.lines()
-            .filter_map(|line| line.strip_prefix(what)?.split(' ').next())
-            .map(str::to_owned)
-            .collect()
-    };
-    let installed = named("Inst ");
-    let mut removed = named("Remv ");
-    removed.retain(|name| !installed.contains(name));
-    removed
+    String::from_utf8_lossy(&simulated.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("Remv ")?.split(' ').next())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The packages dpkg would remove for those it unpacks, as it says with `--no-act`: `dpkg: yes,
@@ -251,7 +246,7 @@ impl Ubuntu<'_> {
         let removed = removed(&simulated);
         if !removed.is_empty() {
             return Err(Error::failure(format!(
-                "no package was updated, for apt would remove {}: what it depends on cannot be installed",
+                "no package was updated, for apt would have to remove {}, for good or for a moment",
                 removed.join(", ")
             )));
         }
