@@ -72,11 +72,12 @@ const VOLUME_ROWS: [Row; 6] = [
     ("server", &["server"], Kind::Text),
 ];
 
-const APP_ROWS: [Row; 5] = [
+const APP_ROWS: [Row; 6] = [
     ("port", &["port"], Kind::Json),
     ("private", &["private"], Kind::Text),
     ("public", &["public"], Kind::Text),
     ("secrets", &["secrets"], Kind::Json),
+    ("environment", &["environment"], Kind::Text),
     ("login key", &["login_key"], Kind::Text),
 ];
 

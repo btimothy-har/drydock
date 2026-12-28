@@ -34,6 +34,8 @@ pub(super) struct Built {
     pub(super) wait: Option<usize>,
     // The token the state held when the plan was made, which the server's request carries.
     pub(super) token: Option<WireToken>,
+    // Whether the server lacks the token of an app's Environment, which the request then brings.
+    pub(super) needs_tokens: bool,
 }
 
 pub(super) fn describe(app: &App) -> String {
@@ -247,6 +249,7 @@ pub(super) fn app_plan(
         apply,
         wait,
         token,
+        needs_tokens: false,
     }
 }
 

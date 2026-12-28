@@ -338,6 +338,29 @@ fn an_environment_becomes_a_sorted_env_file_of_raw_values_in_mode_0644_and_what_
 }
 
 #[test]
+fn a_value_that_a_systemd_unit_would_change_is_written_raw_and_named() {
+    let server = Server::new();
+    let values = [
+        ("BACKSLASH", r"a\b"),
+        ("JSON", r#"{"a": "b c"}"#),
+        ("PLAIN", "a$b#c'd="),
+        ("QUOTED", "'ab"),
+        ("SPACE", "ab "),
+    ];
+    let answer: Vec<Value> = (values.iter())
+        .map(|(name, value)| json!({"name": name, "value": value, "concealed": true}))
+        .collect();
+    server.answer("list", &json!(answer).to_string(), "", 0);
+
+    let got = server.run(&["refresh", "alpha"]);
+
+    let raw: String = values.iter().map(|(n, v)| format!("{n}={v}\n")).collect();
+    assert_eq!(fs::read_to_string(server.env_file("alpha")).unwrap(), raw);
+    let named = "a space at an end: BACKSLASH, QUOTED, SPACE\n";
+    assert!(got.out.contains(named), "{}", got.out);
+}
+
+#[test]
 fn refresh_rewrites_one_apps_file_in_place_and_reads_no_other_app() {
     let server = Server::new();
     server.file("alpha", "old\n");

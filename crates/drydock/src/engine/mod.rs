@@ -14,6 +14,7 @@ mod join;
 mod mac;
 mod new_volume;
 mod record;
+mod secrets;
 mod server_volume;
 mod service;
 mod storage;
@@ -54,6 +55,7 @@ pub use mac::{AddressGiven, Installed, Mac, ThisMac, read_mac};
 use new_volume::{Chosen, chosen_volume};
 use plan::{ADMIN_LOGIN, Account, MACHINE, Plan, SERVER_INSTALL, SSH_KEY, Step, Verb};
 use record::{Left, record_of, settle, unreadable};
+pub use secrets::EnvironmentChoice;
 use server_volume::ServerVolume;
 pub use service::Service;
 pub use volume::VolumeAction;
@@ -105,6 +107,9 @@ pub enum Action {
         profiles: Option<Vec<Profile>>,
         packages: Option<Vec<Package>>,
     },
+    /// Gives the server the kept token of an app's 1Password Environment, when it lacks it, and
+    /// has it read the app's secrets again.
+    Secrets { server: ServerName, app: AppName },
 }
 
 impl Action {
@@ -116,13 +121,17 @@ impl Action {
             }
             Action::AddApp { server, .. }
             | Action::RemoveApp { server, .. }
-            | Action::Toolchain { server, .. } => server,
+            | Action::Toolchain { server, .. }
+            | Action::Secrets { server, .. } => server,
         }
     }
 
-    // The actions that change an app of a server's record, not the server.
+    // The actions on an app of a server's record, not on the server.
     fn is_app(&self) -> bool {
-        matches!(self, Action::AddApp { .. } | Action::RemoveApp { .. })
+        matches!(
+            self,
+            Action::AddApp { .. } | Action::RemoveApp { .. } | Action::Secrets { .. }
+        )
     }
 }
 
@@ -284,6 +293,7 @@ impl<'a> Engine<'a> {
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
         let mut plan = match action {
+            Action::Secrets { server, app } => self.secrets_plan(&p, server, app)?.plan,
             _ if action.is_app() => self.plan_app(&lock, &p, action)?,
             Action::Toolchain { .. } => self.toolchain_plan(&p, action)?.0,
             _ => {
@@ -373,6 +383,9 @@ impl<'a> Engine<'a> {
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
         match action {
+            Action::Secrets { server, app } => {
+                self.run_secrets(action, server, app, shown, emit, stop)
+            }
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
             // An update with nothing to change has a plan of no steps and nothing to run;

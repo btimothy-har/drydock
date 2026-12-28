@@ -282,7 +282,7 @@ impl<'a> Engine<'a> {
         Ok((Plan { title, steps }, login, lists, wanted, git))
     }
 
-    fn admin_login(&self, p: &Prepared, server: &ServerName) -> Result<Login<'a>> {
+    pub(super) fn admin_login(&self, p: &Prepared, server: &ServerName) -> Result<Login<'a>> {
         let host = format!("{server}.{}", p.settings.tailnet);
         Login::start(
             self.runner,

@@ -335,7 +335,12 @@ impl<'a, W: Write> Guard<'a, W> {
             ));
             return Ok(Fetch::Waits);
         }
-        let Some((text, left_out)) = env_file_text(&got.stdout) else {
+        let Some(EnvFile {
+            text,
+            left_out,
+            systemd_changes,
+        }) = env_file_text(&got.stdout)
+        else {
             self.log(format_args!(
                 "{app}: the answer of 1Password is not one drydock understands, so its secrets file is left as it was; the Environment may simply hold no secrets yet"
             ));
@@ -345,6 +350,12 @@ impl<'a, W: Write> Guard<'a, W> {
             self.log(format_args!(
                 "{app}: left out, for a name that is no variable name or occurs twice, or a value of several lines: {}",
                 left_out.join(", ")
+            ));
+        }
+        if !systemd_changes.is_empty() {
+            self.log(format_args!(
+                "{app}: right in its file, but systemd's EnvironmentFile= changes a value with a backslash, a quote at its start or a space at an end: {}",
+                systemd_changes.join(", ")
             ));
         }
         if write_in_place(&dir.join(ENV_FILE), &text).is_err() {
@@ -438,15 +449,29 @@ fn is_name(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The env file of an Environment (`KEY=value` lines sorted by name, each value raw) and the names
-/// left out: one that is no variable name, one that occurs twice, and one whose value spans
-/// lines. `None` for an answer of another form, so that what it says is never half taken.
+/// What an Environment's secrets come to, by their names.
+struct EnvFile {
+    /// `KEY=value` lines sorted by name, each value raw, as a container's `--env-file` reads them.
+    text: String,
+    /// No variable name, one that occurs twice, or one whose value spans lines.
+    left_out: Vec<String>,
+    /// In the file, with a value that a systemd unit's `EnvironmentFile=` gives otherwise.
+    systemd_changes: Vec<String>,
+}
+
+// As systemd 259 was seen to do: it takes a backslash away, reads quotes only where the value starts
+// with one and trims both ends.
+fn systemd_changes(value: &str) -> bool {
+    value.contains('\\') || value.starts_with(['"', '\'']) || value.trim() != value
+}
+
+/// The env file of an Environment. `None` for an answer of another form, so that what it says is never half taken.
 ///
 /// With a person's sign-in, `op environment secret list --format json` (2.43.0) prints a list of
 /// objects, each with the texts `name` and `value` and the boolean `concealed`. ASSUMPTION (a real
 /// service account must confirm): it gets the same with `--reveal`, and `[]` for an Environment
 /// with no secrets.
-fn env_file_text(answer: &[u8]) -> Option<(String, Vec<String>)> {
+fn env_file_text(answer: &[u8]) -> Option<EnvFile> {
     let Value::Array(secrets) = serde_json::from_slice(answer).ok()? else {
         return None;
     };
@@ -456,16 +481,23 @@ fn env_file_text(answer: &[u8]) -> Option<(String, Vec<String>)> {
         values.entry(name).or_default().push(value);
     }
     let mut text = String::new();
-    let mut left_out = Vec::new();
+    let (mut left_out, mut changed) = (Vec::new(), Vec::new());
     for (name, values) in values {
         match values[..] {
             [value] if is_name(name) && !value.contains(['\r', '\n', '\0']) => {
                 text.push_str(&format!("{name}={value}\n"));
+                if systemd_changes(value) {
+                    changed.push(name.to_owned());
+                }
             }
             _ => left_out.push(name.escape_debug().to_string()),
         }
     }
-    Some((text, left_out))
+    Some(EnvFile {
+        text,
+        left_out,
+        systemd_changes: changed,
+    })
 }
 
 // In place, so a bind-mounted file keeps its inode.

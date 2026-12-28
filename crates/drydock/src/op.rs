@@ -4,6 +4,7 @@
 //! reaches it only in the standard-input template of `op item create`, never on the standard
 //! input of `op item edit`, which reads a template there and wipes the fields it does not name.
 
+pub mod environments;
 pub mod items;
 pub mod server;
 
