@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use app_rig::{Apps, app};
 use common::runner_of;
+use drydock::cloudflare;
 use drydock::engine::EnvironmentChoice;
 use drydock::screen::{
     AppRead, Msg, SERVICE_ACCOUNT_LINK, ServerLogin, choose_environment_action, keep_token_action,
@@ -28,6 +29,7 @@ use drydock::screen::{
 use drydock_core::error::Error;
 use drydock_core::process::Secret;
 use drydock_core::types::EnvironmentId;
+use engine_rig::destroy::ZONES;
 use engine_rig::{operator_item, orchard_name};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -346,34 +348,73 @@ impl Drop for Terminal {
     }
 }
 
+/// Both longer than the 1,024 bytes the terminal is read in at a time, the second many times.
+const LENGTHS: [usize; 2] = [1536, 5000];
+
+/// `ops_`, then `{"k":"xx…"}` in base64, `length` characters in all.
+fn token_of(length: usize) -> String {
+    let token = format!("ops_eyJrIjoi{}In0=", "eHh4".repeat((length - 16) / 4));
+    assert_eq!(token.len(), length);
+    token
+}
+
+/// The program at its Cloud page, the mark on the row that holds `row` after `downs` Downs.
+fn at_the_row(apps: &Apps, downs: usize, row: &str) -> Terminal {
+    let mut terminal = Terminal::start(apps);
+    terminal.wait_for("tally");
+    terminal.type_in(&"\u{1b}[B".repeat(downs));
+    terminal.wait_for(row);
+    terminal
+}
+
+fn revealed(apps: &Apps, token: &Secret) -> String {
+    let path = folder(apps).join("revealed");
+    token.write_private(&path).unwrap();
+    fs::read_to_string(path).unwrap()
+}
+
 #[test]
 fn a_long_token_pasted_with_a_line_break_at_its_end_is_kept_whole_and_never_drawn() {
-    // `ops_`, then `{"k":"xx…"}` in base64.
-    let token = format!("ops_eyJrIjoi{}In0=", "eHh4".repeat(380));
-    assert!(token.len() > 1024);
-    let apps = needs_a_token();
-    let mut terminal = Terminal::start(&apps);
-    terminal.wait_for("tally");
-    terminal.type_in("\u{1b}[B");
-    terminal.wait_for(">  └ tally");
-    terminal.type_in("\r");
-    terminal.wait_for("needs a token");
-    terminal.type_in("t");
-    terminal.wait_for("Paste the token");
+    for length in LENGTHS {
+        let token = token_of(length);
+        let apps = needs_a_token();
+        let mut terminal = at_the_row(&apps, 1, ">  └ tally");
+        terminal.type_in("\r");
+        terminal.wait_for("needs a token");
+        terminal.type_in("t");
+        terminal.wait_for("Paste the token");
 
-    terminal.type_in(&format!("{token}\r"));
+        terminal.type_in(&format!("{token}\r"));
 
-    terminal.wait_for("Load the secrets of tally on orchard from 1Password");
-    let tokens = apps.world.op_client().kept_tokens(&orchard_name()).unwrap();
-    let path = folder(&apps).join("revealed");
-    tokens[&app("tally")].token.write_private(&path).unwrap();
-    let kept = fs::read_to_string(path).unwrap();
-    assert!(kept == token, "{} characters", kept.len());
-    let piece = &token[..20];
-    assert!(!String::from_utf8_lossy(&terminal.said).contains(piece));
-    assert!(!apps.every_argument().contains(piece));
-    terminal.type_in("\u{1b}");
-    terminal.wait_for("kept in 1Password");
-    terminal.type_in("q");
-    assert!(terminal.child.wait().unwrap().success());
+        terminal.wait_for("Load the secrets of tally on orchard from 1Password");
+        let tokens = apps.world.op_client().kept_tokens(&orchard_name()).unwrap();
+        let kept = revealed(&apps, &tokens[&app("tally")].token);
+        assert!(kept == token, "{} of {length} characters", kept.len());
+        let piece = &token[..20];
+        assert!(!String::from_utf8_lossy(&terminal.said).contains(piece));
+        assert!(!apps.every_argument().contains(piece));
+        terminal.type_in("\u{1b}");
+        terminal.wait_for("kept in 1Password");
+        terminal.type_in("q");
+        assert!(terminal.child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn a_long_paste_on_the_cloudflare_page_is_kept_whole() {
+    for length in LENGTHS {
+        let token = token_of(length);
+        let apps = needs_a_token();
+        apps.world.set("curl-out.zones-1", ZONES);
+        let mut terminal = at_the_row(&apps, 3, "> CLOUDFLARE");
+        terminal.type_in("\r");
+        terminal.wait_for("Enter continue");
+
+        terminal.type_in(&format!("{token}\r"));
+
+        terminal.wait_for("Kept in 1Password");
+        let held = cloudflare::read(&apps.world.op_client()).unwrap().unwrap();
+        let kept = revealed(&apps, &held);
+        assert!(kept == token, "{} of {length} characters", kept.len());
+    }
 }
