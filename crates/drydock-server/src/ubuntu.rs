@@ -22,7 +22,8 @@ const REFRESH: [&str; 4] = ["-q", "-o", "APT::Update::Error-Mode=any", "update"]
 
 // `--with-new-pkgs` lets it bring a new kernel. `--fix-broken` finishes what was cut off, but it
 // removes a package whose dependencies cannot be installed, which `upgrade` alone never does: the
-// update looks for one first, and runs with `--no-remove`. dpkg's option is in drydock's own apt settings too, which a server has only after an apply.
+// update looks for one first, and runs with `--no-remove`. dpkg's option is in drydock's own apt
+// settings too, which a server has only after an apply.
 const UPGRADE: [&str; 9] = [
     "-q",
     "-y",
@@ -91,12 +92,31 @@ fn change(line: &str) -> Option<PackageChange> {
     })
 }
 
-/// The packages a simulated upgrade removes: `Remv <name> [<version>] ...`.
+/// The packages a simulated upgrade removes for good: `Remv <name> [<version>] ...`. One that
+/// conflicts with another's new version is taken out for a moment, and has an `Inst` line too.
 fn removed(simulated: &Output) -> Vec<String> {
-    String::from_utf8_lossy(&simulated.stdout)
+    let said = String::from_utf8_lossy(&simulated.stdout);
+    let named = |what: &str| -> Vec<String> {
+        said.lines()
+            .filter_map(|line| line.strip_prefix(what)?.split(' ').next())
+            .map(str::to_owned)
+            .collect()
+    };
+    let installed = named("Inst ");
+    let mut removed = named("Remv ");
+    removed.retain(|name| !installed.contains(name));
+    removed
+}
+
+/// The packages dpkg would remove for those it unpacks, as it says with `--no-act`: `dpkg: yes,
+/// will remove <name> in favour of <name>`.
+fn replaced(simulated: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&simulated.stderr)
         .lines()
-        .filter_map(|line| line.strip_prefix("Remv ")?.split(' ').next())
-        .map(str::to_owned)
+        .filter_map(|line| {
+            let (_, what) = line.split_once("yes, will remove ")?;
+            Some(what.split_once(" in favour of ")?.0.to_owned())
+        })
         .collect()
 }
 
@@ -290,13 +310,25 @@ impl Ubuntu<'_> {
                     .current_dir(&folder.0)
             },
         )?;
+        let unpack = |more: &[&str]| {
+            quiet("dpkg")
+                .args(more)
+                .args(["--force-confold", "--recursive", "--unpack"])
+                .arg(&folder.0)
+        };
+        // dpkg removes what a new version replaces, and has no option against it.
+        let mut replaced = replaced(&self.apt.unlocked(|| unpack(&["--no-act"]))?);
+        replaced.retain(|name| !half.contains(&name.as_str()));
+        if !replaced.is_empty() {
+            return Err(Error::failure(format!(
+                "no package was updated, for the repair of {}, which was cut off in its unpack, would remove {}",
+                half.join(", "),
+                replaced.join(", ")
+            )));
+        }
         self.apt.done(
             &format!("{} could not be unpacked again", half.join(", ")),
-            || {
-                quiet("dpkg")
-                    .args(["--force-confold", "--recursive", "--unpack"])
-                    .arg(&folder.0)
-            },
+            || unpack(&[]),
         )
     }
 }

@@ -104,12 +104,30 @@ SCRIPT
 done
 dpkg -i /opt/repository/drydock-behind_1_all.deb >/dev/null
 echo edited >/etc/drydock-behind.conf
-package=drydock-behind_2_all.deb
-{
-	cat /tmp/behind-2/DEBIAN/control
-	printf 'Filename: ./%s\nSize: %s\nSHA256: %s\n' "$package" "$(stat -c %s "/opt/repository/$package")" \
-		"$(sha256sum "/opt/repository/$package" | cut -d' ' -f1)"
-} >/opt/repository/Packages
+# built <name> <version> [<more lines of its control file>]: into the repository's folder.
+built() {
+	local folder=/tmp/$1-$2
+	mkdir -p "$folder/DEBIAN"
+	printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: nobody\n%bDescription: for a test\n' "$1" "$2" "${3-}" >"$folder/DEBIAN/control"
+	dpkg-deb --build "$folder" "/opt/repository/$1_$2_all.deb" >/dev/null
+}
+# entry <name> <version>: as the repository's list has it.
+entry() {
+	local file=$1_$2_all.deb
+	dpkg-deb --field "/opt/repository/$file"
+	printf 'Filename: ./%s\nSize: %s\nSHA256: %s\n\n' "$file" "$(stat -c %s "/opt/repository/$file")" \
+		"$(sha256sum "/opt/repository/$file" | cut -d' ' -f1)"
+}
+# Each new version of these two conflicts with the other's old one.
+built drydock-one 1
+built drydock-two 1
+built drydock-one 2 'Conflicts: drydock-two (<< 2)\n'
+built drydock-two 2 'Conflicts: drydock-one (<< 2)\n'
+# With the second list, the package with an update has one that takes another's place.
+built drydock-replaced 1
+built drydock-behind 3 'Conflicts: drydock-replaced\nReplaces: drydock-replaced\n'
+{ entry drydock-one 2; entry drydock-two 2; entry drydock-behind 2; } >/opt/repository/Packages
+entry drydock-behind 3 >/opt/replacing-list
 echo 'deb [trusted=yes] file:/opt/repository ./' >/etc/apt/sources.list.d/behind.list
 
 # What an apply needs beside the program: the accounts, a stage, and a stand-in for Nix, which

@@ -48,6 +48,7 @@ const DPKG: &str = r#"
 for last; do :; done
 case "$*" in
 --audit) [ ! -e "$d/audit" ] || cat "$d/audit" ;;
+--no-act*) [ ! -e "$d/replaced" ] || cat "$d/replaced" >&2 ;;
 *--unpack*) [ ! -e "$last/libc6.deb" ] || rm "$d/half" ;;
 esac
 "#;
@@ -208,6 +209,22 @@ fn a_package_apt_would_remove_stops_the_update_and_is_named() {
 }
 
 #[test]
+fn a_package_that_is_out_for_a_moment_of_the_upgrade_does_not_stop_it() {
+    let world = server();
+    put(
+        &world,
+        "simulated",
+        "Remv tar [1]\nInst libc6 [1] (2 Ubuntu:26.04 [arm64])\nInst tar [1] (2 Ubuntu:26.04 [arm64])\n",
+    );
+
+    let listed = list(&world).unwrap();
+    update(&world);
+
+    assert_eq!(listed["blocked_by"], serde_json::json!([]));
+    assert_eq!(end(&world), (UbuntuStage::Updated, None));
+}
+
+#[test]
 fn a_server_that_an_update_took_off_the_tailnet_has_tailscaled_restarted() {
     let world = server();
     put(&world, "lost", "");
@@ -244,6 +261,24 @@ fn a_package_cut_off_in_its_unpack_is_unpacked_again_before_the_upgrade() {
 
     assert_eq!(end(&world), (UbuntuStage::Updated, None));
     assert!(!world.paths.half_unpacked().exists());
+}
+
+#[test]
+fn a_repair_that_would_remove_another_package_is_not_made_and_names_it() {
+    let world = server();
+    put(&world, "half", "half-installed reinstreq libc6\n");
+    put(
+        &world,
+        "replaced",
+        "dpkg: considering removing owner-tool in favour of libc6 ...\n\
+         dpkg: yes, will remove owner-tool in favour of libc6\n",
+    );
+
+    update(&world);
+
+    let why = "no package was updated, for the repair of libc6, which was cut off in its unpack, would remove owner-tool";
+    assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
+    assert!(there(&world, "half"));
 }
 
 #[test]

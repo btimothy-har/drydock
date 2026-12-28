@@ -302,6 +302,38 @@ case_packages_cut_in_an_unpack() {
 	packages_are updated
 }
 
+# After the cut, the repository has a version that takes another package's place.
+case_packages_cut_and_replaced() {
+	waits 10 60
+	inside dpkg -i /opt/repository/drydock-replaced_1_all.deb >/dev/null
+	inside touch /opt/stick-unpack
+	start_step "$old"
+	wait_for "the unpack" 240 stuck
+	inside cp /opt/replacing-list /opt/repository/Packages
+	cut_off
+	boot
+	wait_for "the end of the update" 240 ended
+	wait_for "the end of the unit" 20 unit_quiet
+	same "the end of the packages" "failed no package was updated, for the repair of drydock-behind, which was cut off in its unpack, would remove drydock-replaced" \
+		"$(packages_field stage) $(packages_field why)"
+	same "the other package is there" "installed 1" "$(package drydock-replaced)"
+	inside dpkg --remove drydock-replaced >/dev/null
+	start_step "$old"
+	wait_for "the second update" 240 ended
+	same "the end without the other package" "updated installed 3" "$(packages_field stage) $(package drydock-behind)"
+}
+
+# apt takes one of the two out for a moment.
+case_packages_in_conflict() {
+	waits 10 60
+	inside dpkg -i /opt/repository/drydock-one_1_all.deb /opt/repository/drydock-two_1_all.deb >/dev/null
+	same "the list names both, and none that blocks" '["drydock-one","drydock-two"] []' \
+		"$(list | jq -c '([.packages[].name | select(IN("drydock-one", "drydock-two"))] | sort), .blocked_by' | paste -sd' ' -)"
+	start_step "$old"
+	packages_are updated
+	same "both are updated" "installed 2, installed 2" "$(package drydock-one), $(package drydock-two)"
+}
+
 # unmet_is <status>: with drydock-unmet in this state, an update removes and updates nothing.
 unmet_is() {
 	same "the package that lacks something" "$1 1" "$(package drydock-unmet)"
