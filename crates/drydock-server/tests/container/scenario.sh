@@ -165,6 +165,10 @@ EOF
 script "$standins/bin/systemctl" <<'EOF'
 #!/bin/sh
 # Records the call, then does what `systemctl --user` does for the calls drydock-server makes.
+# Ubuntu's own timers are on, and asking after them is no step: it is not recorded.
+case "$*" in
+"is-enabled --quiet apt-daily"*.timer | "is-active --quiet apt-daily"*.timer) exit 0 ;;
+esac
 log=/opt/standins/log
 echo "systemctl args=[$*] user=$(id -un) HOME=$HOME XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$log/systemctl"
 env >>"$log/systemctl.env"
@@ -245,6 +249,11 @@ script "$standins/bin/apparmor_parser" <<'EOF'
 #!/bin/sh
 echo "apparmor_parser args=[$*]" >>/opt/standins/log/apparmor_parser
 EOF
+# The package that installs the security updates; it is asked after on every apply.
+script "$standins/bin/dpkg-query" <<'EOF'
+#!/bin/sh
+printf installed
+EOF
 # There is no systemd as init here, and the accounts' sessions are not the subject.
 script "$standins/bin/loginctl" <<'EOF'
 #!/bin/sh
@@ -275,9 +284,18 @@ install -o drydock -g drydock -m 0644 /dev/null "$stage/tree/drydocks-file"
 # A Nix install has this folder; the tool is kept alive by a link in it.
 install -d -m 0755 /nix/var/nix/gcroots
 
+# An image that has the daily security updates off, beside what this one brings of its own.
+cat >/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+EOF
+cat >/etc/apt/apt.conf.d/50unattended-upgrades <<'EOF'
+Unattended-Upgrade::Automatic-Reboot "true";
+EOF
+
 run "$(request)" plan
 same "the plan of an empty machine lists every step in order, in one document, and leaves the tunnel alone" \
-	"exit 0 {\"version\":1,\"steps\":[{\"step\":\"bundle\",\"did\":\"changed\"},{\"step\":\"tool\",\"did\":\"changed\"},{\"step\":\"profile\",\"did\":\"changed\"},{\"step\":\"units\",\"did\":\"changed\"},{\"step\":\"tools\",\"did\":\"changed\"},{\"step\":\"sshd\",\"did\":\"changed\"}],\"notes\":[\"$tunnel_note\"],\"failed\":null}" \
+	"exit 0 {\"version\":1,\"steps\":[{\"step\":\"bundle\",\"did\":\"changed\"},{\"step\":\"tool\",\"did\":\"changed\"},{\"step\":\"profile\",\"did\":\"changed\"},{\"step\":\"units\",\"did\":\"changed\"},{\"step\":\"tools\",\"did\":\"changed\"},{\"step\":\"sshd\",\"did\":\"changed\"},{\"step\":\"security-updates\",\"did\":\"changed\"}],\"notes\":[\"$tunnel_note\"],\"failed\":null}" \
 	"exit $status $output"
 plan_output="exit $status $output"
 
@@ -328,6 +346,29 @@ same "the AppArmor profile for Nix's podman is root's, 0644, and was loaded" \
 same "setup.sh ran as drydock with its home, user and login name set" \
 	"setup.sh args=[] user=drydock HOME=$home USER=drydock LOGNAME=drydock" "$(cat "$standins/log/setup")"
 same "op was not run: no app has secrets" "no" "$([ -e "$standins/log/op" ] && echo yes || echo no)"
+
+# What the real apt makes of the settings, over an image whose own files say otherwise.
+setting() { apt-config dump --format '%v%n' "$1"; }
+same "the daily lists and security updates are on, and no update restarts the server" "1 1 1 false" \
+	"$(setting APT::Periodic::Enable) $(setting APT::Periodic::Update-Package-Lists) $(setting APT::Periodic::Unattended-Upgrade) $(setting Unattended-Upgrade::Automatic-Reboot)"
+same "Ubuntu's security updates are among those installed, also when the image names none" \
+	"\${distro_id}:\${distro_codename}-security" "$(setting Unattended-Upgrade::Allowed-Origins | grep .)"
+
+# A package whose new version brings another version of a file edited on the machine. No terminal,
+# and nothing tells debconf or dpkg that nobody is there.
+for version in 1 2; do
+	install -d "/tmp/deb-$version/DEBIAN" "/tmp/deb-$version/etc"
+	printf 'Package: drydock-scenario\nVersion: %s\nArchitecture: all\nMaintainer: nobody\nDescription: a file to edit\n' "$version" \
+		>"/tmp/deb-$version/DEBIAN/control"
+	echo /etc/drydock-scenario.conf >"/tmp/deb-$version/DEBIAN/conffiles"
+	echo "from version $version" >"/tmp/deb-$version/etc/drydock-scenario.conf"
+	dpkg-deb --build "/tmp/deb-$version" "/tmp/drydock-scenario-$version.deb" >/dev/null
+done
+apt-get -qq install /tmp/drydock-scenario-1.deb </dev/null >/tmp/apt.log 2>&1 || fail "version 1 installs" "$(cat /tmp/apt.log)"
+echo edited >/etc/drydock-scenario.conf
+apt-get -qq install /tmp/drydock-scenario-2.deb </dev/null >/tmp/apt.log 2>&1 || fail "version 2 installs" "$(cat /tmp/apt.log)"
+same "an upgrade keeps a configuration file edited on the machine, and asks nothing" "ii 2 edited" \
+	"$(dpkg -l drydock-scenario | awk 'END { print $1, $3 }') $(cat /etc/drydock-scenario.conf)"
 
 # The Mac sends the tunnel's token in the request: drydock-server places it as drydock, then
 # installs, enables and starts the unit.

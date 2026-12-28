@@ -88,6 +88,8 @@ fn the_account_service_and_key_programs_run_under_their_own_name_and_variable() 
         (Program::Chmod, "chmod", "DRYDOCK_CHMOD"),
         (Program::Git, "git", "DRYDOCK_GIT"),
         (Program::Date, "date", "DRYDOCK_DATE"),
+        (Program::DpkgQuery, "dpkg-query", "DRYDOCK_DPKG_QUERY"),
+        (Program::SystemdRun, "systemd-run", "DRYDOCK_SYSTEMD_RUN"),
     ];
     for (program, name, var) in rows {
         assert_eq!((program.name(), program.env_var()), (name, var));

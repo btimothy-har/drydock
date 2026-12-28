@@ -14,8 +14,10 @@ mod report;
 pub mod secrets;
 pub mod services;
 mod storage;
+mod system;
 mod tools;
 pub mod tunnel;
+pub mod updates;
 pub mod users;
 
 use std::cell::RefCell;
@@ -75,7 +77,7 @@ pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
 /// the run before any account is changed; then the services, because removing one needs its
 /// name in the state before the users phase rewrites it; the tokens before
 /// the accounts, so that the token of an app that goes is gone first; the volume's folders after the
-/// accounts that own them.
+/// accounts that own them; the security updates last, as nothing rests on them.
 pub const PHASES: &[Phase] = &[
     Phase {
         name: "storage",
@@ -107,9 +109,14 @@ pub const PHASES: &[Phase] = &[
         plan: tunnel::plan,
         apply: tunnel::apply,
     },
+    Phase {
+        name: "updates",
+        plan: updates::plan,
+        apply: updates::apply,
+    },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app>";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | system status";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -261,6 +268,13 @@ pub fn run_phases(
             storage::release(paths, runner, out)?;
             Ok(0)
         }
+        "system" => match one_argument(rest)?.as_str() {
+            "status" => {
+                system::status(paths, out)?;
+                Ok(0)
+            }
+            _ => Err(Error::usage(USAGE)),
+        },
         "put-private" => {
             tunnel::put_private(Path::new(&one_argument(rest)?), input)?;
             Ok(0)

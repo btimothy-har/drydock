@@ -267,6 +267,10 @@ impl World {
         .unwrap();
         fs::write(root.join("etc/group"), "root:x:0:\ndrydock:x:995:\n").unwrap();
         fs::write(root.join("nix/var/nix/profiles/default/bin/nix"), "").unwrap();
+        // The daily security updates are on: a test of them takes this away.
+        let settings = self.paths.apt_settings();
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(settings, drydock_server::updates::SETTINGS).unwrap();
         fs::create_dir_all(standins.dir.join("store/app")).unwrap();
         fs::create_dir_all(standins.dir.join("store/containers")).unwrap();
         fs::write(
@@ -291,6 +295,7 @@ impl World {
             ("systemd-tmpfiles", ""),
             ("apparmor_parser", ""),
             ("systemctl", SYSTEMCTL),
+            ("dpkg-query", "printf installed\n"),
             ("id", ID),
             ("nix", NIX),
             ("stat", &format!("{OWNERS}{STAT}")),

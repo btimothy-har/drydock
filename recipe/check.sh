@@ -73,6 +73,10 @@ if ! grep -q 'apt-mark hold tailscale' <<<"$code"; then
   echo "the pinned Tailscale package must be held against upgrades" >&2
   exit 1
 fi
+if ! grep -q '^ *- unattended-upgrades$' <<<"$code"; then
+  echo "first boot must install unattended-upgrades" >&2
+  exit 1
+fi
 # The tailnet connection must be opened after the firewall is up: a connection opened before its
 # rules is dropped by them, and tailscaled does not redial it. The check itself is shown to refuse
 # the code without the restart and with the restart before the firewall.
