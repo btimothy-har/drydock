@@ -660,34 +660,43 @@ fn setup_row(planned: &Planned) -> Option<Step> {
     (!parts.is_empty()).then(|| server_row(Verb::Change, format!("{setup} ({})", parts.join(", "))))
 }
 
-// The row of Ubuntu's packages. What blocks them is what apt says it would have to remove: each is
-// named with what to do about it, and with whether it stops Ubuntu's own security updates too. That
-// is so of a package whose dependencies are not met, not of two in conflict. One whose missing
-// dependencies can be installed blocks nothing: the update installs them.
+// The row of Ubuntu's packages. A package whose dependencies are not met stops Ubuntu's own
+// security updates too. The update puts that right when apt has something to install for it and
+// nothing to remove; else the package blocks this update as well, and is named with what to do. One
+// that apt would have to remove for another reason blocks only this update.
 fn packages_row(name: &ServerName, list: &PackageList, status: Option<&SystemStatus>) -> Step {
     let unmet = status.map_or(&[][..], |status| &status.unmet);
-    if !list.blocked_by.is_empty() {
-        let (lacking, in_conflict): (Vec<&str>, Vec<&str>) = (list.blocked_by.iter())
-            .map(String::as_str)
-            .partition(|blocking| unmet.iter().any(|lacks| lacks == blocking));
-        let mut said = Vec::new();
-        if !lacking.is_empty() {
-            let names = lacking.join(", ");
-            said.push(format!(
-                "what {names} depends on is not installed, so no package of Ubuntu's is updated on {name}, not by its daily security updates either: on {name}, install what is missing (sudo apt-get check names it) or remove it with sudo apt-get remove {}, then run this again",
-                lacking.join(" ")
-            ));
+    let repaired = list.blocked_by.is_empty() && !list.packages.is_empty();
+    let others: Vec<&str> = (list.blocked_by.iter())
+        .filter(|blocking| !unmet.contains(blocking))
+        .map(String::as_str)
+        .collect();
+    if !unmet.is_empty() && !repaired {
+        let names = unmet.join(", ");
+        let mut said = format!(
+            "what {names} depends on is not installed, so no package of Ubuntu's is updated on {name}, not by its daily security updates either: on {name}, install what is missing (sudo apt-get check names it) or remove it with sudo apt-get remove {}, then run this again",
+            unmet.join(" ")
+        );
+        let mut blocking = names;
+        if !others.is_empty() {
+            let others = others.join(", ");
+            said = format!(
+                "{said}; apt would also have to remove {others}, for good or for a moment, which drydock never does"
+            );
+            blocking = format!("{blocking}, {others}");
         }
-        if !in_conflict.is_empty() {
-            let names = in_conflict.join(", ");
-            said.push(format!(
-                "apt would have to remove {names}, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on {name}: on {name}, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again"
-            ));
-        }
-        let blocking = list.blocked_by.join(", ");
         return noted(
             server_row(Verb::ByHand, format!("{PACKAGES}blocked by {blocking}")),
-            said.join("; "),
+            said,
+        );
+    }
+    if !others.is_empty() {
+        let names = others.join(", ");
+        return noted(
+            server_row(Verb::ByHand, format!("{PACKAGES}blocked by {names}")),
+            format!(
+                "apt would have to remove {names}, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on {name}: on {name}, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again"
+            ),
         );
     }
     let mut notes: Vec<String> = Vec::new();

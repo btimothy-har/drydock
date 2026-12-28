@@ -414,44 +414,73 @@ fn a_tailscale_newer_than_the_pin_is_left_as_it_is() {
 
 #[test]
 fn a_package_that_blocks_ubuntus_is_named_before_the_yes_with_what_to_do_and_the_rest_is_updated() {
-    const BLOCKED: &str = r#"{"version":1,"packages":[],"unfinished":false,"blocked_by":["owner-tool"],"stale":null}"#;
-    // (case, the packages whose dependencies are not met, what the row says)
+    let list = |blocked_by: &str| {
+        format!(
+            r#"{{"version":1,"packages":[],"unfinished":true,"blocked_by":{blocked_by},"stale":null}}"#
+        )
+    };
+    let lacks = "what owner-tool depends on is not installed, so no package of Ubuntu's is updated on orchard, not by its daily security updates either: on orchard, install what is missing (sudo apt-get check names it) or remove it with sudo apt-get remove owner-tool, then run this again";
+    let owner_tool = r#"["owner-tool"]"#;
+    // (case, the packages whose dependencies are not met, those apt would remove, who is named, what
+    // the row says)
     let rows = [
         (
             "unmet dependencies",
-            Some(r#"["owner-tool"]"#),
-            "what owner-tool depends on is not installed, so no package of Ubuntu's is updated on orchard, not by its daily security updates either: on orchard, install what is missing (sudo apt-get check names it) or remove it with sudo apt-get remove owner-tool, then run this again",
+            owner_tool,
+            owner_tool,
+            "owner-tool",
+            lacks.to_owned(),
+        ),
+        (
+            "unmet dependencies apt finds no way out of",
+            owner_tool,
+            "[]",
+            "owner-tool",
+            lacks.to_owned(),
+        ),
+        (
+            "unmet dependencies whose repair would remove another package",
+            owner_tool,
+            r#"["other"]"#,
+            "owner-tool, other",
+            format!(
+                "{lacks}; apt would also have to remove other, for good or for a moment, which drydock never does"
+            ),
         ),
         (
             "a conflict",
-            None,
-            "apt would have to remove owner-tool, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on orchard: on orchard, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again",
+            "[]",
+            owner_tool,
+            "owner-tool",
+            "apt would have to remove owner-tool, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on orchard: on orchard, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again".to_owned(),
         ),
     ];
-    for (case, unmet, said) in rows {
+    for (case, unmet, blocked_by, named, said) in rows {
         let apps = Apps::new();
         apps.world.set("tailscale-installed", OLD);
         apps.world.set(
             "going",
             "failed waiting no package was updated\nfailed updated no package was updated\n",
         );
-        apps.world.set("package-list", BLOCKED);
-        if let Some(unmet) = unmet {
-            apps.world.set("unmet", unmet);
-        }
+        apps.world.set("package-list", &list(blocked_by));
+        apps.world.set("unmet", unmet);
 
         let went = apps.add(&update());
 
         let blocked = with_target(&went.plan, "packages");
-        assert_eq!(blocked.target, "packages: blocked by owner-tool", "{case}");
+        assert_eq!(
+            blocked.target,
+            format!("packages: blocked by {named}"),
+            "{case}"
+        );
         assert_eq!(blocked.verb, Verb::ByHand, "{case}");
-        assert_eq!(blocked.footnote.as_deref(), Some(said), "{case}");
+        assert_eq!(blocked.footnote.as_ref(), Some(&said), "{case}");
         assert_eq!(
             story(&went.events),
             "prepare, by hand 0, start 1, done 1, start 2, done 2, start 3, done 3, Done",
             "{case}"
         );
-        assert!(notes(&went.events).contains(&said.to_owned()), "{case}");
+        assert!(notes(&went.events).contains(&said), "{case}");
         assert_eq!(apps.world.recorded("tailscale-installed").trim(), PINNED);
         assert!(!apps.world.recorded("marker").is_empty(), "{case}");
     }
