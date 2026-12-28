@@ -1,10 +1,11 @@
 //! Ubuntu's daily security updates: the package that installs them, the apt settings that turn
-//! them on and the two timers that start them, made sure of on every apply and never left to the
-//! image. What cannot be put right is a note, as nothing else of an apply rests on it, and the
-//! next apply tries again.
+//! them on, the two timers that start them and the look at the tailnet that follows them, made sure
+//! of on every apply and never left to the image. What cannot be put right is a note, as nothing
+//! else of an apply rests on it, and the next apply tries again.
 
 use std::fs;
 
+use crate::tailnet::{DAILY_UNIT, daily_unit};
 use crate::{Ctx, Report};
 use drydock_core::error::Result;
 use drydock_core::files;
@@ -37,12 +38,13 @@ const INSTALL: &str = "apt-get -q -o DPkg::Lock::Timeout=600 update; exec apt-ge
 struct Due {
     settings: bool,
     package: bool,
+    look: bool,
     timers: Vec<&'static str>,
 }
 
 impl Due {
     fn any(&self) -> bool {
-        self.settings || self.package || !self.timers.is_empty()
+        self.settings || self.package || self.look || !self.timers.is_empty()
     }
 }
 
@@ -69,6 +71,8 @@ fn find_due(ctx: &Ctx) -> Result<Due> {
     }
     Ok(Due {
         settings: fs::read(ctx.paths.apt_settings()).ok().as_deref() != Some(SETTINGS.as_bytes()),
+        look: fs::read(ctx.paths.tailnet_unit()).ok().as_deref() != Some(daily_unit().as_bytes())
+            || !succeeds(ctx, systemctl(&["is-enabled", "--quiet", DAILY_UNIT]))?,
         package: status.status != 0 || status.stdout.trim_ascii() != b"installed",
         timers,
     })
@@ -112,8 +116,24 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
             wrong.push(format!("{timer} could not be turned on"));
         }
     }
-    if wrong.is_empty() {
+    let mut looked_after = true;
+    if due.look {
+        files::write_atomic(
+            &ctx.paths.tailnet_unit(),
+            daily_unit().as_bytes(),
+            0o644,
+            0o755,
+        )?;
+        looked_after = succeeds(ctx, systemctl(&["daemon-reload"]))?
+            && succeeds(ctx, systemctl(&["enable", DAILY_UNIT]))?;
+    }
+    if wrong.is_empty() && looked_after {
         report.step(STEP, Did::Changed);
+    }
+    if !looked_after {
+        report.note(format!(
+            "{DAILY_UNIT} could not be turned on: nothing looks whether the server is still on the tailnet after Ubuntu's daily updates"
+        ));
     }
     for what in wrong {
         report.note(format!(

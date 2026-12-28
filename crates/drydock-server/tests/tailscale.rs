@@ -10,7 +10,8 @@ use common::world::World;
 use drydock_core::process::Runner;
 use drydock_core::system::{Stage, TailscaleStep};
 use drydock_core::types::TailscaleVersion;
-use drydock_server::tailscale::{self, Waits};
+use drydock_server::tailscale;
+use drydock_server::update::{self, Waits};
 
 const OLD: &str = "1.10.3";
 const NEW: &str = "1.10.12";
@@ -56,7 +57,7 @@ const SYSTEMCTL: &str = r#"
 [ "$*" = "restart tailscaled" ] || exit 0
 read -r _ version <"$d/package"
 echo "$version" >"$d/daemon"
-[ "$version" != 1.10.3 ] || : >"$d/online-$version"
+[ "$version" != 1.10.3 ] || [ -e "$d/restart-does-not-help" ] || : >"$d/online-$version"
 "#;
 
 struct Server {
@@ -76,6 +77,7 @@ impl Server {
         world.standin("apt-mark", ": >\"$d/held\"\n");
         world.standin("tailscale", TAILSCALE);
         world.standin("systemctl", SYSTEMCTL);
+        world.standin("systemd-run", "");
         let server = Server { world };
         server.reset(version);
         server
@@ -87,6 +89,7 @@ impl Server {
         for name in [
             "locked",
             "no-restart",
+            "restart-does-not-help",
             "broken-1.10.12",
             "missing-1.10.3",
             "missing-1.10.12",
@@ -122,7 +125,7 @@ impl Server {
             .join("a-drydock-server/bin/drydock-server");
         fs::create_dir_all(self.world.root.join("nix/var/nix/gcroots")).unwrap();
         let mut out = Vec::new();
-        tailscale::start(
+        update::start(
             &exe,
             &self.world.paths,
             &self.world.runner(),
@@ -140,7 +143,7 @@ impl Server {
             word: Duration::from_millis(100),
             pause: Duration::from_millis(5),
         };
-        tailscale::run(&self.world.paths, &self.world.runner(), &waits).unwrap();
+        update::run(&self.world.paths, &self.world.runner(), &waits).unwrap();
     }
 
     /// `run`, with drydock's word as soon as the server waits for it.
@@ -167,7 +170,7 @@ impl Server {
                 std::thread::sleep(Duration::from_millis(5));
             }
         });
-        tailscale::run(&self.world.paths, &self.world.runner(), &waits).unwrap();
+        update::run(&self.world.paths, &self.world.runner(), &waits).unwrap();
         drydock.join().unwrap().unwrap();
     }
 
@@ -258,7 +261,7 @@ type Before = fn(&Server);
 
 #[test]
 fn whatever_goes_wrong_with_the_new_version_ends_with_the_old_one_back_and_held() {
-    let rows: [(&str, Before, &str); 4] = [
+    let rows: [(&str, Before, &str); 3] = [
         ("nobody says a word", |_| {}, NO_WORD),
         (
             "the server stays off the tailnet",
@@ -269,14 +272,6 @@ fn whatever_goes_wrong_with_the_new_version_ends_with_the_old_one_back_and_held(
             "the install fails",
             |s| s.put("broken-1.10.12", ""),
             "the install failed: dpkg: error processing archive",
-        ),
-        (
-            "the old one needs a restart to find its way back",
-            |s| {
-                s.remove("online-1.10.12");
-                s.remove("online-1.10.3");
-            },
-            "the server was not back on the tailnet with 1.10.12 within 0 seconds: tailscaled says it is offline",
         ),
     ];
     let server = Server::with(OLD);
@@ -418,6 +413,31 @@ fn a_step_cut_off_anywhere_is_gone_on_with_and_never_keeps_a_version_nobody_vouc
             "cut at {stage:?} with {status} {on_disk}"
         );
     }
+}
+
+#[test]
+fn an_old_version_that_stays_off_the_tailnet_ends_the_step_and_is_looked_at_later() {
+    let server = Server::with(NEW);
+    server.remove("online-1.10.3");
+    server.put("restart-does-not-help", "");
+    server.cut_at(Stage::Restoring);
+
+    server.run();
+
+    let (stage, package, held, _) = server.end();
+    assert_eq!(
+        (stage, package.as_str(), held),
+        (Stage::Restored, "installed 1.10.3", true)
+    );
+    let calls = server.world.calls();
+    let called = |start: &str, end: &str| {
+        (calls.iter()).any(|call| call.starts_with(start) && call.ends_with(end))
+    };
+    assert!(called("systemctl", "[restart] [tailscaled]"), "{calls:?}");
+    assert!(
+        called("systemd-run [--no-block]", "[system] [check]"),
+        "{calls:?}"
+    );
 }
 
 #[test]

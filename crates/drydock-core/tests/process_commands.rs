@@ -94,6 +94,7 @@ fn the_account_service_and_key_programs_run_under_their_own_name_and_variable() 
         (Program::Env, "env", "DRYDOCK_ENV"),
         (Program::Dpkg, "dpkg", "DRYDOCK_DPKG"),
         (Program::AptMark, "apt-mark", "DRYDOCK_APT_MARK"),
+        (Program::AptGet, "apt-get", "DRYDOCK_APT_GET"),
     ];
     for (program, name, var) in rows {
         assert_eq!((program.name(), program.env_var()), (name, var));

@@ -15,6 +15,7 @@ name = "drydock-server"
 version = "0.6.0"
 dependencies = [
  "drydock-core",
+ "serde",
  "serde_json",
 ]
 

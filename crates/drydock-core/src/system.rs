@@ -11,9 +11,66 @@ use crate::types::TailscaleVersion;
 pub struct SystemStatus {
     pub version: WireVersion,
     pub restart: Restart,
+    /// The last update of Ubuntu's packages; `None` before the first.
+    #[serde(default)]
+    pub ubuntu: Option<UbuntuStep>,
     /// The last step that was to move Tailscale; `None` before the first.
     #[serde(default)]
     pub tailscale: Option<TailscaleStep>,
+}
+
+/// Where the update of Ubuntu's packages stands. It comes before the Tailscale step in a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UbuntuStep {
+    pub stage: UbuntuStage,
+    /// Why it failed.
+    pub why: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UbuntuStage {
+    /// Nothing is touched yet.
+    Preparing,
+    Updating,
+    /// Ended: the packages are current, and some were not before.
+    Updated,
+    /// Ended: every package was current.
+    Unchanged,
+    /// Ended: some packages may be updated and others not.
+    Failed,
+}
+
+impl UbuntuStage {
+    pub fn ended(self) -> bool {
+        matches!(
+            self,
+            UbuntuStage::Updated | UbuntuStage::Unchanged | UbuntuStage::Failed
+        )
+    }
+}
+
+/// What `system packages` answers: what an update of Ubuntu's packages would change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageList {
+    pub version: WireVersion,
+    pub packages: Vec<PackageChange>,
+    /// dpkg was cut off before: the update has something to repair, whatever `packages` says.
+    pub unfinished: bool,
+    /// Packages that apt would have to remove: for good, for what they depend on cannot be
+    /// installed, or for a moment, for they conflict with another's new version. No package is
+    /// updated while there is one, so `packages` is empty then.
+    pub blocked_by: Vec<String>,
+    /// Why the list may be old: a repository that could not be asked.
+    pub stale: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageChange {
+    pub name: String,
+    /// `None` for a package that is new on the server.
+    pub from: Option<String>,
+    pub to: String,
 }
 
 /// Where the step that moves Tailscale to the version `to` stands. The server keeps it in a file,

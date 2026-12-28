@@ -6,6 +6,7 @@
 mod accounts;
 pub mod admin;
 mod app_tokens;
+mod apt;
 pub mod bundle;
 mod data;
 pub mod journal;
@@ -15,9 +16,12 @@ pub mod secrets;
 pub mod services;
 mod storage;
 mod system;
+pub mod tailnet;
 pub mod tailscale;
 mod tools;
 pub mod tunnel;
+pub mod ubuntu;
+pub mod update;
 pub mod updates;
 pub mod users;
 
@@ -74,6 +78,16 @@ pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn systemctl(runner: &Runner, args: &[&str]) -> Result<()> {
+    match runner.run(Cmd::new(Program::Systemctl).args(args))?.status {
+        0 => Ok(()),
+        status => Err(Error::failure(format!(
+            "systemctl {} failed (exit {status})",
+            args.join(" ")
+        ))),
+    }
+}
+
 /// In the order they run, after the platform: the volume first, so that a refused disk stops
 /// the run before any account is changed; then the services, because removing one needs its
 /// name in the state before the users phase rewrites it; the tokens before the accounts, so that
@@ -117,7 +131,7 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | system status|run|start <tailscale version>|keep <tailscale version>";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | system status|packages|run|check|start <tailscale version>|keep <tailscale version>";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -275,8 +289,10 @@ pub fn run_phases(
                 |word: &str| TailscaleVersion::try_from(word.to_owned()).map_err(Error::usage);
             match words[..] {
                 ["status"] => system::status(paths, out)?,
-                ["run"] => tailscale::run(paths, runner, &tailscale::Waits::from_env()?)?,
-                ["start", to] => tailscale::start(exe, paths, runner, &version(to)?, out)?,
+                ["packages"] => ubuntu::list(paths, runner, out)?,
+                ["check"] => tailnet::check(paths, runner, &update::Waits::from_env()?)?,
+                ["run"] => update::run(paths, runner, &update::Waits::from_env()?)?,
+                ["start", to] => update::start(exe, paths, runner, &version(to)?, out)?,
                 ["keep", running] => tailscale::keep(paths, runner, &version(running)?, out)?,
                 _ => return Err(Error::usage(USAGE)),
             }

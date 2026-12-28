@@ -168,6 +168,8 @@ script "$standins/bin/systemctl" <<'EOF'
 # Ubuntu's own timers are on, and asking after them is no step: it is not recorded.
 case "$*" in
 "is-enabled --quiet apt-daily"*.timer | "is-active --quiet apt-daily"*.timer) exit 0 ;;
+"is-enabled --quiet drydock-tailnet.service") [ -e /opt/standins/tailnet-unit ]; exit ;;
+daemon-reload | "enable drydock-tailnet.service") : >/opt/standins/tailnet-unit; exit 0 ;;
 esac
 log=/opt/standins/log
 echo "systemctl args=[$*] user=$(id -un) HOME=$HOME XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$log/systemctl"

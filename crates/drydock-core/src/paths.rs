@@ -42,11 +42,19 @@ pub const DATA_DIR: &str = "/data";
 pub const DATA_UNIT: &str = "/etc/systemd/system/data.mount";
 /// What drydock sets for apt; its name sorts after every other file of that folder.
 pub const APT_SETTINGS: &str = "/etc/apt/apt.conf.d/zz-drydock";
+/// Where the update of Ubuntu's packages stands, and the packages it unpacks again after a cut.
+pub const UBUNTU_STEP: &str = "/var/lib/drydock/system/ubuntu.json";
+pub const HALF_UNPACKED: &str = "/var/lib/drydock/system/half-unpacked";
+/// apt's own copy of what the repositories have.
+pub const PACKAGE_LISTS: &str = "/var/lib/apt/lists";
+pub const TEMP_DIR: &str = "/tmp";
 /// The step that moves Tailscale to another version: where it stands, and the packages it may need
 /// with nobody connected.
 pub const TAILSCALE_STEP: &str = "/var/lib/drydock/system/tailscale.json";
 pub const TAILSCALE_PACKAGES: &str = "/var/lib/drydock/system/packages";
 pub const SYSTEM_UNIT: &str = "/etc/systemd/system/drydock-system.service";
+/// The unit that looks at the tailnet after each of Ubuntu's daily upgrades.
+pub const TAILNET_UNIT: &str = "/etc/systemd/system/drydock-tailnet.service";
 /// The link that keeps the program `SYSTEM_UNIT` runs in the Nix store, and that it runs it by: a
 /// step that is under way keeps its program whatever `TOOL_LINK` is moved to.
 pub const SYSTEM_TOOL_LINK: &str = "/nix/var/nix/gcroots/drydock-system";
@@ -347,6 +355,26 @@ impl Paths {
 
     pub fn apt_settings(&self) -> PathBuf {
         self.under(APT_SETTINGS)
+    }
+
+    pub fn ubuntu_step(&self) -> PathBuf {
+        self.under(UBUNTU_STEP)
+    }
+
+    pub fn half_unpacked(&self) -> PathBuf {
+        self.under(HALF_UNPACKED)
+    }
+
+    pub fn package_lists(&self) -> PathBuf {
+        self.under(PACKAGE_LISTS)
+    }
+
+    pub fn temp_dir(&self) -> PathBuf {
+        self.under(TEMP_DIR)
+    }
+
+    pub fn tailnet_unit(&self) -> PathBuf {
+        self.under(TAILNET_UNIT)
     }
 
     pub fn tailscale_step(&self) -> PathBuf {
