@@ -6,6 +6,7 @@ mod common;
 use std::fs;
 
 use common::platform_world::{ALL_STEPS, KEY, NOT_FAILED, Run, World, doc, fail, mode, read};
+use drydock_core::error::Error;
 use drydock_core::request::Outcome;
 use drydock_core::types::AppName;
 use drydock_server::{Ctx, PHASES, Phase, Report};
@@ -210,6 +211,37 @@ fn an_app_that_goes_or_loses_its_environment_loses_its_token() {
 }
 
 #[test]
+fn a_token_left_by_an_apply_that_stopped_before_the_app_was_recorded_is_removed_by_the_next() {
+    let world = World::applied();
+    let tokens = PHASES.iter().find(|p| p.name == "app-tokens").unwrap();
+    let phases = [
+        Phase {
+            name: tokens.name,
+            plan: tokens.plan,
+            apply: tokens.apply,
+        },
+        Phase {
+            name: "users",
+            plan: |_, _| Ok(()),
+            apply: |_, _| Err(Error::failure("no way")),
+        },
+    ];
+    world.command_with(&phases, "apply", &request(&[("alpha", Some(TOKEN))], &[]));
+    let folder = world.paths().app_tokens_dir();
+    // As a write that was killed leaves it.
+    fs::write(folder.join(".tmp.abc123"), TOKEN).unwrap();
+    assert!(folder.join("alpha").exists());
+    let without = request(&[], &[]);
+
+    let planned = run(&world, "plan", &without);
+    let applied = run(&world, "apply", &without);
+
+    assert_eq!(steps(&planned), [step("alpha", "removed")]);
+    assert_eq!(steps(&applied), [step("alpha", "removed")]);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+}
+
+#[test]
 fn the_apply_starts_the_secrets_unit_last_when_an_app_with_a_token_has_no_secrets_file() {
     type Setup = fn(&World);
     let rows: [(&str, Setup, bool); 4] = [
@@ -305,18 +337,15 @@ fn a_secrets_unit_that_cannot_run_is_a_failure_of_the_step_secrets() {
 }
 
 #[test]
-fn a_server_without_secrets_starts_no_program_for_them_and_is_asked_for_no_token() {
+fn a_server_without_secrets_gets_no_step_note_or_file_for_them_and_starts_no_unit() {
     let world = World::new();
     let request = request(&[("alpha", None)], &["alpha"]);
 
     let applied = run(&world, "apply", &request);
 
     assert_eq!(applied.document(), doc(&ALL_STEPS, NOT_FAILED));
-    let calls = world.log("calls");
-    assert!(
-        !calls.contains("app-tokens") && !calls.contains(" start "),
-        "{calls}"
-    );
+    assert!(!world.paths().app_tokens_dir().exists());
+    assert_eq!(world.log("start-after-phase"), "");
 }
 
 #[test]

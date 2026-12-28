@@ -73,8 +73,8 @@ pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
 
 /// In the order they run, after the platform: the volume first, so that a refused disk stops
 /// the run before any account is changed; then the services, because removing one needs its
-/// name in the state before the users phase rewrites it; the tokens too, because removing one
-/// needs the state to say still that the app had one; the volume's folders after the
+/// name in the state before the users phase rewrites it; the tokens before
+/// the accounts, so that the token of an app that goes is gone first; the volume's folders after the
 /// accounts that own them.
 pub const PHASES: &[Phase] = &[
     Phase {

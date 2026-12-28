@@ -6,16 +6,16 @@ use std::path::Path;
 
 use crate::platform::{WRITE, as_drydock, holds, must, test};
 use crate::{Ctx, Report, secret_of};
-use drydock_core::error::Result;
+use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
 use drydock_core::request::Did;
-use drydock_core::state::State;
 use drydock_core::types::AppName;
 
 const STEP: &str = "app-token";
 
 // Whether the file `$1` holds what standard input does; no when there is no file.
 const SAME: &str = r#"[ -f "$1" ] || exit 1; exec cmp -s - "$1""#;
+const LIST: &str = r#"[ ! -d "$1" ] || ls -A "$1""#;
 const REMOVE: &str = r#"rm -f "$1" "$2""#;
 
 struct Due<'a> {
@@ -48,22 +48,29 @@ fn due<'a>(ctx: &Ctx<'a>) -> Result<Vec<Due<'a>>> {
     Ok(due)
 }
 
-/// The apps that had an Environment, have none now, and still have a token here.
-fn unneeded(ctx: &Ctx) -> Result<Vec<AppName>> {
-    let Some(state) = State::load(&ctx.paths.state_file())? else {
-        return Ok(Vec::new());
-    };
-    let mut found = Vec::new();
-    for (app, recorded) in state.apps {
-        let wanted = ctx.request.apps.get(&app);
-        if recorded.environment.is_some()
-            && wanted.is_none_or(|wanted| wanted.environment.is_none())
-            && test(ctx, "-e", &ctx.paths.app_token(&app))?
-        {
-            found.push(app);
-        }
+/// The names in the tokens folder that are no app with an Environment in the request. The folder is
+/// what is asked, not the state: an apply that stopped early may have placed a token for an app the
+/// state never got. A temporary file such an apply left holds a token too, and its name is no app's.
+fn unneeded(ctx: &Ctx) -> Result<Vec<String>> {
+    let output = ctx
+        .runner
+        .run(as_drydock(LIST, &[&ctx.paths.app_tokens_dir()]))?;
+    if output.status != 0 {
+        return Err(Error::failure("cannot list the tokens of the apps"));
     }
-    Ok(found)
+    let needed = |name: &str| {
+        let wanted = ctx.request.apps.get(name);
+        wanted.is_some_and(|wanted| wanted.environment.is_some())
+    };
+    let listed = String::from_utf8_lossy(&output.stdout).into_owned();
+    let names = listed.lines().filter(|name| !needed(name));
+    Ok(names.map(str::to_owned).collect())
+}
+
+fn record_removal(name: String, report: &mut Report) {
+    if let Ok(app) = AppName::try_from(name) {
+        report.step_for(STEP, Some(&app), Did::Removed, None);
+    }
 }
 
 /// A missing token is a step even when the request does not bring it: that is how the Mac learns
@@ -72,8 +79,8 @@ pub fn plan(ctx: &Ctx, report: &mut Report) -> Result<()> {
     for due in due(ctx)? {
         report.step_for(STEP, Some(due.app), due.did, None);
     }
-    for app in unneeded(ctx)? {
-        report.step_for(STEP, Some(&app), Did::Removed, None);
+    for name in unneeded(ctx)? {
+        record_removal(name, report);
     }
     Ok(())
 }
@@ -97,13 +104,11 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
         )?;
         report.step_for(STEP, Some(app), did, None);
     }
-    for app in unneeded(ctx)? {
-        let remove = as_drydock(
-            REMOVE,
-            &[&paths.app_token(&app), &paths.secrets_tries(&app)],
-        );
-        must(ctx, remove, &format!("removing the token of {app}"))?;
-        report.step_for(STEP, Some(&app), Did::Removed, None);
+    for name in unneeded(ctx)? {
+        let tries = paths.secrets_guard_dir().join(format!("tries-{name}"));
+        let remove = as_drydock(REMOVE, &[&paths.app_tokens_dir().join(&name), &tries]);
+        must(ctx, remove, "removing a token that no app needs")?;
+        record_removal(name, report);
     }
     Ok(())
 }

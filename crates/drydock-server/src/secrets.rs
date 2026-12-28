@@ -396,7 +396,8 @@ fn account_remaining(table: &str) -> Option<u64> {
     })
 }
 
-// 1Password's 429 answer: "Too Many Requests", or the status as a word of its own (an item
+// ASSUMPTION, from documentation only (a real account must confirm), here and in `retry_seconds`:
+// 1Password's 429 answer says "Too Many Requests", or the status as a word of its own (an item
 // id that merely contains the digits is not one).
 fn is_429(text: &str) -> bool {
     let text = text.to_ascii_lowercase();

@@ -272,8 +272,12 @@ impl Paths {
         self.under(HOST_ENV)
     }
 
+    pub fn app_tokens_dir(&self) -> PathBuf {
+        self.under(APP_TOKENS_DIR)
+    }
+
     pub fn app_token(&self, app: &AppName) -> PathBuf {
-        self.under(APP_TOKENS_DIR).join(app.as_str())
+        self.app_tokens_dir().join(app.as_str())
     }
 
     pub fn tunnel_token(&self) -> PathBuf {

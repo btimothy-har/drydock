@@ -53,6 +53,7 @@ home=/home/drydock
 drydock_dir=$home/.config/drydock
 token='scenario-token-8f3a.Zk29_q=+/Lm'
 next_token='scenario-token-77d1.Bw04_r=+/Xn'
+refused_token='scenario-token-refused' # the one the stand-in `op` refuses
 secret='scenario-value-5e90'
 tunnel_token='tunnel-token-value-4c1e'
 key_a='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIalphaalphaalphaalphaalphaalphaalphaalpha alpha'
@@ -104,7 +105,7 @@ run() {
 	case $1 in
 	plan | apply)
 		[ ! -s /tmp/run.err ] || fail "$1 wrote on standard error" "$(cat /tmp/run.err)"
-		! grep -qF -e "$token" -e "$next_token" -e "$secret" -e "$tunnel_token" /tmp/run.err ||
+		! grep -qF -e "$token" -e "$next_token" -e "$refused_token" -e "$secret" -e "$tunnel_token" /tmp/run.err ||
 			fail "$1 wrote a token or a secret on standard error"
 		;;
 	esac
@@ -140,6 +141,10 @@ script "$standins/bin/op" <<'EOF'
 log=/opt/standins/log
 echo "op args=[$*] user=$(id -un)" >>"$log/op"
 echo "token present=${OP_SERVICE_ACCOUNT_TOKEN:+yes} sha256=$(printf %s "${OP_SERVICE_ACCOUNT_TOKEN-}" | sha256sum | cut -d' ' -f1)" >>"$log/op"
+if [ "${OP_SERVICE_ACCOUNT_TOKEN-}" = scenario-token-refused ]; then
+	echo "op: unauthorized" >&2
+	exit 1
+fi
 case "$*" in
 "service-account ratelimit")
 	echo 'TYPE       ACTION        LIMIT    USED    REMAINING    RESET'
@@ -418,14 +423,18 @@ secrets_file() { echo "/run/drydock/secrets/app-$1/secrets.env"; }
 same "the apply had the unit read each app's secrets from the app's own Environment" \
 	"$(secrets_of alpha) $(secrets_of hearth)" \
 	"$(cat "$(secrets_file alpha)") $(cat "$(secrets_file hearth)")"
-same "an app reads its own secrets, and not those of another app" "$(secrets_of alpha) denied" \
-	"$(runuser -u app-alpha -- cat "$(secrets_file alpha)") $(runuser -u app-alpha -- cat "$(secrets_file hearth)" >/dev/null 2>&1 && echo read || echo denied)"
+# may_read <user> <file>
+may_read() { runuser -u "$1" -- cat "$2" >/dev/null 2>&1 && echo read || echo denied; }
+for pair in alpha:hearth hearth:alpha; do
+	app=${pair%:*} other=${pair#*:}
+	same "$app reads its own secrets, and neither those of $other nor a token" "$(secrets_of "$app") denied denied denied" \
+		"$(runuser -u "app-$app" -- cat "$(secrets_file "$app")") $(may_read "app-$app" "$(secrets_file "$other")") $(may_read "app-$app" "$drydock_dir/app-tokens/$app") $(may_read "app-$app" "$drydock_dir/app-tokens/$other")"
+done
 tokens_dir=$drydock_dir/app-tokens
 same "each token is drydock's, 0600, in a 0700 folder, and is what was sent" \
 	"drydock:drydock 600 drydock:drydock 600 drydock:drydock 700 $token $token" \
 	"$(stat -c '%U:%G %a' "$tokens_dir/alpha") $(stat -c '%U:%G %a' "$tokens_dir/hearth") $(stat -c '%U:%G %a' "$tokens_dir") $(cat "$tokens_dir/alpha") $(cat "$tokens_dir/hearth")"
-same "neither an app nor admin can read a token" "denied denied" \
-	"$(runuser -u app-alpha -- cat "$tokens_dir/alpha" >/dev/null 2>&1 && echo read || echo denied) $(runuser -u admin -- cat "$tokens_dir/alpha" >/dev/null 2>&1 && echo read || echo denied)"
+same "admin cannot read a token" "denied" "$(may_read admin "$tokens_dir/alpha")"
 same "op ran as drydock, with the token in its environment" \
 	"user=drydock token present=yes sha256=$(printf %s "$token" | sha256sum | cut -d' ' -f1)" \
 	"$(grep -o 'user=.*' "$standins/log/op" | sort -u) $(grep '^token' "$standins/log/op" | sort -u)"
@@ -443,18 +452,40 @@ same "another token replaces the one the server holds" \
 same "the replaced token is drydock's, 0600, and is what was sent" "drydock:drydock 600 $next_token" \
 	"$(stat -c '%U:%G %a' "$tokens_dir/alpha") $(cat "$tokens_dir/alpha")"
 
+# As a restart does: /run is empty, the folders are made again, the unit's command runs.
+restart() {
+	rm -rf /run/drydock
+	"$standins/bin/systemd-tmpfiles" --create /etc/tmpfiles.d/drydock.conf
+}
+start_unit() { as_drydock env HOME="$home" PATH="$standins/bin:/usr/bin:/bin" systemctl --user start drydock-secrets.service; }
+
 # A restart empties /run. systemd-tmpfiles then makes the folders again from the file in /etc, and
 # drydock's user manager starts the enabled unit: here the stand-ins do both, the unit's command is
 # the real one, and nobody sends a request.
-rm -rf /run/drydock
-"$standins/bin/systemd-tmpfiles" --create /etc/tmpfiles.d/drydock.conf
+restart
 same "a restart leaves no app its secrets file" "no no" \
 	"$([ -e "$(secrets_file alpha)" ] && echo yes || echo no) $([ -e "$(secrets_file hearth)" ] && echo yes || echo no)"
-as_drydock env HOME="$home" PATH="$standins/bin:/usr/bin:/bin" systemctl --user start drydock-secrets.service ||
+start_unit ||
 	fail "the unit's command succeeds after a restart" "$(cat "$standins/log/unit")"
 same "after a restart the unit's own command brings each app's secrets back" \
 	"$(secrets_of alpha) $(secrets_of hearth)" \
 	"$(cat "$(secrets_file alpha)") $(cat "$(secrets_file hearth)")"
+# One app's token is refused: the other app's secrets stay, and come back after a restart.
+one_refused=$(request "$next_token" | sed 's|\("environment":"envhearth","environment_token":\)"[^"]*"|\1"'"$refused_token"'"|')
+run "$one_refused" apply
+same "a token that 1Password refuses is placed for its app alone" \
+	'{"step":"app-token","app":"hearth","did":"changed"}' "$(app_steps)"
+same "the other app's secrets are still in place" "$(secrets_of alpha)" "$(cat "$(secrets_file alpha)")"
+restart
+! start_unit || fail "the unit says that an app waits for its secrets"
+same "after a restart the app with the good token has its secrets and the other has none" "$(secrets_of alpha) no" \
+	"$(cat "$(secrets_file alpha)") $([ -e "$(secrets_file hearth)" ] && echo yes || echo no)"
+run "$(request)" apply
+same "an apply goes through and has one note, which names the app" "0 yes 1 yes" \
+	"$status $(grep -q '"steps":\[\],.*"failed":null}$' <<<"$output" && echo yes) $(grep -o 'could not be read from 1Password' <<<"$output" | wc -l | tr -d ' ') $(grep -q '"notes":\["hearth: ' <<<"$output" && echo yes)"
+run "$(request "$next_token")" apply
+same "a good token brings the app its secrets in the same apply" "$(secrets_of hearth)" "$(cat "$(secrets_file hearth)")"
+
 same "an app cannot enter another app's home" "denied" \
 	"$(runuser -u app-alpha -- ls /home/app-hearth >/dev/null 2>&1 && echo entered || echo denied)"
 same "an app's user cannot read the tunnel's token, which is there" "present denied" \
