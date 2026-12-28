@@ -5,8 +5,8 @@
 //! - `unmet` and `restart-due`: the JSON lists of packages the status names;
 //! - `old-program`: the program does not know `system`;
 //! - `going`: how an update goes on, a line for each look at it: `offline`, or the stage of the
-//!   packages, the one of Tailscale, and why. `waiting` stays until the word comes, and the
-//!   last line stays;
+//!   packages, the one of Tailscale, and why. `waiting` stays until the word comes, or for 10
+//!   looks, after which the old version is put back; the last line stays;
 //! - `under-way`: the version an update that has not ended moves to;
 //! - `start-unheard`: the first `system start` starts it, and its answer is lost;
 //! - `lock-taken`: another run holds the server's lock;
@@ -63,6 +63,11 @@ case $asked in
         to=$(cat "$d/under-way")
         line=$(next going)
         [ "$line" = offline ] && unreachable
+        # Nobody's word for 10 looks.
+        case $line in *waiting*)
+            echo >>"$d/waited"
+            [ "$(grep -c '' "$d/waited")" -lt 10 ] || line="${line%% *} restored drydock did not log in again" ;;
+        esac
         set -- $line; u=$1 t=$2; [ $# -gt 2 ] && shift 2 || set --
         ubuntu="{\"stage\":\"$u\",\"why\":$([ "$u" = failed ] && quoted "$*" || echo null)}"
         tailscale="{\"to\":\"$to\",\"from\":\"$now\",\"stage\":\"$t\",\"why\":$([ "$u" = failed ] && echo null || quoted "$*")}"

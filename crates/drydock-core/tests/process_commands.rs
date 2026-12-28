@@ -13,11 +13,12 @@ use common::{RECORD, Standins, mac_running};
 use drydock_core::error::Error;
 use drydock_core::paths::STAGE_SCRIPT;
 use drydock_core::process::{
-    Cmd, Program, RemoteCmd, Runner, Secret, SshTarget, apply_cmd, secret_names_cmd, server_path,
-    ssh, storage_release_cmd,
+    Cmd, Program, RemoteCmd, Runner, Secret, SshTarget, apply_cmd, restart_cmd, secret_names_cmd,
+    server_path, ssh, storage_release_cmd, system_keep_cmd, system_packages_cmd, system_start_cmd,
+    system_status_cmd,
 };
 use drydock_core::types::{
-    AdminUser, AppName, CloudflareHash, CommitSha, HostAddress, WorkspaceLabel,
+    AdminUser, AppName, CloudflareHash, CommitSha, HostAddress, TailscaleVersion, WorkspaceLabel,
 };
 
 const TOKEN: &str = "s3cret-value.123";
@@ -122,6 +123,32 @@ fn the_storage_release_runs_the_server_program_under_the_lock_like_an_apply() {
         .as_str()
         .replace("apply --stage /var/lib/drydock/stage", "storage-release");
     assert_eq!(release.as_str(), apply);
+}
+
+// The word is for an update that holds the lock while it waits, so it must not need it.
+#[test]
+fn what_changes_the_machine_takes_the_servers_lock_and_a_look_or_the_word_does_not() {
+    let to = TailscaleVersion::try_from("1.106.4".to_owned()).unwrap();
+    let locked = |what: &str| {
+        apply_cmd().as_str().replace(
+            "/var/lib/drydock/stage/result/bin/drydock-server apply --stage /var/lib/drydock/stage",
+            what,
+        )
+    };
+    let program = "/var/lib/drydock/stage/result/bin/drydock-server system";
+    let rows = [
+        (
+            system_start_cmd(&to),
+            locked(&format!("{program} start 1.106.4")),
+        ),
+        (restart_cmd(), locked("systemctl reboot")),
+        (system_keep_cmd(&to), format!("sudo {program} keep 1.106.4")),
+        (system_status_cmd(), format!("sudo {program} status")),
+        (system_packages_cmd(), format!("sudo {program} packages")),
+    ];
+    for (cmd, text) in rows {
+        assert_eq!(cmd.as_str(), text);
+    }
 }
 
 #[test]

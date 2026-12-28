@@ -115,17 +115,13 @@ pub fn storage_release_cmd() -> RemoteCmd {
 /// The remote text that prints what the server says of itself as a machine; it takes no lock, so it
 /// answers while an update is under way.
 pub fn system_status_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo /var/lib/drydock/stage/result/bin/drydock-server system status",
-    )
+    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server system status")
 }
 
 /// The remote text that lists what an update of Ubuntu's packages would change, and changes
 /// nothing.
 pub fn system_packages_cmd() -> RemoteCmd {
-    RemoteCmd::literal(
-        "sudo /var/lib/drydock/stage/result/bin/drydock-server system packages",
-    )
+    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server system packages")
 }
 
 /// The remote text that, under the server's lock, has the server update Ubuntu's packages and
