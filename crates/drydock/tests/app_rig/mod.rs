@@ -13,6 +13,11 @@
 //! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
 //!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`, `stop`, `marker`,
 //!   `toolchain`);
+//! - `environments`: the person's 1Password Environments; `env-list-says` is
+//!   printed in place of their list, `env-create-says` in place of the one made (empty: the call
+//!   fails);
+//! - `server-token`: the token the server keeps for an app; `refresh-says` and `refresh-exit`
+//!   what a read of the secrets prints and exits with, `secret-names` the names loaded;
 //! - `marker`: the toolchain marker the server holds, which a switch that ends well writes;
 //! - `fail-op-<kind>`: the number of `op` calls of the kind (`list`, `get`, `create`, `edit`,
 //!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
@@ -62,6 +67,8 @@ case "$1 $2" in
 "item create") kind=create ;;
 "item edit") kind=edit ;;
 "item delete") kind=delete ;;
+"environment list") kind=env-list ;;
+"environment create") kind=env-create ;;
 *) kind=other ;;
 esac
 echo "op $kind" >>"$d/calls"
@@ -75,6 +82,21 @@ if [ -e "$knob" ]; then
         sed -n '2,$p' "$knob" >&2
         exit 1
     fi
+fi
+# The person's Environments, an id and a name to a line. A failed create still makes its own.
+case $kind in env-*) echo "$*" >>"$d/env-args" ;; esac
+if [ "$kind" = env-list ]; then
+    [ ! -e "$d/env-list-says" ] || { cat "$d/env-list-says"; exit 0; }
+    sed 's/\([^ ]*\) \(.*\)/{"id":"\1","name":"\2","version":1}/' "$d/environments" 2>/dev/null |
+        paste -sd, - | sed 's/^\(..*\)$/[\1]/'
+    exit 0
+fi
+if [ "$kind" = env-create ]; then
+    made="env$(cat "$d/environments" 2>/dev/null | wc -l | tr -d ' ')new"
+    echo "$made $3" >>"$d/environments"
+    [ ! -e "$d/env-create-says" ] || { cat "$d/env-create-says"; exit "$(test -s "$d/env-create-says"; echo $?)"; }
+    printf '{"id":"%s","name":"%s","version":1}\n' "$made" "$3"
+    exit 0
 fi
 if [ "$kind" = get ] && [ "$3" != - ]; then
     ids=$(for dir in "$d"/vault/*/; do
@@ -113,6 +135,8 @@ case $last in
   *"drydock-server apply"*) kind=apply ;;
   *"drydock-server purge"*) kind=purge ;;
   *"drydock-server stop-tunnel"*) kind=stop ;;
+  *"secrets refresh"*) kind=refresh ;;
+  *"secrets.env"*) kind=names ;;
   *) kind=other ;;
 esac
 echo "ssh $kind" >>"$d/calls"
@@ -138,6 +162,15 @@ plan|apply)
         steps='{"step":"user","app":"tally","did":"removed"}'
         next=retired
     fi
+    # The one app with an Environment whose token this server keeps, in `server-token`.
+    if grep -q '"environment":"' "$d/stdin.$kind"; then
+        token=$(sed -n 's/.*"environment_token":"\([^"]*\)".*/\1/p' "$d/stdin.$kind")
+        held=$(cat "$d/server-token" 2>/dev/null)
+        did=; [ -n "$held" ] || did=created
+        [ -z "$held" ] || [ -z "$token" ] || [ "$held" = "$token" ] || did=changed
+        [ -z "$did" ] || steps="$steps${steps:+,}{\"step\":\"app-token\",\"app\":\"tally\",\"did\":\"$did\"}"
+        [ "$kind" = plan ] || [ -z "$token" ] || [ -e "$d/server-fails" ] || printf %s "$token" >"$d/server-token"
+    fi
     if [ "$kind" = apply ] && [ -e "$d/server-fails" ]; then
         printf '{"version":1,"steps":[],"notes":[],"failed":{"step":"%s","app":"tally","message":"useradd failed"}}\n' "$(cat "$d/server-fails")"
         exit 0
@@ -148,6 +181,9 @@ plan|apply)
     else printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"; fi ;;
 purge) [ "$user" = retired ] && echo purged >"$d/user"; cat "$d/purge-says" 2>/dev/null ;;
 stop) echo "tunnel stopped" ;;
+refresh) cat "$d/refresh-says" 2>/dev/null || echo "drydock-secrets: tally: written"
+    exit "$(cat "$d/refresh-exit" 2>/dev/null || echo 0)" ;;
+names) cat "$d/secret-names" 2>/dev/null ;;
 lists) cp "$d/stdin.lists" "$d/server-lists" ;;
 marker)
     if [ -e "$d/server-lists" ]; then f=$d/server-lists; s=file
@@ -310,6 +346,7 @@ pub fn held_app(port: u32, private: Option<&str>, key: bool) -> App {
         private: private.map(|name| ServiceName::try_from(name.to_owned()).unwrap()),
         public: None,
         secrets: Default::default(),
+        environment: None,
         login_key: key.then(|| server().apps[&app("lantern")].login_key.clone().unwrap()),
     }
 }
@@ -400,6 +437,25 @@ pub fn stop_from(ask: usize) -> impl Fn() -> bool {
     }
 }
 
+// The first write of `orchard`: its record and a state that names its machine `instance`.
+fn write_orchard(world: &World, record: ServerFile, instance: Option<&str>) {
+    let mut text = state_text(1, "line", "opaque");
+    if let Some(instance) = instance {
+        let outputs = format!(r#""outputs":{{"instance_id":{{"value":"{instance}"}}}},"#);
+        text = text.replace(
+            r#""encrypted_data""#,
+            &format!(r#"{outputs}"encrypted_data""#),
+        );
+    }
+    let state = StateFile::parse(text.into_bytes()).unwrap();
+    let row = Write {
+        server: orchard_name(),
+        record,
+        state: Some(state),
+    };
+    world.store().write(row).unwrap();
+}
+
 impl Apps {
     /// `orchard` with no apps, on a server that holds this program's build.
     pub fn new() -> Apps {
@@ -421,21 +477,7 @@ impl Apps {
         };
         change(&mut record);
         world.store().load(&Want::default()).unwrap();
-        let mut text = state_text(1, "line", "opaque");
-        if let Some(instance) = instance {
-            let outputs = format!(r#""outputs":{{"instance_id":{{"value":"{instance}"}}}},"#);
-            text = text.replace(
-                r#""encrypted_data""#,
-                &format!(r#"{outputs}"encrypted_data""#),
-            );
-        }
-        let state = StateFile::parse(text.into_bytes()).unwrap();
-        let row = Write {
-            server: orchard_name(),
-            record,
-            state: Some(state),
-        };
-        world.store().write(row).unwrap();
+        write_orchard(&world, record, instance);
         let dir = world.work.parent().unwrap().to_owned();
         fs::copy(dir.join("op"), dir.join("op-vault")).unwrap();
         world.set("op", OP);
@@ -523,6 +565,18 @@ impl Apps {
         let apps = Apps::new();
         apps.world.put_item(KEY_TITLE, "drydock");
         apps
+    }
+
+    /// `orchard` made again after a destroy, with no apps yet.
+    pub fn make_the_server_again(&self) {
+        let record = ServerFile {
+            secret_service_account: None,
+            apps: BTreeMap::new(),
+            ..server()
+        };
+        write_orchard(&self.world, record, None);
+        self.world.set("plan-summary", "");
+        self.world.set("server-token", "");
     }
 
     pub fn without_op(mut self) -> Apps {
@@ -804,6 +858,7 @@ impl Apps {
     /// The arguments of every call of `op`, `ssh` and `ssh-add`.
     pub fn every_argument(&self) -> String {
         let mut said = self.world.recorded("ssh-args");
+        said.push_str(&self.world.recorded("env-args"));
         said.push_str(&self.world.recorded("ssh-add-calls"));
         for n in 1..=self.world.op_calls() {
             said.push_str(&self.world.recorded(&format!("argv.{n}")));

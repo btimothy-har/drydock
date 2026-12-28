@@ -84,7 +84,12 @@ impl<'r> Course<'r> {
 
     // What the server did: its steps are the output of the server's row, and one note counts
     // them.
-    fn tell_the_server(&mut self, outcome: &Outcome, server: &ServerName, step: usize) {
+    pub(in crate::engine) fn tell_the_server(
+        &mut self,
+        outcome: &Outcome,
+        server: &ServerName,
+        step: usize,
+    ) {
         for done in &outcome.steps {
             let did = match done.did {
                 Did::Created => "created",
@@ -150,7 +155,7 @@ impl<'a> Engine<'a> {
         let job = Job::of(action, &held.record)?;
         if let Some(left) = self.leftovers(&held, &job)? {
             refuse_unless_shown(&held, Some(&left), shown)?;
-            return self.finish_removal(&job, emit, stop);
+            return self.finish_removal(&job, &left, emit, stop);
         }
         let (login, tofu, built) = self.build_app(&lock, &held, &job, true)?;
         refuse_unless_shown(&held, Some(&built.plan), shown)?;
@@ -327,7 +332,7 @@ impl<'a> Engine<'a> {
         let public = self.login_key(job)?;
         let keyed = App {
             login_key: Some(public),
-            ..wanted.clone()
+            ..held.record.apps.get(job.app).unwrap_or(wanted).clone()
         };
         self.write_entry(held, job, Some(keyed))
     }
@@ -378,6 +383,9 @@ impl<'a> Engine<'a> {
                     "OpenTofu's output has no run token for the tunnel of {}: nothing was started on the server; run the same command again",
                     job.server
                 )));
+            }
+            if built.needs_tokens {
+                self.add_kept_tokens(job.server, &mut request)?;
             }
             remote.apply(&request)
         });

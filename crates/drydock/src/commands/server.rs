@@ -99,7 +99,8 @@ impl Order for Action {
             | Action::Update { .. }
             | Action::AddApp { .. }
             | Action::RemoveApp { .. }
-            | Action::Toolchain { .. } => Yes::Asked,
+            | Action::Toolchain { .. }
+            | Action::Secrets { .. } => Yes::Asked,
         }
     }
 

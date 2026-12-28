@@ -22,6 +22,7 @@ use crate::cloudflare;
 use crate::model::{RETIRED_LISTS, ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
+use crate::op::server::{is_kept_token, kept_for};
 
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
@@ -72,11 +73,12 @@ const VOLUME_ROWS: [Row; 6] = [
     ("server", &["server"], Kind::Text),
 ];
 
-const APP_ROWS: [Row; 5] = [
+const APP_ROWS: [Row; 6] = [
     ("port", &["port"], Kind::Json),
     ("private", &["private"], Kind::Text),
     ("public", &["public"], Kind::Text),
     ("secrets", &["secrets"], Kind::Json),
+    ("environment", &["environment"], Kind::Text),
     ("login key", &["login_key"], Kind::Text),
 ];
 
@@ -461,12 +463,16 @@ impl Store for OnePasswordStore {
         let cloudflare_item = listed
             .iter()
             .any(|item| item["title"].as_str() == Some(cloudflare::ITEM));
-        let listed: Vec<Value> = listed.into_iter().filter(ours).collect();
+        let listed: Vec<Value> = listed
+            .into_iter()
+            .filter(|item| ours(item) || is_kept_token(item))
+            .collect();
         let items = if listed.is_empty() {
             Vec::new()
         } else {
             self.op.get_own_items(&listed)?
         };
+        let (tokens, items): (Vec<Value>, Vec<Value>) = items.into_iter().partition(is_kept_token);
 
         let mut known = Known::default();
         let mut ids = BTreeMap::new();
@@ -573,6 +579,7 @@ impl Store for OnePasswordStore {
             servers,
             volumes,
             cloudflare_item,
+            kept_tokens: tokens.iter().filter_map(kept_for).collect(),
         })
     }
 

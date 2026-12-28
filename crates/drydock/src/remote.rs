@@ -12,11 +12,12 @@
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::paths::EXIT_LOCK_BUSY;
+use drydock_core::paths::{EXIT_LOCK_BUSY, EXIT_SECRETS_FAILED, EXIT_WAITING};
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, gitconfig_cmd, plan_cmd, probe_cmd,
-    purge_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, stage_cmd, stop_tunnel_cmd,
-    storage_release_cmd, toolchain_cmd, toolchain_marker_cmd, toolchain_read_cmd,
+    purge_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, refresh_cmd, secret_names_cmd,
+    stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd, toolchain_marker_cmd,
+    toolchain_read_cmd,
 };
 use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{
@@ -35,6 +36,8 @@ pub const UNREACHABLE: &str = "server unreachable";
 // What `ssh` itself exits with when it cannot reach or log in to the host.
 const SSH_FAILED: i32 = 255;
 const STDERR_LINES: usize = 10;
+// What each line starts with that the server's program says of the secrets.
+const SECRETS_SAYS: &str = "drydock-secrets: ";
 
 /// What a plan found: the server's steps, or no built server code to ask.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +167,36 @@ impl<'a> Remote<'a> {
         let out = self.login.run(&purge_cmd(app, serial))?;
         self.step(&out, "the purge on the server failed")?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// Has the server read the app's secrets from its Environment again. Gives what the server
+    /// says of it, but for the line that says all went well; the error is what it says of a read
+    /// that failed.
+    pub fn read_secrets(&self, app: &AppName) -> Result<Vec<String>> {
+        let out = self.login.run(&refresh_cmd(app))?;
+        let said = plain(&String::from_utf8_lossy(&out.stdout));
+        let said: Vec<String> = said
+            .lines()
+            .filter_map(|line| line.strip_prefix(SECRETS_SAYS))
+            .filter(|line| *line != format!("{app}: written"))
+            .map(str::to_owned)
+            .collect();
+        match out.status {
+            EXIT_WAITING | EXIT_SECRETS_FAILED if !said.is_empty() => {
+                Err(Error::failure(said.join("\n")))
+            }
+            _ => self
+                .step(&out, "the server could not read the secrets")
+                .map(|()| said),
+        }
+    }
+
+    /// The names of the secrets the server has loaded for the app, never a value.
+    pub fn secret_names(&self, app: &AppName) -> Result<Vec<String>> {
+        let out = self.login.run(&secret_names_cmd(app))?;
+        self.step(&out, "the names of the secrets could not be read")?;
+        let names = plain(&String::from_utf8_lossy(&out.stdout));
+        Ok(names.lines().map(str::to_owned).collect())
     }
 
     /// Stops the tunnel connector and takes its run token away, so that Cloudflare sees no

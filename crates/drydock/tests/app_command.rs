@@ -15,10 +15,12 @@ use app_rig::{
 use common::runner_of;
 use drydock::commands::app;
 use drydock::commands::server::{self, Request};
+use drydock::engine::Action;
 use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
 use drydock_core::error::Error;
+use engine_rig::orchard_name;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -49,6 +51,10 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("remove orchard tally --private", USAGE),
         ("remove orchard tally --public example.test", USAGE),
         ("add orchard tally --purge", USAGE),
+        ("secrets orchard", USAGE),
+        ("secrets orchard tally --purge", USAGE),
+        ("secrets orchard tally --port 18080", USAGE),
+        ("secrets orchard tally --token x", "unknown option --token"),
         ("add orchard tally --port 0", "port 0 must be"),
         ("add orchard tally --port 70000", "port 70000 must be"),
         ("add orchard tally --port x", "--port must be a number"),
@@ -107,6 +113,14 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
             "remove orchard tally --purge",
             remove_tally(true),
             (false, false, false),
+        ),
+        (
+            "secrets orchard tally --dry-run --yes --json",
+            Action::Secrets {
+                server: orchard_name(),
+                app: app_rig::app("tally"),
+            },
+            (true, true, true),
         ),
     ];
     for (line, action, expected) in table {

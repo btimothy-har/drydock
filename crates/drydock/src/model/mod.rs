@@ -186,6 +186,9 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public: Option<Hostname>,
     pub secrets: BTreeSet<SecretName>,
+    /// The 1Password Environment the server reads the app's secrets from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_key: Option<DeployKey>,
 }

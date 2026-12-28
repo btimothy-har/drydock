@@ -27,14 +27,14 @@ use drydock_core::types::{AppName, Port, ServerName};
 
 use super::destroy::{address_rows, any_public, connector_row};
 use super::plan::Plan;
-use super::{Action, Engine, Prepared};
+use super::{Action, Engine, Prepared, secrets};
 use crate::model::{App, ServerFile};
 use crate::op::OpClient;
 use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
 use crate::tofu::Tofu;
 use crate::workdir::Lock;
-use rows::{Built, app_plan, describe, note_the_data_folder, request_for};
+use rows::{Built, add_the_secrets, app_plan, describe, note_the_data_folder, request_for};
 
 // What a person asked of one app.
 struct Job<'a> {
@@ -44,7 +44,7 @@ struct Job<'a> {
 }
 
 enum Change {
-    // The entry the add wants, as the record must hold it besides the key.
+    // The entry the add wants, as the record must hold it besides the key and the secrets.
     Add(App),
     Remove { purge: bool },
 }
@@ -88,6 +88,7 @@ impl<'a> Job<'a> {
                         private: private.clone(),
                         public: public.clone(),
                         secrets: BTreeSet::new(),
+                        environment: None,
                         login_key: None,
                     }),
                 })
@@ -100,7 +101,8 @@ impl<'a> Job<'a> {
             Action::New { .. }
             | Action::Destroy { .. }
             | Action::Update { .. }
-            | Action::Toolchain { .. } => {
+            | Action::Toolchain { .. }
+            | Action::Secrets { .. } => {
                 unreachable!("only the app actions come here")
             }
         }
@@ -133,8 +135,8 @@ impl<'a> Engine<'a> {
             .map(|(_, _, built)| built.plan)
     }
 
-    // The client the login key items are made, read and deleted through.
-    fn op_for_apps(&self) -> Result<&'a OpClient> {
+    // The client the items of an app are made, read and deleted through.
+    pub(super) fn op_for_apps(&self) -> Result<&'a OpClient> {
         self.op.ok_or_else(|| {
             Error::failure("this action needs 1Password: the engine was given no op client")
         })
@@ -155,10 +157,8 @@ impl<'a> Engine<'a> {
             Change::Add(wanted) => {
                 self.op_for_apps()?;
                 if let Some(entry) = record.apps.get(job.app)
-                    && (App {
-                        login_key: None,
-                        ..entry.clone()
-                    }) != *wanted
+                    && (entry.port, &entry.private, &entry.public)
+                        != (wanted.port, &wanted.private, &wanted.public)
                 {
                     return Err(Error::failure(format!(
                         "{} already exists on {} ({}): remove it first",
@@ -230,7 +230,10 @@ impl<'a> Engine<'a> {
             )));
         }
         let vault = self.op.map(OpClient::vault);
+        let needs_tokens = secrets::lacks_a_token(&request, &planned);
         let mut built = app_plan(job, record, vault, planned, address, connector, token);
+        built.needs_tokens = needs_tokens;
+        add_the_secrets(&mut built, job, record, p.kept_tokens.contains(job.app));
         note_the_data_folder(&mut built, job, storage.as_ref());
         Ok((login, tofu, built))
     }

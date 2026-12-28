@@ -82,6 +82,7 @@ impl Store for MemoryStore {
             servers,
             volumes,
             cloudflare_item: false,
+            kept_tokens: BTreeMap::new(),
         })
     }
 

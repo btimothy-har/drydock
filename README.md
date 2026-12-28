@@ -5,6 +5,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 - **Private by default.** A VM is not exposed to the internet; it is reachable only inside a tailnet.
 - **One account per app.** Each app runs under its own user account on the VM.
 - **Public only when you choose.** Public access to an app goes through a Cloudflare Tunnel.
+- **Each app its own secrets.** A server loads an app's secrets from the app's 1Password Environment into a file only that app can read.
 - **Nothing in git.** All secrets and server configuration are kept in 1Password; a server's toolchain lists are kept on the server itself.
 
 ## Stack
@@ -58,6 +59,7 @@ More in [docs/setup.md](docs/setup.md).
 
 - [Setup](docs/setup.md): what each account needs, and the first start
 - [Commands](docs/commands.md): every command and flag, including storage
+- [Secrets](docs/secrets.md): giving an app its secrets from 1Password
 - [Toolchain](docs/toolchain.md): the tools drydock puts on your servers and your Mac
 
 ## Licence

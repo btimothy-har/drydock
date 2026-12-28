@@ -1,4 +1,4 @@
-//! `drydock app add` and `drydock app remove`: the words they take. The plan, the question and
+//! `drydock app add`, `remove` and `secrets`: the words they take. The plan, the question and
 //! the run are `server::drive`'s, as for `drydock server new`.
 
 use drydock_core::cli::{Spec, parse as read};
@@ -8,7 +8,7 @@ use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName};
 use super::server::Request;
 use crate::engine::Action;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json", "purge", "private"],
@@ -26,6 +26,8 @@ pub fn parse(args: &[String]) -> Result<Request> {
     let app = AppName::try_from(app.clone()).map_err(Error::usage)?;
     let option = |name: &str| parsed.values.get(name);
     let purge = parsed.flags.contains("purge");
+    let names_no_address = !parsed.flags.contains("private")
+        && ["port", "public"].iter().all(|name| option(name).is_none());
     let action = match command.as_str() {
         "add" if !purge => Action::AddApp {
             server,
@@ -47,12 +49,8 @@ pub fn parse(args: &[String]) -> Result<Request> {
                 .transpose()?,
             app,
         },
-        "remove"
-            if !parsed.flags.contains("private")
-                && ["port", "public"].iter().all(|name| option(name).is_none()) =>
-        {
-            Action::RemoveApp { server, app, purge }
-        }
+        "remove" if names_no_address => Action::RemoveApp { server, app, purge },
+        "secrets" if names_no_address && !purge => Action::Secrets { server, app },
         _ => return Err(Error::usage(USAGE)),
     };
     Ok(Request {

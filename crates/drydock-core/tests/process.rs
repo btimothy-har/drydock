@@ -115,6 +115,27 @@ fn a_token_is_accepted_only_when_it_is_one_or_more_characters_of_the_set() {
 }
 
 #[test]
+fn a_service_account_token_is_whole_only_when_the_object_in_it_ends() {
+    // `{"a":"?>"}` and `{"a":"ÿÿ"}` in base64; four `+` are bytes that are no text.
+    let rows = [
+        ("whole", "ops_eyJhIjoiPz4ifQ==", true),
+        ("without its padding", "ops_eyJhIjoiPz4ifQ", true),
+        ("bytes that are no text", "ops_eyJhIjoi++++In0=", false),
+        ("the URL alphabet", "ops_eyJhIjoiw7_DvyJ9", true),
+        ("the standard alphabet", "ops_eyJhIjoiw7/DvyJ9", true),
+        ("cut short", "ops_eyJhIjoiPz4i", false),
+        ("only the prefix", "ops_", false),
+        ("no prefix", "eyJhIjoiPz4ifQ==", false),
+        ("a character outside base64", "ops_eyJhIjoi.z4ifQ==", false),
+        ("no object", "ops_MTIz", false),
+    ];
+    for (case, value, whole) in rows {
+        let token = Secret::token(value.to_owned()).unwrap();
+        assert_eq!(token.is_whole_service_account_token(), whole, "{case}");
+    }
+}
+
+#[test]
 fn a_private_key_is_not_a_deploy_key_and_the_error_repeats_none_of_it() {
     let private = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU\nQyNTUxOQAAACD\n-----END OPENSSH PRIVATE KEY-----\n";
 

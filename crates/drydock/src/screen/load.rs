@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
+use drydock_core::types::{AppName, EnvironmentId};
 
 use crate::cloudflare::{self, Zones};
 use crate::model::App;
@@ -56,7 +57,10 @@ impl Home {
                     apps: record
                         .apps
                         .iter()
-                        .map(|(app, details)| app_row(app, details, tailnet))
+                        .map(|(app, details)| {
+                            let kept = snapshot.kept_tokens.get(&(name.clone(), app.clone()));
+                            app_row(app, details, tailnet, kept)
+                        })
                         .collect(),
                     region: record.region.to_string(),
                     size: record.size.to_string(),
@@ -95,17 +99,28 @@ impl Home {
     }
 }
 
-fn app_row(name: &impl Display, app: &App, tailnet: Option<&impl Display>) -> AppRow {
-    // Public is the wider exposure, so it is the one shown when an app has both.
-    let public = app.public.as_ref().map(|host| format!("public   {host}"));
+fn app_row(
+    name: &AppName,
+    app: &App,
+    tailnet: Option<&impl Display>,
+    kept: Option<&EnvironmentId>,
+) -> AppRow {
+    let public = app.public.as_ref().map(ToString::to_string);
     let private = app.private.as_ref().map(|service| match tailnet {
-        Some(tailnet) => format!("private  {service}.{tailnet}"),
-        None => format!("private  {service}"),
+        Some(tailnet) => format!("{service}.{tailnet}"),
+        None => service.to_string(),
     });
     AppRow {
         name: name.to_string(),
-        address: public.or(private).unwrap_or_default(),
+        // Public is the wider exposure, so it is the one shown when an app has both.
+        address: (public.as_ref().map(|host| format!("public   {host}")))
+            .or(private.as_ref().map(|host| format!("private  {host}")))
+            .unwrap_or_default(),
+        private,
+        public,
         port: app.port,
+        environment: app.environment.clone(),
+        token_for: kept.cloned(),
     }
 }
 
