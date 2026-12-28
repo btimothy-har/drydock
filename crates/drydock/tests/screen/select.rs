@@ -26,6 +26,10 @@ fn home_of(servers: Servers) -> Home {
                 name: (*app).to_owned(),
                 address: "public   x.example.test".to_owned(),
                 port: Port::try_from(18080).unwrap(),
+                private: None,
+                public: None,
+                environment: None,
+                token_for: None,
             })
             .collect(),
         ..ServerRow::default()
@@ -119,7 +123,7 @@ fn the_first_row_is_marked_and_up_down_j_k_move_the_mark_over_servers_and_apps_i
 fn the_mark_goes_on_through_the_volumes_to_the_cloudflare_row_and_each_row_has_its_bar() {
     let cloudflare_bar = "Tab local   Enter set token   r read domains again   q quit";
     let cloudflare_open_bar = "Tab local   Enter open   r read domains again   q quit";
-    let app_bar = "Tab local   n new   a add app   x remove app   q quit";
+    let app_bar = "Tab local   Enter open   n new   a add app   x remove app   q quit";
     let no_volume_bar = "Tab local   n new volume   q quit";
     let volume_bar = "Tab local   n new volume   g grow   q quit";
     let destroy_bar = "Tab local   n new volume   g grow   D destroy   q quit";
@@ -362,7 +366,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
             key(KeyCode::Enter),
             [
                 Shows(stay, 0, " drydock ─ cloud server"),
-                Nothing,
+                Shows(stay, 0, " drydock ─ cloud app"),
                 Nothing,
                 Nothing,
                 Nothing,
@@ -666,7 +670,6 @@ fn only_up_down_j_and_k_move_the_mark_and_no_other_key_changes_what_home_shows()
         press('D'),
         press('h'),
         key(KeyCode::Left),
-        key(KeyCode::Enter),
         key(KeyCode::Backspace),
         ctrl('j'),
         ctrl('k'),

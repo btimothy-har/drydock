@@ -36,6 +36,7 @@ pub enum Program {
     Date,
     DpkgQuery,
     SystemdRun,
+    Open,
 }
 
 impl Program {
@@ -76,6 +77,7 @@ impl Program {
             Program::Date => "date",
             Program::DpkgQuery => "dpkg-query",
             Program::SystemdRun => "systemd-run",
+            Program::Open => "open",
         }
     }
 
@@ -116,6 +118,7 @@ impl Program {
             Program::Date => "DRYDOCK_DATE",
             Program::DpkgQuery => "DRYDOCK_DPKG_QUERY",
             Program::SystemdRun => "DRYDOCK_SYSTEMD_RUN",
+            Program::Open => "DRYDOCK_OPEN",
         }
     }
 }

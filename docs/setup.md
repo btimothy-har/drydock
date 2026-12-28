@@ -11,7 +11,7 @@ Do these once, in this order:
 
 ## 1Password
 
-1. Install the app and its command-line client, and sign in.
+1. Install the app and its command-line client, and sign in. To give apps [secrets](secrets.md), the client must be 2.43.0 or newer.
 2. Make the vault. Name it `drydock`, or set `DRYDOCK_VAULT` to another name.
 
 If you have several 1Password accounts, set `OP_ACCOUNT` in your shell. drydock waits while 1Password approves your Mac.
@@ -109,7 +109,7 @@ After the first start, and each time drydock opens while 1Password's SSH agent f
 | `DRYDOCK_VAULT` | the vault's name; `drydock` if not set |
 | `OP_ACCOUNT` | which 1Password account to use |
 | `DRYDOCK_TOFU` | where `tofu` is |
-| `DRYDOCK_OP`, `DRYDOCK_SSH`, `DRYDOCK_SSH_KEYGEN`, `DRYDOCK_SSH_AGENT`, `DRYDOCK_SSH_ADD`, `DRYDOCK_CURL`, `DRYDOCK_TAILSCALE`, `DRYDOCK_GIT`, `DRYDOCK_DATE` | where each of these programs is, if it isn't on your `PATH` |
+| `DRYDOCK_OP`, `DRYDOCK_SSH`, `DRYDOCK_SSH_KEYGEN`, `DRYDOCK_SSH_AGENT`, `DRYDOCK_SSH_ADD`, `DRYDOCK_CURL`, `DRYDOCK_TAILSCALE`, `DRYDOCK_GIT`, `DRYDOCK_DATE`, `DRYDOCK_OPEN` | where each of these programs is, if it isn't on your `PATH` |
 | `DRYDOCK_NIX` | the absolute path of `nix`, if it isn't at `/nix/var/nix/profiles/default/bin/nix` |
 | `XDG_STATE_HOME` | where drydock's folder on your Mac is (an absolute path) |
 | `XDG_CONFIG_HOME` | where the file of your Mac's toolchain lists is kept (an absolute path) |
@@ -121,6 +121,7 @@ Nothing is kept in git. The vault holds:
 - one `settings` item
 - one `server <name>` item per server, with its record and its OpenTofu state
 - one `login key <server> <app>` item per app
+- one `service account <server> <app>` item per app that has [secrets](secrets.md), with the token that reads its 1Password Environment. The secrets themselves are in the Environment, not in the vault
 - one `volume <name>` item per volume, with its record and its OpenTofu state
 - the `operator` and `admin key` items
 - the `cloudflare` item, if you use public apps
@@ -133,5 +134,7 @@ On your Mac, drydock keeps a folder only you can read: `$XDG_STATE_HOME/drydock/
 That folder goes once 1Password holds the state inside it. If it holds a different state, it stays so you can look at it.
 
 If you give your Mac a [toolchain](toolchain.md), its lists are kept in one file, `$XDG_CONFIG_HOME/drydock/toolchain.json`, or `~/.config/drydock/toolchain.json` if `XDG_CONFIG_HOME` isn't set to an absolute path. Nothing of your Mac is kept in the vault.
+
+A server holds the service account tokens of its own apps, in files only drydock's account there can read, and the apps' secrets in memory: see [secrets](secrets.md).
 
 A server's toolchain lists are kept on that server, in the `admin` account's `~/.config/drydock/toolchain.json`, not in its item: see [toolchain](toolchain.md#a-server).

@@ -592,6 +592,9 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
             unreachable!("these orders never open Local")
         }
         Step::ReadServer(_) => {}
+        Step::ChooseEnvironment { .. } | Step::KeepToken { .. } | Step::OpenLink => {
+            unreachable!("these orders never mark an app")
+        }
     }
     // Ctrl-c quits, except on a run that is not over: there the first press asks whether to stop
     // and no press quits, since a step always finishes.

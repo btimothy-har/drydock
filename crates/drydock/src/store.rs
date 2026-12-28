@@ -8,7 +8,7 @@ use std::fmt;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::{AppName, EnvironmentId, ServerName, VolumeName};
 use serde::Deserialize;
 
 use crate::model::{ServerFile, Settings, VolumeFile};
@@ -111,6 +111,9 @@ pub struct Snapshot {
     pub volumes: BTreeMap<VolumeName, VolumeRow>,
     /// The vault holds an item titled `cloudflare::ITEM`, as its listing shows: never read.
     pub cloudflare_item: bool,
+    /// The Environment each kept token of an app was given for. The tokens themselves are not
+    /// read.
+    pub kept_tokens: BTreeMap<(ServerName, AppName), EnvironmentId>,
 }
 
 pub type ServerRow = Row<ServerFile>;

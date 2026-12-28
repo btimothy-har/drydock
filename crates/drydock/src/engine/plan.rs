@@ -19,6 +19,9 @@ pub const MACHINE: &str = "machine: ";
 /// What the target of a step about an app's login key in 1Password starts with.
 pub const SSH_KEY: &str = "ssh key: ";
 
+/// What the target of the step that takes an app's kept token out of 1Password starts with.
+pub const TOKEN: &str = "service account token: ";
+
 /// What the target of the step that stops the tunnel connector of a server is.
 pub const TUNNEL_CONNECTOR: &str = "tunnel: connector";
 

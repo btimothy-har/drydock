@@ -99,6 +99,7 @@ pub fn action(asked: &Asked) -> &'static str {
         Asked::Server(Action::New { .. }) => "new server",
         Asked::Server(Action::AddApp { .. }) => "add app",
         Asked::Server(Action::RemoveApp { .. }) => "remove app",
+        Asked::Server(Action::Secrets { .. }) => "load secrets",
         Asked::Server(Action::Destroy { .. }) => "destroy server",
         Asked::Server(Action::Update { .. }) => "update server",
         Asked::Server(Action::Toolchain { .. }) | Asked::Mac(_) => "update toolchain",
@@ -114,9 +115,11 @@ pub fn action(asked: &Asked) -> &'static str {
 /// than the server it is on.
 pub fn subject(asked: &Asked) -> String {
     match asked {
-        Asked::Server(Action::AddApp { app, .. } | Action::RemoveApp { app, .. }) => {
-            app.to_string()
-        }
+        Asked::Server(
+            Action::AddApp { app, .. }
+            | Action::RemoveApp { app, .. }
+            | Action::Secrets { app, .. },
+        ) => app.to_string(),
         _ => asked.name().to_string(),
     }
 }

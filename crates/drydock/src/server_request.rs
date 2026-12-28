@@ -3,11 +3,12 @@
 //!
 //! The server takes a request as the whole truth: an app missing from it is retired, an app
 //! without its Environment loses its secrets, and a `private` name that differs is an update.
-//! So every request lists every app that has a login key, with its port and its private name; an action that changes the entry (an app added or removed, names saved) passes the
-//! entry as it will be after the change.
+//! So every request lists every app that has a login key, with its port, its private name and its
+//! Environment; an action that changes the entry (an app added or removed, names saved) passes
+//! the entry as it will be after the change.
 //!
-//! A public app's tunnel run token is not an argument: the caller that has one sets
-//! `tunnel_token` on the returned request. The server's volume is: `storage_of` says which one
+//! A token is not an argument: the caller that has a public app's tunnel run token, or the token
+//! of an app's Environment, sets it on the returned request. The server's volume is: `storage_of` says which one
 //! the server holds, and every request to the server carries it.
 
 use std::collections::BTreeMap;
@@ -27,7 +28,7 @@ pub fn request_of(record: &ServerFile, storage: Option<RequestStorage>) -> Reque
                 login_key,
                 port: app.port,
                 private: app.private.clone(),
-                environment: None,
+                environment: app.environment.clone(),
                 environment_token: None,
             };
             Some((name.clone(), wanted))

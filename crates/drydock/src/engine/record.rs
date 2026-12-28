@@ -37,7 +37,8 @@ pub(super) fn record_of(
         }
         Action::AddApp { server, .. }
         | Action::RemoveApp { server, .. }
-        | Action::Toolchain { server, .. } => {
+        | Action::Toolchain { server, .. }
+        | Action::Secrets { server, .. } => {
             return known
                 .filter(|record| record.host_key.is_some())
                 .cloned()
