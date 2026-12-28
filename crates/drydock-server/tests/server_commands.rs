@@ -168,3 +168,89 @@ fn an_unknown_command_is_answered_with_the_commands_there_are() {
         assert!(message.contains(command), "{command}: {message}");
     }
 }
+
+#[test]
+fn system_status_says_whether_a_restart_is_due_and_what_asks_for_it() {
+    // (case, Ubuntu's mark and its packages, the running kernel, the installed ones, the answer)
+    type Row = (
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+        &'static [&'static str],
+        &'static str,
+    );
+    let rows: [Row; 6] = [
+        (
+            "nothing asks",
+            None,
+            "7.0.0-9-generic",
+            &["7.0.0-9-generic"],
+            r#"{"due":false,"packages":[]}"#,
+        ),
+        (
+            "Ubuntu's mark, a package named twice",
+            Some("libc6\ndbus\nlibc6\n"),
+            "7.0.0-9-generic",
+            &["7.0.0-9-generic"],
+            r#"{"due":true,"packages":["dbus","libc6"]}"#,
+        ),
+        (
+            "Ubuntu's mark without packages",
+            Some(""),
+            "7.0.0-9-generic",
+            &["7.0.0-9-generic"],
+            r#"{"due":true,"packages":[]}"#,
+        ),
+        (
+            "a newer kernel and no mark",
+            None,
+            "7.0.0-9-generic",
+            &["7.0.0-9-generic", "7.0.0-10-generic"],
+            r#"{"due":true,"packages":["linux-image-7.0.0-10-generic"]}"#,
+        ),
+        (
+            "only an older kernel beside the running one",
+            None,
+            "7.0.0-10-generic",
+            &["7.0.0-9-generic", "7.0.0-10-generic"],
+            r#"{"due":false,"packages":[]}"#,
+        ),
+        (
+            "no kernel installed",
+            None,
+            "7.0.0-9-generic",
+            &[],
+            r#"{"due":false,"packages":[]}"#,
+        ),
+    ];
+    for (case, mark, running, installed, restart) in rows {
+        let world = World::new();
+        let put = |path: std::path::PathBuf, text: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        put(world.paths.kernel_release(), &format!("{running}\n"));
+        for release in installed {
+            put(
+                world.paths.boot_dir().join(format!("vmlinuz-{release}")),
+                "",
+            );
+        }
+        if let Some(packages) = mark {
+            put(
+                world.paths.restart_required(),
+                "*** System restart required ***\n",
+            );
+            put(world.paths.restart_packages(), packages);
+        }
+
+        let (result, out) = dispatch(&world, &["system", "status"], "");
+
+        assert_eq!(result, Ok(0), "{case}");
+        assert_eq!(
+            out,
+            format!("{{\"version\":1,\"restart\":{restart}}}\n"),
+            "{case}"
+        );
+    }
+}

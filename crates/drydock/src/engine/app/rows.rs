@@ -91,6 +91,7 @@ pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
         ("tunnel-unit", _) => ("tunnel", "unit"),
         ("tunnel-enable", _) => ("tunnel", "enable"),
         ("tunnel-restart", _) => ("tunnel", "restart"),
+        ("security-updates", _) => ("service", "security updates"),
         (other, Some(app)) => (other, app.as_str()),
         (other, None) => return other.to_owned(),
     };

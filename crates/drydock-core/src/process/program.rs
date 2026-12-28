@@ -34,6 +34,8 @@ pub enum Program {
     Chmod,
     Git,
     Date,
+    DpkgQuery,
+    SystemdRun,
 }
 
 impl Program {
@@ -72,6 +74,8 @@ impl Program {
             Program::Chmod => "chmod",
             Program::Git => "git",
             Program::Date => "date",
+            Program::DpkgQuery => "dpkg-query",
+            Program::SystemdRun => "systemd-run",
         }
     }
 
@@ -110,6 +114,8 @@ impl Program {
             Program::Chmod => "DRYDOCK_CHMOD",
             Program::Git => "DRYDOCK_GIT",
             Program::Date => "DRYDOCK_DATE",
+            Program::DpkgQuery => "DRYDOCK_DPKG_QUERY",
+            Program::SystemdRun => "DRYDOCK_SYSTEMD_RUN",
         }
     }
 }

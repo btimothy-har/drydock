@@ -40,6 +40,14 @@ pub const TUNNEL_UNIT: &str = "/etc/systemd/user/drydock-tunnel.service";
 /// Where the volume is mounted, by the unit of that name.
 pub const DATA_DIR: &str = "/data";
 pub const DATA_UNIT: &str = "/etc/systemd/system/data.mount";
+/// What drydock sets for apt; its name sorts after every other file of that folder.
+pub const APT_SETTINGS: &str = "/etc/apt/apt.conf.d/zz-drydock";
+/// Ubuntu's mark that a restart is due, and the packages that asked for it.
+pub const RESTART_REQUIRED: &str = "/run/reboot-required";
+pub const RESTART_PACKAGES: &str = "/run/reboot-required.pkgs";
+pub const BOOT_DIR: &str = "/boot";
+/// The release of the running kernel.
+pub const KERNEL_RELEASE: &str = "/proc/sys/kernel/osrelease";
 /// A virtio disk by its serial: this, then the serial.
 pub const DISK_BY_ID: &str = "/dev/disk/by-id/virtio-";
 
@@ -327,6 +335,26 @@ impl Paths {
 
     pub fn data_unit(&self) -> PathBuf {
         self.under(DATA_UNIT)
+    }
+
+    pub fn apt_settings(&self) -> PathBuf {
+        self.under(APT_SETTINGS)
+    }
+
+    pub fn restart_required(&self) -> PathBuf {
+        self.under(RESTART_REQUIRED)
+    }
+
+    pub fn restart_packages(&self) -> PathBuf {
+        self.under(RESTART_PACKAGES)
+    }
+
+    pub fn boot_dir(&self) -> PathBuf {
+        self.under(BOOT_DIR)
+    }
+
+    pub fn kernel_release(&self) -> PathBuf {
+        self.under(KERNEL_RELEASE)
     }
 
     pub fn disk(&self, serial: &DiskSerial) -> PathBuf {
