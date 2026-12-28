@@ -65,22 +65,27 @@ fn sent_app(apps: &Apps, kind: &str, name: &str) -> Value {
 }
 
 #[test]
-fn the_environment_of_its_own_is_made_once_and_recorded_also_after_a_lost_answer() {
-    for lost in [false, true] {
+fn the_environment_of_its_own_is_made_once_and_recorded_whatever_the_first_answer_was() {
+    let cases = [
+        ("an answer", None),
+        ("a lost answer", Some("")),
+        ("an answer not understood", Some(r#"{"uuid":"envnew"}"#)),
+    ];
+    for (case, says) in cases {
         let apps = Apps::added();
-        if lost {
-            apps.world.set("env-answer-lost", "");
+        if let Some(says) = says {
+            apps.world.set("env-create-says", says);
             choose(&apps, &EnvironmentChoice::Own).unwrap_err();
             assert_eq!(environment_of(&apps), None);
-            apps.world.unset("env-answer-lost");
+            apps.world.unset("env-create-says");
         }
 
         let id = choose(&apps, &EnvironmentChoice::Own).unwrap();
         let again = choose(&apps, &EnvironmentChoice::Own).unwrap();
 
         assert_eq!(environments(&apps), [format!("{id} drydock orchard tally")]);
-        assert_eq!(again, id, "lost: {lost}");
-        assert_eq!(environment_of(&apps), Some(id.to_string()), "lost: {lost}");
+        assert_eq!(again, id, "{case}");
+        assert_eq!(environment_of(&apps), Some(id.to_string()), "{case}");
     }
 }
 
@@ -95,6 +100,23 @@ fn two_environments_of_the_name_are_refused_with_their_ids_and_nothing_is_record
     assert!(refused.message.contains("(one, two)"), "{refused:?}");
     assert_eq!(environment_of(&apps), None);
     assert_eq!(apps.world.recorded("environments"), held);
+}
+
+#[test]
+fn no_environment_is_made_when_the_list_of_them_is_not_understood() {
+    for says in [
+        "Your Environments:",
+        r#"{"environments":[]}"#,
+        r#"[{"title":"x"}]"#,
+    ] {
+        let apps = Apps::added();
+        apps.world.set("env-list-says", says);
+
+        choose(&apps, &EnvironmentChoice::Own).unwrap_err();
+
+        assert!(environments(&apps).is_empty(), "{says}");
+        assert_eq!(environment_of(&apps), None, "{says}");
+    }
 }
 
 #[test]
@@ -127,7 +149,19 @@ fn the_server_is_given_the_token_and_reads_and_the_names_are_told() {
     assert_eq!(sent["environment_token"], TOKEN);
     assert_eq!(
         notes(&went.events).last().unwrap(),
-        "tally has 2 secrets: API_KEY, DATABASE_URL. Restart tally if it is running: until then it keeps the old values"
+        "tally now has 2 secrets: API_KEY, DATABASE_URL. Restart tally if it is running: until then it keeps the old values"
+    );
+}
+
+#[test]
+fn a_read_that_loads_no_secret_also_says_that_a_running_app_keeps_the_old_values() {
+    let apps = with_a_token();
+
+    let went = apps.add(&secrets());
+
+    assert_eq!(
+        notes(&went.events).last().unwrap(),
+        "tally now has no secrets. Restart tally if it is running: until then it keeps the old values"
     );
 }
 
@@ -265,7 +299,7 @@ fn set_up(apps: &Apps) -> Result<Ending, Error> {
 fn a_stop_at_any_write_and_the_same_again_end_in_the_same_place() {
     let lost = "0\nboom\n";
     let cases = [
-        ("the Environment's answer is lost", "env-answer-lost", ""),
+        ("the Environment's answer is lost", "env-create-says", ""),
         ("the record is not written", "fail-op-edit", lost),
         ("the kept token's answer is lost", "fail-op-create", lost),
         ("the server fails at a step", "server-fails", "app-token"),

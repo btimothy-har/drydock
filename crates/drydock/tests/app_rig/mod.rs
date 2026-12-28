@@ -13,8 +13,9 @@
 //! - `fail-<kind>` and `err-<kind>`: the exit status and the standard error of an `ssh` call of
 //!   that kind (`probe`, `stage`, `build`, `plan`, `apply`, `purge`, `stop`, `marker`,
 //!   `toolchain`);
-//! - `environments`: the person's 1Password Environments; with `env-answer-lost` one
-//!   is made and the call fails all the same;
+//! - `environments`: the person's 1Password Environments; `env-list-says` is
+//!   printed in place of their list, `env-create-says` in place of the one made (empty: the call
+//!   fails);
 //! - `server-token`: the token the server keeps for an app; `refresh-says` and `refresh-exit`
 //!   what a read of the secrets prints and exits with, `secret-names` the names loaded;
 //! - `marker`: the toolchain marker the server holds, which a switch that ends well writes;
@@ -85,6 +86,7 @@ fi
 # The person's Environments, an id and a name to a line. A failed create still makes its own.
 case $kind in env-*) echo "$*" >>"$d/env-args" ;; esac
 if [ "$kind" = env-list ]; then
+    [ ! -e "$d/env-list-says" ] || { cat "$d/env-list-says"; exit 0; }
     sed 's/\([^ ]*\) \(.*\)/{"id":"\1","name":"\2","version":1}/' "$d/environments" 2>/dev/null |
         paste -sd, - | sed 's/^\(..*\)$/[\1]/'
     exit 0
@@ -92,7 +94,7 @@ fi
 if [ "$kind" = env-create ]; then
     made="env$(cat "$d/environments" 2>/dev/null | wc -l | tr -d ' ')new"
     echo "$made $3" >>"$d/environments"
-    [ ! -e "$d/env-answer-lost" ] || { echo boom >&2; exit 1; }
+    [ ! -e "$d/env-create-says" ] || { cat "$d/env-create-says"; exit "$(test -s "$d/env-create-says"; echo $?)"; }
     printf '{"id":"%s","name":"%s","version":1}\n' "$made" "$3"
     exit 0
 fi

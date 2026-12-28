@@ -346,6 +346,7 @@ fn a_value_that_a_systemd_unit_would_change_is_written_raw_and_named() {
         ("PLAIN", "a$b#c'd="),
         ("QUOTED", "'ab"),
         ("SPACE", "ab "),
+        ("TAIL", r"ab\"),
     ];
     let answer: Vec<Value> = (values.iter())
         .map(|(name, value)| json!({"name": name, "value": value, "concealed": true}))
@@ -356,8 +357,10 @@ fn a_value_that_a_systemd_unit_would_change_is_written_raw_and_named() {
 
     let raw: String = values.iter().map(|(n, v)| format!("{n}={v}\n")).collect();
     assert_eq!(fs::read_to_string(server.env_file("alpha")).unwrap(), raw);
-    let named = "a space at an end: BACKSLASH, QUOTED, SPACE\n";
-    assert!(got.out.contains(named), "{}", got.out);
+    let changed = "a space at an end: BACKSLASH, QUOTED, SPACE, TAIL\n";
+    let swallows = "become part of it: QUOTED, TAIL\n";
+    assert!(got.out.contains(changed), "{}", got.out);
+    assert!(got.out.contains(swallows), "{}", got.out);
 }
 
 #[test]

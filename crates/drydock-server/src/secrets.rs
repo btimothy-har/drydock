@@ -339,6 +339,7 @@ impl<'a, W: Write> Guard<'a, W> {
             text,
             left_out,
             systemd_changes,
+            systemd_swallows,
         }) = env_file_text(&got.stdout)
         else {
             self.log(format_args!(
@@ -356,6 +357,12 @@ impl<'a, W: Write> Guard<'a, W> {
             self.log(format_args!(
                 "{app}: right in its file, but systemd's EnvironmentFile= changes a value with a backslash, a quote at its start or a space at an end: {}",
                 systemd_changes.join(", ")
+            ));
+        }
+        if !systemd_swallows.is_empty() {
+            self.log(format_args!(
+                "{app}: worse, there the secrets after one with an open quote or a backslash at its end become part of it: {}",
+                systemd_swallows.join(", ")
             ));
         }
         if write_in_place(&dir.join(ENV_FILE), &text).is_err() {
@@ -457,12 +464,36 @@ struct EnvFile {
     left_out: Vec<String>,
     /// In the file, with a value that a systemd unit's `EnvironmentFile=` gives otherwise.
     systemd_changes: Vec<String>,
+    /// Of those, the ones whose value takes the lines after it with it.
+    systemd_swallows: Vec<String>,
 }
 
 // As systemd 259 was seen to do: it takes a backslash away, reads quotes only where the value starts
 // with one and trims both ends.
 fn systemd_changes(value: &str) -> bool {
     value.contains('\\') || value.starts_with(['"', '\'']) || value.trim() != value
+}
+
+// Whether systemd, as above, is still inside the value where its line ends.
+fn systemd_swallows(value: &str) -> bool {
+    let mut chars = value.chars();
+    // The quote the value is in; and whether it is in plain text, where a quote is only itself.
+    let (mut quote, mut plain) = (None, false);
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None | Some('"'), '\\') => {
+                if chars.next().is_none() {
+                    return true;
+                }
+                plain = quote.is_none();
+            }
+            (Some(open), c) if c == open => quote = None,
+            (None, '"' | '\'') if !plain => quote = Some(c),
+            (None, c) if !c.is_whitespace() => plain = true,
+            _ => {}
+        }
+    }
+    quote.is_some()
 }
 
 /// The env file of an Environment. `None` for an answer of another form, so that what it says is never half taken.
@@ -481,13 +512,16 @@ fn env_file_text(answer: &[u8]) -> Option<EnvFile> {
         values.entry(name).or_default().push(value);
     }
     let mut text = String::new();
-    let (mut left_out, mut changed) = (Vec::new(), Vec::new());
+    let (mut left_out, mut changed, mut swallows) = (Vec::new(), Vec::new(), Vec::new());
     for (name, values) in values {
         match values[..] {
             [value] if is_name(name) && !value.contains(['\r', '\n', '\0']) => {
                 text.push_str(&format!("{name}={value}\n"));
                 if systemd_changes(value) {
                     changed.push(name.to_owned());
+                }
+                if systemd_swallows(value) {
+                    swallows.push(name.to_owned());
                 }
             }
             _ => left_out.push(name.escape_debug().to_string()),
@@ -497,6 +531,7 @@ fn env_file_text(answer: &[u8]) -> Option<EnvFile> {
         text,
         left_out,
         systemd_changes: changed,
+        systemd_swallows: swallows,
     })
 }
 

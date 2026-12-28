@@ -297,15 +297,12 @@ fn no_environment(app: &AppName) -> Error {
 
 // What a person is told once the server has read the Environment.
 fn loaded(app: &AppName, names: &[String]) -> String {
-    match names {
-        [] => format!("{app} has no secrets: its Environment is empty"),
-        names => format!(
-            "{app} has {}: {}. Restart {app} if it is running: until then it keeps the old values",
-            match names.len() {
-                1 => "1 secret".to_owned(),
-                n => format!("{n} secrets"),
-            },
-            names.join(", ")
-        ),
-    }
+    let has = match names {
+        [] => "no secrets".to_owned(),
+        [name] => format!("1 secret: {name}"),
+        names => format!("{} secrets: {}", names.len(), names.join(", ")),
+    };
+    format!(
+        "{app} now has {has}. Restart {app} if it is running: until then it keeps the old values"
+    )
 }
