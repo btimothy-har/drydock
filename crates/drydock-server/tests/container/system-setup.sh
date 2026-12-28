@@ -67,10 +67,10 @@ exec /usr/bin/deb-systemd-invoke.real "$@"
 STANDIN
 chmod 0755 /usr/bin/deb-systemd-invoke
 
-# A package that keeps dpkg busy for a while.
+# A package that keeps dpkg busy until /opt/released is there.
 mkdir -p /tmp/slow/DEBIAN
 printf 'Package: drydock-slow\nVersion: 1\nArchitecture: all\nMaintainer: nobody\nDescription: takes its time\n' >/tmp/slow/DEBIAN/control
-printf '#!/bin/sh\ntouch /opt/busy\nsleep 12\n' >/tmp/slow/DEBIAN/postinst
+printf '#!/bin/sh\ntouch /opt/busy\nuntil [ -e /opt/released ]; do sleep 0.2; done\n' >/tmp/slow/DEBIAN/postinst
 chmod 0755 /tmp/slow/DEBIAN/postinst
 dpkg-deb --build /tmp/slow /opt/slow.deb >/dev/null
 

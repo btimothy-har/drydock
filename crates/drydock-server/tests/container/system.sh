@@ -143,14 +143,14 @@ case_no_word() {
 }
 
 case_off_the_tailnet() {
-	waits 8 60
+	waits 25 60
 	inside touch "/opt/tailnet/offline-$new"
 	start_step "$new"
 	wait_for "the check" 90 stage_is checking
 	no_repository
 	refused "$new" "the server does not wait for the word yet"
 	is restored "$old"
-	same "why" "the server was not back on the tailnet with $new within 8 seconds: tailscaled says it is offline" "$(field why)"
+	same "why" "the server was not back on the tailnet with $new within 25 seconds: tailscaled says it is offline" "$(field why)"
 }
 
 case_cut_in_the_install() {
@@ -176,43 +176,47 @@ case_cut_in_the_check() {
 }
 
 case_cut_in_the_wait() {
-	waits 60 20
+	waits 60 40
 	update_until_it_waits
 	cut_off
 	boot
 	same "the server goes on waiting after its start" "waiting" "$(field stage)"
 	is restored "$old"
-	same "why" "$no_word 20 seconds" "$(field why)"
+	same "why" "$no_word 40 seconds" "$(field why)"
 }
 
 case_cut_while_the_old_one_is_put_back() {
-	waits 60 5
+	waits 60 20
 	update_until_it_waits
 	stick_next_install
 	wait_for "the install of the old version" 60 stuck
 	cut_off
 	boot
 	is restored "$old"
-	same "why" "$no_word 5 seconds" "$(field why)"
+	same "why" "$no_word 20 seconds" "$(field why)"
 }
 
-# Another dpkg that holds the lock for 12 seconds: it installs a package whose script sleeps.
+# Another dpkg that holds the lock until `release`: it installs a package whose script waits.
 busy_dpkg() {
-	inside rm -f /opt/busy
+	inside rm -f /opt/busy /opt/released
 	pod exec -d "$box" dpkg -i /opt/slow.deb >/dev/null
 	wait_for "the other dpkg" 20 inside test -e /opt/busy
 }
+release() { inside touch /opt/released; }
 
 case_taken_lock() {
-	waits 60 5
+	waits 60 20
 	busy_dpkg
 	start_step "$new"
 	sleep 4
 	same "the step waits for the lock before the update" "preparing" "$(field stage)"
+	release
 	wait_for "the wait for the word" 90 stage_is waiting
 	busy_dpkg
-	wait_for "the way back" 11 stage_is restoring
-	same "the new version is there while the lock is taken" "installed $new" "$(package tailscale)"
+	wait_for "the way back" 60 stage_is restoring
+	sleep 3
+	same "the new version is there while the lock is taken" "restoring installed $new" "$(field stage) $(package tailscale)"
+	release
 	is restored "$old"
 }
 
@@ -221,6 +225,7 @@ case_dpkg_cut_off_before() {
 	cut_off
 	boot
 	same "another package is half installed" "half-configured 1" "$(package drydock-slow)"
+	release
 	update_until_it_waits
 	keep "$new" >/dev/null
 	is updated "$new"
@@ -295,7 +300,7 @@ case_packages_cut_in_an_unpack() {
 	packages_are updated
 }
 
-# take_lock <file> <seconds>: as apt and dpkg take theirs.
+# take_lock <file> <name>: as apt and dpkg take theirs, until /opt/<name> is there.
 take_lock() {
 	inside rm -f /opt/busy
 	# shellcheck disable=SC2016 # The variables are Perl's.
@@ -303,20 +308,22 @@ take_lock() {
 		open(my $file, ">>", $ARGV[0]) or die;
 		my $lock = pack("s s x4 q q i x4", F_WRLCK, 0, 0, 0, 0);
 		fcntl($file, F_SETLK, $lock) or die;
-		open(my $busy, ">", "/opt/busy"); sleep $ARGV[1]' "$1" "$2" >/dev/null
+		open(my $busy, ">", "/opt/busy"); sleep 1 until -e $ARGV[1]' "$1" "/opt/$2" >/dev/null
 	wait_for "the lock" 20 inside test -e /opt/busy
 }
 
 case_packages_locks() {
 	waits 10 60
-	take_lock /var/lib/apt/lists/lock 8
+	take_lock /var/lib/apt/lists/lock lists-released
 	if inside apt-get -qq update 2>/dev/null; then fail "the lock of the lists is not taken"; fi
 	start_step "$old"
 	sleep 4
 	same "the update waits for the lock of the lists" "updating installed 1" "$(packages_field stage) $(package drydock-behind)"
-	take_lock /var/lib/dpkg/lock-frontend 20
+	take_lock /var/lib/dpkg/lock-frontend dpkg-released
+	inside touch /opt/lists-released
 	sleep 12
 	same "the update waits for dpkg's lock" "updating installed 1" "$(packages_field stage) $(package drydock-behind)"
+	inside touch /opt/dpkg-released
 	packages_are updated
 }
 
