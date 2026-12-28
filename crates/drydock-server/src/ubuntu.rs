@@ -168,6 +168,32 @@ pub fn list(paths: &Paths, runner: &Runner, out: &mut impl Write) -> Result<()> 
     say(out, &serde_json::to_string(&list)?)
 }
 
+/// The installed packages whose dependencies are not met, as `apt-get check` names them:
+/// ` <name> : Depends: ...`, with the rest of a package's on lines without a name.
+pub(crate) fn unmet(runner: &Runner) -> Result<Vec<String>> {
+    let checked = runner.run(
+        Cmd::new(Program::AptGet)
+            // No lock, for any account may ask, and no cache written.
+            .args(["-o", "Debug::NoLocking=1"])
+            .args([
+                "-o",
+                "Dir::Cache::pkgcache=",
+                "-o",
+                "Dir::Cache::srcpkgcache=",
+            ])
+            .args(["-q", "check"]),
+    )?;
+    if checked.status == 0 {
+        return Ok(Vec::new());
+    }
+    let said = [checked.stdout, checked.stderr].concat();
+    Ok(String::from_utf8_lossy(&said)
+        .lines()
+        .filter_map(|line| line.strip_prefix(' ')?.split_once(" : "))
+        .map(|(name, _)| name.trim().to_owned())
+        .collect())
+}
+
 pub fn load_step(paths: &Paths) -> Result<Option<UbuntuStep>> {
     load(&paths.ubuntu_step())
 }

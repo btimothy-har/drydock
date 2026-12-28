@@ -342,6 +342,7 @@ case_packages_in_conflict() {
 
 # unmet_is <status>: with drydock-unmet in this state, an update removes and updates nothing.
 unmet_is() {
+	local before
 	same "the package that lacks something" "$1 1" "$(package drydock-unmet)"
 	same "the list names it" '["drydock-unmet"] []' "$(list | jq -c '.blocked_by, .packages' | paste -sd' ' -)"
 	start_step "$old"
@@ -350,6 +351,10 @@ unmet_is() {
 	same "the end of the packages" "failed no package was updated, for apt would have to remove drydock-unmet, for good or for a moment" \
 		"$(packages_field stage) $(packages_field why)"
 	same "both packages are as they were" "$1 1, installed 1" "$(package drydock-unmet), $(package drydock-behind)"
+	same "the status names it" '["drydock-unmet"]' "$(inside runuser -u admin -- "$tool" system status | jq -c .unmet)"
+	before=$(inside dpkg-query --show)
+	if inside unattended-upgrade >/dev/null 2>&1; then fail "Ubuntu's own daily run ends well"; fi
+	same "Ubuntu's own daily run installs nothing" "$before" "$(inside dpkg-query --show)"
 }
 
 case_packages_unmet() {
@@ -359,6 +364,7 @@ case_packages_unmet() {
 	if inside dpkg -i /opt/unmet.deb >/dev/null 2>&1; then fail "dpkg configures a package that lacks something"; fi
 	unmet_is unpacked
 	inside dpkg --remove drydock-unmet >/dev/null
+	same "the status names none, and the Tailscale there is" "[] $old" "$(inside "$tool" system status | jq -r '"\(.unmet) \(.tailscale_version)"')"
 	start_step "$old"
 	packages_are updated
 }

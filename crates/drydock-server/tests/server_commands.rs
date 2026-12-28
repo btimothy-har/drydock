@@ -10,6 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use common::world::World;
 use drydock_core::error::Result;
 use drydock_server::run_with_exe;
+use serde_json::json;
 
 const HASH: &str = "sha256:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
 
@@ -251,13 +252,89 @@ fn system_status_says_whether_a_restart_is_due_and_what_asks_for_it() {
             put(world.paths.restart_packages(), packages);
         }
 
-        let (result, out) = dispatch(&world, &["system", "status"], "");
+        let status = system_status(&world);
 
-        assert_eq!(result, Ok(0), "{case}");
+        assert_eq!(status["restart"].to_string(), restart, "{case}");
+    }
+}
+
+// What `system status` answers, with a stand-in dpkg and apt that has nothing to say unless the
+// world has its own.
+fn system_status(world: &World) -> serde_json::Value {
+    for program in ["dpkg-query", "apt-get"] {
+        if !world.standins.dir.join(program).exists() {
+            world.standin(program, "");
+        }
+    }
+    let (result, out) = dispatch(world, &["system", "status"], "");
+    assert_eq!(result, Ok(0));
+    serde_json::from_str(&out).unwrap()
+}
+
+const TAILSCALE_THERE: &str = "echo 'installed 1.10.3'\n";
+// What the real apt-get prints for two such packages, one of which lacks two others.
+const UNMET: &str = r#"
+echo "Reading package lists..."
+echo "The following packages have unmet dependencies:"
+echo " owner-tool : Depends: nowhere but it is not installable"
+echo "              Depends: elsewhere (>= 2) but 1 is to be installed"
+echo " other-tool : Depends: nowhere but it is not installable"
+echo "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution)." >&2
+exit 100
+"#;
+
+#[test]
+fn system_status_names_the_tailscale_there_is_and_each_package_with_unmet_dependencies() {
+    // (case, what dpkg says of Tailscale, what apt's check says, the version, the packages)
+    let rows = [
+        (
+            "all is well",
+            TAILSCALE_THERE,
+            "",
+            json!("1.10.3"),
+            json!([]),
+        ),
+        (
+            "Tailscale half installed",
+            "echo 'half-configured 1.10.4'\n",
+            "",
+            json!(null),
+            json!([]),
+        ),
+        (
+            "two packages lack something",
+            TAILSCALE_THERE,
+            UNMET,
+            json!("1.10.3"),
+            json!(["owner-tool", "other-tool"]),
+        ),
+    ];
+    for (case, dpkg, apt, version, unmet) in rows {
+        let world = World::new();
+        world.standin("dpkg-query", dpkg);
+        world.standin("apt-get", apt);
+
+        let status = system_status(&world);
+
         assert_eq!(
-            out,
-            format!("{{\"version\":1,\"restart\":{restart},\"ubuntu\":null,\"tailscale\":null}}\n"),
+            (&status["tailscale_version"], &status["unmet"]),
+            (&version, &unmet),
             "{case}"
         );
     }
+}
+
+#[test]
+fn system_status_looks_for_no_unmet_dependencies_while_an_update_is_under_way() {
+    let world = World::new();
+    world.standin("apt-get", UNMET);
+    let step = world.paths.tailscale_step();
+    fs::create_dir_all(step.parent().unwrap()).unwrap();
+    fs::write(
+        step,
+        r#"{"to":"1.10.4","from":null,"stage":"installing","why":null}"#,
+    )
+    .unwrap();
+
+    assert_eq!(system_status(&world)["unmet"], json!([]));
 }
