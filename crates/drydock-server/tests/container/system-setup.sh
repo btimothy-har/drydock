@@ -74,6 +74,11 @@ printf '#!/bin/sh\ntouch /opt/busy\nuntil [ -e /opt/released ]; do sleep 0.2; do
 chmod 0755 /tmp/slow/DEBIAN/postinst
 dpkg-deb --build /tmp/slow /opt/slow.deb >/dev/null
 
+# A package that depends on one that no repository has.
+mkdir -p /tmp/unmet/DEBIAN
+printf 'Package: drydock-unmet\nVersion: 1\nArchitecture: all\nMaintainer: nobody\nDepends: drydock-nowhere\nDescription: lacks something\n' >/tmp/unmet/DEBIAN/control
+dpkg-deb --build /tmp/unmet /opt/unmet.deb >/dev/null
+
 # A repository of one package, which the image has at version 1 and the repository at 2, each with
 # its own version of a file that was edited here. With /opt/stick-unpack the next unpack of
 # version 2 never comes to its end.

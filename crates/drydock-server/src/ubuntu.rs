@@ -13,15 +13,16 @@ use crate::update::{Waits, load, save};
 use crate::{say, tailnet, tailscale};
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::Paths;
-use drydock_core::process::{Cmd, Program, Runner};
+use drydock_core::process::{Cmd, Output, Program, Runner};
 use drydock_core::request::WireVersion;
 use drydock_core::system::{PackageChange, PackageList, UbuntuStage, UbuntuStep};
 
 // Without the first, an update that reached no repository ends well.
 const REFRESH: [&str; 4] = ["-q", "-o", "APT::Update::Error-Mode=any", "update"];
 
-// `upgrade` never removes a package, and `--with-new-pkgs` lets it bring a new kernel. dpkg's
-// option is in drydock's own apt settings too, which a server has only after an apply.
+// `--with-new-pkgs` lets it bring a new kernel. `--fix-broken` finishes what was cut off, but it
+// removes a package whose dependencies cannot be installed, which `upgrade` alone never does: the
+// update looks for one first, and runs with `--no-remove`. dpkg's option is in drydock's own apt settings too, which a server has only after an apply.
 const UPGRADE: [&str; 9] = [
     "-q",
     "-y",
@@ -90,6 +91,15 @@ fn change(line: &str) -> Option<PackageChange> {
     })
 }
 
+/// The packages a simulated upgrade removes: `Remv <name> [<version>] ...`.
+fn removed(simulated: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&simulated.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("Remv ")?.split(' ').next())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `system packages`: what an update would change, from package lists refreshed in a copy. It
 /// needs no root and leaves the server's own lists as they are.
 pub fn list(paths: &Paths, runner: &Runner, out: &mut impl Write) -> Result<()> {
@@ -127,14 +137,17 @@ pub fn list(paths: &Paths, runner: &Runner, out: &mut impl Write) -> Result<()> 
             last_line(&simulated)
         )));
     }
+    let blocked_by = removed(&simulated);
     let list = PackageList {
         version: WireVersion,
         packages: String::from_utf8_lossy(&simulated.stdout)
             .lines()
+            .filter(|_| blocked_by.is_empty())
             .filter_map(change)
             .filter(|change| change.name != tailscale::PACKAGE)
             .collect(),
         unfinished,
+        blocked_by,
         stale: (refreshed.status != 0).then(|| last_line(&refreshed)),
     };
     say(out, &serde_json::to_string(&list)?)
@@ -212,8 +225,18 @@ impl Ubuntu<'_> {
         let _ = self.apt.configure();
         // Without the hold, the upgrade would move it with nothing to put the old one back.
         tailscale::hold(&self.apt)?;
+        let simulated = self
+            .apt
+            .unlocked(|| quiet("apt-get").arg("-s").args(UPGRADE))?;
+        let removed = removed(&simulated);
+        if !removed.is_empty() {
+            return Err(Error::failure(format!(
+                "no package was updated, for apt would remove {}: what it depends on cannot be installed",
+                removed.join(", ")
+            )));
+        }
         self.apt.done("apt could not update the packages", || {
-            quiet("apt-get").args(UPGRADE)
+            quiet("apt-get").arg("--no-remove").args(UPGRADE)
         })?;
         refreshed
     }

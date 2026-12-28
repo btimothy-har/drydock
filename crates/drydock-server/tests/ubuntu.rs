@@ -186,6 +186,28 @@ fn an_update_says_how_it_ended_and_tailscale_has_its_turn_whatever_that_is() {
 }
 
 #[test]
+fn a_package_apt_would_remove_stops_the_update_and_is_named() {
+    let world = server();
+    put(
+        &world,
+        "simulated",
+        "Remv owner-tool [1]\nInst tar [1] (2 Ubuntu:26.04 [arm64])\n",
+    );
+
+    let listed = list(&world).unwrap();
+    update(&world);
+
+    assert_eq!(
+        (&listed["blocked_by"], &listed["packages"]),
+        (&serde_json::json!(["owner-tool"]), &serde_json::json!([]))
+    );
+    let why = "no package was updated, for apt would remove owner-tool: what it depends on cannot be installed";
+    assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
+    let left = fs::read_to_string(world.standins.dir.join("packages")).unwrap();
+    assert_eq!(left, BEHIND);
+}
+
+#[test]
 fn a_server_that_an_update_took_off_the_tailnet_has_tailscaled_restarted() {
     let world = server();
     put(&world, "lost", "");
@@ -259,6 +281,7 @@ fn the_list_names_each_change_but_tailscale_and_leaves_nothing_behind() {
                 {"name": "linux-image-7.0.0-10-generic", "from": null, "to": "7.0.0-10.10"},
             ],
             "unfinished": false,
+            "blocked_by": [],
             "stale": null,
         })
     );

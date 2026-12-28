@@ -300,6 +300,29 @@ case_packages_cut_in_an_unpack() {
 	packages_are updated
 }
 
+# unmet_is <status>: with drydock-unmet in this state, an update removes and updates nothing.
+unmet_is() {
+	same "the package that lacks something" "$1 1" "$(package drydock-unmet)"
+	same "the list names it" '["drydock-unmet"] []' "$(list | jq -c '.blocked_by, .packages' | paste -sd' ' -)"
+	start_step "$old"
+	wait_for "the end of the update" 240 ended
+	wait_for "the end of the unit" 20 unit_quiet
+	same "the end of the packages" "failed no package was updated, for apt would remove drydock-unmet: what it depends on cannot be installed" \
+		"$(packages_field stage) $(packages_field why)"
+	same "both packages are as they were" "$1 1, installed 1" "$(package drydock-unmet), $(package drydock-behind)"
+}
+
+case_packages_unmet() {
+	waits 10 60
+	inside dpkg --force-depends -i /opt/unmet.deb >/dev/null 2>&1
+	unmet_is installed
+	if inside dpkg -i /opt/unmet.deb >/dev/null 2>&1; then fail "dpkg configures a package that lacks something"; fi
+	unmet_is unpacked
+	inside dpkg --remove drydock-unmet >/dev/null
+	start_step "$old"
+	packages_are updated
+}
+
 # take_lock <file> <name>: as apt and dpkg take theirs, until /opt/<name> is there.
 take_lock() {
 	inside rm -f /opt/busy
