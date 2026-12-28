@@ -1,19 +1,23 @@
 //! The page of one server, opened with Enter on its row of Cloud: what the list has no room for.
 //! It is a view over Cloud's Home, so whatever goes back to Home while it is open comes back to
-//! it; each key that brings it into view reads the server's toolchain again.
+//! it; each key that brings it into view reads again what the server says of itself and its toolchain.
 
 use crossterm::event::KeyCode;
 use drydock_core::paths::ADMIN_USER;
+use drydock_core::system::{Stage, SystemStatus, UbuntuStage};
 use drydock_core::types::{DeployKey, ServerName};
 
+use crate::engine::Action;
+use crate::engine::toolchain::words;
 use crate::toolchain_pin::date_of;
 
 use super::draw::{TEXT_WIDTH, broken, kind_word, right_aligned, rule, table_row, wrapped};
 use super::local::{Profiles, Purpose, row};
+use super::plan_run::{Asked, Kept};
 use super::scroll::Scroll;
 use super::{Msg, Page, Screen, Step, Tab, Toolchain};
 
-/// What the read of a server's toolchain logs in to.
+/// What the read of a server logs in to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerLogin {
     /// The number of this read, which its answer carries: only the last one asked is heard.
@@ -25,10 +29,18 @@ pub struct ServerLogin {
     pub host_key: Option<DeployKey>,
 }
 
+/// What one read of a server found.
+#[derive(Debug, Clone)]
+pub struct ServerAnswer {
+    pub toolchain: Toolchain,
+    /// What it says of itself as a machine; `None` when its drydock-server is too old to say.
+    pub system: Option<SystemStatus>,
+}
+
 enum Read {
     Reading,
     Unreachable,
-    Done(Toolchain),
+    Done(Box<ServerAnswer>),
 }
 
 pub(super) struct ServerPage {
@@ -39,16 +51,103 @@ pub(super) struct ServerPage {
     scroll: Scroll,
 }
 
-const BAR: &str = "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
-// While the server's lists are not known, or not valid, `u` and `p` do nothing.
-const BAR_UNREAD: &str = "Esc back   a add app   D destroy   q quit";
+// The packages that ask for a restart which the page names, before it counts the rest.
+const NAMED: usize = 3;
 
 impl ServerPage {
-    /// Whether the page's read gives `u` and `p` something to act on: the server answered, and
-    /// what it holds of its lists is valid.
-    fn actable(&self) -> bool {
-        matches!(&self.read, Read::Done(read) if read.usable())
+    /// Whether the page's read gives `p` something to act on: the server answered, and what it
+    /// holds of its lists is valid.
+    fn has_lists(&self) -> bool {
+        matches!(&self.read, Read::Done(read) if read.toolchain.usable())
     }
+
+    /// Whether the server answered and could be restarted: not while it updates itself.
+    fn may_restart(&self) -> bool {
+        matches!(&self.read, Read::Done(read) if !read.system.as_ref().is_some_and(updates_itself))
+    }
+
+    fn bar(&self) -> String {
+        let keys = [
+            ("Esc back", true),
+            ("a add app", true),
+            ("u update", true),
+            ("R restart", self.may_restart()),
+            ("p profiles", self.has_lists()),
+            ("D destroy", true),
+            ("q quit", true),
+        ];
+        let named: Vec<&str> = (keys.iter().filter(|(_, acts)| *acts))
+            .map(|(key, _)| *key)
+            .collect();
+        named.join("   ")
+    }
+}
+
+fn updates_itself(system: &SystemStatus) -> bool {
+    (system.tailscale.as_ref()).is_some_and(|step| !step.stage.ended())
+}
+
+// The block of the machine itself: whether it needs a restart, its Tailscale, and what keeps
+// Ubuntu's packages from being updated.
+fn system_rows(name: &ServerName, system: Option<&SystemStatus>) -> Vec<String> {
+    let Some(system) = system else {
+        return row(
+            "SYSTEM",
+            "not known yet. Press u to update this server first",
+        );
+    };
+    let head = if updates_itself(system) {
+        "updating now. Press u to follow it".to_owned()
+    } else if system.restart.due {
+        let asking = &system.restart.packages;
+        let named = words(asking.iter().take(NAMED).map(String::as_str));
+        match (asking.len(), asking.len().saturating_sub(NAMED)) {
+            (0, _) => "needs a restart".to_owned(),
+            (_, 0) => format!("needs a restart ({named})"),
+            (_, more) => format!("needs a restart ({named} and {more} more)"),
+        }
+    } else {
+        "no restart needed".to_owned()
+    };
+    let mut rows = row("SYSTEM", &head);
+    let mut tailscale = (system.tailscale_version.clone()).unwrap_or_else(|| "unknown".to_owned());
+    if let Some(step) = &system.tailscale {
+        let to = &step.to;
+        let why = step.why.as_deref().unwrap_or_default();
+        // The reason names the version again when it is about that one.
+        let why = (why.strip_prefix(&format!("Tailscale {to} ")))
+            .map_or_else(|| why.to_owned(), |rest| format!("it {rest}"));
+        match step.stage {
+            Stage::Restored => {
+                tailscale = format!("{tailscale}. The update to {to} was undone: {why}");
+            }
+            Stage::Failed => {
+                tailscale = format!("{tailscale}. The update to {to} failed: {why}");
+            }
+            _ => {}
+        }
+    }
+    rows.extend(row("tailscale", &tailscale));
+    if !system.unmet.is_empty() {
+        let names = words(system.unmet.iter().map(String::as_str));
+        let needs = match system.unmet.len() {
+            1 => "it needs",
+            _ => "they need",
+        };
+        rows.extend(row(
+            "updates",
+            &format!(
+                "blocked by {names}, and so are Ubuntu's daily security updates: something {needs} is missing. Press u to repair it. If that fails, run on {name}: sudo apt-get remove {}",
+                system.unmet.join(" ")
+            ),
+        ));
+    } else if let Some(step) = &system.ubuntu
+        && step.stage == UbuntuStage::Failed
+    {
+        let why = step.why.as_deref().unwrap_or_default();
+        rows.extend(row("updates", &format!("the last one failed: {why}")));
+    }
+    rows
 }
 
 impl Screen {
@@ -104,7 +203,8 @@ impl Screen {
         })
     }
 
-    /// The keys of the bar; `a`, `u` and `D` are the server row's, on which the mark is held.
+    /// The keys of the bar; `a`, `u` and `D` are the server row's, on which the mark is held. `u`
+    /// needs no answer of the server: its plan says what it could not look at.
     pub(super) fn server_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
         match (code, letter) {
             (KeyCode::Esc, _) => {
@@ -112,15 +212,26 @@ impl Screen {
                 Step::Stay
             }
             (_, Some('q')) => Step::Quit,
-            (_, Some('p' | 'u')) if !self.opened.as_ref().is_some_and(ServerPage::actable) => {
+            (_, Some('p')) if !self.opened.as_ref().is_some_and(ServerPage::has_lists) => {
                 Step::Stay
+            }
+            (_, Some('R')) => {
+                let Some(page) = self.opened.as_ref().filter(|page| page.may_restart()) else {
+                    return Step::Stay;
+                };
+                let action = Action::Restart {
+                    name: page.name.clone(),
+                };
+                let asked = Asked::Server(action.clone());
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
+                Step::PlanServer(action)
             }
             (_, Some('p')) => {
                 if let Some(page) = &self.opened
                     && let Read::Done(read) = &page.read
                 {
                     let purpose = Purpose::Server(page.name.clone());
-                    self.page = Page::Profiles(Profiles::new(purpose, read.held()));
+                    self.page = Page::Profiles(Profiles::new(purpose, read.toolchain.held()));
                 }
                 Step::Stay
             }
@@ -142,7 +253,7 @@ impl Screen {
         };
         if let Some(page) = self.opened.as_mut().filter(|page| page.asked == asked) {
             page.read = match read {
-                Ok(found) => Read::Done(found),
+                Ok(found) => Read::Done(Box::new(found)),
                 Err(_) => Read::Unreachable,
             };
         }
@@ -155,11 +266,7 @@ impl Screen {
         let header = right_aligned(" drydock ─ cloud server", page.name.as_str());
         let mut rows = vec![rule()];
         rows.extend(page.scroll.window(self.server_body(), true));
-        let bar = match page.actable() {
-            true => BAR,
-            false => BAR_UNREAD,
-        };
-        Some((header, rows, bar.to_owned()))
+        Some((header, rows, page.bar()))
     }
 
     // What the page holds under its rule, before it is scrolled.
@@ -183,6 +290,12 @@ impl Screen {
         rows.extend(row("login", &format!("ssh {ADMIN_USER}@{}", server.name)));
         rows.extend(row("volume", &volume));
         rows.push(String::new());
+        rows.extend(match &page.read {
+            Read::Reading => row("SYSTEM", "reading …"),
+            Read::Unreachable => row("SYSTEM", "could not be reached"),
+            Read::Done(read) => system_rows(&page.name, read.system.as_ref()),
+        });
+        rows.push(String::new());
         let (head, versions, profiles, packages) = match &page.read {
             Read::Reading => {
                 let said = "reading …".to_owned();
@@ -193,8 +306,9 @@ impl Screen {
                 (said.clone(), Some(said.clone()), said.clone(), said)
             }
             Read::Done(read) => {
-                let (profiles, packages) = read.lists_words();
-                match &read.installed {
+                let toolchain = &read.toolchain;
+                let (profiles, packages) = toolchain.lists_words();
+                match &toolchain.installed {
                     None => ("not installed".to_owned(), None, profiles, packages),
                     Some(installed) => (
                         installed

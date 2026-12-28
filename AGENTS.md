@@ -82,7 +82,15 @@ Three checks run on changes to what they cover:
 
 The workflow's `propose` job doesn't open the pull request: the run's summary links to the page that opens it. Its `merge` job does nothing unless the repository variable `UPDATE_FLAKE_LOCK_MERGE` is `true`. Then it waits for the three checks, opens the pull request and squash merges it. It needs two settings as well: "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), and a ruleset on `main` that lets the workflow's change in.
 
-When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on `main` (`crates/drydock/src/toolchain_pin.rs`), so a pin merged there reaches every machine at its next `drydock toolchain`, without a release. drydock refuses that lock when its inputs differ from the lock it carries, so a change of inputs reaches machines only with a release.
+When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on `main` (`crates/drydock/src/toolchain_pin.rs`), so a pin merged there reaches every machine at its next `drydock toolchain` or `drydock server update`, without a release. drydock refuses that lock when its inputs differ from the lock it carries, so a change of inputs reaches machines only with a release.
+
+## How a server is updated
+
+`drydock server update <name>` and `u` on the screen are one action, `Action::Update` (`crates/drydock/src/engine/update.rs`): drydock's own apply, Ubuntu's packages, Tailscale, the toolchain, and what differs from the recipe. `drydock toolchain <server>` and `p` on the server's page switch the toolchain only. `drydock server restart <name>` and `R` on the page are `Action::Restart`, with a yes of its own: nothing else restarts a server.
+
+Tailscale is the only way into a server, so the server updates its packages and Tailscale by itself, in a systemd unit (`crates/drydock-server/src/update.rs`), and puts the old Tailscale back unless drydock logs in again while the new one runs. Keep that when you change either side: `crates/drydock-server/tests/container/system.sh` cuts it off at each point.
+
+The Tailscale version comes from `recipe/server/pins.json` on `main` when that pin is at least 5 days old, else from the file drydock carries (`crates/drydock/src/tailscale_pin.rs`). So a pin merged there reaches every server at its next `drydock server update`, without a release. A person moves it, in a pull request.
 
 ## Release builds
 

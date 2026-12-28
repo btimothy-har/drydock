@@ -1,4 +1,4 @@
-//! `u` on Home: the toolchain plan of the marked server, with no lists given, and its run.
+//! `u` on Home: the plan of the marked server's update, and the run of its toolchain's rows.
 
 use crossterm::event::KeyCode;
 use drydock::engine::Action;
@@ -13,7 +13,7 @@ use super::new_server::plan_step;
 use super::*;
 
 #[test]
-fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing() {
+fn u_asks_for_the_plan_of_the_whole_update_of_a_marked_server_and_t_and_others_do_nothing() {
     let orchard = || {
         home(vec![server(
             "orchard",
@@ -25,10 +25,8 @@ fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing(
         screen.key(key(KeyCode::Down));
         screen
     };
-    let plan = Some(Action::Toolchain {
-        server: ServerName::try_from("orchard".to_owned()).unwrap(),
-        profiles: None,
-        packages: None,
+    let plan = Some(Action::Update {
+        name: ServerName::try_from("orchard".to_owned()).unwrap(),
     });
     let cases: [(&str, Screen, Option<Action>); 3] = [
         ("a marked server", orchard(), plan),
@@ -48,7 +46,7 @@ fn u_asks_for_the_toolchain_plan_of_a_marked_server_and_t_and_others_do_nothing(
                 assert_eq!(asked, wanted, "{case}");
                 assert_eq!(
                     rows(&screen, 80, 24)[0],
-                    header(" drydock ─ update toolchain ─ plan", "orchard"),
+                    header(" drydock ─ update server ─ plan", "orchard"),
                     "{case}"
                 );
             }

@@ -354,7 +354,7 @@ case_packages_cut_and_replaced() {
 	boot
 	wait_for "the end of the update" 240 ended
 	wait_for "the end of the unit" 20 unit_quiet
-	same "the end of the packages" "failed no package was updated, for the repair of drydock-behind, which was cut off in its unpack, would remove drydock-replaced" \
+	same "the end of the packages" "failed repairing drydock-behind, which was cut off halfway, would remove drydock-replaced, so no package was updated" \
 		"$(packages_field stage) $(packages_field why)"
 	same "the other package is there" "installed 1" "$(package drydock-replaced)"
 	inside dpkg --remove drydock-replaced >/dev/null
@@ -374,7 +374,7 @@ case_packages_in_conflict() {
 	start_step "$old"
 	wait_for "the end of the update" 240 ended
 	wait_for "the end of the unit" 20 unit_quiet
-	same "the end of the packages" "failed no package was updated, for apt would have to remove $blocking, for good or for a moment" \
+	same "the end of the packages" "failed apt could only do it by removing $blocking, so no package was updated" \
 		"$(packages_field stage) $(packages_field why)"
 	same "every package is as it was" "installed 1, installed 1, installed 1" \
 		"$(package drydock-one), $(package drydock-two), $(package drydock-behind)"
@@ -388,7 +388,7 @@ unmet_is() {
 	start_step "$old"
 	wait_for "the end of the update" 240 ended
 	wait_for "the end of the unit" 20 unit_quiet
-	same "the end of the packages" "failed no package was updated, for apt would have to remove drydock-unmet, for good or for a moment" \
+	same "the end of the packages" "failed apt could only do it by removing drydock-unmet, so no package was updated" \
 		"$(packages_field stage) $(packages_field why)"
 	same "both packages are as they were" "$1 1, installed 1" "$(package drydock-unmet), $(package drydock-behind)"
 	same "the status names it" '["drydock-unmet"]' "$(inside runuser -u admin -- "$tool" system status | jq -c .unmet)"

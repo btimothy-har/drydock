@@ -266,10 +266,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
     let read_stale: fn(&Step) -> bool =
         |step| matches!(step, Step::ReadCloudflare { fresh: false });
     let read_fresh: fn(&Step) -> bool = |step| matches!(step, Step::ReadCloudflare { fresh: true });
-    let toolchain: fn(&Step) -> bool = |step| {
-        matches!(step, Step::PlanServer(Action::Toolchain { server, profiles: None, packages: None })
-            if server.as_str() == "orchard")
-    };
+    let update: fn(&Step) -> bool = |step| matches!(step, Step::PlanServer(Action::Update { name }) if name.as_str() == "orchard");
     let destroy: fn(&Step) -> bool = |step| {
         matches!(step, Step::PlanServer(Action::Destroy { name, purge: false })
             if name.as_str() == "orchard")
@@ -320,7 +317,7 @@ fn each_key_acts_on_the_rows_whose_bar_names_it_and_does_nothing_on_the_others()
         (
             press('u'),
             [
-                Shows(toolchain, 0, " drydock ─ update toolchain ─ plan"),
+                Shows(update, 0, " drydock ─ update server ─ plan"),
                 Nothing,
                 Nothing,
                 Nothing,

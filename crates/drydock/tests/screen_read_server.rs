@@ -1,6 +1,6 @@
-//! The read of a server's toolchain for the server page: one `ssh` call over the admin login, to
-//! a stand-in that answers as a server would, and the time it gives said in this Mac's time by a
-//! stand-in `date`.
+//! The read of a server for its page: one `ssh` call for its toolchain and one for what it says of
+//! itself as a machine, over the admin login, to a stand-in that answers as a server would, and the
+//! time it gives said in this Mac's time by a stand-in `date`.
 
 mod common;
 mod screen_rig;
@@ -11,20 +11,26 @@ use std::fs;
 use drydock::engine::Installed;
 use drydock::model::ServerLists;
 use drydock::remote::HeldLists;
-use drydock::screen::{Msg, ServerLogin, Toolchain, check_server_action, read_server_action};
+use drydock::screen::{Msg, ServerAnswer, ServerLogin, check_server_action, read_server_action};
 use drydock_core::error::Result;
-use drydock_core::process::toolchain_read_cmd;
+use drydock_core::process::{system_status_cmd, toolchain_read_cmd};
 use drydock_core::types::{DeployKey, Package, Profile, ServerName};
 
 use common::{FakeOp, runner_of};
 use screen_rig::{op_calls, operator_item_of, operator_op};
 
 // Each call's arguments are lines of `ssh-argv`, after a line `call`; it prints `ssh-out` and
-// exits with `ssh-status`.
+// exits with `ssh-status`. The status of the machine is `ssh-system`, after its exit status and a
+// newline; without it, the server's program does not know the question.
 const SSH: &str = r#"#!/bin/sh
 d=${0%/*}
 echo call >>"$d/ssh-argv"
 printf '%s\n' "$@" >>"$d/ssh-argv"
+case "$*" in *"system status"*)
+    [ -e "$d/ssh-system" ] || exit 2
+    sed 1d "$d/ssh-system"
+    exit "$(sed -n 1p "$d/ssh-system")" ;;
+esac
 cat "$d/ssh-out" 2>/dev/null
 exit "$(cat "$d/ssh-status" 2>/dev/null || echo 0)"
 "#;
@@ -65,6 +71,12 @@ impl Server {
         .unwrap();
     }
 
+    // What `system status` prints, and its exit status.
+    fn says_of_itself(&self, status: i32, out: &str) {
+        let file = self.fake.path().with_file_name("ssh-system");
+        fs::write(file, format!("{status}\n{out}")).unwrap();
+    }
+
     fn date_fails(&self) {
         fs::write(self.fake.path().with_file_name("date-fails"), "").unwrap();
     }
@@ -72,11 +84,11 @@ impl Server {
     // What the read answered, and the op calls made during it.
     fn read(&self) -> (Result<Option<Installed>>, usize) {
         let (read, calls) = self.read_whole();
-        (read.map(|toolchain| toolchain.installed), calls)
+        (read.map(|answer| answer.toolchain.installed), calls)
     }
 
     // The same, with the whole answer.
-    fn read_whole(&self) -> (Result<Toolchain>, usize) {
+    fn read_whole(&self) -> (Result<ServerAnswer>, usize) {
         let item = operator_item_of(&self.fake);
         let ssh = self.fake.script("ssh", SSH);
         let agent = self.fake.script("ssh-agent", SSH_AGENT);
@@ -150,7 +162,8 @@ fn marker(written: &str, lock: &str) -> String {
 }
 
 #[test]
-fn a_server_with_a_toolchain_answers_when_in_this_macs_time_and_from_which_day_over_one_ssh_call() {
+fn a_server_with_a_toolchain_answers_when_in_this_macs_time_and_from_which_day_over_two_ssh_calls()
+{
     let server = Server::new();
     server.answers(&marker(WRITTEN, LOCK), 0);
 
@@ -164,8 +177,9 @@ fn a_server_with_a_toolchain_answers_when_in_this_macs_time_and_from_which_day_o
         })
     );
     let argv = server.recorded("ssh-argv");
-    assert_eq!(argv.iter().filter(|a| *a == "call").count(), 1);
-    assert_eq!(argv.last().unwrap(), toolchain_read_cmd().as_str());
+    assert_eq!(argv.iter().filter(|a| *a == "call").count(), 2);
+    assert!(argv.contains(&toolchain_read_cmd().as_str().to_owned()));
+    assert_eq!(argv.last().unwrap(), system_status_cmd().as_str());
     assert!(argv.contains(&"admin@orchard.example-tailnet.ts.net".to_owned()));
     // The host key the record holds is the one ssh trusts.
     assert!(argv.contains(&"-oStrictHostKeyChecking=yes".to_owned()));
@@ -265,5 +279,33 @@ fn the_lists_the_server_holds_come_through_the_read() {
         profiles: vec![Profile::Desk],
         packages: vec![Package::try_from("git".to_owned()).unwrap()],
     };
-    assert!(matches!(read.unwrap().lists, HeldLists::Recorded(held) if held == lists));
+    assert!(matches!(read.unwrap().toolchain.lists, HeldLists::Recorded(held) if held == lists));
+}
+
+#[test]
+fn what_the_machine_says_of_itself_comes_through_the_read_and_a_lost_connection_fails_it() {
+    const SAYS: &str = r#"{"version":1,"restart":{"due":true,"packages":["libc6"]},"unmet":["owner-tool"],"tailscale_version":"1.106.4"}"#;
+    // (case, the exit status and output of the question, the Tailscale that came through: the outer
+    // None when the read failed, the inner when the server cannot say)
+    let table = [
+        ("a server that says", 0, SAYS, Some(Some("1.106.4"))),
+        ("a program too old to say", 2, "", Some(None)),
+        ("a connection that is lost", 255, "", None),
+    ];
+    for (case, status, out, wanted) in table {
+        let server = Server::new();
+        server.answers(&marker(WRITTEN, LOCK), 0);
+        server.says_of_itself(status, out);
+
+        let (read, _) = server.read_whole();
+
+        let found = read.ok().map(|answer| answer.system);
+        let version = (found.as_ref())
+            .map(|system| system.as_ref().and_then(|s| s.tailscale_version.as_deref()));
+        assert_eq!(version, wanted, "{case}");
+        if let Some(Some(system)) = found {
+            assert!(system.restart.due, "{case}");
+            assert_eq!(system.unmet, ["owner-tool"], "{case}");
+        }
+    }
 }

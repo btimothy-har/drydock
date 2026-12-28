@@ -63,8 +63,8 @@ use pick::Pick;
 use plan_run::{Asked, Kept, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
-pub use server::ServerLogin;
 use server::ServerPage;
+pub use server::{ServerAnswer, ServerLogin};
 use volume_form::VolumeForm;
 pub use work::{
     check_server_action, choose_environment_action, create_action, create_worker, engine_worker,
@@ -195,9 +195,9 @@ pub enum Msg {
     /// How the run of this Mac's plan ended: this Mac read again, or why the run was refused
     /// before any step started, or why this Mac could not be read back (after `Finished`).
     MacRan(Result<ThisMac>),
-    /// What a read of a server found of its toolchain, with the read's number (`ServerLogin::read`).
-    ServerRead(u64, Result<Toolchain>),
-    /// What the check of a server's row read of its toolchain, as `ServerRead` has it, with the
+    /// What a read of a server found, with the read's number (`ServerLogin::read`).
+    ServerRead(u64, Result<ServerAnswer>),
+    /// What the check of a server's row read of its toolchain, with the
     /// check's number (`ServerLogin::read`) and the server it was for; a read that failed is an
     /// offline server.
     ServerChecked(u64, ServerName, Result<Toolchain>),
@@ -260,7 +260,7 @@ pub enum Step {
     /// The caller runs this plan of this Mac, the one the page showed: `Msg::Progress` events,
     /// then exactly one `Msg::MacRan`.
     RunMac(Mac, Plan),
-    /// The caller reads the toolchain of this server over its admin login, and answers with
+    /// The caller reads this server over its admin login, and answers with
     /// exactly one `Msg::ServerRead` for it.
     ReadServer(ServerLogin),
     /// The caller has the engine give the app this Environment, and answers with exactly one
@@ -618,11 +618,7 @@ impl Screen {
                 Step::ReadCloudflare { fresh: false }
             }
             (Some('u'), Selected::Server(server)) => {
-                let action = Action::Toolchain {
-                    server,
-                    profiles: None,
-                    packages: None,
-                };
+                let action = Action::Update { name: server };
                 let asked = Asked::Server(action.clone());
                 self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
