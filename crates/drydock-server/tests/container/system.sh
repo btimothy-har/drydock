@@ -47,6 +47,15 @@ inside() { podman exec "$box" "$@"; }
 # As drydock's own call over ssh: root, under the server's lock.
 start_step() { inside flock -n -E 99 /run/drydock-stage.lock "$tool" system start "$1" >/dev/null; }
 keep() { inside "$tool" system keep "$1"; }
+# refused <version> <why>: a word for it is not taken, the server says why, and the step stands
+# where it stood.
+refused() {
+	local before said
+	before=$(field stage)
+	if said=$(keep "$1" 2>&1); then fail "the word for $1 is taken" "$said"; fi
+	same "what the server says to the word for $1" "drydock-server: tailscale $1 is not kept: $2" "$(grep ^drydock-server: <<<"$said")"
+	same "the step after a word that does not count" "$before" "$(field stage)"
+}
 field() { inside "$tool" system status | jq -r ".tailscale.$1"; }
 # wait_for <what> <seconds> <command...>
 wait_for() {
@@ -54,13 +63,14 @@ wait_for() {
 	shift 2
 	until "$@" >/dev/null 2>&1; do
 		[ "$SECONDS" -lt "$until" ] || fail "waited in vain for $what" "$(inside "$tool" system status || true)"
-		sleep 0.3
+		sleep 1
 	done
 }
 update_until_it_waits() {
 	start_step "$new"
 	wait_for "the wait for the word" 90 stage_is waiting
 }
+why_names() { [[ $(field why) == "Tailscale $1 could not be downloaded:"* ]]; }
 stage_is() { [ "$(field stage)" = "$1" ]; }
 ended() { case $(field stage) in updated | unchanged | newer | restored | failed) ;; *) return 1 ;; esac; }
 unit_quiet() { ! inside systemctl is-active --quiet drydock-system.service; }
@@ -92,6 +102,7 @@ no_word="drydock did not log in again within"
 
 case_word() {
 	update_until_it_waits
+	refused "$older" "the server updates it to $new"
 	keep "$new" >/dev/null
 	is updated "$new"
 	same "from which version" "$old" "$(field from)"
@@ -108,7 +119,7 @@ case_no_word() {
 	no_repository
 	is restored "$old"
 	same "why" "$no_word 8 seconds" "$(field why)"
-	if keep "$new" >/dev/null 2>&1; then fail "a word that comes too late is taken"; fi
+	refused "$new" "the version before it is put back"
 	is restored "$old"
 }
 
@@ -118,7 +129,7 @@ case_off_the_tailnet() {
 	start_step "$new"
 	wait_for "the check" 90 stage_is checking
 	no_repository
-	if keep "$new" >/dev/null 2>&1; then fail "a word that comes too early is taken"; fi
+	refused "$new" "the server does not wait for the word yet"
 	is restored "$old"
 	same "why" "the server was not back on the tailnet with $new within 8 seconds: tailscaled says it is offline" "$(field why)"
 }
@@ -202,8 +213,12 @@ case_nothing_touched() {
 	started=$(inside systemctl show -p ActiveEnterTimestampMonotonic tailscaled)
 	start_step "$older"
 	is newer "$old"
+	start_step 999.0.0
+	is failed "$old"
+	same "why, without the new package" "Tailscale 999.0.0 could not be downloaded" "$(field why | cut -d: -f1)"
 	no_repository
 	start_step "$new"
+	wait_for "the step without the repository" 60 why_names "$old"
 	is failed "$old"
 	same "tailscaled ran on all the while" "$started" "$(inside systemctl show -p ActiveEnterTimestampMonotonic tailscaled)"
 }
