@@ -40,6 +40,7 @@ fn host() -> World {
         "installed",
         "on-apt-daily.timer",
         "on-apt-daily-upgrade.timer",
+        "on-drydock-tailnet.service",
     ] {
         mark(&world, name);
     }
@@ -48,7 +49,7 @@ fn host() -> World {
 
 type Off = fn(&World);
 
-const OFF: [(&str, Off); 5] = [
+const OFF: [(&str, Off); 7] = [
     ("no settings", |w| {
         fs::remove_file(w.paths.apt_settings()).unwrap()
     }),
@@ -65,6 +66,12 @@ const OFF: [(&str, Off); 5] = [
         mark(w, "masked-apt-daily.timer");
     }),
     ("the package is missing", |w| unmark(w, "installed")),
+    ("no unit looks at the tailnet afterwards", |w| {
+        fs::remove_file(w.paths.tailnet_unit()).unwrap()
+    }),
+    ("the unit that looks is off", |w| {
+        unmark(w, "on-drydock-tailnet.service")
+    }),
 ];
 
 #[test]
@@ -81,6 +88,23 @@ fn updates_that_are_off_in_any_way_are_planned_and_turned_on_once() {
         assert_eq!(applied, [STEP], "{case}");
         assert!(again.is_empty(), "{case}: {again:?}");
     }
+}
+
+#[test]
+fn a_look_at_the_tailnet_that_cannot_be_turned_on_is_a_note_and_stays_due() {
+    let world = host();
+    unmark(&world, "on-drydock-tailnet.service");
+    mark(&world, "masked-drydock-tailnet.service");
+
+    let applied = world.apply("updates").unwrap();
+
+    assert_eq!(
+        applied,
+        [
+            "drydock-tailnet.service could not be turned on: nothing looks whether the server is still on the tailnet after Ubuntu's daily updates"
+        ]
+    );
+    assert_eq!(world.plan("updates").unwrap(), [STEP]);
 }
 
 #[test]

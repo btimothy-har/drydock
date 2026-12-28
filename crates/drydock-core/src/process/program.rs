@@ -39,6 +39,7 @@ pub enum Program {
     Env,
     Dpkg,
     AptMark,
+    AptGet,
 }
 
 impl Program {
@@ -82,6 +83,7 @@ impl Program {
             Program::Env => "env",
             Program::Dpkg => "dpkg",
             Program::AptMark => "apt-mark",
+            Program::AptGet => "apt-get",
         }
     }
 
@@ -125,6 +127,7 @@ impl Program {
             Program::Env => "DRYDOCK_ENV",
             Program::Dpkg => "DRYDOCK_DPKG",
             Program::AptMark => "DRYDOCK_APT_MARK",
+            Program::AptGet => "DRYDOCK_APT_GET",
         }
     }
 }

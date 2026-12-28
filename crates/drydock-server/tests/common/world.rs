@@ -271,6 +271,9 @@ impl World {
         let settings = self.paths.apt_settings();
         fs::create_dir_all(settings.parent().unwrap()).unwrap();
         fs::write(settings, drydock_server::updates::SETTINGS).unwrap();
+        let look = self.paths.tailnet_unit();
+        fs::create_dir_all(look.parent().unwrap()).unwrap();
+        fs::write(look, drydock_server::tailnet::daily_unit()).unwrap();
         fs::create_dir_all(standins.dir.join("store/app")).unwrap();
         fs::create_dir_all(standins.dir.join("store/containers")).unwrap();
         fs::write(

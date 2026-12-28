@@ -1,6 +1,6 @@
 #!/bin/bash
-# The Tailscale step under a real systemd, with the real packages and machines that are cut off: only
-# what the tailnet answers is a stand-in. Each case is a container, and all run side by side.
+# The update of the system under a real systemd, with the real packages and machines that are cut
+# off: only what the tailnet answers is a stand-in. Each case is a container, and all run side by side.
 #
 # usage: system.sh <a static drydock-server>    (needs podman, jq and the network)
 #
@@ -10,6 +10,8 @@ set -euo pipefail
 
 [ $# -eq 1 ] || { echo "usage: $0 <a static drydock-server>" >&2; exit 2; }
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# In the first, packages are behind; in the second only Tailscale is.
+behind=localhost/drydock-system-behind
 image_name=localhost/drydock-system-scenario
 prefix=drydock-system-$$
 work=$(mktemp -d)
@@ -28,22 +30,38 @@ trap cleanup EXIT
 
 cp "$1" "$work/drydock-server"
 cp "$here/system-setup.sh" "$work/setup.sh"
-printf 'FROM %s\nCOPY drydock-server setup.sh /opt/\nRUN bash /opt/setup.sh %s\nCMD ["/sbin/init"]\n' "$ubuntu" "$new" \
+cp -R "$here/../../../../server/units" "$work/units"
+printf 'FROM %s\nCOPY drydock-server setup.sh /opt/\nCOPY units /opt/units\nRUN bash /opt/setup.sh %s\nCMD ["/sbin/init"]\n' "$ubuntu" "$new" \
+	>"$work/Containerfile"
+podman build -q -t "$behind" -f "$work/Containerfile" "$work" >/dev/null
+printf 'FROM %s\nRUN DEBIAN_FRONTEND=noninteractive apt-get -qq -y --with-new-pkgs -o DPkg::Options::=--force-confold upgrade >/dev/null 2>&1\n' "$behind" \
 	>"$work/Containerfile"
 podman build -q -t "$image_name" -f "$work/Containerfile" "$work" >/dev/null
 old=$(podman run --rm "$image_name" cat /opt/old-version)
 older=$(podman run --rm "$image_name" cat /opt/older-version)
 
+# podman, again when it could not be reached: on a Mac it is a login to a virtual machine, which
+# refuses some of many at once. 125 is podman's own failure, not the command's.
+pod() {
+	local tries status
+	for tries in 1 2 3 4 5; do
+		status=0
+		podman "$@" || status=$?
+		[ "$status" = 125 ] || return "$status"
+		sleep "$tries"
+	done
+	return "$status"
+}
 fail() {
 	echo "FAIL: $name: $1" >&2
 	shift
 	[ $# -eq 0 ] || printf '%s\n' "$@" >&2
-	podman exec "$box" journalctl -u drydock-system --no-pager -n 30 >&2 || true
+	pod exec "$box" journalctl -u drydock-system --no-pager -n 30 >&2 || true
 	exit 1
 }
 # same <what> <expected> <actual>
 same() { [ "$2" = "$3" ] || fail "$1" "--- expected" "$2" "--- actual" "$3"; }
-inside() { podman exec "$box" "$@"; }
+inside() { pod exec "$box" "$@"; }
 # As drydock's own call over ssh: root, under the server's lock.
 start_step() { inside flock -n -E 99 /run/drydock-stage.lock "$tool" system start "$1" >/dev/null; }
 keep() { inside "$tool" system keep "$1"; }
@@ -57,6 +75,7 @@ refused() {
 	same "the step after a word that does not count" "$before" "$(field stage)"
 }
 field() { inside "$tool" system status | jq -r ".tailscale.$1"; }
+packages_field() { inside "$tool" system status | jq -r ".ubuntu.$1"; }
 # wait_for <what> <seconds> <command...>
 wait_for() {
 	local what=$1 until=$((SECONDS + $2))
@@ -75,10 +94,10 @@ stage_is() { [ "$(field stage)" = "$1" ]; }
 ended() { case $(field stage) in updated | unchanged | newer | restored | failed) ;; *) return 1 ;; esac; }
 unit_quiet() { ! inside systemctl is-active --quiet drydock-system.service; }
 boot() {
-	podman start "$box" >/dev/null
+	pod start "$box" >/dev/null
 	wait_for "systemd" 60 inside systemctl is-active multi-user.target
 }
-cut_off() { podman kill -s KILL "$box" >/dev/null; }
+cut_off() { pod kill -s KILL "$box" >/dev/null; }
 # waits <check> <word>: what the check and the wait for the word may take, in seconds.
 waits() {
 	inside sh -c "printf '[Service]\nEnvironment=DRYDOCK_TAILSCALE_CHECK_WAIT=$1 DRYDOCK_TAILSCALE_WORD_WAIT=$2\n' >/etc/systemd/system/drydock-system.service.d/waits.conf; systemctl daemon-reload"
@@ -180,7 +199,7 @@ case_cut_while_the_old_one_is_put_back() {
 # Another dpkg that holds the lock for 12 seconds: it installs a package whose script sleeps.
 busy_dpkg() {
 	inside rm -f /opt/busy
-	podman exec -d "$box" dpkg -i /opt/slow.deb >/dev/null
+	pod exec -d "$box" dpkg -i /opt/slow.deb >/dev/null
 	wait_for "the other dpkg" 20 inside test -e /opt/busy
 }
 
@@ -210,7 +229,8 @@ case_dpkg_cut_off_before() {
 
 case_nothing_touched() {
 	local started
-	started=$(inside systemctl show -p ActiveEnterTimestampMonotonic tailscaled)
+	waits 8 60
+	started=$(tailscaled_started)
 	start_step "$older"
 	is newer "$old"
 	start_step 999.0.0
@@ -220,13 +240,115 @@ case_nothing_touched() {
 	start_step "$new"
 	wait_for "the step without the repository" 60 why_names "$old"
 	is failed "$old"
-	same "tailscaled ran on all the while" "$started" "$(inside systemctl show -p ActiveEnterTimestampMonotonic tailscaled)"
+	same "tailscaled ran on all the while" "$started" "$(tailscaled_started)"
+}
+
+# With no rights of its own.
+list() { inside runuser -u admin -- "$tool" system packages; }
+apt_files() { inside sh -c 'find /var/lib/apt /var/lib/dpkg /var/cache/apt -type f -exec sha256sum {} + | sort | sha256sum; ls -A /tmp'; }
+settings() { inside sh -c 'sha256sum /etc/nftables.conf /etc/ssh/sshd_config.d/*; cat /etc/drydock-behind.conf'; }
+names() { inside dpkg-query --show "--showformat=\${binary:Package}\n" | sort; }
+apply() {
+	local said
+	said=$(pod exec -i "$box" "$tool" apply --stage /var/lib/drydock/stage <<<'{"version":1,"apps":{},"tunnel_token":null,"storage":null}')
+	same "nothing of the apply failed" "null" "$(jq .failed <<<"$said")" "$said"
+}
+packages_are() {
+	wait_for "the end of the update" 240 ended
+	same "the end of the packages" "$1 null" "$(packages_field stage) $(packages_field why)"
+	same "nothing is left to update or repair" '[] false null' "$(list | jq -c '.packages, .unfinished, .stale' | paste -sd' ' -)"
+	same "the package from the test's repository" "installed 2" "$(package drydock-behind)"
+	same "dpkg has nothing half done" "" "$(inside dpkg --audit)"
+}
+
+case_packages_behind() {
+	local before files names
+	apply
+	files=$(apt_files)
+	same "the list names what is behind, from fresh lists" '{"name":"drydock-behind","from":"1","to":"2"} false null' \
+		"$(list | jq -c '(.packages[] | select(.name == "drydock-behind")), .unfinished, .stale' | paste -sd' ' -)"
+	[ "$(list | jq '.packages | length')" -gt 1 ] || fail "none of Ubuntu's own packages is behind"
+	same "a list changes no file of apt or dpkg and leaves none" "$files" "$(apt_files)"
+	before=$(settings)
+	names=$(names)
+	start_step "$old"
+	packages_are updated
+	same "drydock's settings, and a file edited on the server" "$before" "$(settings)"
+	same "no package was removed" "" "$(comm -23 <(echo "$names") <(names))"
+	start_step "$old"
+	packages_are unchanged
+	is unchanged "$old"
+}
+
+case_packages_cut_in_an_unpack() {
+	inside touch /opt/stick-unpack
+	start_step "$old"
+	wait_for "the unpack" 240 stuck
+	cut_off
+	boot
+	same "the cut left a package half unpacked" "half-installed 1" "$(package drydock-behind)"
+	packages_are updated
+}
+
+# take_lock <file> <seconds>: as apt and dpkg take theirs.
+take_lock() {
+	inside rm -f /opt/busy
+	# shellcheck disable=SC2016 # The variables are Perl's.
+	pod exec -d "$box" perl -MFcntl -e '
+		open(my $file, ">>", $ARGV[0]) or die;
+		my $lock = pack("s s x4 q q i x4", F_WRLCK, 0, 0, 0, 0);
+		fcntl($file, F_SETLK, $lock) or die;
+		open(my $busy, ">", "/opt/busy"); sleep $ARGV[1]' "$1" "$2" >/dev/null
+	wait_for "the lock" 20 inside test -e /opt/busy
+}
+
+case_packages_locks() {
+	take_lock /var/lib/apt/lists/lock 8
+	if inside apt-get -qq update 2>/dev/null; then fail "the lock of the lists is not taken"; fi
+	start_step "$old"
+	sleep 4
+	same "the update waits for the lock of the lists" "updating installed 1" "$(packages_field stage) $(package drydock-behind)"
+	take_lock /var/lib/dpkg/lock-frontend 20
+	sleep 12
+	same "the update waits for dpkg's lock" "updating installed 1" "$(packages_field stage) $(package drydock-behind)"
+	packages_are updated
+}
+
+tailscaled_started() { inside systemctl show -p ActiveEnterTimestampMonotonic --value tailscaled; }
+looked() { [ "$(inside systemctl show -p ExecMainExitTimestampMonotonic --value drydock-tailnet)" -gt "$1" ]; }
+# Ubuntu's own daily run, and drydock's look after it.
+daily() {
+	local before
+	before=$(inside systemctl show -p ExecMainExitTimestampMonotonic --value drydock-tailnet)
+	inside systemctl start apt-daily-upgrade.service
+	wait_for "the look at the tailnet" 60 looked "${before:-0}"
+}
+
+case_daily_upgrade() {
+	local started
+	apply
+	started=$(tailscaled_started)
+	daily
+	same "an online server keeps its tailscaled" "$started" "$(tailscaled_started)"
+	inside touch /opt/tailnet/lost
+	daily
+	[ "$(tailscaled_started)" -gt "$started" ] || fail "tailscaled of an offline server is not restarted"
+	started=$(tailscaled_started)
+	inside systemctl restart nftables
+	daily
+	[ "$(tailscaled_started)" -gt "$started" ] || fail "tailscaled is not restarted after the firewall"
+	started=$(tailscaled_started)
+	daily
+	same "a look that finds nothing wrong again" "$started" "$(tailscaled_started)"
 }
 
 one() {
 	name=${1#case_}
 	box=$prefix-$name
-	podman create --name "$box" --systemd=always "$image_name" >/dev/null
+	local image=$image_name
+	[[ $name != packages_* ]] || image=$behind
+	# The firewall is the container's own.
+	pod create --name "$box" --systemd=always --cap-add NET_ADMIN "$image" >/dev/null
 	boot
 	"$1"
 	echo "ok: $name"

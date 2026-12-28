@@ -121,7 +121,7 @@ fn an_ordinary_user_is_refused_by_every_command_that_changes_the_machine_and_not
     world.clear_calls();
     let stage = world.stage.to_str().unwrap();
     let request = world.request_text();
-    let rows: [(&[&str], &str); 7] = [
+    let rows: [(&[&str], &str); 8] = [
         (&["purge", "hearth"], "purge must run as root"),
         (&["stop-tunnel"], "stop-tunnel must run as root"),
         (&["set-hash", HASH], "set-hash must run as root"),
@@ -132,6 +132,7 @@ fn an_ordinary_user_is_refused_by_every_command_that_changes_the_machine_and_not
         ),
         (&["system", "keep", "1.2.3"], "system keep must run as root"),
         (&["system", "run"], "system run must run as root"),
+        (&["system", "check"], "system check must run as root"),
     ];
 
     for (args, message) in rows {
@@ -255,7 +256,7 @@ fn system_status_says_whether_a_restart_is_due_and_what_asks_for_it() {
         assert_eq!(result, Ok(0), "{case}");
         assert_eq!(
             out,
-            format!("{{\"version\":1,\"restart\":{restart},\"tailscale\":null}}\n"),
+            format!("{{\"version\":1,\"restart\":{restart},\"ubuntu\":null,\"tailscale\":null}}\n"),
             "{case}"
         );
     }
