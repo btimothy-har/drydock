@@ -159,10 +159,6 @@ pub fn sshd_step() -> String {
     r#"{"step":"sshd","did":"changed"}"#.to_owned()
 }
 
-pub fn vault_step() -> String {
-    r#"{"step":"vault","did":"changed"}"#.to_owned()
-}
-
 /// The JSON of the step `word` of an app, as the document prints it.
 fn app_step(word: &str, app: &str, did: &str) -> String {
     format!(r#"{{"step":"{word}","app":"{app}","did":"{did}"}}"#)
@@ -174,6 +170,11 @@ pub fn key(app: &str) -> String {
 
 pub fn folder(app: &str) -> String {
     app_step("secrets-folder", app, "changed")
+}
+
+/// The id of the 1Password Environment `World::desired` gives the app.
+pub fn environment(app: &str) -> String {
+    format!("env{app}")
 }
 
 /// The uid the app's name gives it; the golden test of the users phase pins the numbers.
@@ -322,16 +323,15 @@ impl World {
                     "login_key": key,
                     "port": 18080 + n,
                     "private": null,
-                    "secrets_item": format!("app-{app}"),
+                    "environment": environment(app),
+                    "environment_token": null,
                 }),
             );
         }
         self.set_request(&serde_json::json!({
             "version": 1,
-            "vault": VAULT,
             "apps": entries,
             "tunnel_token": null,
-            "vault_token": null,
             "storage": null,
         }));
     }
@@ -410,12 +410,18 @@ impl World {
             );
             let item = &app["secrets_item"];
             assert!(item.is_null() || !text(item).is_empty(), "{name}");
+            let environment = app.get("environment");
+            assert!(
+                environment.is_none_or(serde_json::Value::is_string),
+                "{name}"
+            );
             assert!(
                 app["private"].is_array() && app["retired"].is_boolean(),
                 "{name}"
             );
             let mut keys: Vec<&String> = app.as_object().unwrap().keys().collect();
             keys.sort();
+            keys.retain(|key| *key != "environment");
             assert_eq!(
                 keys,
                 ["private", "retired", "secrets_item", "uid"],

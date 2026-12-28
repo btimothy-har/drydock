@@ -7,8 +7,8 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use common::world::{
-    COMMIT_1, KEY_A, KEY_H, VAULT, World, folder, key, outcome, sshd_step, tools_step, uid,
-    user_step, vault_step,
+    COMMIT_1, KEY_A, KEY_H, World, environment, folder, key, outcome, sshd_step, tools_step, uid,
+    user_step,
 };
 use serde_json::json;
 
@@ -16,7 +16,6 @@ fn first_apply() -> Vec<String> {
     vec![
         tools_step(),
         sshd_step(),
-        vault_step(),
         user_step("alpha", "created"),
         key("alpha"),
         folder("alpha"),
@@ -63,7 +62,7 @@ fn mode(world: &World, path: &str) -> u32 {
 }
 
 #[test]
-fn a_fresh_server_plans_the_tools_the_sshd_file_the_vault_and_each_app_in_name_order() {
+fn a_fresh_server_plans_the_tools_the_sshd_file_and_each_app_in_name_order() {
     let world = World::new();
     world.desired(&["hearth", "alpha"]);
 
@@ -71,21 +70,17 @@ fn a_fresh_server_plans_the_tools_the_sshd_file_the_vault_and_each_app_in_name_o
 }
 
 #[test]
-fn the_steps_come_in_the_order_tools_sshd_vault_retirements_then_each_wanted_app() {
+fn the_steps_come_in_the_order_tools_sshd_retirements_then_each_wanted_app() {
     let world = applied(&["zulu", "hearth"]);
     world.commit(&"2".repeat(40));
     fs::write(world.paths.sshd_dropin(), "").unwrap();
     world.desired(&["alpha"]);
-    let mut request = world.request();
-    request["vault"] = "srv-other".into();
-    world.set_request(&request);
 
     assert_eq!(
         world.plan("users").unwrap(),
         [
             tools_step(),
             sshd_step(),
-            vault_step(),
             user_step("hearth", "removed"),
             user_step("zulu", "removed"),
             user_step("alpha", "created"),
@@ -175,7 +170,6 @@ fn root_opens_nothing_inside_an_apps_home() {
         adopt,
         [
             tools_step(),
-            vault_step(),
             user_step("alpha", "changed"),
             user_step("hearth", "changed")
         ]
@@ -260,18 +254,17 @@ fn a_first_apply_writes_the_sshd_drop_in_the_tmpfiles_file_and_the_tools_files()
 }
 
 #[test]
-fn a_first_apply_records_the_apps_the_vault_and_the_commit_in_the_state() {
+fn a_first_apply_records_the_apps_and_the_commit_in_the_state() {
     let world = applied(&["alpha", "hearth"]);
 
     let state = world.state_json();
     assert_eq!(state["version"], 1);
-    assert_eq!(state["vault"], VAULT);
     assert_eq!(state["drydock_commit"], COMMIT_1);
     assert_eq!(state["cloudflare_hash"], serde_json::Value::Null);
     assert_eq!(state["apps"]["alpha"]["uid"], uid("alpha"));
     assert_eq!(state["apps"]["hearth"]["uid"], uid("hearth"));
     assert_eq!(state["apps"]["alpha"]["retired"], false);
-    assert_eq!(state["apps"]["alpha"]["secrets_item"], "app-alpha");
+    assert_eq!(state["apps"]["alpha"]["environment"], environment("alpha"));
     assert_eq!(mode(&world, "var/lib/drydock/state.json"), 0o644);
     world.assert_state_shape();
 }
@@ -373,7 +366,6 @@ fn a_lost_state_adopts_the_existing_accounts_with_the_uids_their_names_give() {
         go(&world, &["alpha", "zulu", "hearth"]),
         [
             tools_step(),
-            vault_step(),
             user_step("alpha", "changed"),
             user_step("hearth", "changed"),
             user_step("zulu", "changed")
@@ -398,7 +390,6 @@ fn a_retired_app_listed_again_after_the_state_is_lost_is_adopted_and_reopened() 
         go(&world, &["alpha", "hearth"]),
         [
             tools_step(),
-            vault_step(),
             user_step("alpha", "changed"),
             user_step("hearth", "changed"),
             key("hearth"),
@@ -427,7 +418,7 @@ fn a_failed_sshd_reload_is_a_note_the_run_goes_on_and_sshd_stays_due_until_a_rel
 
     assert_eq!(
         document,
-        outcome(&first_apply()[..6], &["could not reload sshd"], None)
+        outcome(&first_apply()[..5], &["could not reload sshd"], None)
     );
     assert_eq!(
         journal_after_failure.as_deref(),
@@ -562,7 +553,6 @@ fn a_failed_tmpfiles_run_reports_no_secrets_folder_step() {
             &[
                 tools_step(),
                 sshd_step(),
-                vault_step(),
                 user_step("alpha", "created"),
                 key("alpha"),
                 user_step("hearth", "created"),
@@ -584,7 +574,6 @@ fn an_account_drydock_has_no_record_of_is_named_and_left_alone() {
         go(&world, &["alpha"]),
         [
             tools_step(),
-            vault_step(),
             user_step("alpha", "changed"),
             "unknown app-hearth: an account drydock has no record of; left alone".to_owned(),
         ]
@@ -610,7 +599,7 @@ fn an_account_drydock_has_no_record_of_is_named_and_left_alone() {
 fn a_changed_record_is_applied_once_and_the_state_is_replaced_by_rename() {
     let world = applied(&["alpha", "hearth"]);
     let mut request = world.request();
-    request["apps"]["alpha"]["secrets_item"] = "app-alpha-1".into();
+    request["apps"]["alpha"]["environment"] = "other1".into();
     request["apps"]["alpha"]["private"] = "hearth".into();
     request["apps"]["alpha"]["port"] = 18002.into();
     world.set_request(&request);
@@ -623,7 +612,7 @@ fn a_changed_record_is_applied_once_and_the_state_is_replaced_by_rename() {
     world.apply("users").unwrap();
 
     let alpha = &world.state_json()["apps"]["alpha"];
-    assert_eq!(alpha["secrets_item"], "app-alpha-1");
+    assert_eq!(alpha["environment"], "other1");
     assert_eq!(alpha["private"], json!([{"name": "hearth", "port": 18002}]));
     assert_ne!(fs::metadata(world.state_file()).unwrap().ino(), inode);
     assert!(world.plan("users").unwrap().is_empty());
@@ -824,7 +813,7 @@ fn a_failed_useradd_ends_the_run_there_naming_the_account() {
     assert_eq!(
         document,
         outcome(
-            &[tools_step(), sshd_step(), vault_step()],
+            &[tools_step(), sshd_step()],
             &[],
             Some(("users", "useradd app-alpha failed"))
         )
@@ -841,7 +830,7 @@ fn a_failed_linger_of_a_new_account_is_a_note_and_the_account_is_reported() {
     assert_eq!(
         world.document(&["users"], true),
         outcome(
-            &first_apply()[..6],
+            &first_apply()[..5],
             &["could not enable linger for app-alpha"],
             None
         )

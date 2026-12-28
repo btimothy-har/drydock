@@ -4,64 +4,32 @@ use std::collections::BTreeMap;
 
 use drydock::model::{ServerFile, VolumeFile};
 use drydock::server_request::{request_of, storage_of};
-use drydock_core::types::{ServerName, VolumeName};
+use drydock_core::types::VolumeName;
 use serde_json::{Value, json};
 
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-x";
 
-fn entry(account: Option<&str>) -> ServerFile {
-    let app = |port: u16, secrets: &[&str], key: Option<&str>| {
-        let mut app = json!({"port": port, "secrets": secrets});
-        if let Some(key) = key {
-            app["login_key"] = key.into();
-        }
-        app
-    };
-    serde_json::from_value(json!({
+#[test]
+fn a_server_is_told_every_app_that_has_a_login_key_with_its_port_and_no_environment() {
+    let app = |port: u16| json!({"port": port, "secrets": []});
+    let mut record = json!({
         "region": "sgp", "size": "vc2-1c-1gb", "image": "ubuntu",
-        "secret_service_account": account,
-        "apps": {
-            "tally": app(18080, &["API_KEY", "DATABASE_URL"], Some(KEY)),
-            "lantern": app(18081, &["STRIPE_KEY"], Some(KEY)),
-            "plain": app(18082, &[], Some(KEY)),
-            "new": app(18083, &["TOKEN_X"], None),
-        }
-    }))
-    .unwrap()
-}
+        "secret_service_account": null,
+        "apps": {"tally": app(18080), "lantern": app(18081), "new": app(18082)},
+    });
+    record["apps"]["tally"]["login_key"] = KEY.into();
+    record["apps"]["lantern"]["login_key"] = KEY.into();
+    let record: ServerFile = serde_json::from_value(record).unwrap();
 
-fn sent(record: &ServerFile) -> Value {
-    let server = ServerName::try_from("orchard".to_owned()).unwrap();
-    serde_json::to_value(request_of(&server, record, None, None)).unwrap()
-}
+    let request = serde_json::to_value(request_of(&record, None)).unwrap();
 
-#[test]
-fn a_server_with_secrets_on_record_is_told_its_vault_and_every_apps_item_whatever_the_action() {
-    let request = sent(&entry(Some("srv-orchard-1")));
-
-    assert_eq!(request["vault"], "srv-orchard");
-    let apps = request["apps"].as_object().unwrap();
+    let wanted = |port: u16| json!({"login_key": KEY, "port": port, "private": null, "environment": null, "environment_token": null});
     assert_eq!(
-        apps.keys().collect::<Vec<_>>(),
-        ["lantern", "plain", "tally"],
-        "an app with no login key is left out"
+        request["apps"],
+        json!({"lantern": wanted(18081), "tally": wanted(18080)})
     );
-    assert_eq!(apps["tally"]["secrets_item"], "tally");
-    assert_eq!(apps["lantern"]["secrets_item"], "lantern");
-    assert_eq!(apps["plain"]["secrets_item"], Value::Null);
     assert_eq!(request["tunnel_token"], Value::Null);
-    assert_eq!(request["vault_token"], Value::Null);
-}
-
-#[test]
-fn a_server_with_no_service_account_on_record_is_told_no_vault_and_no_item() {
-    let request = sent(&entry(None));
-
-    assert_eq!(request["vault"], Value::Null);
-    for app in request["apps"].as_object().unwrap().values() {
-        assert_eq!(app["secrets_item"], Value::Null);
-    }
 }
 
 #[test]

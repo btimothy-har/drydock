@@ -69,7 +69,7 @@ esac
 
 const OUTCOME: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created","uid":20001}],"notes":["n"],"failed":null}"#;
 
-const REQUEST: &str = r#"{"version":1,"vault":null,"apps":{"tally":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-tally","port":18080,"private":"tally","secrets_item":null}},"tunnel_token":null,"vault_token":null,"storage":null}"#;
+const REQUEST: &str = r#"{"version":1,"apps":{"tally":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app-tally","port":18080,"private":"tally","environment":null,"environment_token":null}},"tunnel_token":null,"storage":null}"#;
 
 const HOST: &str = "orchard.example.test";
 
@@ -687,13 +687,16 @@ fn tokens_reach_the_server_on_standard_input_and_nowhere_else() {
             r#""tunnel_token":null"#,
             r#""tunnel_token":"tunnel-secret-1""#,
         )
-        .replace(r#""vault_token":null"#, r#""vault_token":"vault-secret-1""#);
+        .replace(
+            r#""environment_token":null"#,
+            r#""environment_token":"app-secret-1""#,
+        );
     let request = Request::parse(&json).unwrap();
 
     let (result, _) = world.call(|remote| remote.apply(&request));
 
     let sent = world.scratch.read("stdin.program");
-    let leaks = |text: &str| ["tunnel-secret-1", "vault-secret-1"].map(|t| text.contains(t));
+    let leaks = |text: &str| ["tunnel-secret-1", "app-secret-1"].map(|t| text.contains(t));
     assert_eq!(leaks(&sent), [true, true]);
     assert_eq!(leaks(&world.scratch.read("argv")), [false, false]);
     // The server printed the request on standard output; only what it said on standard error

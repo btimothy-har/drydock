@@ -80,14 +80,12 @@ pub(super) fn target_of(step: &StepName, app: Option<&AppName>) -> String {
     let (kind, name) = match (step.as_str(), app) {
         ("bundle", _) => ("program", "drydock-server"),
         ("tool", _) => ("command", "drydock-server"),
-        ("op-token", _) => ("token", "1Password"),
         ("profile", _) => ("profile", "drydock"),
         ("units", _) => ("service", "secrets"),
-        ("op-check", _) => ("access", "1Password"),
         ("tools", _) => ("tools", "podman"),
         ("sshd", _) => ("ssh", "app logins"),
-        ("vault", _) => ("vault", "name"),
         ("key", Some(app)) => ("ssh key", app.as_str()),
+        ("app-token", Some(app)) => ("1Password token", app.as_str()),
         ("secrets-folder", Some(app)) => ("secrets folder", app.as_str()),
         ("tunnel-token", _) => ("tunnel", "token"),
         ("tunnel-unit", _) => ("tunnel", "unit"),
@@ -131,7 +129,7 @@ pub(super) fn request_for(
                 Some(DeployKey::try_from(PLACEHOLDER_KEY.to_owned()).expect("a valid key"));
         }
     }
-    let request = server_request::request_of(job.server, &after, None, storage);
+    let request = server_request::request_of(&after, storage);
     // Two apps on one port or private name are refused by the parse, which names them both; an
     // app with no key yet is parsed with the rest, so it is refused too, and then left out.
     let mut parsed = Request::parse(&serde_json::to_string(&request)?)?;

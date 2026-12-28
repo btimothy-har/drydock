@@ -52,7 +52,9 @@ bundle=/usr/local/lib/drydock
 home=/home/drydock
 drydock_dir=$home/.config/drydock
 token='scenario-token-8f3a.Zk29_q=+/Lm'
-vault=srv-orchard
+next_token='scenario-token-77d1.Bw04_r=+/Xn'
+refused_token='scenario-token-refused' # the one the stand-in `op` refuses
+secret='scenario-value-5e90'
 tunnel_token='tunnel-token-value-4c1e'
 key_a='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIalphaalphaalphaalphaalphaalphaalphaalpha alpha'
 key_h='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhearthhearthhearthhearthhearthhearthhear hearth'
@@ -81,13 +83,14 @@ admin() {
 		"$bin" "$@" </dev/null 2>&1) || status=$?
 }
 
-# request [<vault token> [<tunnel token>]]: the request for the apps `desired` last set, as JSON.
+# request [<app token> [<tunnel token>]]: the request for the apps `desired` last set, as JSON.
+# Every app is given the same app token, as apps that share a service account are.
 request() {
-	local vault_token=null tunnel_token_json=null
-	[ -z "${1:-}" ] || vault_token="\"$1\""
+	local app_token=null tunnel_token_json=null
+	[ -z "${1:-}" ] || app_token="\"$1\""
 	[ -z "${2:-}" ] || tunnel_token_json="\"$2\""
-	printf '{"version":1,"vault":"%s","apps":{%s},"tunnel_token":%s,"vault_token":%s,"storage":null}' \
-		"$vault" "$apps_json" "$tunnel_token_json" "$vault_token"
+	printf '{"version":1,"apps":{%s},"tunnel_token":%s,"storage":null}' \
+		"${apps_json//@token@/$app_token}" "$tunnel_token_json"
 }
 apps_json=''
 
@@ -102,8 +105,8 @@ run() {
 	case $1 in
 	plan | apply)
 		[ ! -s /tmp/run.err ] || fail "$1 wrote on standard error" "$(cat /tmp/run.err)"
-		! grep -qF -e "$token" -e "$tunnel_token" -e supplied-token-that-is-not-needed /tmp/run.err ||
-			fail "$1 wrote a token on standard error"
+		! grep -qF -e "$token" -e "$next_token" -e "$refused_token" -e "$secret" -e "$tunnel_token" /tmp/run.err ||
+			fail "$1 wrote a token or a secret on standard error"
 		;;
 	esac
 }
@@ -130,6 +133,7 @@ uid=$(id -u drydock)
 
 install -d -m 0755 "$standins/bin"
 install -d -m 1777 "$standins/log"
+echo "$secret" >"$standins/secret" # what the stand-in `op` answers with
 
 script "$standins/bin/op" <<'EOF'
 #!/bin/sh
@@ -137,14 +141,25 @@ script "$standins/bin/op" <<'EOF'
 log=/opt/standins/log
 echo "op args=[$*] user=$(id -un)" >>"$log/op"
 echo "token present=${OP_SERVICE_ACCOUNT_TOKEN:+yes} sha256=$(printf %s "${OP_SERVICE_ACCOUNT_TOKEN-}" | sha256sum | cut -d' ' -f1)" >>"$log/op"
-if [ "$*" != "service-account ratelimit" ]; then
+if [ "${OP_SERVICE_ACCOUNT_TOKEN-}" = scenario-token-refused ]; then
+	echo "op: unauthorized" >&2
+	exit 1
+fi
+case "$*" in
+"service-account ratelimit")
+	echo 'TYPE       ACTION        LIMIT    USED    REMAINING    RESET'
+	echo 'token      write         100      0       100          N/A'
+	echo 'token      read          1000     0       1000         N/A'
+	echo 'account    read_write    1000     0       1000         23 hours from now'
+	;;
+"environment secret list env"*" --reveal --format json")
+	echo "[{\"name\":\"FROM\",\"value\":\"$4\",\"concealed\":false},{\"name\":\"KEY\",\"value\":\"$(cat /opt/standins/secret)\",\"concealed\":true}]"
+	;;
+*)
 	echo "op: unexpected arguments: $*" >&2
 	exit 2
-fi
-echo 'TYPE       ACTION        LIMIT    USED    REMAINING    RESET'
-echo 'token      write         100      0       100          N/A'
-echo 'token      read          1000     0       1000         N/A'
-echo 'account    read_write    1000     0       1000         23 hours from now'
+	;;
+esac
 EOF
 
 script "$standins/bin/systemctl" <<'EOF'
@@ -176,11 +191,16 @@ enable)
 	;;
 is-enabled | is-active) [ -e "$log/enabled-$2" ] ;;
 start)
-	# The unit would fetch each app's secrets; here the fetch is an empty file.
-	for dir in /run/drydock/secrets/app-*; do
-		[ ! -d "$dir" ] || [ -e "$dir/secrets.env" ] || : >"$dir/secrets.env"
-	done
+	# Runs the unit's own command with the unit's own PATH, as the user manager would.
+	unit=$HOME/.config/systemd/user/$2
+	path=$(sed -n 's/^Environment=PATH=//p' "$unit" | sed "s#%h#$HOME#g")
+	command=$(sed -n 's/^ExecStart=//p' "$unit")
+	status=0
+	env -i HOME="$HOME" PATH="$path" $command >>"$log/unit" 2>&1 || status=$?
+	echo "$status" >"$log/main-status"
+	[ "$status" = 0 ]
 	;;
+show) cat "$log/main-status" 	;;
 *)
 	echo "systemctl: unexpected command: $*" >&2
 	exit 2
@@ -257,14 +277,13 @@ install -d -m 0755 /nix/var/nix/gcroots
 
 run "$(request)" plan
 same "the plan of an empty machine lists every step in order, in one document, and leaves the tunnel alone" \
-	"exit 0 {\"version\":1,\"steps\":[{\"step\":\"bundle\",\"did\":\"changed\"},{\"step\":\"tool\",\"did\":\"changed\"},{\"step\":\"op-token\",\"did\":\"created\"},{\"step\":\"profile\",\"did\":\"changed\"},{\"step\":\"units\",\"did\":\"changed\"},{\"step\":\"op-check\",\"did\":\"changed\"},{\"step\":\"tools\",\"did\":\"changed\"},{\"step\":\"sshd\",\"did\":\"changed\"},{\"step\":\"vault\",\"did\":\"changed\"}],\"notes\":[\"$tunnel_note\"],\"failed\":null}" \
+	"exit 0 {\"version\":1,\"steps\":[{\"step\":\"bundle\",\"did\":\"changed\"},{\"step\":\"tool\",\"did\":\"changed\"},{\"step\":\"profile\",\"did\":\"changed\"},{\"step\":\"units\",\"did\":\"changed\"},{\"step\":\"tools\",\"did\":\"changed\"},{\"step\":\"sshd\",\"did\":\"changed\"}],\"notes\":[\"$tunnel_note\"],\"failed\":null}" \
 	"exit $status $output"
 plan_output="exit $status $output"
 
-run "$(request "$token")" apply
+run "$(request)" apply
 same "the first apply exits 0, prints one document of the steps it did, and says the same about the tunnel" \
 	"$plan_output" "exit $status $output"
-first_output=$output
 same "the first apply leaves no journal" "" \
 	"$(cd /var/lib/drydock && ls -d journal 2>/dev/null || true)"
 
@@ -288,15 +307,11 @@ same "the bundle has the made-up tree's script and unit" \
 same "the tool link points at the tool's store folder" "$tool" "$(readlink /var/lib/drydock/server)"
 same "the garbage-collector root points at the tool's store folder" "$tool" "$(readlink /nix/var/nix/gcroots/drydock-server)"
 
-same "the token's folder is drydock's, 0700" "drydock:drydock 700" "$(stat -c '%U:%G %a' "$drydock_dir")"
-same "op.env is drydock's, 0600" "drydock:drydock 600" "$(stat -c '%U:%G %a' "$drydock_dir/op.env")"
-printf 'OP_SERVICE_ACCOUNT_TOKEN=%s\n' "$token" | cmp -s - "$drydock_dir/op.env" ||
-	fail "op.env holds exactly the token line" "$(cat "$drydock_dir/op.env")"
-ok "op.env holds exactly the token line"
-same "both markers are drydock's" "drydock drydock" "$(stat -c %U "$drydock_dir/applied-commit") $(stat -c %U "$drydock_dir/op-checked")"
+same "the profile marker is drydock's, 0600, in a 0700 folder" "drydock:drydock 600 drydock:drydock 700" \
+	"$(stat -c '%U:%G %a' "$drydock_dir/applied-commit") $(stat -c '%U:%G %a' "$drydock_dir")"
 same "the profile marker holds the commit" "$commit" "$(cat "$drydock_dir/applied-commit")"
-same "nobody else can read the token or write the bundle" "denied denied" \
-	"$(runuser -u admin -- cat "$drydock_dir/op.env" >/dev/null 2>&1 && echo read || echo denied) $(runuser -u admin -- touch "$bundle/x" 2>/dev/null && echo wrote || echo denied)"
+same "nobody else can write the bundle" "denied" \
+	"$(runuser -u admin -- touch "$bundle/x" 2>/dev/null && echo wrote || echo denied)"
 
 systemctl_line="user=drydock HOME=$home XDG_RUNTIME_DIR=/run/user/$uid"
 same "the unit was reloaded and enabled as drydock, with its runtime folder" \
@@ -312,15 +327,7 @@ same "the AppArmor profile for Nix's podman is root's, 0644, and was loaded" \
 	"$(stat -c '%U %a' /etc/apparmor.d/drydock-podman) $(cat "$standins/log/apparmor_parser")"
 same "setup.sh ran as drydock with its home, user and login name set" \
 	"setup.sh args=[] user=drydock HOME=$home USER=drydock LOGNAME=drydock" "$(cat "$standins/log/setup")"
-same "op was asked once, as drydock, with the token" \
-	"op args=[service-account ratelimit] user=drydock
-token present=yes sha256=$(printf %s "$token" | sha256sum | cut -d' ' -f1)" \
-	"$(cat "$standins/log/op")"
-
-same "the token is in no argument or environment a stand-in recorded" "" "$(grep -rlF -- "$token" "$standins/log" || true)"
-same "the token is in no file but op.env" "$drydock_dir/op.env" \
-	"$(grep -rlF -- "$token" "$bundle" /var/lib/drydock "$home" || true)"
-same "the token is not in what the first apply printed" "" "$(grep -F -- "$token" <<<"$first_output" || true)"
+same "op was not run: no app has secrets" "no" "$([ -e "$standins/log/op" ] && echo yes || echo no)"
 
 # The Mac sends the tunnel's token in the request: drydock-server places it as drydock, then
 # installs, enables and starts the unit.
@@ -344,12 +351,6 @@ run "$(request)" apply
 same "a second apply is an empty document" "exit 0 $empty" "exit $status $output"
 same "a second plan and apply change no file, mode, owner or link" "$state" "$(snapshot)"
 same "a second plan and apply start no stand-in" "$written" "$(records)"
-
-changed='OP_SERVICE_ACCOUNT_TOKEN=changed-by-drydock'
-as_drydock sh -c "printf '%s\n' '$changed' >$drydock_dir/op.env"
-run "$(request supplied-token-that-is-not-needed)" apply
-same "an apply with a token supplied and op.env present is an empty document" "exit 0 $empty" "exit $status $output"
-same "an existing op.env is never rewritten" "$changed 600" "$(cat "$drydock_dir/op.env") $(stat -c %a "$drydock_dir/op.env")"
 
 # The victim is root's: root following the link would write it; drydock following it could not.
 victim=/etc/drydock-victim
@@ -378,12 +379,12 @@ desired() {
 		key=$key_h
 		{ [ "$app" = alpha ] || [ "${spec#*:}" = a ]; } && key=$key_a
 		[ "${spec#*:}" = h ] && key=$key_h
-		apps_json+="$sep\"$app\":{\"login_key\":\"$key\",\"port\":$((port++)),\"private\":null,\"secrets_item\":\"app-$app\"}"
+		apps_json+="$sep\"$app\":{\"login_key\":\"$key\",\"port\":$((port++)),\"private\":null,\"environment\":\"env$app\",\"environment_token\":@token@}"
 		sep=,
 	done
 }
 
-# The user, key and secrets-folder steps of the last document, joined by |; a document with a
+# The token, user, key and secrets-folder steps of the last document, joined by |; a document with a
 # failure is shown whole instead.
 app_steps() {
 	case $output in
@@ -393,14 +394,15 @@ app_steps() {
 		return
 		;;
 	esac
-	{ grep -oE '\{"step":"(user|key|secrets-folder)"[^}]*\}' <<<"$output" || true; } | paste -sd'|'
+	{ grep -oE '\{"step":"(app-token|user|key|secrets-folder)"[^}]*\}' <<<"$output" || true; } | paste -sd'|'
 }
 
 desired alpha hearth
-run "$(request)" apply
+run "$(request "$token")" apply
+two_apps_output=$output
 same "the first apply of two apps exits 0" 0 "$status"
 same "the first apply of two apps lists what it creates, in order" \
-	'{"step":"user","app":"alpha","did":"created","uid":58717}|{"step":"key","app":"alpha","did":"changed"}|{"step":"secrets-folder","app":"alpha","did":"changed"}|{"step":"user","app":"hearth","did":"created","uid":51391}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
+	'{"step":"app-token","app":"alpha","did":"created"}|{"step":"app-token","app":"hearth","did":"created"}|{"step":"user","app":"alpha","did":"created","uid":58717}|{"step":"key","app":"alpha","did":"changed"}|{"step":"secrets-folder","app":"alpha","did":"changed"}|{"step":"user","app":"hearth","did":"created","uid":51391}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
 same "the apps have the ids their names give and a bash shell" "58717 51391 /bin/bash" \
 	"$(id -u app-alpha) $(id -u app-hearth) $(getent passwd app-alpha | cut -d: -f7)"
 same "an app's group id is its user id" "58717 51391" "$(id -g app-alpha) $(id -g app-hearth)"
@@ -415,8 +417,75 @@ same "the tmpfiles file has the two parents and a line per app" \
 	"$(paste -sd'|' /etc/tmpfiles.d/drydock.conf)"
 same "the state is root's and 0644, and holds both ids" "root 644 2" \
 	"$(stat -c '%U %a' $state_file) $(grep -c -E '58717|51391' $state_file)"
-same "the apply started the secrets unit as drydock, and each app has its secrets" "yes yes" \
-	"$(grep -q 'args=\[--user start drydock-secrets.service\] user=drydock' "$standins/log/systemctl" && echo yes) $([ -e /run/drydock/secrets/app-alpha/secrets.env ] && [ -e /run/drydock/secrets/app-hearth/secrets.env ] && echo yes)"
+# What each app's file must hold: the stand-in `op` answers with the Environment it was asked for.
+secrets_of() { printf 'FROM=env%s\nKEY=%s\n' "$1" "$secret"; }
+secrets_file() { echo "/run/drydock/secrets/app-$1/secrets.env"; }
+same "the apply had the unit read each app's secrets from the app's own Environment" \
+	"$(secrets_of alpha) $(secrets_of hearth)" \
+	"$(cat "$(secrets_file alpha)") $(cat "$(secrets_file hearth)")"
+# may_read <user> <file>
+may_read() { runuser -u "$1" -- cat "$2" >/dev/null 2>&1 && echo read || echo denied; }
+for pair in alpha:hearth hearth:alpha; do
+	app=${pair%:*} other=${pair#*:}
+	same "$app reads its own secrets, and neither those of $other nor a token" "$(secrets_of "$app") denied denied denied" \
+		"$(runuser -u "app-$app" -- cat "$(secrets_file "$app")") $(may_read "app-$app" "$(secrets_file "$other")") $(may_read "app-$app" "$drydock_dir/app-tokens/$app") $(may_read "app-$app" "$drydock_dir/app-tokens/$other")"
+done
+tokens_dir=$drydock_dir/app-tokens
+same "each token is drydock's, 0600, in a 0700 folder, and is what was sent" \
+	"drydock:drydock 600 drydock:drydock 600 drydock:drydock 700 $token $token" \
+	"$(stat -c '%U:%G %a' "$tokens_dir/alpha") $(stat -c '%U:%G %a' "$tokens_dir/hearth") $(stat -c '%U:%G %a' "$tokens_dir") $(cat "$tokens_dir/alpha") $(cat "$tokens_dir/hearth")"
+same "admin cannot read a token" "denied" "$(may_read admin "$tokens_dir/alpha")"
+same "op ran as drydock, with the token in its environment" \
+	"user=drydock token present=yes sha256=$(printf %s "$token" | sha256sum | cut -d' ' -f1)" \
+	"$(grep -o 'user=.*' "$standins/log/op" | sort -u) $(grep '^token' "$standins/log/op" | sort -u)"
+same "the token and the values are in no argument, environment or output a stand-in recorded" "" \
+	"$(grep -rlF -e "$token" -e "$secret" "$standins/log" || true)"
+same "the token is in no file but the two" "$tokens_dir/alpha|$tokens_dir/hearth" \
+	"$(grep -rlF -- "$token" "$bundle" /var/lib/drydock /run/drydock "$home" | sort | paste -sd'|')"
+same "the values are in no file but the apps' own" "$(secrets_file alpha)|$(secrets_file hearth)" \
+	"$(grep -rlF -- "$secret" "$bundle" /var/lib/drydock /run/drydock "$home" | sort | paste -sd'|')"
+same "neither is in what the apply printed" "" "$(grep -F -e "$token" -e "$secret" <<<"$two_apps_output" || true)"
+
+run "$(request "$next_token")" apply
+same "another token replaces the one the server holds" \
+	'{"step":"app-token","app":"alpha","did":"changed"}|{"step":"app-token","app":"hearth","did":"changed"}' "$(app_steps)"
+same "the replaced token is drydock's, 0600, and is what was sent" "drydock:drydock 600 $next_token" \
+	"$(stat -c '%U:%G %a' "$tokens_dir/alpha") $(cat "$tokens_dir/alpha")"
+
+# As a restart does: /run is empty, the folders are made again, the unit's command runs.
+restart() {
+	rm -rf /run/drydock
+	"$standins/bin/systemd-tmpfiles" --create /etc/tmpfiles.d/drydock.conf
+}
+start_unit() { as_drydock env HOME="$home" PATH="$standins/bin:/usr/bin:/bin" systemctl --user start drydock-secrets.service; }
+
+# A restart empties /run. systemd-tmpfiles then makes the folders again from the file in /etc, and
+# drydock's user manager starts the enabled unit: here the stand-ins do both, the unit's command is
+# the real one, and nobody sends a request.
+restart
+same "a restart leaves no app its secrets file" "no no" \
+	"$([ -e "$(secrets_file alpha)" ] && echo yes || echo no) $([ -e "$(secrets_file hearth)" ] && echo yes || echo no)"
+start_unit ||
+	fail "the unit's command succeeds after a restart" "$(cat "$standins/log/unit")"
+same "after a restart the unit's own command brings each app's secrets back" \
+	"$(secrets_of alpha) $(secrets_of hearth)" \
+	"$(cat "$(secrets_file alpha)") $(cat "$(secrets_file hearth)")"
+# One app's token is refused: the other app's secrets stay, and come back after a restart.
+one_refused=$(request "$next_token" | sed 's|\("environment":"envhearth","environment_token":\)"[^"]*"|\1"'"$refused_token"'"|')
+run "$one_refused" apply
+same "a token that 1Password refuses is placed for its app alone" \
+	'{"step":"app-token","app":"hearth","did":"changed"}' "$(app_steps)"
+same "the other app's secrets are still in place" "$(secrets_of alpha)" "$(cat "$(secrets_file alpha)")"
+restart
+! start_unit || fail "the unit says that an app waits for its secrets"
+same "after a restart the app with the good token has its secrets and the other has none" "$(secrets_of alpha) no" \
+	"$(cat "$(secrets_file alpha)") $([ -e "$(secrets_file hearth)" ] && echo yes || echo no)"
+run "$(request)" apply
+same "an apply goes through and has one note, which names the app" "0 yes 1 yes" \
+	"$status $(grep -q '"steps":\[\],.*"failed":null}$' <<<"$output" && echo yes) $(grep -o 'could not be read from 1Password' <<<"$output" | wc -l | tr -d ' ') $(grep -q '"notes":\["hearth: ' <<<"$output" && echo yes)"
+run "$(request "$next_token")" apply
+same "a good token brings the app its secrets in the same apply" "$(secrets_of hearth)" "$(cat "$(secrets_file hearth)")"
+
 same "an app cannot enter another app's home" "denied" \
 	"$(runuser -u app-alpha -- ls /home/app-hearth >/dev/null 2>&1 && echo entered || echo denied)"
 same "an app's user cannot read the tunnel's token, which is there" "present denied" \
@@ -482,16 +551,18 @@ same "a second apply of the same apps changes no account, file or link" "$apps_b
 
 desired alpha
 run "$(request)" apply
-same "an app taken from the desired set is retired" '{"step":"user","app":"hearth","did":"removed","uid":51391}' "$(app_steps)"
+same "an app taken from the desired set is retired" '{"step":"app-token","app":"hearth","did":"removed"}|{"step":"user","app":"hearth","did":"removed","uid":51391}' "$(app_steps)"
+same "a retired app's token and secrets are gone, and the other app's stay" "no no yes yes" \
+	"$(for f in "$tokens_dir/hearth" "$(secrets_file hearth)" "$tokens_dir/alpha" "$(secrets_file alpha)"; do [ -e "$f" ] && echo yes || echo no; done | paste -sd' ')"
 same "a retired app keeps its home and id, is expired and has no login shell" \
 	"51391 yes 1 /usr/sbin/nologin" \
 	"$(id -u app-hearth) $([ -d /home/app-hearth ] && echo yes || echo no) $(getent shadow app-hearth | cut -d: -f8) $(getent passwd app-hearth | cut -d: -f7)"
 same "a retired app's key file is empty" "0" "$(stat -c %s /etc/ssh/drydock-keys/app-hearth)"
 
 desired alpha hearth
-run "$(request)" apply
-same "a retired app that returns is restored, and gets its secrets folder again" \
-	'{"step":"user","app":"hearth","did":"changed","uid":51391}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
+run "$(request "$next_token")" apply
+same "a retired app that returns is restored, and gets its token and secrets folder again" \
+	'{"step":"app-token","app":"hearth","did":"created"}|{"step":"user","app":"hearth","did":"changed","uid":51391}|{"step":"key","app":"hearth","did":"changed"}|{"step":"secrets-folder","app":"hearth","did":"changed"}' "$(app_steps)"
 same "a restored app has its id, no expiry and its shell again" "51391  /bin/bash" \
 	"$(id -u app-hearth) $(getent shadow app-hearth | cut -d: -f8) $(getent passwd app-hearth | cut -d: -f7)"
 

@@ -64,6 +64,19 @@ fn the_good_state_is_written_back_byte_for_byte() {
 }
 
 #[test]
+fn the_environment_of_an_app_is_written_only_for_the_app_that_has_one() {
+    let json = edited(STATE, |v| {
+        v["apps"]["alpha"]["environment"] = json!("6ijsqfxvdxlwjcpsx7yrzs3tka");
+    });
+
+    let written = State::parse(&json).unwrap().to_json().unwrap();
+
+    let written: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(written, serde_json::from_str::<Value>(&json).unwrap());
+    assert_eq!(written["apps"]["zulu"].get("environment"), None);
+}
+
+#[test]
 fn a_vault_or_item_name_with_a_control_character_is_refused() {
     let cases: [(&str, Edit, &str); 6] = [
         (
@@ -225,8 +238,10 @@ fn every_server_path_sits_under_the_root() {
         Some("/scratch/root/var/lib/drydock/state.json")
     );
     assert_eq!(
-        paths.op_env().to_str(),
-        Some("/scratch/root/home/drydock/.config/drydock/op.env")
+        paths
+            .app_token(&"tally".to_owned().try_into().unwrap())
+            .to_str(),
+        Some("/scratch/root/home/drydock/.config/drydock/app-tokens/tally")
     );
     assert_eq!(
         paths.journal().to_str(),

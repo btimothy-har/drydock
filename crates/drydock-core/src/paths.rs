@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::types::DiskSerial;
+use crate::types::{AppName, DiskSerial};
 
 // Users and group.
 pub const PLATFORM_USER: &str = "drydock";
@@ -29,7 +29,8 @@ pub const ENVIRONMENT_D: &str = "/etc/environment.d/10-drydock.conf";
 pub const CONTAINERS_DIR: &str = "/etc/containers";
 pub const APPARMOR_DIR: &str = "/etc/apparmor.d";
 pub const HOST_ENV: &str = "/etc/drydock/host.env";
-pub const OP_ENV: &str = "/home/drydock/.config/drydock/op.env";
+/// A file per app: the token of the service account that reads the app's 1Password Environment.
+pub const APP_TOKENS_DIR: &str = "/home/drydock/.config/drydock/app-tokens";
 pub const TUNNEL_TOKEN: &str = "/home/drydock/.config/drydock/tunnel-token";
 pub const PASSWD: &str = "/etc/passwd";
 pub const GROUP: &str = "/etc/group";
@@ -44,9 +45,9 @@ pub const DISK_BY_ID: &str = "/dev/disk/by-id/virtio-";
 
 /// The journal: one line per start and finish of a step that a rerun must be able to complete.
 pub const JOURNAL: &str = "/var/lib/drydock/journal";
-pub const LEDGER: &str = "/home/drydock/.local/state/drydock/ledger";
+/// What the secrets program remembers of its requests to 1Password.
+pub const SECRETS_GUARD_DIR: &str = "/home/drydock/.local/state/drydock";
 pub const APPLIED_COMMIT: &str = "/home/drydock/.config/drydock/applied-commit";
-pub const OP_CHECKED: &str = "/home/drydock/.config/drydock/op-checked";
 
 // The text is a macro so `concat!` can build the remote command from it as a literal. A script
 // runs under the server's lock and looks at the stage again first: the Mac's probe ran before the
@@ -166,11 +167,11 @@ pub const EXIT_LOCK_BUSY: i32 = exit_lock_busy!();
 pub const PORT_MIN: u32 = 10000;
 pub const PORT_MAX: u32 = 19999;
 
-/// The secrets unit is waiting for 1Password's budget; the unit retries. It is the unit's exit
-/// status, which `apply` turns into a failure of the step `secrets`.
+/// The secrets unit is waiting for 1Password; the unit retries. It is the unit's exit status,
+/// which `apply` turns into a note for each app that has no secrets yet.
 pub const EXIT_WAITING: i32 = 75;
 /// The secrets program could not fetch an app's secrets for a reason waiting does not cure:
-/// the app's secrets folder is missing, its item has no field that can be written, or the
+/// the app's secrets folder or its token is missing, the answer cannot be understood, or the
 /// file cannot be written.
 pub const EXIT_SECRETS_FAILED: i32 = 74;
 
@@ -271,16 +272,25 @@ impl Paths {
         self.under(HOST_ENV)
     }
 
-    pub fn op_env(&self) -> PathBuf {
-        self.under(OP_ENV)
+    pub fn app_tokens_dir(&self) -> PathBuf {
+        self.under(APP_TOKENS_DIR)
+    }
+
+    pub fn app_token(&self, app: &AppName) -> PathBuf {
+        self.app_tokens_dir().join(app.as_str())
     }
 
     pub fn tunnel_token(&self) -> PathBuf {
         self.under(TUNNEL_TOKEN)
     }
 
-    pub fn ledger(&self) -> PathBuf {
-        self.under(LEDGER)
+    pub fn secrets_guard_dir(&self) -> PathBuf {
+        self.under(SECRETS_GUARD_DIR)
+    }
+
+    /// The times 1Password was asked for the app's secrets in the last day.
+    pub fn secrets_tries(&self, app: &AppName) -> PathBuf {
+        self.secrets_guard_dir().join(format!("tries-{app}"))
     }
 
     pub fn passwd(&self) -> PathBuf {
@@ -309,10 +319,6 @@ impl Paths {
 
     pub fn applied_commit(&self) -> PathBuf {
         self.under(APPLIED_COMMIT)
-    }
-
-    pub fn op_checked(&self) -> PathBuf {
-        self.under(OP_CHECKED)
     }
 
     pub fn data_dir(&self) -> PathBuf {

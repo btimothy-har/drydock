@@ -12,35 +12,37 @@ use drydock_server::secrets::run_at;
 use serde_json::{Value, json};
 
 const NOW: u64 = 1_800_000_000;
-const TOKEN: &str = "ops_fake-token.value=1";
+// Every app's token starts so and ends in the app's name.
+const TOKEN: &str = "ops_fake-token.value=";
 const SECRET: &str = "hunter2-s3cr3t-value";
 const STATE: &str = include_str!("../../drydock-core/tests/fixtures/state.json");
 
-// What the stand-in item becomes: sorted, raw, one `KEY=value` per line.
-const WRITTEN: &str = "API_URL=https://api.example.test\nDB_PASSWORD=hunter2-s3cr3t-value\n";
+// What the stand-in answer becomes: sorted, raw, one `KEY=value` per line.
+const WRITTEN: &str =
+    "API_URL=https://api.example.test\nDB_PASSWORD=hunter2-s3cr3t-value\nEMPTY=\nlower_case=x y\n";
 
-const NOT_ANSWERED: &str = "1Password did not answer: it refused the token, the network is down or op failed; if it refused the token, replace it: run sudo rm /home/drydock/.config/drydock/op.env on the server, then apply again\n";
-const THROTTLED: &str = "1Password is limiting requests; try again later\n";
-const NO_ROW: &str = "1Password answered, but its rate-limit table has no readable account row\n";
-
-// The fixture's apps with the vault and the item titles this file's server holds.
+// The fixture's apps, each with an Environment `env<app>`.
 fn base_state() -> Value {
     let mut state: Value = serde_json::from_str(STATE).unwrap();
-    state["vault"] = json!("srv-orchard");
     for app in ["alpha", "old", "zulu"] {
-        state["apps"][app]["secrets_item"] = json!(format!("app-{app}"));
+        state["apps"][app]["environment"] = json!(format!("env{app}"));
     }
     state
 }
 
 // Records each call's arguments and the token it was given, then answers from the files
-// `<ratelimit|get>.out`, `.err` and `.rc` beside it. Shell built-ins only: a server child's
+// `<ratelimit|list>.out`, `.err` and `.rc` beside it; the token in the file `refused` is refused
+// whatever is asked. Shell built-ins only: a server child's
 // PATH is this folder alone.
 const OP: &str = r#"#!/bin/sh
 d=${0%/*}
 printf '%s\n' "$*" >>"$d/op.args"
 printf '%s\n' "${OP_SERVICE_ACCOUNT_TOKEN-unset}" >>"$d/op.token"
-case "$1" in service-account) k=ratelimit ;; *) k=get ;; esac
+case "$1" in service-account) k=ratelimit ;; *) k=list ;; esac
+if [ -f "$d/refused" ]; then
+  read -r refused <"$d/refused"
+  if [ "$refused" = "$OP_SERVICE_ACCOUNT_TOKEN" ]; then echo "[ERROR] unauthorized" >&2; exit 1; fi
+fi
 show() { if [ -f "$1" ]; then while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$1"; fi; }
 show "$d/$k.out"
 show "$d/$k.err" >&2
@@ -75,21 +77,21 @@ fn ratelimit_table(left: u64) -> String {
     )
 }
 
-fn item() -> String {
-    json!({"id": "x", "fields": [
-        {"label": "DB_PASSWORD", "type": "CONCEALED", "value": SECRET},
-        {"label": "API_URL", "type": "STRING", "value": "https://api.example.test"},
-        {"label": "notesPlain", "purpose": "NOTES", "type": "STRING", "value": "a note"},
-        {"label": "TLS_KEY", "type": "CONCEALED", "value": "line1\nline2"},
-        {"label": "bad label", "type": "STRING", "value": "x1"},
-        {"label": "TOTP", "type": "OTP", "value": "otpauth://x"},
-        {"label": "EMPTY", "type": "STRING"},
-        {"label": "DB_PASSWORD", "type": "STRING", "value": "duplicate"}]})
+fn answer_of_op() -> String {
+    json!([
+        {"name": "DB_PASSWORD", "value": SECRET, "concealed": true},
+        {"name": "API_URL", "value": "https://api.example.test", "concealed": false},
+        {"name": "TLS_KEY", "value": "line1\nline2", "concealed": true},
+        {"name": "bad label", "value": "x1", "concealed": false},
+        {"name": "lower_case", "value": "x y", "concealed": false},
+        {"name": "EMPTY", "value": "", "concealed": true},
+        {"name": "TWICE", "value": "first", "concealed": true},
+        {"name": "TWICE", "value": "second", "concealed": true}])
     .to_string()
 }
 
 impl Server {
-    // Alpha and zulu are live, old is retired; 1000 requests are left and every item is `item()`.
+    // Alpha and zulu are live, old is retired; 1000 requests are left and every Environment is `answer_of_op()`.
     fn new() -> Server {
         let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -103,13 +105,12 @@ impl Server {
         fs::write(&op, OP).unwrap();
         fs::set_permissions(&op, fs::Permissions::from_mode(0o755)).unwrap();
         server.put(server.paths().state_file(), &base_state().to_string());
-        let token = format!("OP_SERVICE_ACCOUNT_TOKEN={TOKEN}\n");
-        server.put(server.paths().op_env(), &token);
         for app in ["alpha", "old", "zulu"] {
+            server.put(server.token_file(app), &format!("{TOKEN}{app}\n"));
             fs::create_dir_all(server.app_dir(app)).unwrap();
         }
         server.left(1000);
-        server.answer("get", &item(), "", 0);
+        server.answer("list", &answer_of_op(), "", 0);
         server
     }
 
@@ -122,7 +123,7 @@ impl Server {
         fs::write(path, text).unwrap();
     }
 
-    // `kind` is `ratelimit` or `get`.
+    // `kind` is `ratelimit` or `list`.
     fn answer(&self, kind: &str, out: &str, err: &str, rc: u8) {
         for (ext, text) in [("out", out), ("err", err), ("rc", &rc.to_string())] {
             fs::write(self.dir.join("bin").join(format!("{kind}.{ext}")), text).unwrap();
@@ -133,9 +134,17 @@ impl Server {
         self.answer("ratelimit", &ratelimit_table(n), "", 0);
     }
 
-    // The guard's own files sit beside the ledger.
     fn guard_file(&self, name: &str) -> PathBuf {
-        self.paths().ledger().with_file_name(name)
+        self.paths().secrets_guard_dir().join(name)
+    }
+
+    fn token_file(&self, app: &str) -> PathBuf {
+        let app = app.to_owned().try_into().unwrap();
+        self.paths().app_token(&app)
+    }
+
+    fn refuse(&self, app: &str) {
+        fs::write(self.dir.join("bin/refused"), format!("{TOKEN}{app}\n")).unwrap();
     }
 
     fn budget(&self, age: u64, left: u64) {
@@ -147,9 +156,9 @@ impl Server {
         self.put(self.guard_file("pause"), &format!("{until}\n"));
     }
 
-    fn ledger(&self, age: u64, app: &str, times: usize) {
-        let text = format!("{} {app}\n", NOW - age).repeat(times);
-        self.put(self.guard_file("ledger"), &text);
+    fn tries(&self, age: u64, app: &str, times: usize) {
+        let text = format!("{}\n", NOW - age).repeat(times);
+        self.put(self.guard_file(&format!("tries-{app}")), &text);
     }
 
     fn app_dir(&self, app: &str) -> PathBuf {
@@ -182,19 +191,11 @@ impl Server {
         });
     }
 
-    // Alpha's item id has 429 in it and every read fails naming that id, as 1Password does.
-    fn item_id_with_429(&self) {
-        self.state(|v| v["apps"]["alpha"]["secrets_item"] = json!("app-alpha429"));
-        let err = "[ERROR] \"app-alpha429\" isn't an item in vault \"srv-orchard\"";
-        self.answer("get", "", err, 1);
-    }
-
-    // Fields the env writer keeps none of: one with no value and a one-time password.
-    fn item_with_nothing_to_write(&self) {
-        let item = json!({"fields": [
-            {"label": "EMPTY", "type": "STRING"},
-            {"label": "TOTP", "type": "OTP", "value": "otpauth://x"}]});
-        self.answer("get", &item.to_string(), "", 0);
+    // Alpha's Environment has 429 in its id and every read fails naming that id.
+    fn environment_with_429(&self) {
+        self.state(|v| v["apps"]["alpha"]["environment"] = json!("env429"));
+        let err = "[ERROR] \"env429\" isn't an Environment";
+        self.answer("list", "", err, 1);
     }
 
     fn run(&self, args: &[&str]) -> Outcome {
@@ -227,7 +228,10 @@ impl Server {
 
     fn reads(&self) -> usize {
         let calls = self.calls();
-        calls.iter().filter(|c| c.starts_with("item get ")).count()
+        calls
+            .iter()
+            .filter(|c| c.starts_with("environment secret list "))
+            .count()
     }
 
     fn asks(&self) -> usize {
@@ -266,42 +270,42 @@ impl Drop for Server {
 #[rustfmt::skip]
 fn the_guard_reads_waits_or_fails_as_each_situation_requires() {
     type Row = (&'static str, fn(&Server), &'static [&'static str], i32, usize, usize);
-    // name, setup, arguments, exit code, item reads, ratelimit asks
+    // name, setup, arguments, exit code, Environment reads, ratelimit asks
     let rows: &[Row] = &[
         ("an app without a file is read after one ask", |_| {}, &["run"], 0, 2, 1),
         ("an app with a file is not read again", |s| s.file("alpha", "old\n"), &["run"], 0, 1, 1),
         ("every app having a file asks nothing", |s| { s.file("alpha", "old\n"); s.file("zulu", "old\n") }, &["run"], 0, 0, 0),
-        ("100 requests left allows one read and the next waits", |s| s.left(100), &["run"], 75, 1, 1),
-        ("101 requests left allows both reads", |s| s.left(101), &["run"], 0, 2, 1),
+        ("103 requests left allows one read of 4 and the next waits", |s| s.left(103), &["run"], 75, 1, 1),
+        ("104 requests left allows both reads", |s| s.left(104), &["run"], 0, 2, 1),
         ("99 requests left reads nothing", |s| s.left(99), &["run"], 75, 0, 1),
-        ("a failed ratelimit answer reads nothing", |s| s.answer("ratelimit", "", "[ERROR] no network", 1), &["run"], 75, 0, 1),
-        ("a ratelimit answer with no account row reads nothing", |s| s.answer("ratelimit", "TYPE\n", "", 0), &["run"], 75, 0, 1),
+        ("a failed ratelimit answer is asked by each app and reads anyway", |s| s.answer("ratelimit", "", "[ERROR] not allowed", 1), &["run"], 0, 2, 2),
+        ("a ratelimit answer with no account row reads anyway", |s| s.answer("ratelimit", "TYPE\n", "", 0), &["run"], 0, 2, 2),
+        ("a ratelimit row whose numbers do not add up reads anyway", |s| s.answer("ratelimit", "account read_write 1000 50 3 N/A\n", "", 0), &["run"], 0, 2, 2),
         ("an answer 30 minutes old is kept and not asked again", |s| s.budget(1800, 500), &["run"], 0, 2, 0),
         ("an answer of 50 left, just given, reads and asks nothing", |s| s.budget(0, 50), &["run"], 75, 0, 0),
         ("an answer exactly an hour old is asked again", |s| s.budget(3600, 50), &["run"], 0, 2, 1),
-        ("11 reads of an app in the day leave its 12th", |s| s.ledger(600, "alpha", 11), &["run"], 0, 2, 1),
-        ("12 reads of an app in the day make it wait, the other is read", |s| s.ledger(600, "alpha", 12), &["run"], 75, 1, 1),
-        ("12 reads just under a day ago still count", |s| s.ledger(86_399, "alpha", 12), &["run"], 75, 1, 1),
-        ("12 reads exactly a day ago no longer count", |s| s.ledger(86_400, "alpha", 12), &["run"], 0, 2, 1),
+        ("11 tries of an app in the day leave its 12th", |s| s.tries(600, "alpha", 11), &["run"], 0, 2, 1),
+        ("12 tries of an app in the day make it wait, the other is read", |s| s.tries(600, "alpha", 12), &["run"], 75, 1, 1),
+        ("12 tries just under a day ago still count", |s| s.tries(86_399, "alpha", 12), &["run"], 75, 1, 1),
+        ("12 tries exactly a day ago no longer count", |s| s.tries(86_400, "alpha", 12), &["run"], 0, 2, 1),
         ("a running pause reads and asks nothing", |s| s.pause(NOW + 3000), &["run"], 75, 0, 0),
         ("a pause that ends now no longer holds", |s| s.pause(NOW), &["run"], 0, 2, 1),
-        ("a 429 from a read stops the run", |s| s.answer("get", "", "[ERROR] 429 Too Many Requests", 1), &["run"], 75, 1, 1),
-        ("a failed read naming an id with 429 in it is no pause", |s| s.item_id_with_429(), &["run"], 75, 2, 1),
+        ("a 429 from a read stops the run", |s| s.answer("list", "", "[ERROR] 429 Too Many Requests", 1), &["run"], 75, 1, 1),
+        ("a failed read naming an id with 429 in it is no pause", |s| s.environment_with_429(), &["run"], 75, 2, 1),
         ("a missing secrets folder fails that app, the other is read", |s| fs::remove_dir(s.app_dir("alpha")).unwrap(), &["run"], 74, 1, 1),
         ("a file that cannot be written fails that app, the other is read", |s| s.dangling("alpha"), &["run"], 74, 2, 1),
-        ("an item with nothing to write fails each app and reads on", |s| s.item_with_nothing_to_write(), &["run"], 74, 2, 1),
+        ("a missing token fails that app, the other is read", |s| fs::remove_file(s.token_file("alpha")).unwrap(), &["run"], 74, 1, 1),
+        ("a token file with a quote in it fails that app and is not echoed", |s| s.put(s.token_file("alpha"), &format!("\"{TOKEN}\"\n")), &["run"], 74, 1, 1),
+        ("two apps with one token are both read", |s| s.put(s.token_file("alpha"), &format!("{TOKEN}zulu\n")), &["run"], 0, 2, 1),
         ("a state with every app retired asks nothing", |s| s.retire_all(), &["run"], 0, 0, 0),
         ("no state file means no apps and op is never started", |s| fs::remove_file(s.paths().state_file()).unwrap(), &["run"], 0, 0, 0),
-        ("live apps without a secrets item read nothing", |s| s.state(|v| for app in ["alpha", "zulu"] { v["apps"][app]["secrets_item"] = Value::Null }), &["run"], 0, 0, 0),
-        ("a state without a vault reads nothing", |s| s.state(|v| v["vault"] = Value::Null), &["run"], 0, 0, 0),
+        ("live apps without an Environment read nothing", |s| s.state(|v| for app in ["alpha", "zulu"] { v["apps"][app]["environment"] = Value::Null }), &["run"], 0, 0, 0),
         ("a state file that is not valid fails and reads nothing", |s| s.put(s.paths().state_file(), "{"), &["run"], 1, 0, 0),
-        ("a missing token file fails and reads nothing", |s| fs::remove_file(s.paths().op_env()).unwrap(), &["run"], 1, 0, 0),
-        ("a quoted token line is no token, fails and is not echoed", |s| s.put(s.paths().op_env(), &format!("OP_SERVICE_ACCOUNT_TOKEN=\"{TOKEN}\"\n")), &["run"], 1, 0, 0),
         ("refreshing an app is held to the budget", |s| s.left(99), &["refresh", "alpha"], 75, 0, 1),
         ("refreshing a retired app is a usage error", |_| {}, &["refresh", "old"], 2, 0, 0),
         ("refresh without an app is a usage error", |_| {}, &["refresh"], 2, 0, 0),
         ("no arguments is a usage error", |_| {}, &[], 2, 0, 0),
-        ("an unknown command is a usage error", |_| {}, &["frobnicate"], 2, 0, 0),
+        ("an unknown command is a usage error", |_| {}, &["check"], 2, 0, 0),
     ];
     for (name, setup, args, exit, reads, asks) in rows {
         let server = Server::new();
@@ -314,7 +318,8 @@ fn the_guard_reads_waits_or_fails_as_each_situation_requires() {
 }
 
 #[test]
-fn a_read_item_becomes_a_sorted_env_file_of_raw_values_in_mode_0644_and_skipped_labels_are_named() {
+fn an_environment_becomes_a_sorted_env_file_of_raw_values_in_mode_0644_and_what_is_left_out_is_named()
+ {
     let server = Server::new();
     let got = server.run(&["run"]);
     assert_eq!(got.code, 0);
@@ -323,11 +328,13 @@ fn a_read_item_becomes_a_sorted_env_file_of_raw_values_in_mode_0644_and_skipped_
     assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o644);
     assert!(
         got.out
-            .contains("alpha: skipped fields: TLS_KEY bad label\n"),
+            .contains("or a value of several lines: TLS_KEY, TWICE, bad label\n"),
         "{}",
         got.out
     );
-    assert!(!got.out.contains("line1"), "{}", got.out);
+    for value in ["line1", "second", SECRET] {
+        assert!(!got.out.contains(value), "{}", got.out);
+    }
 }
 
 #[test]
@@ -353,11 +360,10 @@ fn a_refresh_that_has_nothing_to_fetch_fails_saying_why_and_runs_no_op() {
     type Row = (&'static str, fn(&Server), &'static [&'static str], i32, &'static str);
     // name, setup, arguments, exit code, the words printed
     let rows: &[Row] = &[
-        ("a state without a vault", |s| s.state(|v| v["vault"] = Value::Null), &["refresh", "alpha"], 1, "no vault in the state file: nothing to fetch the secrets from"),
         ("no state file", |s| fs::remove_file(s.paths().state_file()).unwrap(), &["refresh", "alpha"], 2, "no live app 'alpha' in the state file"),
         ("an app the state does not hold", |_| {}, &["refresh", "nobody"], 2, "no live app 'nobody' in the state file"),
         ("a retired app", |_| {}, &["refresh", "old"], 2, "no live app 'old' in the state file"),
-        ("an app without a secrets item", |s| s.state(|v| v["apps"]["alpha"]["secrets_item"] = Value::Null), &["refresh", "alpha"], 1, "app alpha has no secrets item"),
+        ("an app without an Environment", |s| s.state(|v| v["apps"]["alpha"]["environment"] = Value::Null), &["refresh", "alpha"], 1, "app alpha has no 1Password Environment"),
     ];
     for (name, setup, args, exit, words) in rows {
         let server = Server::new();
@@ -369,20 +375,94 @@ fn a_refresh_that_has_nothing_to_fetch_fails_saying_why_and_runs_no_op() {
 }
 
 #[test]
-fn op_gets_the_token_in_its_environment_only_and_never_in_its_arguments() {
+fn each_environment_is_read_with_its_apps_own_token_which_is_in_no_argument_and_no_other_file() {
     let server = Server::new();
     let got = server.run(&["run"]);
     assert_eq!(
         server.calls(),
         [
             "service-account ratelimit",
-            "item get --vault srv-orchard --format json -- app-alpha",
-            "item get --vault srv-orchard --format json -- app-zulu",
+            "environment secret list envalpha --reveal --format json",
+            "environment secret list envzulu --reveal --format json",
         ]
     );
-    assert_eq!(server.recorded("op.token"), [TOKEN; 3]);
+    let (alpha, zulu) = (format!("{TOKEN}alpha"), format!("{TOKEN}zulu"));
+    assert_eq!(server.recorded("op.token"), [alpha.as_str(), &alpha, &zulu]);
     assert!(!got.out.contains(TOKEN), "{}", got.out);
-    assert_eq!(server.files_with(TOKEN), [server.paths().op_env()]);
+    assert_eq!(server.files_with(&alpha), [server.token_file("alpha")]);
+    assert_eq!(server.files_with(&zulu), [server.token_file("zulu")]);
+}
+
+#[test]
+fn a_refused_token_leaves_its_app_waiting_and_the_other_app_is_read() {
+    let server = Server::new();
+    server.refuse("alpha");
+    let got = server.run(&["run"]);
+    assert_eq!(got.code, 75);
+    assert!(
+        got.out
+            .contains("alpha: 1Password did not give the secrets"),
+        "{}",
+        got.out
+    );
+    assert!(!server.env_file("alpha").exists());
+    assert_eq!(
+        fs::read_to_string(server.env_file("zulu")).unwrap(),
+        WRITTEN
+    );
+}
+
+#[test]
+fn a_refused_token_is_tried_12_times_a_day_and_then_1password_is_asked_nothing_more() {
+    let server = Server::new();
+    server.file("zulu", "old\n");
+    server.refuse("alpha");
+    for _ in 0..14 {
+        assert_eq!(server.run(&["run"]).code, 75);
+    }
+    assert_eq!((server.asks(), server.reads()), (12, 12));
+}
+
+#[test]
+fn a_budget_known_to_be_too_low_takes_none_of_the_apps_tries() {
+    let server = Server::new();
+    server.budget(0, 50);
+    server.run(&["run"]);
+    assert!(!server.guard_file("tries-alpha").exists());
+}
+
+#[test]
+fn an_environment_with_no_secrets_empties_the_apps_file() {
+    let server = Server::new();
+    server.file("alpha", "GONE=1\n");
+    server.answer("list", "[]\n", "", 0);
+    assert_eq!(server.run(&["refresh", "alpha"]).code, 0);
+    assert_eq!(fs::read_to_string(server.env_file("alpha")).unwrap(), "");
+}
+
+#[test]
+#[rustfmt::skip]
+fn an_answer_that_is_not_understood_leaves_the_file_as_it_was_and_repeats_none_of_it() {
+    let rows = [
+        ("nothing", String::new()),
+        ("null", "null".to_owned()),
+        ("text", format!("DB_PASSWORD={SECRET}")),
+        ("an object", json!({"secrets": [{"name": "A", "value": SECRET}]}).to_string()),
+        ("a list of texts", json!([SECRET]).to_string()),
+        ("a secret without a value", json!([{"name": "A", "value": SECRET}, {"name": "B"}]).to_string()),
+        ("a value that is no text", json!([{"name": "A", "value": 1}]).to_string()),
+        ("a secret without a name", json!([{"label": "A", "value": SECRET}]).to_string()),
+    ];
+    for (case, answer) in rows {
+        let server = Server::new();
+        server.file("alpha", "KEPT=1\n");
+        server.answer("list", &answer, "", 0);
+        let got = server.run(&["refresh", "alpha"]);
+        assert_eq!(got.code, 74, "{case}");
+        assert!(got.out.contains("is not one drydock understands"), "{case}: {}", got.out);
+        assert!(!got.out.contains(SECRET), "{case}: {}", got.out);
+        assert_eq!(fs::read_to_string(server.env_file("alpha")).unwrap(), "KEPT=1\n", "{case}");
+    }
 }
 
 #[test]
@@ -390,11 +470,11 @@ fn op_gets_the_token_in_its_environment_only_and_never_in_its_arguments() {
 fn a_429_pauses_everything_until_the_reset_its_text_names_or_for_an_hour() {
     // which call said it, what it said, seconds paused
     let rows = [
-        ("get", "429 Too Many Requests: retry in 23 hours and 59 minutes", 86_340),
-        ("get", "429 Too Many Requests: retry in 1 hour and 30 minutes", 5_400),
-        ("get", "429 Too Many Requests: retry in 2 hours", 7_200),
-        ("get", "429 Too Many Requests: retry in 45 minutes", 2_700),
-        ("get", "429 Too Many Requests", 3_600),
+        ("list", "429 Too Many Requests: retry in 23 hours and 59 minutes", 86_340),
+        ("list", "429 Too Many Requests: retry in 1 hour and 30 minutes", 5_400),
+        ("list", "429 Too Many Requests: retry in 2 hours", 7_200),
+        ("list", "429 Too Many Requests: retry in 45 minutes", 2_700),
+        ("list", "429 Too Many Requests", 3_600),
         ("ratelimit", "429 Too Many Requests: retry in 3 hours", 10_800),
     ];
     for (call, text, seconds) in rows {
@@ -403,82 +483,5 @@ fn a_429_pauses_everything_until_the_reset_its_text_names_or_for_an_hour() {
         let got = server.run(&["run"]);
         let until = fs::read_to_string(server.guard_file("pause")).unwrap();
         assert_eq!((got.code, until.trim()), (75, (NOW + seconds).to_string().as_str()), "{call}: {text}");
-    }
-}
-
-#[test]
-fn a_failed_ratelimit_answer_is_not_kept_so_the_next_run_asks_again_and_reads() {
-    let server = Server::new();
-    server.answer("ratelimit", "", "[ERROR] no network", 1);
-    let got = server.run(&["run"]);
-    assert_eq!(got.code, 75);
-    assert!(got.out.contains("1Password did not answer"), "{}", got.out);
-    assert!(!got.out.contains("requests left"), "{}", got.out);
-    server.left(1000);
-    assert_eq!(server.run(&["run"]).code, 0);
-    assert_eq!((server.asks(), server.reads()), (2, 2));
-}
-
-#[test]
-fn a_failed_read_still_counts_toward_the_apps_twelve_a_day() {
-    let server = Server::new();
-    server.ledger(600, "alpha", 11);
-    server.answer("get", "", "[ERROR] 500 server error", 1);
-    server.run(&["refresh", "alpha"]);
-    let got = server.run(&["refresh", "alpha"]);
-    assert_eq!((got.code, server.reads()), (75, 1));
-    assert!(
-        got.out
-            .contains("alpha: already read 12 times in the last day"),
-        "{}",
-        got.out
-    );
-}
-
-#[test]
-fn an_item_with_nothing_to_write_writes_no_file_and_still_counts_as_a_read() {
-    let server = Server::new();
-    server.item_with_nothing_to_write();
-    let got = server.run(&["run"]);
-    let want = "drydock-secrets: alpha: the item has no field that can be written\n\
-                drydock-secrets: zulu: the item has no field that can be written\n";
-    assert_eq!(got.out, want);
-    assert!(!server.env_file("alpha").exists() && !server.env_file("zulu").exists());
-    let ledger = fs::read_to_string(server.guard_file("ledger")).unwrap();
-    assert_eq!(ledger, format!("{NOW} alpha\n{NOW} zulu\n"));
-}
-
-#[test]
-fn check_prints_how_many_requests_are_left_and_writes_the_marker() {
-    let server = Server::new();
-    server.left(777);
-    let got = server.run(&["check"]);
-    let want = "1Password answered: 777 requests left today\n";
-    assert_eq!((got.code, got.out.as_str()), (0, want));
-    let marker = fs::metadata(server.paths().op_checked()).unwrap();
-    assert_eq!(marker.mode() & 0o777, 0o600);
-    assert_eq!(server.calls(), ["service-account ratelimit"]);
-}
-
-#[test]
-#[rustfmt::skip]
-fn a_check_that_cannot_prove_the_token_exits_without_a_marker_and_without_the_token_anywhere() {
-    type Row = (&'static str, fn(&Server), i32, &'static str);
-    // name, setup, exit code, the line printed
-    let rows: &[Row] = &[
-        ("op rejects the token", |s| s.answer("ratelimit", "", &format!("[ERROR] invalid token {TOKEN}"), 1), 1, NOT_ANSWERED),
-        ("op cannot reach 1Password", |s| s.answer("ratelimit", "", "[ERROR] no network", 1), 1, NOT_ANSWERED),
-        ("1Password limits requests", |s| s.answer("ratelimit", "", "[ERROR] 429 Too Many Requests", 1), 75, THROTTLED),
-        ("a pause is running", |s| s.pause(NOW + 60), 75, THROTTLED),
-        ("the table has no account row", |s| s.answer("ratelimit", "TYPE\n", "", 0), 1, NO_ROW),
-    ];
-    for (name, setup, exit, line) in rows {
-        let server = Server::new();
-        setup(&server);
-        let got = server.run(&["check"]);
-        assert_eq!((got.code, got.out.as_str()), (*exit, *line), "{name}");
-        assert!(!server.paths().op_checked().exists(), "{name}: a marker was written");
-        assert!(!server.calls().concat().contains(TOKEN), "{name}: the token was in an argument");
-        assert_eq!(server.files_with(TOKEN), [server.paths().op_env()], "{name}");
     }
 }

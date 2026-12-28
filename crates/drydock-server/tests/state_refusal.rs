@@ -5,36 +5,51 @@ mod common;
 
 use std::fs;
 
-use common::platform_world::{TOKEN, World as PlatformWorld, doc, fail, request};
+use common::platform_world::{World as PlatformWorld, doc, fail, request};
 use common::world::World;
 use drydock_core::state::State;
 
-const UNREADABLE_STATE: &str = r#"{"version":2,"apps":{}}"#;
+const UNKNOWN_VERSION: &str = r#"{"version":2,"apps":{}}"#;
+// What a program meets whose release knows fewer fields than the one that wrote the file.
+const UNKNOWN_FIELD: &str = r#"{"version":1,"vault":null,"drydock_commit":"0000000000000000000000000000000000000000","cloudflare_hash":null,"apps":{"alpha":{"uid":20000,"secrets_item":null,"later":"x","private":[],"retired":false}}}"#;
 
 #[test]
 fn an_unreadable_state_is_a_failure_of_the_step_state_in_a_plan_and_an_apply_and_nothing_changes() {
     let rows = [
-        ("plan", "plan", false),
-        ("apply", "apply", false),
-        ("plan by an ordinary user", "plan", true),
+        ("plan", "plan", false, UNKNOWN_VERSION, "version 2"),
+        ("apply", "apply", false, UNKNOWN_VERSION, "version 2"),
+        (
+            "plan by an ordinary user",
+            "plan",
+            true,
+            UNKNOWN_VERSION,
+            "version 2",
+        ),
+        (
+            "apply over a field it does not know",
+            "apply",
+            false,
+            UNKNOWN_FIELD,
+            "`later`",
+        ),
     ];
-    for (case, command, ordinary) in rows {
+    for (case, command, ordinary, text, named) in rows {
         let world = PlatformWorld::new();
         if ordinary {
             world.flag("not-root", "");
         }
         let state = world.paths().state_file();
         fs::create_dir_all(state.parent().unwrap()).unwrap();
-        fs::write(&state, UNREADABLE_STATE).unwrap();
+        fs::write(&state, text).unwrap();
         let before = world.snapshot();
         let message = State::load(&state).unwrap_err().message;
         assert!(
             message.starts_with(&state.display().to_string()),
             "{case}: {message}"
         );
-        assert!(message.contains("version 2"), "{case}: {message}");
+        assert!(message.contains(named), "{case}: {message}");
 
-        let run = world.command(command, &request(Some(TOKEN)));
+        let run = world.command(command, &request());
 
         assert_eq!(run.result, Ok(0), "{case}");
         assert_eq!(run.document(), doc(&[], &fail("state", &message)), "{case}");

@@ -264,6 +264,14 @@ string_type!(
     "must not be empty or hold a control character",
     plain_text
 );
+// ASSUMPTION, from documentation only (a real account must confirm): the id of a 1Password
+// Environment is letters and digits, as `6ijsqfxvdxlwjcpsx7yrzs3tka` is.
+string_type!(
+    EnvironmentId,
+    "Environment id",
+    "must match [A-Za-z0-9]{1,64}",
+    |s: &str| (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+);
 string_type!(
     WorkspaceLabel,
     "workspace label",

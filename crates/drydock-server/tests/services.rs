@@ -51,16 +51,16 @@ fn request_value(list: &str) -> Value {
     if list != "no-apps" {
         apps.insert(
             "alpha".to_owned(),
-            json!({"login_key": KEY_A, "port": 18000, "private": null, "secrets_item": "app-alpha"}),
+            json!({"login_key": KEY_A, "port": 18000, "private": null, "environment": null, "environment_token": null}),
         );
         for (name, port) in route_items(list) {
             apps.insert(
                 name.to_owned(),
-                json!({"login_key": KEY_H, "port": port, "private": name, "secrets_item": null}),
+                json!({"login_key": KEY_H, "port": port, "private": name, "environment": null, "environment_token": null}),
             );
         }
     }
-    json!({"version": 1, "vault": VAULT, "apps": apps, "tunnel_token": null, "vault_token": null, "storage": null})
+    json!({"version": 1, "apps": apps, "tunnel_token": null, "storage": null})
 }
 
 // The state for the routes the server owns. An owned route that is wanted too sits under its

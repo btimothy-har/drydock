@@ -1,10 +1,11 @@
-//! What the server program does. The platform (the bundle, the tool, the token, the profile,
-//! the units and the proof) comes first; the rows of `PHASES` follow it. `drydock-server plan` and
+//! What the server program does. The platform (the bundle, the tool, the profile and
+//! the units) comes first; the rows of `PHASES` follow it. `drydock-server plan` and
 //! `apply` fill one `Report` with the steps, notes and failure of the platform and then of each
 //! row, and print it as one `Outcome` document.
 
 mod accounts;
 pub mod admin;
+mod app_tokens;
 pub mod bundle;
 mod data;
 pub mod journal;
@@ -72,7 +73,8 @@ pub fn require_root(runner: &Runner, command: &str) -> Result<()> {
 
 /// In the order they run, after the platform: the volume first, so that a refused disk stops
 /// the run before any account is changed; then the services, because removing one needs its
-/// name in the state before the users phase rewrites it; the volume's folders after the
+/// name in the state before the users phase rewrites it; the tokens before
+/// the accounts, so that the token of an app that goes is gone first; the volume's folders after the
 /// accounts that own them.
 pub const PHASES: &[Phase] = &[
     Phase {
@@ -84,6 +86,11 @@ pub const PHASES: &[Phase] = &[
         name: "services",
         plan: services::plan,
         apply: services::apply,
+    },
+    Phase {
+        name: "app-tokens",
+        plan: app_tokens::plan,
+        apply: app_tokens::apply,
     },
     Phase {
         name: "users",
@@ -102,7 +109,7 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|check|refresh <app>";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app>";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -121,8 +128,8 @@ pub(crate) fn secret_of(token: Option<&WireToken>) -> Result<Option<Secret>> {
         .transpose()
 }
 
-/// Reads the request to the end of standard input and refuses what is not a request, or
-/// what `op` could take for an option, before anything is printed or run.
+/// Reads the request to the end of standard input and refuses what is not a request
+/// before anything is printed or run.
 fn read_request(input: &mut impl BufRead) -> Result<Request> {
     let mut bytes = Vec::new();
     input
@@ -141,28 +148,7 @@ fn read_request(input: &mut impl BufRead) -> Result<Request> {
     }
     let text = String::from_utf8(bytes)
         .map_err(|_| Error::usage("request: standard input is not UTF-8 text"))?;
-    let request = Request::parse(&text).map_err(|e| Error::usage(format!("request: {e}")))?;
-    if request
-        .vault
-        .as_ref()
-        .is_some_and(|v| v.as_str().starts_with('-'))
-    {
-        return Err(Error::usage(
-            "request: the vault name must not start with '-'",
-        ));
-    }
-    for (app, wanted) in &request.apps {
-        if wanted
-            .secrets_item
-            .as_ref()
-            .is_some_and(|i| i.as_str().starts_with('-'))
-        {
-            return Err(Error::usage(format!(
-                "request: the secrets item of app {app} must not start with '-'"
-            )));
-        }
-    }
-    Ok(request)
+    Request::parse(&text).map_err(|e| Error::usage(format!("request: {e}")))
 }
 
 pub(crate) fn say(out: &mut (impl Write + ?Sized), line: &str) -> Result<()> {
@@ -331,10 +317,7 @@ fn apply(ctx: &Ctx, phases: &[Phase], out: &mut impl Write) -> Result<i32> {
     }) && run_rows(ctx, phases, true, &mut report)
         // Last, so that an app the phases just made has its secrets fetched by the unit.
         && report.run("platform", |r| {
-            if secrets::missing(ctx.paths)? {
-                platform::start_secrets(ctx, r)?;
-            }
-            Ok(())
+            platform::fetch_secrets(ctx, r)
         });
     // A failed run is compacted too, so that the file keeps only what a rerun must finish.
     if root.is_ok() {

@@ -10,9 +10,7 @@ use std::io::Cursor;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
-use common::world::{
-    COMMIT_1, KEY_H, VAULT, World, outcome, shown, sshd_step, tools_step, uid, vault_step,
-};
+use common::world::{COMMIT_1, KEY_H, VAULT, World, outcome, shown, sshd_step, tools_step, uid};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
 use drydock_core::request::Request;
@@ -544,9 +542,6 @@ fn the_memo_is_added_to_the_state_there_is_with_nothing_else_changed() {
         }},
     });
     let host = Host::with_token();
-    let mut request = host.world.request();
-    request["vault"] = json!("another-vault");
-    host.world.set_request(&request);
     host.write_state(&want);
 
     host.apply().unwrap();
@@ -559,9 +554,6 @@ fn the_memo_is_added_to_the_state_there_is_with_nothing_else_changed() {
 #[test]
 fn a_server_with_no_state_is_an_error_naming_the_file_and_no_state_is_made() {
     let host = Host::with_token();
-    let mut request = host.world.request();
-    request["vault"] = json!(VAULT);
-    host.world.set_request(&request);
     let file = host.world.state_file();
     fs::remove_file(&file).unwrap();
 
@@ -859,10 +851,8 @@ fn services_users_and_tunnel_are_planned_and_applied_as_one_run_in_the_order_of_
     host.stand_in_tailscale();
     host.world.set_request(&json!({
         "version": 1,
-        "vault": VAULT,
-        "apps": {"hearth": {"login_key": KEY_H, "port": 18002, "private": "hearth", "secrets_item": null}},
+        "apps": {"hearth": {"login_key": KEY_H, "port": 18002, "private": "hearth", "environment": null, "environment_token": null}},
         "tunnel_token": null,
-        "vault_token": null,
         "storage": null,
     }));
     let rows: Vec<&str> = PHASES.iter().map(|phase| phase.name).collect();
@@ -876,7 +866,6 @@ fn services_users_and_tunnel_are_planned_and_applied_as_one_run_in_the_order_of_
             r#"{"step":"service","app":"hearth","did":"created"}"#,
             r#"{"step":"tools","did":"changed"}"#,
             r#"{"step":"sshd","did":"changed"}"#,
-            r#"{"step":"vault","did":"changed"}"#,
             r#"{"step":"user","app":"hearth","did":"created","uid":51391}"#,
             r#"{"step":"key","app":"hearth","did":"changed"}"#,
             UNIT_STEP,
@@ -899,11 +888,7 @@ fn a_server_with_no_token_placed_and_none_in_the_request_plans_and_applies_the_s
 
     assert_eq!(
         planned,
-        outcome(
-            &[tools_step(), sshd_step(), vault_step()],
-            &[NO_TOKEN_NOTE],
-            None
-        )
+        outcome(&[tools_step(), sshd_step()], &[NO_TOKEN_NOTE], None)
     );
     assert_eq!(applied, planned);
 }

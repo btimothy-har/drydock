@@ -13,7 +13,7 @@ use drydock_core::files;
 use drydock_core::paths::{APP_USER_PREFIX, SUBGID, SUBUID};
 use drydock_core::request::{Did, Request, RequestApp};
 use drydock_core::state::{PrivateRoute, State, StateApp};
-use drydock_core::types::{AppName, CommitSha, ItemTitle, ServiceName, Uid, VaultName};
+use drydock_core::types::{AppName, CommitSha, EnvironmentId, ServiceName, Uid};
 
 const STAGED_COMMIT: &str = "COMMIT";
 
@@ -27,7 +27,7 @@ pub(super) enum Verb {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entry {
-    pub(super) secrets_item: Option<ItemTitle>,
+    pub(super) environment: Option<EnvironmentId>,
     pub(super) private: Vec<PrivateRoute>,
 }
 
@@ -36,7 +36,6 @@ pub(super) enum Change {
     Tools,
     NoApparmor,
     Sshd,
-    Vault(VaultName),
     Retire(AppName, Uid),
     Unknown(String),
     App {
@@ -58,7 +57,6 @@ impl Change {
             Change::NoApparmor => report
                 .note("no AppArmor here (no /etc/apparmor.d), so no profile for podman is written"),
             Change::Sshd => report.step("sshd", Did::Changed),
-            Change::Vault(_) => report.step("vault", Did::Changed),
             Change::Retire(app, uid) => {
                 report.step_for("user", Some(app), Did::Removed, Some(*uid));
             }
@@ -259,10 +257,6 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
     if !seen.sshd_current {
         list.push(Change::Sshd);
     }
-    let state_vault = seen.state.as_ref().and_then(|s| s.vault.as_ref());
-    if let Some(vault) = request.vault.as_ref().filter(|v| state_vault != Some(*v)) {
-        list.push(Change::Vault(vault.clone()));
-    }
     for (app, recorded) in apps {
         if !recorded.retired && !request.apps.contains_key(app) {
             list.push(Change::Retire(app.clone(), recorded.uid));
@@ -276,7 +270,7 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
     for (app, wanted) in &request.apps {
         let recorded = apps.get(app);
         let entry = Entry {
-            secrets_item: wanted.secrets_item.clone(),
+            environment: wanted.environment.clone(),
             private: private_for(wanted, recorded, &seen.held_back),
         };
         let name = user(app.as_str());
@@ -289,7 +283,7 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
             (Some(_), None) => Some(Verb::Adopt),
             (Some(_), Some(r)) if r.retired => Some(Verb::Restore),
             (Some(_), Some(r)) => {
-                let same = r.secrets_item == entry.secrets_item && r.private == entry.private;
+                let same = r.environment == entry.environment && r.private == entry.private;
                 (!same || ranges_due).then_some(Verb::Update)
             }
         };
@@ -304,7 +298,7 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
         if !seen.keys_current.contains(app) {
             list.push(Change::Key(app.clone()));
         }
-        if wanted.secrets_item.is_some() && !seen.folders_listed.contains(app) {
+        if wanted.environment.is_some() && !seen.folders_listed.contains(app) {
             list.push(Change::SecretsFolder(app.clone()));
         }
     }

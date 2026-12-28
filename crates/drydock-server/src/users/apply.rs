@@ -66,7 +66,11 @@ fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName) -> Res
         end,
         format!("could not end the sessions of {name}"),
     );
-    let folder = ctx.paths.secrets_dir().join(&name);
+    remove_secrets(ctx, app)
+}
+
+fn remove_secrets(ctx: &Ctx, app: &AppName) -> Result<()> {
+    let folder = ctx.paths.secrets_dir().join(user(app.as_str()));
     match std::fs::remove_dir_all(&folder) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(Error::failure(format!(
             "cannot remove {}: {e}",
@@ -159,7 +163,7 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
     let paths = ctx.paths;
     let mut state = seen.state.clone().unwrap_or_else(|| State {
         version: StateVersion,
-        vault: seen.request.vault.clone(),
+        vault: None,
         drydock_commit: zero_commit(),
         cloudflare_hash: None,
         tunnel_applied: None,
@@ -177,14 +181,11 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                     journal.done("sshd-reload")?;
                 }
             }
-            Change::Vault(vault) => {
-                state.vault = Some(vault.clone());
-                state.save(&paths.state_file())?;
-            }
             Change::Retire(app, _) => {
                 retire(ctx, report, &seen, app)?;
                 if let Some(recorded) = state.apps.get_mut(app) {
                     recorded.retired = true;
+                    recorded.environment = None;
                 }
                 state.save(&paths.state_file())?;
             }
@@ -218,11 +219,18 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                     Verb::Update => {}
                 }
                 set_ranges(ctx, &seen, &name, *uid)?;
+                let recorded = state.apps.get(app);
+                if entry.environment.is_none() && recorded.is_some_and(|r| r.environment.is_some())
+                {
+                    remove_secrets(ctx, app)?;
+                }
+                let secrets_item = recorded.and_then(|r| r.secrets_item.clone());
                 state.apps.insert(
                     app.clone(),
                     StateApp {
                         uid: *uid,
-                        secrets_item: entry.secrets_item.clone(),
+                        secrets_item,
+                        environment: entry.environment.clone(),
                         private: entry.private.clone(),
                         retired: false,
                     },
