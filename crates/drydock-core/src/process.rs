@@ -65,6 +65,30 @@ fn token_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'=' | b'+' | b'/' | b'-')
 }
 
+// The bytes `text` holds in base64, of either alphabet, padded or not.
+fn base64_decoded(text: &[u8]) -> Option<Vec<u8>> {
+    let end = text.iter().rposition(|b| *b != b'=')? + 1;
+    let mut bytes = Vec::new();
+    let (mut held, mut bits) = (0u32, 0);
+    for b in &text[..end] {
+        let six = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        held = (held << 6 | u32::from(six)) & 0xffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((held >> bits) as u8);
+        }
+    }
+    Some(bytes)
+}
+
 impl Secret {
     // For this crate's own conversions only: no one outside can read the bytes.
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -148,6 +172,17 @@ impl Secret {
     /// Whether the value is one line that begins with `prefix`; the value stays unreadable.
     pub fn is_line_starting(&self, prefix: &str) -> bool {
         self.0.starts_with(prefix.as_bytes()) && !self.0.iter().any(|b| matches!(b, b'\n' | b'\r'))
+    }
+
+    /// Whether the value is all of a 1Password service account's token: `ops_`, then an object of
+    /// JSON in base64, which one cut short is not. The value stays unreadable.
+    pub fn is_whole_service_account_token(&self) -> bool {
+        self.0
+            .strip_prefix(b"ops_")
+            .and_then(base64_decoded)
+            .is_some_and(|json| {
+                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&json).is_ok()
+            })
     }
 
     /// The value as a deploy key: the public half of a key pair, which 1Password hands over as

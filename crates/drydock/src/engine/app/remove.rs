@@ -5,10 +5,10 @@ use drydock_core::error::{Error, Result};
 
 use super::Job;
 use super::key::refuse_foreign;
-use super::rows::{Built, key_removal};
+use super::rows::{Built, key_removal, token_removal};
 use super::run::Course;
 use crate::engine::event::{Ending, Event};
-use crate::engine::plan::Plan;
+use crate::engine::plan::{Plan, SSH_KEY, Step};
 use crate::engine::{Action, Engine, Prepared};
 use crate::op::server::login_key_title;
 use crate::remote::Remote;
@@ -23,17 +23,24 @@ impl Engine<'_> {
             return Ok(None);
         }
         let title = login_key_title(server, app);
-        let Some(item) = self.op_for_apps()?.item(title.as_str())? else {
+        let mut steps = Vec::new();
+        if let Some(item) = self.op_for_apps()?.item(title.as_str())? {
+            refuse_foreign(&item, &title)?;
+            steps.push(key_removal(app));
+        }
+        if held.kept_tokens.contains(app) {
+            steps.push(token_removal(app));
+        }
+        if steps.is_empty() {
             return Err(Error::failure(format!(
                 "{app} is not on {server}, and 1Password holds nothing of it"
             )));
-        };
-        refuse_foreign(&item, &title)?;
+        }
         Ok(Some(Plan {
             title: format!(
                 "Finish removing app {app} from {server}: what 1Password still holds; whatever of the app is left on the server is not touched"
             ),
-            steps: vec![key_removal(app)],
+            steps,
         }))
     }
 
@@ -42,13 +49,12 @@ impl Engine<'_> {
     pub(super) fn finish_removal(
         &self,
         job: &Job,
+        left: &Plan,
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
     ) -> Result<Ending> {
         let mut c = Course::new(emit, stop);
-        if c.asked() {
-            c.step(0, || self.delete_key(job));
-        }
+        self.delete_items(job, &left.steps, 0, &mut c);
         Ok(c.finish())
     }
 
@@ -77,9 +83,9 @@ impl Engine<'_> {
     }
 
     // The server, then (purging) the purge, the entry out of the record, and (purging) the key
-    // item. The entry stays while the server still has the app's home to purge, so a rerun finds
-    // the app by it; the key item goes after the entry, since a key in the record whose private
-    // half is gone would be trusted by a later add, and a stop heard between them leaves an item
+    // item and the kept token. The entry stays while the server still has the app's home to purge, so a rerun finds
+    // the app by it; the items go after the entry, since a key in the record whose private
+    // half is gone would be trusted by a later add, and a stop heard between them leaves items
     // that a rerun deletes from what 1Password holds. The entry goes only when every step before
     // it was done. When it cannot be taken out, that is the record row's failure.
     pub(super) fn remove(
@@ -111,14 +117,30 @@ impl Engine<'_> {
             at += 1;
         }
         self.write_entry(held, job, None)?;
-        if job.purge() && c.asked() {
-            c.step(at, || self.delete_key(job));
+        if job.purge() {
+            // The record's row is the last.
+            let end = built.plan.steps.len() - 1;
+            self.delete_items(job, &built.plan.steps[at..end], at, c);
         }
         Ok(())
     }
 
-    // An item 1Password does not hold is already gone, and one the owner made is not touched.
-    fn delete_key(&self, job: &Job) -> Result<()> {
-        self.op_for_apps()?.delete_login_key(job.server, job.app)
+    // Deletes the items `rows` name, the first of them the plan's row `first`; a stop is asked
+    // before each. An item 1Password does not hold is already gone, and one the owner made is not
+    // touched.
+    fn delete_items(&self, job: &Job, rows: &[Step], first: usize, c: &mut Course) {
+        for (at, row) in rows.iter().enumerate() {
+            if !c.asked() {
+                return;
+            }
+            c.step(first + at, || {
+                let op = self.op_for_apps()?;
+                if row.target.starts_with(SSH_KEY) {
+                    op.delete_login_key(job.server, job.app)
+                } else {
+                    op.delete_token(job.server, job.app)
+                }
+            });
+        }
     }
 }

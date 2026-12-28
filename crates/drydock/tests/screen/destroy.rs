@@ -31,6 +31,10 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
                 name: (*app).to_owned(),
                 address: "private".to_owned(),
                 port: Port::try_from(18080).unwrap(),
+                private: None,
+                public: None,
+                environment: None,
+                token_for: None,
             })
             .collect(),
         ..ServerRow::default()

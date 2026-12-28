@@ -28,6 +28,10 @@ pub(super) fn app(name: &str, address: &str, port: u32) -> AppRow {
         name: name.to_owned(),
         address: address.to_owned(),
         port: Port::try_from(port).unwrap(),
+        private: None,
+        public: None,
+        environment: None,
+        token_for: None,
     }
 }
 
@@ -140,6 +144,7 @@ pub(super) fn on_instance_only(id: &str) -> Home {
         )]
         .into(),
         cloudflare_item: false,
+        kept_tokens: Default::default(),
     };
     Home::from_snapshot(&snapshot, VAULT)
 }

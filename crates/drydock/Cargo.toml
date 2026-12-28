@@ -1,6 +1,6 @@
 [package]
 name = "drydock"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -14,11 +14,15 @@ path = "src/bin/drydock.rs"
 
 [dependencies]
 drydock-core = { path = "../drydock-core" }
-crossterm = "=0.29.0"
+# `use-dev-tty`: the other reader leaves what is over 1,024 bytes of a paste until the next key.
+crossterm = { version = "=0.29.0", features = ["use-dev-tty"] }
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 signal-hook = { version = "=0.4.6", default-features = false, features = ["iterator"] }
+
+[dev-dependencies]
+rustix = { version = "=1.1.6", features = ["process", "pty", "termios"] }
 
 [lints.clippy]
 all = "deny"

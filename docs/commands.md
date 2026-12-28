@@ -65,6 +65,8 @@ drydock server destroy <name> [--purge]
 
 It takes down the server's apps (their Services and Cloudflare entries), removes the machine from Vultr and Tailscale, and deletes the apps' login keys and the server's item in 1Password. You type the server's name to confirm.
 
+If its apps have [secrets](secrets.md), their Environments, their service accounts and the tokens drydock keeps all stay, so that a server made again can have the secrets back. The plan and the end of the run say so. If the server doesn't come back, [clean them up](secrets.md#when-an-app-or-a-server-goes) yourself.
+
 A volume on the server is unmounted first and then kept. It stays in your account, free, and `drydock storage attach` can put it on another server. With `--purge` the volume is deleted too, and drydock asks you to type the volume's name as well. `--yes` doesn't answer that question, so it needs a terminal.
 
 It stops without changing anything if the server has a public app and Cloudflare isn't set up, doesn't answer or refuses the token. If drydock can't tell which Tailscale machine is the server's, it leaves it and tells you to remove it in Tailscale's console.
@@ -100,11 +102,23 @@ Takes an app down.
 drydock app remove <server> <app> [--purge]
 ```
 
-It removes the app's Service, Cloudflare route and DNS record, and the tunnel if this was the last public app, then takes the app off the server. The app's account, home and login key stay, so adding the app again brings it back.
+It removes the app's Service, Cloudflare route and DNS record, and the tunnel if this was the last public app, then takes the app off the server. The app's account, home and login key stay, and so does the token for its [secrets](secrets.md), so adding the app again brings it back. For its secrets, then run [`drydock app secrets`](#app-secrets).
 
-`--purge` deletes the account, the home and the login key too. On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
+`--purge` deletes the account, the home, the login key and the kept token too. It leaves the app's 1Password Environment and service account, and its plan says so: [how to delete them](secrets.md#when-an-app-or-a-server-goes). On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
 
 It stops without changing anything if OpenTofu's plan would also change the machine (`drydock server update <server>` shows that change), if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (run the add or the remove for that app again first).
+
+## app secrets
+
+Has the server read an app's secrets again from its 1Password Environment, and shows their names.
+
+```sh
+drydock app secrets <server> <app> [--dry-run] [--yes] [--json]
+```
+
+Run it after you changed a secret in 1Password, and for an app you added again on a server made again. It never shows a value. A running app keeps the old values until you restart it.
+
+It doesn't ask for an Environment or a token. If the app has no Environment or needs a token, it changes nothing and says to open the app's page: run `drydock` and press Enter on the app's row of the Cloud tab. The whole path is in [secrets](secrets.md).
 
 ## storage
 

@@ -121,7 +121,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
             creating_rows(form, &screen.home.vault),
             "Ctrl-c quit".to_owned(),
         ),
-        Page::Home => screen.server_page().unwrap_or_else(|| {
+        Page::Home => (screen.server_page().or_else(|| screen.app_page())).unwrap_or_else(|| {
             let marked = screen.marked();
             (
                 tab_header(Tab::Cloud, &vault),
@@ -349,7 +349,7 @@ fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
         Selected::Server(_) => {
             "Tab local   Enter open   n new   a add app   u update   D destroy   q quit"
         }
-        Selected::App(..) => "Tab local   n new   a add app   x remove app   q quit",
+        Selected::App(..) => "Tab local   Enter open   n new   a add app   x remove app   q quit",
         Selected::NoServer => "Tab local   n new   q quit",
         Selected::Volume(name) => {
             let unheld = screen.home.unheld(name).is_some();
@@ -562,13 +562,22 @@ fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
 
 // `table` in at most `limit` rows: when it has more, the rows drawn run on from the first that
 // keeps the marked one in view, and a last row counts the rest. `limit` is at least 3.
-fn windowed(mut table: Vec<String>, limit: usize) -> Vec<String> {
+fn windowed(table: Vec<String>, limit: usize) -> Vec<String> {
+    let marked_at = table.iter().position(|row| row.starts_with("> "));
+    windowed_to(table, limit, marked_at)
+}
+
+// The same, with the row `last` kept in view.
+pub(super) fn windowed_to(
+    mut table: Vec<String>,
+    limit: usize,
+    last: Option<usize>,
+) -> Vec<String> {
     if table.len() <= limit {
         return table;
     }
     let kept = limit - 1;
-    let marked_at = table.iter().position(|row| row.starts_with("> "));
-    let first = marked_at.map_or(0, |at| at.saturating_sub(kept - 1));
+    let first = last.map_or(0, |at| at.saturating_sub(kept - 1));
     let hidden = table.len() - kept;
     let whereabouts = match first {
         0 => String::new(),

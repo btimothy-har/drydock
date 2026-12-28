@@ -3,6 +3,7 @@
 
 mod agent;
 mod app_form;
+mod app_page;
 mod apps;
 mod checks;
 mod cloudflare;

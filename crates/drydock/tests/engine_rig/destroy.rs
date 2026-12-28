@@ -34,7 +34,7 @@ pub const NOTHING_LEFT: &str =
 /// The token of the Cloudflare item `put_cloudflare_item` makes.
 pub const CLOUDFLARE_TOKEN: &str = "cf_TOKEN-0123.abc";
 
-const ZONES: &str = r#"{"success":true,"result":[{"id":"zone1","name":"example.test","account":{"id":"example-account"}}],"result_info":{"total_pages":1}}"#;
+pub const ZONES: &str = r#"{"success":true,"result":[{"id":"zone1","name":"example.test","account":{"id":"example-account"}}],"result_info":{"total_pages":1}}"#;
 
 const FORGET_REFUSED: &str = "forget-refuses";
 

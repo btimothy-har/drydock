@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use drydock_core::error::{Error, Result};
 use drydock_core::types::{ServerName, VolumeName};
 
+use super::secrets::{holds_an_environment, lacks_a_token};
 use super::{Engine, NO_SETTINGS, Want};
 use crate::model::VolumeFile;
 use crate::remote::Remote;
@@ -65,7 +66,7 @@ impl Engine<'_> {
             Error::failure(format!("no volume is recorded as attached to {name}"))
         })?;
         let volume = storage.volume.clone();
-        let request = request_of(&record, Some(storage));
+        let mut request = request_of(&record, Some(storage));
         let host = format!("{name}.{}", settings.tailnet);
         let login = Login::start(
             self.runner,
@@ -74,7 +75,11 @@ impl Engine<'_> {
             record.host_key.as_ref(),
             self.app_window,
         )?;
-        let outcome = Remote::new(&login).apply(&request)?;
+        let remote = Remote::new(&login);
+        if holds_an_environment(&request) && lacks_a_token(&request, &remote.plan(&request)?) {
+            self.add_kept_tokens(name, &mut request)?;
+        }
+        let outcome = remote.apply(&request)?;
         notes.extend(outcome.notes);
         if let Some(failure) = outcome.failed {
             return Err(Error::failure(failure.message));

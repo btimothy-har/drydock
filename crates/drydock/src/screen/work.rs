@@ -2,17 +2,19 @@
 //! that run them, so a test calls them as the terminal does.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::process::{Runner, Secret};
+use drydock_core::process::{Cmd, Program, Runner, Secret};
+use drydock_core::types::{AppName, ServerName};
 
 use crate::agent_file;
 use crate::cloudflare::{Outcome, Zones, keep};
 use crate::commands::server::Order;
 use crate::engine::Engine;
 use crate::engine::plan::Plan;
-use crate::engine::{Installed, local_time};
+use crate::engine::{Action, EnvironmentChoice, Installed, local_time};
 use crate::op::{Item, OpClient};
 use crate::operator::{FirstStart, first_start, read_item};
 use crate::remote::Remote;
@@ -21,7 +23,10 @@ use crate::store::Store;
 use crate::toolchain_pin::date;
 use crate::vendor::{Listed, Vendors};
 
-use super::{Cloudflare, HeldItem, Home, Msg, ServerLogin, Toolchain, Wanted, read_home};
+use super::{
+    AppRead, Cloudflare, HeldItem, Home, Msg, SERVICE_ACCOUNT_LINK, ServerLogin, Toolchain, Wanted,
+    read_home,
+};
 
 // How long the read's login holds the admin key: one call.
 const READ_WINDOW: Duration = Duration::from_secs(60);
@@ -42,18 +47,15 @@ pub fn check_server_action(runner: &Runner, item: &Item, login: &ServerLogin) ->
     )
 }
 
+fn admin_login<'a>(runner: &'a Runner, item: &Item, login: &ServerLogin) -> Result<Login<'a>> {
+    let key = item.field("admin key")?;
+    let host_key = login.host_key.as_ref();
+    Login::start(runner, key, &login.host, host_key, READ_WINDOW)
+}
+
 fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<Toolchain> {
-    item.field("admin key")
-        .and_then(|key| {
-            let admin = Login::start(
-                runner,
-                key,
-                &login.host,
-                login.host_key.as_ref(),
-                READ_WINDOW,
-            )?;
-            Remote::new(&admin).read_toolchain()
-        })
+    admin_login(runner, item, login)
+        .and_then(|admin| Remote::new(&admin).read_toolchain())
         .map(|found| Toolchain {
             installed: found.switched.map(|switched| Installed {
                 at: local_time(runner, switched.at.to_string()),
@@ -71,6 +73,70 @@ pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<
         Wanted::Regions => vendors.vultr_regions(key),
         Wanted::Sizes { region } => vendors.vultr_sizes(key, region),
     }
+}
+
+/// Reads what an app's page waits for: the person's Environments, sent first, since a server that
+/// does not answer takes its time, then the names of the secrets when there is a login. `item` is
+/// asked for only then.
+pub fn read_app_action(
+    runner: &Runner,
+    op: &OpClient,
+    item: impl FnOnce() -> Result<Arc<Item>>,
+    read: &AppRead,
+    send: &mut dyn FnMut(Msg),
+) {
+    send(Msg::Environments(read.read, op.environments()));
+    if let Some(login) = &read.login {
+        let names = item().and_then(|item| {
+            Remote::new(&admin_login(runner, &item, login)?).secret_names(&read.app)
+        });
+        send(Msg::SecretNames(read.read, names));
+    }
+}
+
+/// Gives the app its Environment: exactly one `Msg::EnvironmentChosen`.
+pub fn choose_environment_action(
+    engine: &Engine,
+    server: &ServerName,
+    app: &AppName,
+    choice: &EnvironmentChoice,
+    send: &mut dyn FnMut(Msg),
+) {
+    send(Msg::EnvironmentChosen(
+        engine.choose_environment(server, app, choice),
+    ));
+}
+
+/// Keeps the token given for the app: exactly one `Msg::TokenKept`, and when it is kept, the plan
+/// that has the server load the secrets with it.
+pub fn keep_token_action(
+    engine: &Engine,
+    server: &ServerName,
+    app: &AppName,
+    token: Secret,
+    send: &mut dyn FnMut(Msg),
+) {
+    let kept = engine.keep_token(server, app, token);
+    let plan = kept.is_ok();
+    send(Msg::TokenKept(kept));
+    if plan {
+        let action = Action::Secrets {
+            server: server.clone(),
+            app: app.clone(),
+        };
+        plan_action(engine, &action, send);
+    }
+}
+
+/// Opens the page of 1password.com that makes a service account in the browser.
+pub fn open_link_action(runner: &Runner) -> Msg {
+    let opened = runner
+        .run(Cmd::new(Program::Open).arg(SERVICE_ACCOUNT_LINK))
+        .and_then(|out| match out.status {
+            0 => Ok(()),
+            _ => Err(Error::failure("open refused the address")),
+        });
+    Msg::LinkOpened(opened)
 }
 
 /// Asks the engine for the plan of a server's or a volume's action and sends the answer: exactly
@@ -199,9 +265,10 @@ fn offer_agent_file(home: Option<&Path>, vault: &str, send: &mut dyn FnMut(Msg))
     }
 }
 
-// The operator item is the one `held` keeps, or read once with `op`. `then` makes the engine from
-// it and does the work; when either fails, `refused` is the one message that answers.
-fn server_worker(
+/// The worker of anything the engine does: the operator item is the one `held` keeps, or read once
+/// with `op`. `then` makes the engine from
+/// it and does the work; when either fails, `refused` is the one message that answers.
+pub fn engine_worker(
     held: &HeldItem,
     op: &OpClient,
     refused: fn(Error) -> Msg,
@@ -223,7 +290,7 @@ pub fn plan_server(
     send: &mut dyn FnMut(Msg),
     then: impl FnOnce(&Item, &mut dyn FnMut(Msg)) -> Result<()>,
 ) {
-    server_worker(held, op, |error| Msg::Planned(Err(error)), send, then);
+    engine_worker(held, op, |error| Msg::Planned(Err(error)), send, then);
 }
 
 /// The worker of a run: `then` runs with the item, or the run page hears of the refusal.
@@ -233,5 +300,5 @@ pub fn run_server(
     send: &mut dyn FnMut(Msg),
     then: impl FnOnce(&Item, &mut dyn FnMut(Msg)) -> Result<()>,
 ) {
-    server_worker(held, op, |error| Msg::Ran(Err(error)), send, then);
+    engine_worker(held, op, |error| Msg::Ran(Err(error)), send, then);
 }
