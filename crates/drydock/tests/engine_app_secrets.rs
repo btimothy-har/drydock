@@ -6,20 +6,26 @@ mod common;
 mod engine_rig;
 mod support;
 
-use app_rig::{Apps, Entry, add, app, held_app, notes, only_reads, remove_app, row, tally};
+use app_rig::{
+    Apps, Entry, KEY_TITLE, add, app, held_app, notes, only_reads, purge_rows, record_row,
+    remove_app, remove_tally, row, stop_from, tally,
+};
 use drydock::engine::event::Ending;
-use drydock::engine::plan::{Account, Verb};
+use drydock::engine::plan::{Account, Step, Verb};
 use drydock::engine::{Action, EnvironmentChoice};
 use drydock::op::server::KeptToken;
 use drydock_core::error::Error;
 use drydock_core::process::Secret;
 use drydock_core::types::{EnvironmentId, ServerName};
+use engine_rig::destroy::destroy_orchard;
 use engine_rig::{orchard_name, what_failed};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "ops_made-up-token-1";
 const NEXT_TOKEN: &str = "ops_made-up-token-2";
 const TOKEN_TITLE: &str = "service account orchard tally";
+const LEFT_BY_A_PURGE: &str = "Kept: the 1Password Environment of tally and its service account. If nothing else uses them, delete the service account on 1password.com, then the Environment in 1Password";
+const LEFT_BY_A_DESTROY: &str = "Kept in 1Password for tally: the Environments, the service accounts and the tokens drydock keeps of them, so that a server orchard made again can have the secrets back. If it does not come back, delete the service accounts on 1password.com, then the Environments and the items \"service account orchard <app>\" in vault drydock";
 const PAGE: &str =
     "run drydock, press Enter on the app's row of the Cloud tab, and set its secrets up there";
 
@@ -462,10 +468,10 @@ fn the_mount_of_a_volume_sends_the_kept_token_to_a_server_that_lacks_it() {
 
 #[test]
 fn an_app_of_a_server_made_again_takes_the_environment_of_its_kept_token() {
-    let apps = with_a_token();
-    apps.add(&remove_app("tally", false));
-    apps.add(&tally());
-    apps.world.set("server-token", "");
+    let apps = ready_to_destroy(with_a_token());
+    assert_eq!(apps.add(&destroy_orchard()).ending(), Ending::Done);
+    apps.make_the_server_again();
+    assert_eq!(apps.add(&tally()).ending(), Ending::Done);
 
     let went = apps.add(&secrets());
 
@@ -493,4 +499,112 @@ fn a_token_is_in_no_plan_event_or_argument_and_no_secret_is_asked_for_on_the_mac
     assert!(!told.contains(TOKEN), "{told}");
     assert!(!arguments.contains(TOKEN), "{arguments}");
     assert!(!arguments.contains("environment secret"), "{arguments}");
+}
+
+fn token_row() -> Step {
+    let target = "service account token: tally";
+    Step {
+        footnote: Some(LEFT_BY_A_PURGE.to_owned()),
+        ..row(Account::OnePassword, Verb::Remove, target, None)
+    }
+}
+
+#[test]
+fn a_purge_deletes_the_kept_token_and_says_that_the_environment_and_the_account_stay() {
+    let apps = with_a_token();
+    let held = "envtally drydock orchard tally\n";
+    apps.world.set("environments", held);
+
+    let went = apps.add(&remove_tally(true));
+
+    assert_eq!(went.ending(), Ending::Done, "{}", what_failed(&went.events));
+    let user = row(Account::Server, Verb::Remove, "app: tally", None);
+    let [purge, key] = purge_rows();
+    assert_eq!(
+        went.plan.steps,
+        [user, purge, key, token_row(), record_row()]
+    );
+    let titles = apps.world.vault_titles();
+    assert!(!titles.contains(&TOKEN_TITLE.to_owned()), "{titles:?}");
+    assert!(!titles.contains(&KEY_TITLE.to_owned()), "{titles:?}");
+    assert_eq!(apps.world.recorded("environments"), held);
+}
+
+#[test]
+fn a_purge_of_an_app_with_an_environment_and_no_token_says_what_stays_and_deletes_no_token() {
+    let apps = Apps::added();
+    choose(&apps, &existing("envtally")).unwrap();
+
+    let plan = apps.plan(&remove_tally(true)).0.unwrap();
+
+    let user = row(Account::Server, Verb::Remove, "app: tally", None);
+    let [purge, mut key] = purge_rows();
+    key.footnote = Some(LEFT_BY_A_PURGE.to_owned());
+    assert_eq!(plan.steps, [user, purge, key, record_row()]);
+}
+
+#[test]
+fn a_purge_stopped_before_an_item_goes_is_finished_by_the_same_again() {
+    let [_, key] = purge_rows();
+    // The stop is asked before the server's row, the purge, the key item and the token.
+    let cases = [
+        ("before the key item", 2, vec![key, token_row()]),
+        ("before the token", 3, vec![token_row()]),
+    ];
+    for (case, ask, left) in cases {
+        let apps = with_a_token();
+        let cut = apps.go(&remove_tally(true), &stop_from(ask));
+        assert_eq!(cut.ending(), Ending::Stopped, "{case}");
+
+        let went = apps.add(&remove_tally(true));
+
+        assert_eq!(went.plan.steps, left, "{case}");
+        assert_eq!(went.ending(), Ending::Done, "{case}");
+        let titles = apps.world.vault_titles();
+        let of_the_app = [KEY_TITLE, TOKEN_TITLE].map(str::to_owned);
+        assert!(!titles.iter().any(|t| of_the_app.contains(t)), "{titles:?}");
+    }
+}
+
+#[test]
+fn a_plain_remove_keeps_the_token() {
+    let apps = with_a_token();
+
+    apps.add(&remove_tally(false));
+
+    assert!(apps.world.vault_titles().contains(&TOKEN_TITLE.to_owned()));
+}
+
+fn ready_to_destroy(mut apps: Apps) -> Apps {
+    apps.world = apps.world.ready_to_destroy();
+    apps
+}
+
+#[test]
+fn a_destroy_keeps_the_tokens_and_the_environments_and_says_so_in_its_plan_and_at_its_end() {
+    let apps = ready_to_destroy(with_a_token());
+    let held = "envtally drydock orchard tally\n";
+    apps.world.set("environments", held);
+
+    let went = apps.add(&destroy_orchard());
+
+    assert_eq!(went.ending(), Ending::Done, "{}", what_failed(&went.events));
+    let last = went.plan.steps.last().unwrap();
+    assert_eq!(last.target, "server: orchard");
+    assert_eq!(last.footnote.as_deref(), Some(LEFT_BY_A_DESTROY));
+    let notes = notes(&went.events);
+    assert!(notes.contains(&LEFT_BY_A_DESTROY.to_owned()), "{notes:?}");
+    assert_eq!(apps.world.vault_titles(), [TOKEN_TITLE, "settings"]);
+    assert_eq!(apps.world.recorded("environments"), held);
+}
+
+#[test]
+fn a_destroy_of_a_server_whose_apps_have_no_secrets_says_nothing_of_them() {
+    let apps = ready_to_destroy(Apps::added());
+
+    let went = apps.add(&destroy_orchard());
+
+    assert_eq!(went.ending(), Ending::Done, "{}", what_failed(&went.events));
+    let told = format!("{:?}{:?}", went.plan, went.events);
+    assert!(!told.contains("service account"), "{told}");
 }

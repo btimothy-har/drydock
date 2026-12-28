@@ -34,7 +34,7 @@ use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
 use crate::tofu::Tofu;
 use crate::workdir::Lock;
-use rows::{Built, app_plan, describe, note_the_data_folder, request_for};
+use rows::{Built, add_the_secrets, app_plan, describe, note_the_data_folder, request_for};
 
 // What a person asked of one app.
 struct Job<'a> {
@@ -233,6 +233,7 @@ impl<'a> Engine<'a> {
         let needs_tokens = secrets::lacks_a_token(&request, &planned);
         let mut built = app_plan(job, record, vault, planned, address, connector, token);
         built.needs_tokens = needs_tokens;
+        add_the_secrets(&mut built, job, record, p.kept_tokens.contains(job.app));
         note_the_data_folder(&mut built, job, storage.as_ref());
         Ok((login, tofu, built))
     }

@@ -19,6 +19,7 @@ use super::plan::{Account, Plan, Verb};
 use super::toolchain::row;
 use super::{Action, Engine, Prepared};
 use crate::model::{App, ServerFile};
+use crate::op::OpClient;
 use crate::op::environments::environment_name;
 use crate::op::server::KeptToken;
 use crate::remote::{Planned, Remote};
@@ -111,6 +112,25 @@ impl<'a> Engine<'a> {
         let environment = entry.environment.ok_or_else(|| no_environment(app))?;
         let kept = KeptToken { environment, token };
         self.op_for_apps()?.keep_token(server, app, &kept)
+    }
+
+    /// What a destroy leaves of its apps' secrets, and what a person deletes when the server does
+    /// not come back; none when no app has an Environment or a kept token.
+    pub(super) fn secrets_left(&self, p: &Prepared, server: &ServerName) -> Option<String> {
+        let mut apps = p.kept_tokens.clone();
+        apps.extend(
+            (p.record.apps.iter())
+                .filter(|(_, app)| app.environment.is_some())
+                .map(|(name, _)| name.clone()),
+        );
+        let names: Vec<&str> = apps.iter().map(AppName::as_str).collect();
+        let vault = self.op.map_or("drydock", OpClient::vault);
+        (!names.is_empty()).then(|| {
+            format!(
+                "Kept in 1Password for {}: the Environments, the service accounts and the tokens drydock keeps of them, so that a server {server} made again can have the secrets back. If it does not come back, delete the service accounts on 1password.com, then the Environments and the items \"service account {server} <app>\" in vault {vault}",
+                names.join(", ")
+            )
+        })
     }
 
     // The store's record once what a killed run left in the server's folder is stored, for a
@@ -275,6 +295,13 @@ impl<'a> Engine<'a> {
         }
         Ok(c.finish())
     }
+}
+
+/// What a purge leaves of the app's secrets.
+pub(super) fn left_by_a_purge(app: &AppName) -> String {
+    format!(
+        "Kept: the 1Password Environment of {app} and its service account. If nothing else uses them, delete the service account on 1password.com, then the Environment in 1Password"
+    )
 }
 
 fn entry_of<'r>(record: &'r ServerFile, server: &ServerName, app: &AppName) -> Result<&'r App> {

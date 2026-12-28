@@ -181,6 +181,8 @@ struct Prepared<'l> {
     volume: Option<ServerVolume>,
     // The volume a new server is given.
     chosen: Option<Chosen>,
+    // The apps of the server whose service account token drydock's vault keeps, in the record or not.
+    kept_tokens: BTreeSet<AppName>,
 }
 
 impl Prepared<'_> {
@@ -559,6 +561,9 @@ impl<'a> Engine<'a> {
         }
         notes.extend(self.volume_note(&p, action));
         let destroyed = destroy && ending == Ending::Done;
+        if destroyed {
+            notes.extend(self.secrets_left(&p, name));
+        }
         // The server is made once its first run ended done: the mark that lets a rerun finish it
         // goes in a write of its own, for the apply took the folder that could have carried it. It
         // goes last: a folder that cannot end fails the run, and the rerun that asks for must
@@ -610,6 +615,9 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
+        let kept_tokens = (snapshot.kept_tokens.into_keys())
+            .filter_map(|(server, app)| (server == *name).then_some(app))
+            .collect();
         // Before the folder is taken: a made server is refused with nothing on disk changed.
         if matches!(action, Action::New { .. }) && row.as_ref().is_some_and(|r| !r.record.making) {
             return Err(Error::failure(format!(
@@ -699,6 +707,7 @@ impl<'a> Engine<'a> {
             run_token: None,
             volume,
             chosen,
+            kept_tokens,
         })
     }
 
@@ -933,12 +942,9 @@ impl<'a> Engine<'a> {
             steps.push(self.toolchain_row(&lists)?);
         }
         let last = if destroy { Verb::Remove } else { Verb::Record };
-        steps.push(step(
-            Account::OnePassword,
-            last,
-            format!("server: {name}"),
-            None,
-        ));
+        let mut row = step(Account::OnePassword, last, format!("server: {name}"), None);
+        row.footnote = destroy.then(|| self.secrets_left(p, name)).flatten();
+        steps.push(row);
         Ok((Plan { title, steps }, changes.machine_made, git))
     }
 }

@@ -155,7 +155,7 @@ impl<'a> Engine<'a> {
         let job = Job::of(action, &held.record)?;
         if let Some(left) = self.leftovers(&held, &job)? {
             refuse_unless_shown(&held, Some(&left), shown)?;
-            return self.finish_removal(&job, emit, stop);
+            return self.finish_removal(&job, &left, emit, stop);
         }
         let (login, tofu, built) = self.build_app(&lock, &held, &job, true)?;
         refuse_unless_shown(&held, Some(&built.plan), shown)?;

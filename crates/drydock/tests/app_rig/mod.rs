@@ -437,6 +437,25 @@ pub fn stop_from(ask: usize) -> impl Fn() -> bool {
     }
 }
 
+// The first write of `orchard`: its record and a state that names its machine `instance`.
+fn write_orchard(world: &World, record: ServerFile, instance: Option<&str>) {
+    let mut text = state_text(1, "line", "opaque");
+    if let Some(instance) = instance {
+        let outputs = format!(r#""outputs":{{"instance_id":{{"value":"{instance}"}}}},"#);
+        text = text.replace(
+            r#""encrypted_data""#,
+            &format!(r#"{outputs}"encrypted_data""#),
+        );
+    }
+    let state = StateFile::parse(text.into_bytes()).unwrap();
+    let row = Write {
+        server: orchard_name(),
+        record,
+        state: Some(state),
+    };
+    world.store().write(row).unwrap();
+}
+
 impl Apps {
     /// `orchard` with no apps, on a server that holds this program's build.
     pub fn new() -> Apps {
@@ -458,21 +477,7 @@ impl Apps {
         };
         change(&mut record);
         world.store().load(&Want::default()).unwrap();
-        let mut text = state_text(1, "line", "opaque");
-        if let Some(instance) = instance {
-            let outputs = format!(r#""outputs":{{"instance_id":{{"value":"{instance}"}}}},"#);
-            text = text.replace(
-                r#""encrypted_data""#,
-                &format!(r#"{outputs}"encrypted_data""#),
-            );
-        }
-        let state = StateFile::parse(text.into_bytes()).unwrap();
-        let row = Write {
-            server: orchard_name(),
-            record,
-            state: Some(state),
-        };
-        world.store().write(row).unwrap();
+        write_orchard(&world, record, instance);
         let dir = world.work.parent().unwrap().to_owned();
         fs::copy(dir.join("op"), dir.join("op-vault")).unwrap();
         world.set("op", OP);
@@ -560,6 +565,18 @@ impl Apps {
         let apps = Apps::new();
         apps.world.put_item(KEY_TITLE, "drydock");
         apps
+    }
+
+    /// `orchard` made again after a destroy, with no apps yet.
+    pub fn make_the_server_again(&self) {
+        let record = ServerFile {
+            secret_service_account: None,
+            apps: BTreeMap::new(),
+            ..server()
+        };
+        write_orchard(&self.world, record, None);
+        self.world.set("plan-summary", "");
+        self.world.set("server-token", "");
     }
 
     pub fn without_op(mut self) -> Apps {

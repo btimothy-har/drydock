@@ -163,6 +163,14 @@ impl OpClient {
         }
     }
 
+    /// Deletes the token kept for the app, by the same rule.
+    pub fn delete_token(&self, server: &ServerName, app: &AppName) -> Result<()> {
+        match self.own_item_titled(&token_title(server, app))? {
+            Some(id) => self.remove_own_item(&id),
+            None => Ok(()),
+        }
+    }
+
     /// The apps whose login key item drydock made for the server, by one list of the vault: the
     /// items tagged as drydock's whose title is `login key <server> <app>` for a valid app name.
     /// An item the owner made, another server's key and a title that only starts like one are

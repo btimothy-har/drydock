@@ -8,7 +8,8 @@ use drydock_core::request::{Did, Request, RequestStorage, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
 use super::Job;
-use crate::engine::plan::{Account, Plan, SSH_KEY, Step, Verb};
+use crate::engine::plan::{Account, Plan, SSH_KEY, Step, TOKEN, Verb};
+use crate::engine::secrets::left_by_a_purge;
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
@@ -75,6 +76,14 @@ pub(super) fn key_removal(app: &AppName) -> Step {
         Verb::Remove,
         format!("{SSH_KEY}{app}"),
     )
+}
+
+// The row that takes the app's kept token out of 1Password, with what stays there.
+pub(super) fn token_removal(app: &AppName) -> Step {
+    Step {
+        footnote: Some(left_by_a_purge(app)),
+        ..step(Account::OnePassword, Verb::Remove, format!("{TOKEN}{app}"))
+    }
 }
 
 // How a step of the server's program is worded, as `kind: name`.
@@ -165,7 +174,7 @@ fn server_row(job: &Job, held: bool, planned: &Planned, tunnel_to_come: bool) ->
 // The plan's rows, in the order the run takes them: the key pair, the tunnel connector's stop, the
 // addresses OpenTofu's apply changes, the server's, the wait for the Service,
 // the purge's, the key item's removal, the record's. A purge writes the record before it deletes
-// the key item and tells the record's row last (see remove.rs).
+// the two items and tells the record's row last (see remove.rs).
 pub(super) fn app_plan(
     job: &Job,
     record: &ServerFile,
@@ -250,6 +259,22 @@ pub(super) fn app_plan(
         wait,
         token,
         needs_tokens: false,
+    }
+}
+
+// A purge deletes the token kept for the app, in the row before the record's, and says what of its
+// secrets it leaves. An app without secrets has neither.
+pub(super) fn add_the_secrets(built: &mut Built, job: &Job, record: &ServerFile, kept_token: bool) {
+    if !job.purge() {
+        return;
+    }
+    let steps = &mut built.plan.steps;
+    let last = steps.len() - 1;
+    let held = record.apps.get(job.app);
+    if kept_token {
+        steps.insert(last, token_removal(job.app));
+    } else if held.is_some_and(|held| held.environment.is_some()) {
+        steps[last - 1].footnote = Some(left_by_a_purge(job.app));
     }
 }
 
