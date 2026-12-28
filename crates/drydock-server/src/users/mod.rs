@@ -1,6 +1,7 @@
 //! The users phase: one Unix account per app with its deploy key, and a secrets folder for an app
-//! that has a secrets item, and the state file that remembers them. Plan and apply share one list of changes, so they
-//! print the same lines and a converged server prints nothing but its notes.
+//! that has a 1Password Environment, and the state file that remembers them. Plan and apply share
+//! one list of changes, so they print the same lines and a converged server prints nothing but its
+//! notes.
 //!
 //! Root never opens a path inside an app's home, and the secrets folders belong to `drydock`:
 //! keys are root-owned files, so a link an app plants changes nothing.
@@ -44,14 +45,14 @@ fn tmpfiles_line(app: &str) -> String {
     )
 }
 
-/// The tmpfiles file: the two parent folders, then one folder per wanted app that has a secrets
-/// item. The secrets program writes an app's secrets there, and only for such an app; the Mac's
+/// The tmpfiles file: the two parent folders, then one folder per wanted app that has a 1Password
+/// Environment. The secrets program writes an app's secrets there, and only for such an app; the Mac's
 /// secret-names command tests for the file before it reads it.
 fn tmpfiles_text(request: &Request) -> String {
     let (run_drydock, _) = SECRETS_DIR.rsplit_once('/').unwrap_or(("", SECRETS_DIR));
     let mut text = format!("d {run_drydock} 0755 root root -\nd {SECRETS_DIR} 0755 root root -\n");
     for (app, wanted) in &request.apps {
-        if wanted.secrets_item.is_none() {
+        if wanted.environment.is_none() {
             continue;
         }
         text.push_str(&tmpfiles_line(app.as_str()));

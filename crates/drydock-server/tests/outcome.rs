@@ -4,17 +4,13 @@ mod common;
 
 use std::fs;
 
-use common::platform_world::{TOKEN, World, request};
+use common::platform_world::{World, request};
 use drydock_core::error::Error;
 use drydock_core::request::{Did, Outcome};
 use drydock_server::{Ctx, Phase, Report};
 
 const CONVERGED: &str = r#"{"version":1,"steps":[],"notes":[],"failed":null}"#;
-const BEFORE_CHECK: &str = r#"{"step":"bundle","did":"changed"},{"step":"tool","did":"changed"},{"step":"op-token","did":"created"},{"step":"profile","did":"changed"},{"step":"units","did":"changed"}"#;
-
-fn platform_steps() -> String {
-    format!(r#"{BEFORE_CHECK},{{"step":"op-check","did":"changed"}}"#)
-}
+const PLATFORM_STEPS: &str = r#"{"step":"bundle","did":"changed"},{"step":"tool","did":"changed"},{"step":"profile","did":"changed"},{"step":"units","did":"changed"}"#;
 
 // A phase that is due until its first apply, then converged.
 fn due(ctx: &Ctx, name: &str) -> bool {
@@ -103,7 +99,7 @@ fn plan_and_apply_print_one_compact_line_that_reads_back_unchanged_and_exit_0() 
             "apply",
             || {
                 let world = World::new();
-                world.flag("fail-check", "");
+                world.flag("setup-exit", "3");
                 world
             },
             true,
@@ -112,7 +108,7 @@ fn plan_and_apply_print_one_compact_line_that_reads_back_unchanged_and_exit_0() 
     for (case, command, setup, fails) in rows {
         let world = setup();
 
-        let run = world.command(command, &request(fails.then_some(TOKEN)));
+        let run = world.command(command, &request());
 
         assert_eq!(run.result, Ok(0), "{case}");
         let line = run.out.strip_suffix('\n').unwrap();
@@ -147,10 +143,10 @@ fn a_plan_and_the_apply_after_it_print_the_steps_of_the_platform_users_and_tunne
     let world = World::new();
     let steps = format!(
         r#"{},{{"step":"tools","did":"changed"}},{{"step":"sshd","did":"changed"}},{{"step":"tunnel-token","did":"created"}}"#,
-        platform_steps()
+        PLATFORM_STEPS
     );
     let want = document(&steps, "null");
-    let request = request(Some(TOKEN));
+    let request = request();
 
     let planned = world.command_with(&users_then_tunnel(), "plan", &request);
     let applied = world.command_with(&users_then_tunnel(), "apply", &request);
@@ -163,13 +159,12 @@ fn a_plan_and_the_apply_after_it_print_the_steps_of_the_platform_users_and_tunne
 
 #[test]
 fn the_first_failure_ends_the_run_and_keeps_the_steps_before_it() {
-    let platform_steps = platform_steps();
     let failed = r#"{"step":"users","message":"no way"}"#;
-    let steps = format!(r#"{platform_steps},{{"step":"tools","did":"changed"}}"#);
+    let steps = format!(r#"{PLATFORM_STEPS},{{"step":"tools","did":"changed"}}"#);
     for command in ["plan", "apply"] {
         let world = World::new();
 
-        let run = world.command_with(&users_that_fails(), command, &request(Some(TOKEN)));
+        let run = world.command_with(&users_that_fails(), command, &request());
 
         assert_eq!(
             (run.result, run.out),
@@ -236,7 +231,7 @@ fn an_apply_compacts_the_journal_whether_or_not_it_failed() {
             fs::write(world.stage().join("fails"), "").unwrap();
         }
 
-        let run = world.command_with(&journal_phase(), "apply", &request(Some(TOKEN)));
+        let run = world.command_with(&journal_phase(), "apply", &request());
 
         let failed = Outcome::parse(&run.document()).unwrap().failed;
         assert_eq!(
@@ -265,7 +260,7 @@ fn a_journal_that_cannot_be_compacted_fails_the_apply_unless_something_failed_fi
             fs::write(world.stage().join("fails"), "").unwrap();
         }
 
-        let run = world.command_with(&journal_phase(), "apply", &request(Some(TOKEN)));
+        let run = world.command_with(&journal_phase(), "apply", &request());
 
         let path = world.paths().journal().display().to_string();
         let (got_step, got_message) = run.failed();
@@ -288,7 +283,7 @@ fn a_plan_leaves_the_journal_as_it_was_whoever_runs_it() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "starting a\ndone a\nstarting b\n").unwrap();
 
-        world.command_with(&users_then_tunnel(), "plan", &request(Some(TOKEN)));
+        world.command_with(&users_then_tunnel(), "plan", &request());
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),

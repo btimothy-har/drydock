@@ -13,6 +13,7 @@ use crate::types::*;
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub version: StateVersion,
+    /// Read and written back as it is: older programs require the field. Nothing uses it.
     #[serde(deserialize_with = "required")]
     pub vault: Option<VaultName>,
     pub drydock_commit: CommitSha,
@@ -29,8 +30,13 @@ pub struct State {
 #[serde(deny_unknown_fields)]
 pub struct StateApp {
     pub uid: Uid,
+    /// As `vault`: kept for older programs, and not used.
     #[serde(deserialize_with = "required")]
     pub secrets_item: Option<ItemTitle>,
+    /// The 1Password Environment of the app's secrets. It is written only for an app that has
+    /// one, so the file of a server without secrets is one that older programs read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentId>,
     pub private: Vec<PrivateRoute>,
     pub retired: bool,
 }

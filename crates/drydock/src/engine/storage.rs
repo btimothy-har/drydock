@@ -65,7 +65,7 @@ impl Engine<'_> {
             Error::failure(format!("no volume is recorded as attached to {name}"))
         })?;
         let volume = storage.volume.clone();
-        let request = request_of(name, &record, None, Some(storage));
+        let request = request_of(&record, Some(storage));
         let host = format!("{name}.{}", settings.tailnet);
         let login = Login::start(
             self.runner,

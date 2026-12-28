@@ -7,7 +7,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 
 use common::world::{
-    COMMIT_1, VAULT, World, folder, key, shown, sshd_step, tools_step, user_step, vault_step,
+    COMMIT_1, World, environment, folder, key, shown, sshd_step, tools_step, uid, user_step,
 };
 use serde_json::{Value, json};
 
@@ -52,11 +52,10 @@ fn the_files_drydock_writes_are_readable_by_all_and_the_key_folder_is_open_to_ss
 }
 
 #[test]
-fn a_change_of_the_secrets_item_alone_or_of_the_routes_alone_is_an_update_that_touches_no_account()
-{
+fn a_change_of_the_environment_alone_or_of_the_routes_alone_is_an_update_that_touches_no_account() {
     let rows: [(&str, Edit); 2] = [
-        ("the secrets item", |v| {
-            v["apps"]["alpha"]["secrets_item"] = "app-alpha-1".into();
+        ("the Environment", |v| {
+            v["apps"]["alpha"]["environment"] = "other1".into();
         }),
         ("the routes", |v| {
             v["apps"]["alpha"]["private"] = json!("x");
@@ -103,19 +102,16 @@ fn a_port_change_is_a_user_step_only_for_an_app_with_a_private_route() {
 }
 
 #[test]
-fn an_app_without_a_secrets_item_is_recorded_without_one_and_a_title_sent_later_is_an_update() {
+fn an_app_without_an_environment_is_recorded_without_one_and_one_sent_later_is_an_update() {
     let world = World::new();
     world.desired(&["alpha"]);
     let mut request = world.request();
-    request["apps"]["alpha"]["secrets_item"] = Value::Null;
+    request["apps"]["alpha"]["environment"] = Value::Null;
     world.set_request(&request);
     world.apply("users").unwrap();
-    assert_eq!(
-        world.state_json()["apps"]["alpha"]["secrets_item"],
-        Value::Null
-    );
+    assert_eq!(world.state_json()["apps"]["alpha"].get("environment"), None);
 
-    request["apps"]["alpha"]["secrets_item"] = "app-alpha".into();
+    request["apps"]["alpha"]["environment"] = environment("alpha").into();
     world.set_request(&request);
 
     assert_eq!(
@@ -127,8 +123,8 @@ fn an_app_without_a_secrets_item_is_recorded_without_one_and_a_title_sent_later_
         [user_step("alpha", "changed"), folder("alpha")]
     );
     assert_eq!(
-        world.state_json()["apps"]["alpha"]["secrets_item"],
-        "app-alpha"
+        world.state_json()["apps"]["alpha"]["environment"],
+        environment("alpha")
     );
     let tmpfiles = fs::read_to_string(world.root.join("etc/tmpfiles.d/drydock.conf")).unwrap();
     assert!(
@@ -138,11 +134,11 @@ fn an_app_without_a_secrets_item_is_recorded_without_one_and_a_title_sent_later_
 }
 
 #[test]
-fn an_app_without_a_secrets_item_gets_no_secrets_folder_step_and_no_tmpfiles_line() {
+fn an_app_without_an_environment_gets_no_secrets_folder_step_and_no_tmpfiles_line() {
     let world = World::new();
     world.desired(&["alpha"]);
     let mut request = world.request();
-    request["apps"]["alpha"]["secrets_item"] = Value::Null;
+    request["apps"]["alpha"]["environment"] = Value::Null;
     world.set_request(&request);
 
     let planned = world.plan("users").unwrap();
@@ -163,29 +159,31 @@ fn an_app_without_a_secrets_item_gets_no_secrets_folder_step_and_no_tmpfiles_lin
 }
 
 #[test]
-fn an_app_that_loses_its_secrets_item_is_an_update_with_no_folder_step_and_its_tmpfiles_line_goes()
-{
+fn an_app_that_loses_its_environment_is_an_update_with_no_folder_step_and_its_tmpfiles_line_goes() {
     let world = applied(&["alpha"]);
     let mut request = world.request();
-    request["apps"]["alpha"]["secrets_item"] = Value::Null;
+    request["apps"]["alpha"]["environment"] = Value::Null;
     world.set_request(&request);
 
     assert_eq!(
         world.plan("users").unwrap(),
         [user_step("alpha", "changed")]
     );
+    let secrets = world.paths.secrets_dir().join("app-alpha");
+    fs::create_dir_all(&secrets).unwrap();
+    fs::write(secrets.join("secrets.env"), "A=1\n").unwrap();
     world.apply("users").unwrap();
+    assert!(!secrets.exists());
     let tmpfiles = fs::read_to_string(world.root.join("etc/tmpfiles.d/drydock.conf")).unwrap();
     assert!(!tmpfiles.contains("app-alpha"), "{tmpfiles}");
 }
 
 #[test]
-fn a_server_with_an_app_and_no_vault_is_made_with_no_vault_step_and_records_none() {
+fn a_server_whose_app_has_no_environment_is_recorded_as_older_programs_read_it() {
     let world = World::new();
     world.desired(&["alpha"]);
     let mut request = world.request();
-    request["vault"] = Value::Null;
-    request["apps"]["alpha"]["secrets_item"] = Value::Null;
+    request["apps"]["alpha"]["environment"] = Value::Null;
     world.set_request(&request);
 
     let steps = world.apply("users").unwrap();
@@ -200,46 +198,10 @@ fn a_server_with_an_app_and_no_vault_is_made_with_no_vault_step_and_records_none
         ]
     );
     assert_eq!(world.state_json()["vault"], Value::Null);
-}
-
-#[test]
-fn a_different_vault_is_planned_and_recorded() {
-    let world = applied(&["alpha"]);
-    let mut request = world.request();
-    request["vault"] = "srv-other".into();
-    world.set_request(&request);
-
-    assert_eq!(world.plan("users").unwrap(), [vault_step()]);
-    world.apply("users").unwrap();
-
-    assert_eq!(world.state_json()["vault"], "srv-other");
-    assert!(world.plan("users").unwrap().is_empty());
-}
-
-#[test]
-fn a_request_without_a_vault_leaves_the_vault_of_the_state_and_prints_no_vault_line() {
-    let world = applied(&["alpha"]);
-    let mut request = world.request();
-    request["vault"] = Value::Null;
-    world.set_request(&request);
-
-    assert_eq!(world.plan("users").unwrap(), Vec::<String>::new());
-    world.apply("users").unwrap();
-
-    assert_eq!(world.state_json()["vault"], VAULT);
-}
-
-#[test]
-fn a_request_without_a_vault_on_a_fresh_server_plans_no_vault_line_and_records_none() {
-    let world = World::new();
-    let mut request = world.request();
-    request["vault"] = Value::Null;
-    world.set_request(&request);
-
-    assert_eq!(world.plan("users").unwrap(), [tools_step(), sshd_step()]);
-    world.apply("users").unwrap();
-
-    assert_eq!(world.state_json()["vault"], Value::Null);
+    assert_eq!(
+        world.state_json()["apps"]["alpha"],
+        json!({"uid": uid("alpha"), "secrets_item": null, "private": [], "retired": false})
+    );
 }
 
 #[test]
@@ -370,7 +332,6 @@ fn without_apparmor_the_tools_say_so_in_a_note_in_plan_and_apply_and_write_and_l
         [
             tools_step(),
             sshd_step(),
-            vault_step(),
             user_step("alpha", "created"),
             key("alpha"),
             folder("alpha"),
@@ -461,7 +422,7 @@ fn an_account_made_just_before_a_crash_gets_its_sub_ids_when_it_is_adopted() {
 
     assert_eq!(
         world.plan("users").unwrap(),
-        [tools_step(), vault_step(), user_step("alpha", "changed")]
+        [tools_step(), user_step("alpha", "changed")]
     );
     world.apply("users").unwrap();
 

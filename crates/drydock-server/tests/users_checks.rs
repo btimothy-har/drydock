@@ -5,9 +5,7 @@ mod common;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
 
-use common::world::{
-    KEY_A, KEY_H, VAULT, World, folder, key, sshd_step, tools_step, user_step, vault_step,
-};
+use common::world::{KEY_A, KEY_H, World, folder, key, sshd_step, tools_step, user_step};
 use drydock_core::types::{AppName, CloudflareHash};
 use drydock_server::admin::{parse_hash_arg, purge, set_hash};
 
@@ -247,7 +245,7 @@ type Edit = fn(&mut serde_json::Value);
 
 #[test]
 fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_changed() {
-    let edits: [(&str, Edit, &str); 40] = [
+    let edits: [(&str, Edit, &str); 35] = [
         ("an unknown key", |v| v["extra"] = 1.into(), "`extra`"),
         (
             "an unknown key in an app",
@@ -262,13 +260,6 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
             "`version`",
         ),
         (
-            "no vault",
-            |v| {
-                v.as_object_mut().unwrap().remove("vault");
-            },
-            "`vault`",
-        ),
-        (
             "no apps",
             |v| {
                 v.as_object_mut().unwrap().remove("apps");
@@ -281,13 +272,6 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
                 v.as_object_mut().unwrap().remove("tunnel_token");
             },
             "`tunnel_token`",
-        ),
-        (
-            "no vault token",
-            |v| {
-                v.as_object_mut().unwrap().remove("vault_token");
-            },
-            "`vault_token`",
         ),
         (
             "no login key",
@@ -317,14 +301,14 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
             "`private`",
         ),
         (
-            "no secrets item",
+            "no Environment",
             |v| {
                 v["apps"]["alpha"]
                     .as_object_mut()
                     .unwrap()
-                    .remove("secrets_item");
+                    .remove("environment");
             },
-            "`secrets_item`",
+            "`environment`",
         ),
         (
             "an app name with a capital",
@@ -347,24 +331,14 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
             "\"x\\nalpha\"",
         ),
         (
-            "an empty vault",
-            |v| v["vault"] = "".into(),
-            "must not be empty",
+            "an empty Environment id",
+            |v| v["apps"]["alpha"]["environment"] = "".into(),
+            "must match [A-Za-z0-9]{1,64}",
         ),
         (
-            "a vault starting with a dash",
-            |v| v["vault"] = "-x".into(),
-            "request: the vault name must not start with '-'",
-        ),
-        (
-            "an empty secrets item",
-            |v| v["apps"]["alpha"]["secrets_item"] = "".into(),
-            "must not be empty",
-        ),
-        (
-            "a secrets item starting with a dash",
-            |v| v["apps"]["alpha"]["secrets_item"] = "-x".into(),
-            "request: the secrets item of app alpha must not start with '-'",
+            "an Environment id starting with a dash",
+            |v| v["apps"]["alpha"]["environment"] = "-x".into(),
+            "must match [A-Za-z0-9]{1,64}",
         ),
         (
             "a login key of another type",
@@ -437,19 +411,14 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
             "invalid type: string",
         ),
         (
-            "a vault that is a number",
-            |v| v["vault"] = 1.into(),
-            "invalid type: integer",
-        ),
-        (
             "a tunnel token with a space",
             |v| v["tunnel_token"] = "a b".into(),
             "a token must be one or more of",
         ),
         (
-            "a vault token that is a number",
-            |v| v["vault_token"] = 1.into(),
-            "invalid type: integer",
+            "an app's token with a space",
+            |v| v["apps"]["alpha"]["environment_token"] = "a b".into(),
+            "a token must be one or more of",
         ),
         (
             "a login key that is a number",
@@ -457,8 +426,8 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
             "invalid type: integer",
         ),
         (
-            "a secrets item that is a number",
-            |v| v["apps"]["alpha"]["secrets_item"] = 1.into(),
+            "an Environment id that is a number",
+            |v| v["apps"]["alpha"]["environment"] = 1.into(),
             "invalid type: integer",
         ),
         (
@@ -475,8 +444,8 @@ fn a_request_the_server_cannot_use_is_exit_2_and_nothing_is_printed_run_or_chang
     let world = applied(&["alpha"]);
     let valid = world.request_text();
     let padded = |size: usize| format!("{valid}{}", " ".repeat(size - valid.len()));
-    // Inside the vault name, where a lossy reading would still leave a request.
-    let at = valid.find(VAULT).unwrap() + 4;
+    // Inside the login key, where a lossy reading would still leave a request.
+    let at = valid.find("alphaalpha").unwrap() + 4;
     let mut not_utf8 = valid.as_bytes().to_vec();
     not_utf8.insert(at, 0xFF);
     let mut rows = vec![
@@ -556,7 +525,6 @@ fn a_request_at_the_edge_of_what_is_allowed_plans_its_app_for_creation() {
             [
                 tools_step(),
                 sshd_step(),
-                vault_step(),
                 user_step(created, "created"),
                 key(created),
                 folder(created),
@@ -627,7 +595,7 @@ fn a_desired_set_of_no_apps_on_a_fresh_server_still_writes_the_state() {
     let steps = world.apply("users").unwrap();
 
     assert_eq!(world.state_json()["apps"], serde_json::json!({}));
-    assert_eq!(steps, [tools_step(), sshd_step(), vault_step()]);
+    assert_eq!(steps, [tools_step(), sshd_step()]);
     world.assert_state_shape();
     assert!(world.plan("users").unwrap().is_empty());
 }

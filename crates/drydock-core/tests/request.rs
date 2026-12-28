@@ -114,13 +114,13 @@ fn a_result_breaking_a_rule_is_refused_and_the_error_names_the_cause() {
 fn the_request_reads_and_writes_back_unchanged_with_apps_in_name_order() {
     let request = Request::parse(REQUEST).unwrap();
 
-    assert_eq!(request.vault.as_ref().unwrap().as_str(), "srv-orchard");
     let names: Vec<&str> = request.apps.keys().map(|n| n.as_str()).collect();
     assert_eq!(names, ["lantern", "tally"]);
     let tally = &request.apps["tally"];
     assert_eq!(u32::from(tally.port), 18080);
     assert_eq!(tally.private.as_ref().unwrap().as_str(), "tally");
-    assert_eq!(tally.secrets_item.as_ref().unwrap().as_str(), "app-tally");
+    let environment = tally.environment.as_ref().unwrap();
+    assert_eq!(environment.as_str(), "6ijsqfxvdxlwjcpsx7yrzs3tka");
     assert_eq!(request.apps["lantern"].private, None);
     assert_eq!(request.tunnel_token, None);
     assert_eq!(serde_json::to_string(&request).unwrap(), REQUEST.trim_end());
@@ -130,7 +130,7 @@ fn the_request_reads_and_writes_back_unchanged_with_apps_in_name_order() {
 fn a_request_with_tokens_writes_them_back_but_never_prints_them() {
     let text = edited(REQUEST, |v| {
         v["tunnel_token"] = json!("eyJh.b-c_d==");
-        v["vault_token"] = json!("ops_abc123");
+        v["apps"]["tally"]["environment_token"] = json!("ops_abc123");
     });
 
     let request = Request::parse(&text).unwrap();
@@ -140,7 +140,7 @@ fn a_request_with_tokens_writes_them_back_but_never_prints_them() {
     assert!(debug.contains("WireToken(..)"));
     let written: Value = serde_json::to_value(&request).unwrap();
     assert_eq!(written["tunnel_token"], "eyJh.b-c_d==");
-    assert_eq!(written["vault_token"], "ops_abc123");
+    assert_eq!(written["apps"]["tally"]["environment_token"], "ops_abc123");
 }
 
 #[test]
@@ -212,11 +212,12 @@ fn a_request_breaking_a_rule_is_refused_and_the_error_names_the_cause() {
         ),
         ("a routes key", |v| v["routes"] = json!([]), "routes"),
         (
-            "no vault token key",
+            "no Environment token key",
             |v| {
-                v.as_object_mut().unwrap().remove("vault_token");
+                let tally = v["apps"]["tally"].as_object_mut().unwrap();
+                tally.remove("environment_token");
             },
-            "vault_token",
+            "environment_token",
         ),
         (
             "no storage key",
@@ -241,7 +242,11 @@ fn a_request_breaking_a_rule_is_refused_and_the_error_names_the_cause() {
             "mount",
         ),
         ("version 2", |v| v["version"] = json!(2), "version 2"),
-        ("an empty vault name", |v| v["vault"] = json!(""), "vault"),
+        (
+            "an Environment id that op could take for an option",
+            |v| v["apps"]["tally"]["environment"] = json!("--reveal"),
+            "Environment id",
+        ),
         (
             "two apps on one port",
             |v| v["apps"]["lantern"]["port"] = json!(18080),

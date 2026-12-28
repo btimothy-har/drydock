@@ -151,15 +151,14 @@ impl Server {
     fn run(&self, phases: &[Phase], command: &str, route: bool) -> Run {
         let request = json!({
             "version": 1,
-            "vault": null,
             "apps": {"alpha": {
                 "login_key": KEY_A,
                 "port": 18002,
                 "private": route.then_some("hearth"),
-                "secrets_item": null,
+                "environment": null,
+                "environment_token": null,
             }},
             "tunnel_token": null,
-            "vault_token": null,
             "storage": null,
         });
         self.world
@@ -331,7 +330,7 @@ fn a_journal_that_is_a_folder_fails_the_services_phase_after_the_platform_steps(
     let path = world.paths().journal();
     fs::create_dir_all(&path).unwrap();
 
-    let run = world.command_with(&SERVICES, "plan", &request(None));
+    let run = world.command_with(&SERVICES, "plan", &request());
 
     let (step, message) = run.failed();
     assert_eq!(step, "services");

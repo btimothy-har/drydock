@@ -18,8 +18,8 @@ use drydock_server::{Phase, run_phases};
 
 pub const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 pub const OTHER_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
-pub const TOKEN: &str = "ops_tok-1.A_b=+/z";
-pub const ANSWER: &str = "1Password answered: 87 requests left today";
+pub const KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee app";
 
 pub const RUNUSER: &str = r#"#!/bin/sh
 echo "runuser $*" >>__LOG__/calls
@@ -53,31 +53,6 @@ if [ "$2" = enable ]; then
     ln -sfn "$3" "$u/${3##*/}"
     ln -sfn "$3" "$u/default.target.wants/${3##*/}"
 fi
-"#;
-
-// `drydock-server secrets check` as the real one behaves: it prints one line. With nothing
-// said it prints the answer, writes the marker and exits 0; `fail-check` makes it refuse
-// (exit 1), `error-check` makes it die with an error on stderr and nothing on stdout, and
-// `throttle-check` makes it say 1Password is limiting requests (exit 75).
-const TOOL: &str = r#"#!/bin/sh
-[ "$FAKE_AS" = drydock ] || exit 99
-echo "drydock-server $* DRYDOCK_ROOT=$DRYDOCK_ROOT" >>__LOG__/calls
-export -p >>__LOG__/env
-[ "$*" = "secrets check" ] || exit 98
-if [ -e __LOG__/fail-check ]; then
-    echo "1Password did not answer: it refused the token, the network is down or op failed; if it refused the token, replace it: run sudo rm /home/drydock/.config/drydock/op.env on the server, then apply again"
-    exit 1
-fi
-if [ -e __LOG__/error-check ]; then
-    echo "drydock-server: cannot read op.env" >&2
-    exit 1
-fi
-if [ -e __LOG__/throttle-check ]; then
-    echo "1Password is limiting requests; try again later"
-    exit 75
-fi
-echo "1Password answered: 87 requests left today"
-: >"$DRYDOCK_ROOT/home/drydock/.config/drydock/op-checked"
 "#;
 
 // Switches nothing but puts `op` in the profile, unless `no-op` is there, and exits with
@@ -141,12 +116,10 @@ impl Run {
 
 pub const BUNDLE: &str = r#"{"step":"bundle","did":"changed"}"#;
 pub const TOOL_STEP: &str = r#"{"step":"tool","did":"changed"}"#;
-pub const OP_TOKEN: &str = r#"{"step":"op-token","did":"created"}"#;
 pub const PROFILE: &str = r#"{"step":"profile","did":"changed"}"#;
 pub const UNITS: &str = r#"{"step":"units","did":"changed"}"#;
-pub const OP_CHECK: &str = r#"{"step":"op-check","did":"changed"}"#;
 // Every step of a first apply, in order.
-pub const ALL_STEPS: [&str; 6] = [BUNDLE, TOOL_STEP, OP_TOKEN, PROFILE, UNITS, OP_CHECK];
+pub const ALL_STEPS: [&str; 4] = [BUNDLE, TOOL_STEP, PROFILE, UNITS];
 pub const NOT_FAILED: &str = "null";
 
 // The `failed` of a document.
@@ -194,7 +167,10 @@ impl World {
             .find(|candidate| candidate.is_file())
             .unwrap();
         world.script("bin/id", &ID.replace("__ID__", id.to_str().unwrap()));
-        world.script("root/nix/store/abc-drydock/bin/drydock-server", TOOL);
+        world.script(
+            "root/nix/store/abc-drydock/bin/drydock-server",
+            "#!/bin/sh\nexit 98\n",
+        );
         world.script("root/var/lib/drydock/stage/tree/setup.sh", SETUP);
         let unit = "root/var/lib/drydock/stage/tree/units/drydock-secrets.service";
         fs::write(world.dir.join(unit), "[Service]\n").unwrap();
@@ -205,7 +181,7 @@ impl World {
     // A server that has had its first apply.
     pub fn applied() -> World {
         let world = World::new();
-        world.apply(TOKEN).ok();
+        world.apply().ok();
         world
     }
 
@@ -298,21 +274,20 @@ impl World {
 
     // The line a plan of a request without apps prints.
     pub fn plan(&self) -> String {
-        self.command("plan", &request(None)).document()
+        self.command("plan", &request()).document()
     }
 
-    // An apply of a request without apps; an empty `token` supplies none.
-    pub fn apply(&self, token: &str) -> Run {
-        let token = (!token.is_empty()).then_some(token);
-        self.command("apply", &request(token))
+    // An apply of a request without apps.
+    pub fn apply(&self) -> Run {
+        self.command("apply", &request())
     }
 
     pub fn log(&self, file: &str) -> String {
         fs::read_to_string(self.dir.join("log").join(file)).unwrap_or_default()
     }
 
-    // Tells a stand-in what to do: `setup-exit`, `setup-stderr`, `no-op`, `fail-check`,
-    // `throttle-check` or `runuser-fails`.
+    // Tells a stand-in what to do: `setup-exit`, `setup-stderr`, `no-op` or
+    // `runuser-fails`.
     pub fn flag(&self, name: &str, content: impl AsRef<[u8]>) {
         fs::write(self.dir.join("log").join(name), content).unwrap();
     }
@@ -371,23 +346,9 @@ impl Drop for World {
     }
 }
 
-// A request without apps that names the vault `ops` and carries the 1Password token, when
-// there is one.
-pub fn request(vault_token: Option<&str>) -> String {
-    request_naming(Some("ops"), vault_token)
-}
-
-// The same, naming the vault a test gives, or none.
-pub fn request_naming(vault: Option<&str>, vault_token: Option<&str>) -> String {
-    serde_json::json!({
-        "version": 1,
-        "vault": vault,
-        "apps": {},
-        "tunnel_token": null,
-        "vault_token": vault_token,
-        "storage": null,
-    })
-    .to_string()
+// A request without apps.
+pub fn request() -> String {
+    serde_json::json!({"version": 1, "apps": {}, "tunnel_token": null, "storage": null}).to_string()
 }
 
 pub fn lines(out: &str) -> Vec<String> {

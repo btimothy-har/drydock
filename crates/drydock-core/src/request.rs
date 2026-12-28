@@ -1,5 +1,5 @@
 //! The Mac-to-server exchange: one request in on standard input, one result out. It carries
-//! the apps wanted and, when asked, a token; it carries no route or hostname, because
+//! the apps wanted and, when asked, tokens; it carries no route or hostname, because
 //! OpenTofu makes the addresses.
 
 use std::collections::BTreeMap;
@@ -74,14 +74,9 @@ impl fmt::Debug for WireToken {
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub version: WireVersion,
-    /// The server's vault, by name; null until secrets exist.
-    #[serde(deserialize_with = "required")]
-    pub vault: Option<VaultName>,
     pub apps: BTreeMap<AppName, RequestApp>,
     #[serde(deserialize_with = "required")]
     pub tunnel_token: Option<WireToken>,
-    #[serde(deserialize_with = "required")]
-    pub vault_token: Option<WireToken>,
     /// The volume attached to this server, when it has one.
     #[serde(deserialize_with = "required")]
     pub storage: Option<RequestStorage>,
@@ -103,8 +98,12 @@ pub struct RequestApp {
     /// The private name `tailscale serve` is given for the port.
     #[serde(deserialize_with = "required")]
     pub private: Option<ServiceName>,
+    /// The 1Password Environment the app's secrets are in.
     #[serde(deserialize_with = "required")]
-    pub secrets_item: Option<ItemTitle>,
+    pub environment: Option<EnvironmentId>,
+    /// A token that can read the Environment. Null leaves the one the server holds.
+    #[serde(deserialize_with = "required")]
+    pub environment_token: Option<WireToken>,
 }
 
 impl Request {

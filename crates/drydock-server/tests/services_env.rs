@@ -17,10 +17,8 @@ fn the_phase_refuses_a_bad_drain_wait_before_any_call_and_takes_whole_seconds() 
     world.standins.script("tailscale", TAILSCALE);
     world.set_request(&json!({
         "version": 1,
-        "vault": VAULT,
-        "apps": {"alpha": {"login_key": KEY_A, "port": 18000, "private": null, "secrets_item": "app-alpha"}},
+        "apps": {"alpha": {"login_key": KEY_A, "port": 18000, "private": null, "environment": null, "environment_token": null}},
         "tunnel_token": null,
-        "vault_token": null,
         "storage": null,
     }));
     fs::create_dir_all(world.state_file().parent().unwrap()).unwrap();
