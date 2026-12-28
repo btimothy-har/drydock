@@ -15,6 +15,7 @@ pub mod secrets;
 pub mod services;
 mod storage;
 mod system;
+pub mod tailscale;
 mod tools;
 pub mod tunnel;
 pub mod updates;
@@ -31,7 +32,7 @@ use drydock_core::paths::Paths;
 use drydock_core::process::{Cmd, Program, Runner, Secret};
 use drydock_core::request::{Request, RequestApp, WireToken};
 use drydock_core::state::{PrivateRoute, State};
-use drydock_core::types::{AppName, DiskSerial, ServiceName, StageDir};
+use drydock_core::types::{AppName, DiskSerial, ServiceName, StageDir, TailscaleVersion};
 use journal::Journal;
 
 pub use accounts::app_uid;
@@ -116,7 +117,7 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | system status";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | system status|run|start <tailscale version>|keep <tailscale version>";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -268,13 +269,19 @@ pub fn run_phases(
             storage::release(paths, runner, out)?;
             Ok(0)
         }
-        "system" => match one_argument(rest)?.as_str() {
-            "status" => {
-                system::status(paths, out)?;
-                Ok(0)
+        "system" => {
+            let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+            let version =
+                |word: &str| TailscaleVersion::try_from(word.to_owned()).map_err(Error::usage);
+            match words[..] {
+                ["status"] => system::status(paths, out)?,
+                ["run"] => tailscale::run(paths, runner, &tailscale::Waits::from_env()?)?,
+                ["start", to] => tailscale::start(exe, paths, runner, &version(to)?, out)?,
+                ["keep", running] => tailscale::keep(paths, runner, &version(running)?, out)?,
+                _ => return Err(Error::usage(USAGE)),
             }
-            _ => Err(Error::usage(USAGE)),
-        },
+            Ok(0)
+        }
         "put-private" => {
             tunnel::put_private(Path::new(&one_argument(rest)?), input)?;
             Ok(0)

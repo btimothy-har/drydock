@@ -1,0 +1,247 @@
+#!/bin/bash
+# The Tailscale step under a real systemd, with the real packages and machines that are cut off: only
+# what the tailnet answers is a stand-in. Each case is a container, and all run side by side.
+#
+# usage: system.sh <a static drydock-server>    (needs podman, jq and the network)
+#
+# The cases, and what they use, are called by name.
+# shellcheck disable=SC2317,SC2329
+set -euo pipefail
+
+[ $# -eq 1 ] || { echo "usage: $0 <a static drydock-server>" >&2; exit 2; }
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+image_name=localhost/drydock-system-scenario
+prefix=drydock-system-$$
+work=$(mktemp -d)
+# The program in the image.
+tool=/opt/tool/bin/drydock-server
+
+# The version drydock pins; the image has the one before it in Tailscale's repository.
+new=$(jq -r '.[] | select(.name == "tailscale_package") | .version' "$here/../../../../recipe/server/pins.json")
+ubuntu=$(sed -n 's/^image=//p' "$here/run.sh")
+
+cleanup() {
+	podman ps -aq --filter "name=^$prefix-" | xargs podman rm -f -t 0 >/dev/null 2>&1 || true
+	rm -rf "$work"
+}
+trap cleanup EXIT
+
+cp "$1" "$work/drydock-server"
+cp "$here/system-setup.sh" "$work/setup.sh"
+printf 'FROM %s\nCOPY drydock-server setup.sh /opt/\nRUN bash /opt/setup.sh %s\nCMD ["/sbin/init"]\n' "$ubuntu" "$new" \
+	>"$work/Containerfile"
+podman build -q -t "$image_name" -f "$work/Containerfile" "$work" >/dev/null
+old=$(podman run --rm "$image_name" cat /opt/old-version)
+older=$(podman run --rm "$image_name" cat /opt/older-version)
+
+fail() {
+	echo "FAIL: $name: $1" >&2
+	shift
+	[ $# -eq 0 ] || printf '%s\n' "$@" >&2
+	podman exec "$box" journalctl -u drydock-system --no-pager -n 30 >&2 || true
+	exit 1
+}
+# same <what> <expected> <actual>
+same() { [ "$2" = "$3" ] || fail "$1" "--- expected" "$2" "--- actual" "$3"; }
+inside() { podman exec "$box" "$@"; }
+# As drydock's own call over ssh: root, under the server's lock.
+start_step() { inside flock -n -E 99 /run/drydock-stage.lock "$tool" system start "$1" >/dev/null; }
+keep() { inside "$tool" system keep "$1"; }
+# refused <version> <why>: a word for it is not taken, the server says why, and the step stands
+# where it stood.
+refused() {
+	local before said
+	before=$(field stage)
+	if said=$(keep "$1" 2>&1); then fail "the word for $1 is taken" "$said"; fi
+	same "what the server says to the word for $1" "drydock-server: tailscale $1 is not kept: $2" "$(grep ^drydock-server: <<<"$said")"
+	same "the step after a word that does not count" "$before" "$(field stage)"
+}
+field() { inside "$tool" system status | jq -r ".tailscale.$1"; }
+# wait_for <what> <seconds> <command...>
+wait_for() {
+	local what=$1 until=$((SECONDS + $2))
+	shift 2
+	until "$@" >/dev/null 2>&1; do
+		[ "$SECONDS" -lt "$until" ] || fail "waited in vain for $what" "$(inside "$tool" system status || true)"
+		sleep 1
+	done
+}
+update_until_it_waits() {
+	start_step "$new"
+	wait_for "the wait for the word" 90 stage_is waiting
+}
+why_names() { [[ $(field why) == "Tailscale $1 could not be downloaded:"* ]]; }
+stage_is() { [ "$(field stage)" = "$1" ]; }
+ended() { case $(field stage) in updated | unchanged | newer | restored | failed) ;; *) return 1 ;; esac; }
+unit_quiet() { ! inside systemctl is-active --quiet drydock-system.service; }
+boot() {
+	podman start "$box" >/dev/null
+	wait_for "systemd" 60 inside systemctl is-active multi-user.target
+}
+cut_off() { podman kill -s KILL "$box" >/dev/null; }
+# waits <check> <word>: what the check and the wait for the word may take, in seconds.
+waits() {
+	inside sh -c "printf '[Service]\nEnvironment=DRYDOCK_TAILSCALE_CHECK_WAIT=$1 DRYDOCK_TAILSCALE_WORD_WAIT=$2\n' >/etc/systemd/system/drydock-system.service.d/waits.conf; systemctl daemon-reload"
+}
+no_repository() { inside sh -c 'echo "127.0.0.1 pkgs.tailscale.com" >>/etc/hosts'; }
+# The next install stops for good in the middle: unpacked, and not configured.
+stick_next_install() { inside touch /opt/stick; }
+stuck() { inside test -e /opt/stuck; }
+# package <name>: its status and version, as dpkg has them.
+package() { inside dpkg-query --show "--showformat=\${db:Status-Status} \${Version}" "$1"; }
+running() { inside /usr/bin/tailscale status --json | jq -r '.Version | split("-")[0]'; }
+# is <stage> <version>: the step ended so, dpkg has the version whole and held, and it runs.
+is() {
+	wait_for "the end of the step" 120 ended
+	wait_for "the end of the unit" 20 unit_quiet
+	same "the end" "$1 installed $2 tailscale $2" "$(field stage) $(package tailscale) $(inside apt-mark showhold) $(running)"
+	same "dpkg has nothing half done" "" "$(inside dpkg --audit)"
+	same "no package is left behind" "no" "$(inside sh -c '[ -e /var/lib/drydock/system/packages ] && echo yes || echo no')"
+}
+no_word="drydock did not log in again within"
+
+case_word() {
+	update_until_it_waits
+	refused "$older" "the server updates it to $new"
+	keep "$new" >/dev/null
+	is updated "$new"
+	same "from which version" "$old" "$(field from)"
+	start_step "$new"
+	wait_for "the second step" 60 stage_is unchanged
+	is unchanged "$new"
+}
+
+# The caller dies at once, and nobody comes back.
+case_no_word() {
+	waits 60 8
+	inside sh -c "flock -n /run/drydock-stage.lock $tool system start $new; kill -9 \$\$" >/dev/null 2>&1 || true
+	wait_for "the wait for the word" 90 stage_is waiting
+	no_repository
+	is restored "$old"
+	same "why" "$no_word 8 seconds" "$(field why)"
+	refused "$new" "the version before it is put back"
+	is restored "$old"
+}
+
+case_off_the_tailnet() {
+	waits 8 60
+	inside touch "/opt/tailnet/offline-$new"
+	start_step "$new"
+	wait_for "the check" 90 stage_is checking
+	no_repository
+	refused "$new" "the server does not wait for the word yet"
+	is restored "$old"
+	same "why" "the server was not back on the tailnet with $new within 8 seconds: tailscaled says it is offline" "$(field why)"
+}
+
+case_cut_in_the_install() {
+	stick_next_install
+	start_step "$new"
+	wait_for "the install" 90 stuck
+	same "the cut finds the new version half installed" "half-configured $new" "$(package tailscale)"
+	no_repository
+	cut_off
+	boot
+	is restored "$old"
+	same "why" "the server stopped during the install" "$(field why)"
+}
+
+case_cut_in_the_check() {
+	waits 15 60
+	inside touch "/opt/tailnet/offline-$new"
+	start_step "$new"
+	wait_for "the check" 90 stage_is checking
+	cut_off
+	boot
+	is restored "$old"
+}
+
+case_cut_in_the_wait() {
+	waits 60 20
+	update_until_it_waits
+	cut_off
+	boot
+	same "the server goes on waiting after its start" "waiting" "$(field stage)"
+	is restored "$old"
+	same "why" "$no_word 20 seconds" "$(field why)"
+}
+
+case_cut_while_the_old_one_is_put_back() {
+	waits 60 5
+	update_until_it_waits
+	stick_next_install
+	wait_for "the install of the old version" 60 stuck
+	cut_off
+	boot
+	is restored "$old"
+	same "why" "$no_word 5 seconds" "$(field why)"
+}
+
+# Another dpkg that holds the lock for 12 seconds: it installs a package whose script sleeps.
+busy_dpkg() {
+	inside rm -f /opt/busy
+	podman exec -d "$box" dpkg -i /opt/slow.deb >/dev/null
+	wait_for "the other dpkg" 20 inside test -e /opt/busy
+}
+
+case_taken_lock() {
+	waits 60 5
+	busy_dpkg
+	start_step "$new"
+	sleep 4
+	same "the step waits for the lock before the update" "preparing" "$(field stage)"
+	wait_for "the wait for the word" 90 stage_is waiting
+	busy_dpkg
+	wait_for "the way back" 11 stage_is restoring
+	same "the new version is there while the lock is taken" "installed $new" "$(package tailscale)"
+	is restored "$old"
+}
+
+case_dpkg_cut_off_before() {
+	busy_dpkg
+	cut_off
+	boot
+	same "another package is half installed" "half-configured 1" "$(package drydock-slow)"
+	update_until_it_waits
+	keep "$new" >/dev/null
+	is updated "$new"
+	same "the other package is whole" "installed 1" "$(package drydock-slow)"
+}
+
+case_nothing_touched() {
+	local started
+	started=$(inside systemctl show -p ActiveEnterTimestampMonotonic tailscaled)
+	start_step "$older"
+	is newer "$old"
+	start_step 999.0.0
+	is failed "$old"
+	same "why, without the new package" "Tailscale 999.0.0 could not be downloaded" "$(field why | cut -d: -f1)"
+	no_repository
+	start_step "$new"
+	wait_for "the step without the repository" 60 why_names "$old"
+	is failed "$old"
+	same "tailscaled ran on all the while" "$started" "$(inside systemctl show -p ActiveEnterTimestampMonotonic tailscaled)"
+}
+
+one() {
+	name=${1#case_}
+	box=$prefix-$name
+	podman create --name "$box" --systemd=always "$image_name" >/dev/null
+	boot
+	"$1"
+	echo "ok: $name"
+}
+
+echo "scenario: Tailscale $old to $new, on $(podman run --rm "$image_name" sed -n 's/^PRETTY_NAME="\(.*\)"/\1/p' /etc/os-release)"
+pids=()
+for scenario in $(declare -F | sed -n 's/^declare -f \(case_.*\)/\1/p'); do
+	(
+		trap - EXIT
+		one "$scenario"
+	) &
+	pids+=($!)
+done
+result=0
+for pid in "${pids[@]}"; do wait "$pid" || result=1; done
+[ "$result" != 0 ] || echo "scenario passed"
+exit "$result"

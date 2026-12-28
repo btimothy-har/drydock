@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 
-use crate::say;
+use crate::{say, tailscale};
 use drydock_core::error::Result;
 use drydock_core::paths::Paths;
 use drydock_core::request::WireVersion;
@@ -60,6 +60,7 @@ pub fn status(paths: &Paths, out: &mut impl Write) -> Result<()> {
     let status = SystemStatus {
         version: WireVersion,
         restart: restart(paths),
+        tailscale: tailscale::load(paths)?,
     };
     say(out, &serde_json::to_string(&status)?)
 }

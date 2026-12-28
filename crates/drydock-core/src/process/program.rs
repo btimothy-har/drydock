@@ -37,6 +37,9 @@ pub enum Program {
     DpkgQuery,
     SystemdRun,
     Open,
+    Env,
+    Dpkg,
+    AptMark,
 }
 
 impl Program {
@@ -78,6 +81,9 @@ impl Program {
             Program::DpkgQuery => "dpkg-query",
             Program::SystemdRun => "systemd-run",
             Program::Open => "open",
+            Program::Env => "env",
+            Program::Dpkg => "dpkg",
+            Program::AptMark => "apt-mark",
         }
     }
 
@@ -119,6 +125,9 @@ impl Program {
             Program::DpkgQuery => "DRYDOCK_DPKG_QUERY",
             Program::SystemdRun => "DRYDOCK_SYSTEMD_RUN",
             Program::Open => "DRYDOCK_OPEN",
+            Program::Env => "DRYDOCK_ENV",
+            Program::Dpkg => "DRYDOCK_DPKG",
+            Program::AptMark => "DRYDOCK_APT_MARK",
         }
     }
 }

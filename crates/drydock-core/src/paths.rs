@@ -42,6 +42,14 @@ pub const DATA_DIR: &str = "/data";
 pub const DATA_UNIT: &str = "/etc/systemd/system/data.mount";
 /// What drydock sets for apt; its name sorts after every other file of that folder.
 pub const APT_SETTINGS: &str = "/etc/apt/apt.conf.d/zz-drydock";
+/// The step that moves Tailscale to another version: where it stands, and the packages it may need
+/// with nobody connected.
+pub const TAILSCALE_STEP: &str = "/var/lib/drydock/system/tailscale.json";
+pub const TAILSCALE_PACKAGES: &str = "/var/lib/drydock/system/packages";
+pub const SYSTEM_UNIT: &str = "/etc/systemd/system/drydock-system.service";
+/// The link that keeps the program `SYSTEM_UNIT` runs in the Nix store, and that it runs it by: a
+/// step that is under way keeps its program whatever `TOOL_LINK` is moved to.
+pub const SYSTEM_TOOL_LINK: &str = "/nix/var/nix/gcroots/drydock-system";
 /// Ubuntu's mark that a restart is due, and the packages that asked for it.
 pub const RESTART_REQUIRED: &str = "/run/reboot-required";
 pub const RESTART_PACKAGES: &str = "/run/reboot-required.pkgs";
@@ -339,6 +347,26 @@ impl Paths {
 
     pub fn apt_settings(&self) -> PathBuf {
         self.under(APT_SETTINGS)
+    }
+
+    pub fn tailscale_step(&self) -> PathBuf {
+        self.under(TAILSCALE_STEP)
+    }
+
+    pub fn tailscale_packages(&self) -> PathBuf {
+        self.under(TAILSCALE_PACKAGES)
+    }
+
+    pub fn system_unit(&self) -> PathBuf {
+        self.under(SYSTEM_UNIT)
+    }
+
+    pub fn system_tool_link(&self) -> PathBuf {
+        self.under(SYSTEM_TOOL_LINK)
+    }
+
+    pub fn lock_file(&self) -> PathBuf {
+        self.under(LOCK_FILE)
     }
 
     pub fn restart_required(&self) -> PathBuf {
