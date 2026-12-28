@@ -56,3 +56,6 @@ address crates/drydock/tests/engine_mac.rs 10.64.0.1
 
 # The sign-off GitHub puts in every Dependabot commit message.
 email * support@github.com
+
+# The co-author line of commits that Claude worked on.
+email * noreply@anthropic.com
