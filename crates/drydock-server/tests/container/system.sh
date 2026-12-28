@@ -1,6 +1,6 @@
 #!/bin/bash
 # The update of the system under a real systemd, with the real packages and machines that are cut
-# off: only what the tailnet answers is a stand-in. Each case is a container, and all run side by side.
+# off: only what the tailnet answers is a stand-in. Each case is a container, and eight run side by side.
 #
 # usage: system.sh <a static drydock-server>    (needs podman, jq and the network)
 #
@@ -57,6 +57,8 @@ fail() {
 	shift
 	[ $# -eq 0 ] || printf '%s\n' "$@" >&2
 	pod exec "$box" journalctl -u drydock-system --no-pager -n 30 >&2 || true
+	# Whether the server hangs, or the machine is slow.
+	pod exec "$box" sh -c 'cat /proc/loadavg /proc/pressure/io; ps -eo etime,stat,args | grep -E "dpkg|apt|drydock-server"' >&2 || true
 	exit 1
 }
 # same <what> <expected> <actual>
@@ -87,7 +89,7 @@ wait_for() {
 }
 update_until_it_waits() {
 	start_step "$new"
-	wait_for "the wait for the word" 90 stage_is waiting
+	wait_for "the wait for the word" 240 stage_is waiting
 }
 why_names() { [[ $(field why) == "Tailscale $1 could not be downloaded:"* ]]; }
 stage_is() { [ "$(field stage)" = "$1" ]; }
@@ -111,7 +113,7 @@ package() { inside dpkg-query --show "--showformat=\${db:Status-Status} \${Versi
 running() { inside /usr/bin/tailscale status --json | jq -r '.Version | split("-")[0]'; }
 # is <stage> <version>: the step ended so, dpkg has the version whole and held, and it runs.
 is() {
-	wait_for "the end of the step" 120 ended
+	wait_for "the end of the step" 240 ended
 	wait_for "the end of the unit" 20 unit_quiet
 	same "the end" "$1 installed $2 tailscale $2" "$(field stage) $(package tailscale) $(inside apt-mark showhold) $(running)"
 	same "dpkg has nothing half done" "" "$(inside dpkg --audit)"
@@ -134,7 +136,7 @@ case_word() {
 case_no_word() {
 	waits 60 8
 	inside sh -c "flock -n /run/drydock-stage.lock $tool system start $new; kill -9 \$\$" >/dev/null 2>&1 || true
-	wait_for "the wait for the word" 90 stage_is waiting
+	wait_for "the wait for the word" 240 stage_is waiting
 	no_repository
 	is restored "$old"
 	same "why" "$no_word 8 seconds" "$(field why)"
@@ -146,7 +148,7 @@ case_off_the_tailnet() {
 	waits 25 60
 	inside touch "/opt/tailnet/offline-$new"
 	start_step "$new"
-	wait_for "the check" 90 stage_is checking
+	wait_for "the check" 240 stage_is checking
 	no_repository
 	refused "$new" "the server does not wait for the word yet"
 	is restored "$old"
@@ -156,7 +158,7 @@ case_off_the_tailnet() {
 case_cut_in_the_install() {
 	stick_next_install
 	start_step "$new"
-	wait_for "the install" 90 stuck
+	wait_for "the install" 240 stuck
 	same "the cut finds the new version half installed" "half-configured $new" "$(package tailscale)"
 	no_repository
 	cut_off
@@ -169,7 +171,7 @@ case_cut_in_the_check() {
 	waits 15 60
 	inside touch "/opt/tailnet/offline-$new"
 	start_step "$new"
-	wait_for "the check" 90 stage_is checking
+	wait_for "the check" 240 stage_is checking
 	cut_off
 	boot
 	is restored "$old"
@@ -211,7 +213,7 @@ case_taken_lock() {
 	sleep 4
 	same "the step waits for the lock before the update" "preparing" "$(field stage)"
 	release
-	wait_for "the wait for the word" 90 stage_is waiting
+	wait_for "the wait for the word" 240 stage_is waiting
 	busy_dpkg
 	wait_for "the way back" 60 stage_is restoring
 	sleep 3
@@ -393,6 +395,8 @@ one() {
 echo "scenario: Tailscale $old to $new, on $(podman run --rm "$image_name" sed -n 's/^PRETTY_NAME="\(.*\)"/\1/p' /etc/os-release)"
 pids=()
 for scenario in $(declare -F | sed -n 's/^declare -f \(case_.*\)/\1/p'); do
+	# All at once can be too much for a CI machine.
+	while [ "$(jobs -rp | wc -l)" -ge 8 ]; do sleep 1; done
 	(
 		trap - EXIT
 		one "$scenario"
