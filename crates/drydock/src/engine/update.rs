@@ -2,8 +2,8 @@
 //! order of the run: drydock's own program and setup on the server, Ubuntu's packages and
 //! Tailscale, the toolchain, and what differs from the recipe, which goes last because Vultr may
 //! restart the machine for it. What drydock never does, such as replacing the machine or removing
-//! a package somebody installed, is a row left to a person, and the run says it again at its end. A
-//! part that fails does not keep the others from running.
+//! a package somebody installed, is a row left to a person, and the run says it again at its end. So
+//! is a part that cannot be planned. A part that fails does not keep the others from running.
 //!
 //! The server updates its packages and Tailscale by itself, and its connection drops on the way.
 //! drydock looks at it over a new login each time, and once the server waits for it, sends the
@@ -22,7 +22,9 @@ use super::app::rows::target_of;
 use super::app::run::{Course, refuse_unless_shown};
 use super::destroy::any_public;
 use super::event::{Ending, Event};
-use super::plan::{Account, PACKAGES, Plan, SERVER_INSTALL, Step, TAILSCALE, UNDER_WAY, Verb};
+use super::plan::{
+    Account, PACKAGES, Plan, SERVER_INSTALL, Step, TAILSCALE, TOOLCHAIN, UNDER_WAY, Verb,
+};
 use super::toolchain::{Switch, row};
 use super::{Action, Engine, Prepared, server_counts};
 use crate::remote::{Planned, Remote};
@@ -49,14 +51,16 @@ struct Built<'a> {
     tofu: Tofu<'a>,
     request: Request,
     pin: TailscalePin,
-    switch: Switch,
+    // None when the toolchain is left to a person.
+    switch: Option<Switch>,
     status: Option<SystemStatus>,
     // Where each part's rows begin; a part without a row has none.
     follow: Option<usize>,
     server: Option<usize>,
     // The packages' row; Tailscale's is the one after it.
     system: Option<usize>,
-    toolchain: usize,
+    // None when the whole server is left to a person, on the first row.
+    toolchain: Option<usize>,
     recipe: Option<usize>,
 }
 
@@ -103,9 +107,41 @@ impl<'a> Engine<'a> {
         }
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
-        let status = remote.system_status()?;
-        let planned = remote.plan(&request)?;
         let pin = self.main_pin.tailscale(self.runner)?;
+        let title = format!(
+            "Update server {name} ({}, {})",
+            p.record.region, p.record.size
+        );
+        let looked = (remote.system_status())
+            .and_then(|status| remote.plan(&request).map(|planned| (status, planned)));
+        let (status, planned) = match looked {
+            Ok(looked) => looked,
+            // What differs at Vultr needs no login to the server.
+            Err(e) if recipe_rows.iter().any(|step| step.verb == Verb::Change) => {
+                let left = noted(
+                    server_row(Verb::ByHand, "the server itself: left as it is".to_owned()),
+                    format!(
+                        "drydock could not look at {name}, so its setup, its packages, Tailscale and its toolchain are left out: {}",
+                        e.message
+                    ),
+                );
+                let steps = [vec![left], recipe_rows].concat();
+                return Ok(Built {
+                    plan: Plan { title, steps },
+                    tofu,
+                    request,
+                    pin,
+                    switch: None,
+                    status: None,
+                    follow: None,
+                    server: None,
+                    system: None,
+                    toolchain: None,
+                    recipe: Some(1),
+                });
+            }
+            Err(e) => return Err(e),
+        };
         let shown_row = |target: &str| {
             (shown.into_iter().flatten())
                 .find(|step| step.account == Account::Server && step.target.starts_with(target))
@@ -141,18 +177,26 @@ impl<'a> Engine<'a> {
             steps.push(tailscale_row(name, installed, &pin));
         }
         let toolchain = steps.len();
-        let (toolchain_plan, _, switch) = self.toolchain_plan(p, action)?;
-        steps.extend(toolchain_plan.steps);
+        let switch = match self.toolchain_plan(p, action) {
+            Ok((plan, _, switch)) => {
+                steps.extend(plan.steps);
+                Some(switch)
+            }
+            Err(e) => {
+                steps.push(noted(
+                    server_row(Verb::ByHand, format!("{TOOLCHAIN}left as it is")),
+                    format!(
+                        "the toolchain could not be planned, so this part is left out: {}; put that right, then run this again",
+                        e.message
+                    ),
+                ));
+                None
+            }
+        };
         let recipe = (!recipe_rows.is_empty()).then_some(steps.len());
         steps.extend(recipe_rows);
         Ok(Built {
-            plan: Plan {
-                title: format!(
-                    "Update server {name} ({}, {})",
-                    p.record.region, p.record.size
-                ),
-                steps,
-            },
+            plan: Plan { title, steps },
             tofu,
             request,
             pin,
@@ -161,7 +205,7 @@ impl<'a> Engine<'a> {
             follow: follow.map(|_| 0),
             server: server_at,
             system: system_at,
-            toolchain,
+            toolchain: Some(toolchain),
             recipe,
         })
     }
@@ -342,26 +386,24 @@ impl<'a> Engine<'a> {
             return;
         }
         let end = built.recipe.unwrap_or(built.plan.steps.len());
-        let switch = &built.plan.steps[built.toolchain..end];
-        if answers {
-            // The login of the plan may be older than its key's time in the agent.
-            match self.admin_login(p, name) {
-                Ok(login) => self.switch_the_toolchain(
-                    name,
-                    &login,
-                    &built.switch,
-                    switch,
-                    built.toolchain,
-                    c,
-                ),
-                Err(e) => {
-                    c.start(built.toolchain);
-                    c.fail(built.toolchain, e.message);
-                }
+        match (built.toolchain, &built.switch) {
+            (None, _) => self.leave(&built.plan, 0, c),
+            (Some(at), None) => self.leave(&built.plan, at, c),
+            (Some(at), Some(_)) if !answers => {
+                c.start(at);
+                c.fail(at, not_answering(name));
             }
-        } else {
-            c.start(built.toolchain);
-            c.fail(built.toolchain, not_answering(name));
+            // The login of the plan may be older than its key's time in the agent.
+            (Some(at), Some(switch)) => match self.admin_login(p, name) {
+                Ok(login) => {
+                    let steps = &built.plan.steps[at..end];
+                    self.switch_the_toolchain(name, &login, switch, steps, at, c);
+                }
+                Err(e) => {
+                    c.start(at);
+                    c.fail(at, e.message);
+                }
+            },
         }
         let Some(at) = built.recipe else {
             return;
@@ -618,32 +660,43 @@ fn setup_row(planned: &Planned) -> Option<Step> {
     (!parts.is_empty()).then(|| server_row(Verb::Change, format!("{setup} ({})", parts.join(", "))))
 }
 
-// The row of Ubuntu's packages. One that blocks them is named with what to do about it, and
-// whether it stops Ubuntu's own security updates too: that is so of a package whose dependencies
-// are not met, not of two in conflict.
+// The row of Ubuntu's packages. What blocks them is what apt says it would have to remove: each is
+// named with what to do about it, and with whether it stops Ubuntu's own security updates too. That
+// is so of a package whose dependencies are not met, not of two in conflict. One whose missing
+// dependencies can be installed blocks nothing: the update installs them.
 fn packages_row(name: &ServerName, list: &PackageList, status: Option<&SystemStatus>) -> Step {
     let unmet = status.map_or(&[][..], |status| &status.unmet);
-    if !unmet.is_empty() {
-        let names = unmet.join(", ");
-        return noted(
-            server_row(Verb::ByHand, format!("{PACKAGES}blocked by {names}")),
-            format!(
-                "what {names} depends on is not installed, so no package of Ubuntu's is updated on {name}, not by its daily security updates either: on {name}, install what is missing (sudo apt-get check names it) or remove it with sudo apt-get remove {}, then run this again",
-                unmet.join(" ")
-            ),
-        );
-    }
     if !list.blocked_by.is_empty() {
-        let names = list.blocked_by.join(", ");
-        return noted(
-            server_row(Verb::ByHand, format!("{PACKAGES}blocked by {names}")),
-            format!(
+        let (lacking, in_conflict): (Vec<&str>, Vec<&str>) = (list.blocked_by.iter())
+            .map(String::as_str)
+            .partition(|blocking| unmet.iter().any(|lacks| lacks == blocking));
+        let mut said = Vec::new();
+        if !lacking.is_empty() {
+            let names = lacking.join(", ");
+            said.push(format!(
+                "what {names} depends on is not installed, so no package of Ubuntu's is updated on {name}, not by its daily security updates either: on {name}, install what is missing (sudo apt-get check names it) or remove it with sudo apt-get remove {}, then run this again",
+                lacking.join(" ")
+            ));
+        }
+        if !in_conflict.is_empty() {
+            let names = in_conflict.join(", ");
+            said.push(format!(
                 "apt would have to remove {names}, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on {name}: on {name}, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again"
-            ),
+            ));
+        }
+        let blocking = list.blocked_by.join(", ");
+        return noted(
+            server_row(Verb::ByHand, format!("{PACKAGES}blocked by {blocking}")),
+            said.join("; "),
         );
     }
     let mut notes: Vec<String> = Vec::new();
-    if list.unfinished {
+    if !unmet.is_empty() {
+        notes.push(format!(
+            "what {} lacks is installed first",
+            unmet.join(", ")
+        ));
+    } else if list.unfinished {
         notes.push("an install that was cut off is repaired first".to_owned());
     }
     let changes: Vec<String> = (list.packages.iter())

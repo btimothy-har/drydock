@@ -458,6 +458,103 @@ fn a_package_that_blocks_ubuntus_is_named_before_the_yes_with_what_to_do_and_the
 }
 
 #[test]
+fn a_package_whose_missing_dependency_can_be_installed_blocks_nothing() {
+    let apps = behind("updated waiting\nupdated updated\n");
+    apps.world.set("unmet", r#"["owner-tool"]"#);
+    apps.world.set(
+        "package-list",
+        r#"{"version":1,"packages":[{"name":"needed","from":null,"to":"2"}],"unfinished":true,"blocked_by":[],"stale":null}"#,
+    );
+
+    let went = apps.add(&update());
+
+    let packages = with_target(&went.plan, "packages");
+    assert_eq!(packages.verb, Verb::Change);
+    assert_eq!(packages.target, "packages: 1 to update");
+    assert_eq!(
+        packages.footnote.as_deref(),
+        Some("what owner-tool lacks is installed first; needed 2 (new)")
+    );
+    assert_eq!(went.ending(), Ending::Done, "{}", what_failed(&went.events));
+}
+
+#[test]
+fn what_differs_at_vultr_is_applied_to_a_server_that_does_not_answer_and_the_rest_is_said_to_be_left()
+ {
+    let apps = up_to_date();
+    apps.world.set("plan-summary", CHANGES_THE_MACHINE);
+    apps.world.set("under-way", PINNED);
+    apps.world.set("going", "offline\n");
+
+    let went = apps.add(&update());
+
+    assert_eq!(
+        rows(&went.plan),
+        [
+            (
+                Account::Server,
+                Verb::ByHand,
+                "the server itself: left as it is"
+            ),
+            (
+                Account::Vultr,
+                Verb::Change,
+                "server: orchard (add 0, change 1, destroy 0)"
+            ),
+            (Account::OnePassword, Verb::Record, "server: orchard"),
+        ]
+    );
+    let said = "drydock could not look at orchard, so its setup, its packages, Tailscale and its toolchain are left out: No response from orchard. Check it is online, then run again";
+    assert_eq!(went.plan.steps[0].footnote.as_deref(), Some(said));
+    assert_eq!(
+        story(&went.events),
+        "prepare, by hand 0, start 1, done 1, start 2, done 2, Done"
+    );
+    assert_eq!(notes(&went.events).last().unwrap(), said);
+    assert_eq!(apps.world.applies(), 1);
+}
+
+#[test]
+fn a_server_that_does_not_answer_and_differs_in_nothing_at_vultr_has_no_plan() {
+    let apps = up_to_date();
+    apps.world.set("under-way", PINNED);
+    apps.world.set("going", "offline\n");
+
+    let refused = apps.plan(&update()).0.unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "No response from orchard. Check it is online, then run again"
+    );
+}
+
+#[test]
+fn toolchain_lists_that_cannot_be_read_leave_only_the_toolchain_out() {
+    let apps = behind("unchanged waiting\nunchanged updated\n");
+    apps.world.set("server-lists", "{not json");
+    apps.world.set("plan-summary", CHANGES_THE_MACHINE);
+
+    let went = apps.add(&update());
+
+    let toolchain = with_target(&went.plan, "toolchain");
+    assert_eq!(
+        (toolchain.verb, toolchain.target.as_str()),
+        (Verb::ByHand, "toolchain: left as it is")
+    );
+    let said = toolchain.footnote.clone().unwrap();
+    assert!(
+        said.contains("orchard:~/.config/drydock/toolchain.json"),
+        "{said}"
+    );
+    assert_eq!(
+        story(&went.events),
+        "prepare, start 0, done 0, start 1, done 1, by hand 2, start 3, done 3, start 4, done 4, Done"
+    );
+    assert_eq!(notes(&went.events).last().unwrap(), &said);
+    assert_eq!(apps.world.applies(), 1);
+}
+
+#[test]
 fn a_package_update_that_fails_is_told_on_its_row_and_tailscale_goes_on() {
     let apps = behind("failed waiting apt could not\nfailed updated apt could not\n");
     apps.world.set("package-list", TWO_PACKAGES);

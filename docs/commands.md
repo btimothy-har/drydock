@@ -68,7 +68,9 @@ The plan names each package with its version now and its next one, and shows a p
 **What it leaves to you** is a row marked `by hand`, which the run repeats at its end:
 
 - a recipe that would replace the machine. To have it, run `drydock server destroy`, then `drydock server new`
-- a package that keeps Ubuntu's packages from being updated. The row names it and says what to do. If what it depends on isn't installed, Ubuntu's own daily security updates install nothing either
+- a package that keeps Ubuntu's packages from being updated. The row names it and says what to do. If what it depends on can't be installed, Ubuntu's own daily security updates install nothing either
+- a toolchain that can't be planned, for example because the server's lists can't be read. The row says why
+- the server itself, when it doesn't answer and something differs at Vultr: only that is changed. When nothing differs there, the command stops
 - an app's address that differs. Run the app's add or remove again
 
 A server never restarts for Ubuntu's packages or Tailscale. If one is needed, the run says so at its end: see [server restart](#server-restart). When a machine setting at Vultr changes, Vultr may restart the machine, and the plan says so.
