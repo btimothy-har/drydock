@@ -569,12 +569,20 @@ const GIT_AMBIENT: [&str; 4] = [
     "GIT_CONFIG_COUNT",
     "GIT_CONFIG_PARAMETERS",
 ];
+const OP_AMBIENT: [&str; 3] = [
+    "OP_SERVICE_ACCOUNT_TOKEN",
+    "OP_CONNECT_HOST",
+    "OP_CONNECT_TOKEN",
+];
 
 #[test]
-fn a_tofu_or_git_child_inherits_no_variable_of_the_shell_that_steers_it_but_an_op_child_does() {
+fn a_tofu_git_or_op_child_inherits_no_variable_of_the_shell_that_steers_it_but_those_of_the_others()
+{
     if std::env::var_os("DRYDOCK_TEST_AMBIENT_ENV_CHECK").is_some() {
         let standins = Standins::new();
-        let pattern = [TOFU_AMBIENT.as_slice(), &GIT_AMBIENT].concat().join("|");
+        let pattern = [TOFU_AMBIENT.as_slice(), &GIT_AMBIENT, &OP_AMBIENT]
+            .concat()
+            .join("|");
         let script = format!("#!/bin/sh\nenv | grep -E '^({pattern})=' | cut -d= -f1\n");
         let inherited = |program, var, name| {
             let child = standins.script(name, &script);
@@ -595,11 +603,11 @@ fn a_tofu_or_git_child_inherits_no_variable_of_the_shell_that_steers_it_but_an_o
 
         assert_eq!(
             inherited(Program::Tofu, "DRYDOCK_TOFU", "tofu"),
-            sorted(&GIT_AMBIENT)
+            sorted(&[GIT_AMBIENT.as_slice(), &OP_AMBIENT].concat())
         );
         assert_eq!(
             inherited(Program::Git, "DRYDOCK_GIT", "git"),
-            sorted(&TOFU_AMBIENT)
+            sorted(&[TOFU_AMBIENT.as_slice(), &OP_AMBIENT].concat())
         );
         assert_eq!(
             inherited(Program::Op, "DRYDOCK_OP", "op"),
@@ -612,11 +620,11 @@ fn a_tofu_or_git_child_inherits_no_variable_of_the_shell_that_steers_it_but_an_o
     let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
     copy.args([
         "--exact",
-        "a_tofu_or_git_child_inherits_no_variable_of_the_shell_that_steers_it_but_an_op_child_does",
+        "a_tofu_git_or_op_child_inherits_no_variable_of_the_shell_that_steers_it_but_those_of_the_others",
         "--test-threads=1",
     ])
     .env("DRYDOCK_TEST_AMBIENT_ENV_CHECK", "1");
-    for name in TOFU_AMBIENT.iter().chain(&GIT_AMBIENT) {
+    for name in TOFU_AMBIENT.iter().chain(&GIT_AMBIENT).chain(&OP_AMBIENT) {
         copy.env(name, "ambient");
     }
     let copy = copy.output().unwrap();

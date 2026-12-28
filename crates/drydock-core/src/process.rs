@@ -44,6 +44,9 @@ const TOFU_DROPPED: [&str; 4] = ["TF_", "VULTR_", "TAILSCALE_", "CLOUDFLARE_"];
 // A `git` child inherits no `GIT_` variable, so an ambient `GIT_DIR` or `GIT_CONFIG_*` of the
 // owner's shell cannot change which settings it reads.
 const GIT_DROPPED: [&str; 1] = ["GIT_"];
+// An `op` child on the Mac inherits no token, so it signs in through the owner's desktop app
+// whatever a shell or an agent exported.
+const OP_DROPPED: [&str; 3] = [OP_TOKEN_ENV, "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"];
 
 // What a server child inherits from the current process; every other variable is dropped.
 const SERVER_ENV: [&str; 4] = ["PATH", "HOME", "XDG_RUNTIME_DIR", "LANG"];
@@ -401,7 +404,7 @@ type Lookup = Box<dyn Fn(&str) -> Option<OsString>>;
 
 enum Side {
     // The program is looked up in its `DRYDOCK_*` variable; the child inherits the environment
-    // but what `TOFU_DROPPED` and `GIT_DROPPED` name for tofu and git.
+    // but what `TOFU_DROPPED`, `GIT_DROPPED` and `OP_DROPPED` name for tofu, git and op.
     Mac(Lookup),
     // The program is found on the child's PATH; the child's environment is built.
     Server(Lookup),
@@ -629,6 +632,7 @@ impl Runner {
                 let dropped: &[&str] = match c.program {
                     Program::Tofu => &TOFU_DROPPED,
                     Program::Git => &GIT_DROPPED,
+                    Program::Op => &OP_DROPPED,
                     _ => &[],
                 };
                 for (name, _) in std::env::vars_os() {
