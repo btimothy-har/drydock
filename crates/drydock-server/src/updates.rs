@@ -1,7 +1,7 @@
 //! Ubuntu's daily security updates: the package that installs them, the apt settings that turn
 //! them on, the two timers that start them and the look at the tailnet that follows them, made sure
-//! of on every apply and never left to the image. What cannot be put right is a note, as nothing else of an apply rests on it, and the
-//! next apply tries again.
+//! of on every apply and never left to the image. What cannot be put right is a note, as nothing
+//! else of an apply rests on it, and the next apply tries again.
 
 use std::fs;
 
