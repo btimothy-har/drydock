@@ -562,13 +562,22 @@ fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
 
 // `table` in at most `limit` rows: when it has more, the rows drawn run on from the first that
 // keeps the marked one in view, and a last row counts the rest. `limit` is at least 3.
-pub(super) fn windowed(mut table: Vec<String>, limit: usize) -> Vec<String> {
+fn windowed(table: Vec<String>, limit: usize) -> Vec<String> {
+    let marked_at = table.iter().position(|row| row.starts_with("> "));
+    windowed_to(table, limit, marked_at)
+}
+
+// The same, with the row `last` kept in view.
+pub(super) fn windowed_to(
+    mut table: Vec<String>,
+    limit: usize,
+    last: Option<usize>,
+) -> Vec<String> {
     if table.len() <= limit {
         return table;
     }
     let kept = limit - 1;
-    let marked_at = table.iter().position(|row| row.starts_with("> "));
-    let first = marked_at.map_or(0, |at| at.saturating_sub(kept - 1));
+    let first = last.map_or(0, |at| at.saturating_sub(kept - 1));
     let hidden = table.len() - kept;
     let whereabouts = match first {
         0 => String::new(),

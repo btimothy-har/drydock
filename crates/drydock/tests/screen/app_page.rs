@@ -302,6 +302,58 @@ fn a_long_list_of_environments_keeps_the_mark_the_question_and_the_key_bar_in_vi
 }
 
 #[test]
+fn long_names_in_the_list_wrap_and_the_marked_one_is_whole_in_view() {
+    let name = "drydock production-server-in-frankfurt1 orchard-shop-frontend";
+    let ids: Vec<String> = (10..30)
+        .map(|n| format!("abcdefghijklmnopqrstuvwx{n}"))
+        .collect();
+    let environments: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), name)).collect();
+    let mut screen = without_secrets();
+    screen.key(press('s'));
+    answer(&mut screen, &environments);
+
+    for id in &ids {
+        screen.key(key(KeyCode::Down));
+
+        let drawn = rows(&screen, 80, 24);
+        let marked = drawn.iter().position(|row| row.starts_with("> ")).unwrap();
+        assert_eq!(drawn[marked], format!("> {name}"));
+        assert_eq!(drawn[marked + 1], format!("  ({id})"));
+    }
+}
+
+/// Every word drawn under the header while Down is pressed to the end.
+fn scrolled_through(screen: &mut Screen) -> String {
+    let mut seen = rows(screen, 80, 24)[2..21].to_vec();
+    while rows(screen, 80, 24)[21].contains("more below") {
+        screen.key(key(KeyCode::Down));
+        seen.push(rows(screen, 80, 24)[20].clone());
+    }
+    let words: Vec<String> = (seen.join(" ").split_whitespace())
+        .map(str::to_owned)
+        .collect();
+    words.join(" ")
+}
+
+#[test]
+fn a_long_reason_in_the_list_or_the_token_field_scrolls_to_its_end() {
+    let long = format!("{}end", "word ".repeat(400));
+    let mut list = without_secrets();
+    list.key(press('s'));
+    let read = list.take_app_read().unwrap().read;
+    list.on(Msg::Environments(read, Err(Error::failure(&*long))));
+    let mut field = typed(&token_of(400));
+    field.key(key(KeyCode::Enter));
+    field.on(Msg::TokenKept(Err(Error::failure(&*long))));
+
+    for mut screen in [list, field] {
+        let words = scrolled_through(&mut screen);
+
+        assert!(words.ends_with(&long), "{words}");
+    }
+}
+
+#[test]
 fn a_list_that_could_not_be_read_says_why_and_offers_nothing() {
     let mut screen = without_secrets();
     screen.key(press('s'));
@@ -379,19 +431,7 @@ fn long_names_wrap_and_every_row_can_be_scrolled_to() {
     let name = "the secrets of the shop that sells apples pears and plums, all of its stages";
     let mut screen = opened(home_with(Some("env1"), None));
     answer(&mut screen, &[("env1", name)]);
-    let mut seen = rows(&screen, 80, 24)[2..21].to_vec();
-    let more = |screen: &Screen| rows(screen, 80, 24)[21].contains("more below");
-    assert!(more(&screen));
-
-    while more(&screen) {
-        screen.key(press('j'));
-        seen.push(rows(&screen, 80, 24)[20].clone());
-    }
-
-    let words: Vec<String> = (seen.join(" ").split_whitespace())
-        .map(str::to_owned)
-        .collect();
-    let words = words.join(" ");
+    let words = scrolled_through(&mut screen);
     assert!(
         words.contains(&format!("Choose environments: only \"{name}\"")),
         "{words}"

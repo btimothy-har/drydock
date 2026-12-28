@@ -11,7 +11,7 @@ use drydock_core::types::{AppName, EnvironmentId, ServerName};
 use crate::engine::{Action, EnvironmentChoice};
 use crate::op::environments::{Environment, environment_name};
 
-use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, clipped, right_aligned, rule, windowed};
+use super::draw::{TEXT_WIDTH, broken, chars, right_aligned, rule, windowed_to};
 use super::draw_plan_run::indented;
 use super::local::row;
 use super::plan_run::{Asked, Kept};
@@ -394,7 +394,6 @@ impl Screen {
 
     /// The keys of the bar; `x` is the app row's, on which the mark is held.
     pub(super) fn app_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
-        let total = self.app_body().len();
         let Some((page, row)) = self.opened_app.as_ref().zip(self.app_row()) else {
             return Step::Stay;
         };
@@ -444,13 +443,16 @@ impl Screen {
                 self.home.note = None;
                 self.home_key(code, letter)
             }
-            _ => {
-                if let Some(page) = &mut self.opened_app {
-                    page.scroll.key(code, letter, total);
-                }
-                Step::Stay
-            }
+            _ => self.scroll_app(code, letter),
         }
+    }
+
+    fn scroll_app(&mut self, code: KeyCode, letter: Option<char>) -> Step {
+        let total = self.app_body().len();
+        if let Some(page) = &mut self.opened_app {
+            page.scroll.key(code, letter, total);
+        }
+        Step::Stay
     }
 
     fn app_part(&mut self, part: Part) {
@@ -478,6 +480,9 @@ impl Screen {
             return Step::Stay;
         };
         let mut choices = page.choices();
+        if choices.is_empty() && code != KeyCode::Esc {
+            return self.scroll_app(code, letter);
+        }
         let last = choices.len().saturating_sub(1);
         let part = match (code, letter) {
             (KeyCode::Up, _) | (_, Some('k')) => Part::Choosing {
@@ -532,7 +537,8 @@ impl Screen {
                 field.edited();
                 field.text.push(c);
             }
-            _ => {}
+            // The letters are the token's: only the other keys scroll.
+            _ => return self.scroll_app(code, None),
         }
         Step::Stay
     }
@@ -554,7 +560,8 @@ impl Screen {
             &format!("{} · {}", page.server, page.app),
         );
         let mut rows = vec![rule()];
-        rows.extend(page.scroll.window(self.app_body(), true));
+        let letters = !matches!(page.part, Part::Token(_));
+        rows.extend(page.scroll.window(self.app_body(), letters));
         let bar = match (&page.part, stand(self.app_row()?)) {
             (Part::Seen, Stand::None) => "Esc back   s set up secrets   x remove app   q quit",
             (Part::Seen, Stand::TokenOnly(_)) => {
@@ -656,19 +663,22 @@ fn choosing_rows(page: &AppPage, at: usize) -> Vec<String> {
             "The Environments could not be read: {why}"
         ))),
         Some(Ok(_)) => {
-            let listed = (page.choices().iter().enumerate())
-                .map(|(i, (_, words))| {
-                    let lead = if i == at { ">" } else { " " };
-                    clipped(&format!("{lead} {words}"), BAR_WIDTH)
-                })
-                .collect();
+            let mut listed = Vec::new();
+            // The last row of the marked one, whose name can be longer than a row.
+            let mut last = None;
+            for (i, (_, words)) in page.choices().iter().enumerate() {
+                listed.extend(under(if i == at { "> " } else { "  " }, words));
+                if i == at {
+                    last = Some(listed.len() - 1);
+                }
+            }
             let after = indented(&format!(
                 "{} gets everything that is in the Environment.",
                 page.app
             ));
             // The question and what follows the list stay in view.
             let room = BODY - rows.len() - 1 - after.len();
-            rows.extend(windowed(listed, room));
+            rows.extend(windowed_to(listed, room, last));
             rows.push(String::new());
             rows.extend(after);
         }
