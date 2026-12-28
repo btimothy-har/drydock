@@ -294,9 +294,9 @@ case_packages_cut_in_an_unpack() {
 	inside touch /opt/stick-unpack
 	start_step "$old"
 	wait_for "the unpack" 240 stuck
+	same "the cut finds a package half unpacked" "half-installed 1" "$(package drydock-behind)"
 	cut_off
 	boot
-	same "the cut left a package half unpacked" "half-installed 1" "$(package drydock-behind)"
 	packages_are updated
 }
 
