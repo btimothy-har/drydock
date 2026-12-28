@@ -86,7 +86,7 @@ When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on 
 
 ## How a server is updated
 
-`drydock server update <name>` and `u` on the screen are one action, `Action::Update` (`crates/drydock/src/engine/update.rs`): drydock's own apply, Ubuntu's packages, Tailscale, the toolchain, and what differs from the recipe. `drydock toolchain <server>` and `p` on the server's page switch the toolchain only. `drydock server restart <name>` and `R` on the page are `Action::Restart`, with a yes of its own: nothing else restarts a server.
+`drydock server update <name>` and `u` on the screen are one action, `Action::Update` (`crates/drydock/src/engine/update.rs`): drydock's own apply, Ubuntu's packages, Tailscale, the toolchain, and what differs from the recipe. `drydock toolchain <server>` and `p` on the server's page switch the toolchain only. `drydock server restart <name>` and `R` on the page are `Action::Restart`, with a yes of its own. Nothing else in drydock restarts a server, but Vultr may, for a change of the machine in place, so an update's plan says that before the yes.
 
 Tailscale is the only way into a server, so the server updates its packages and Tailscale by itself, in a systemd unit (`crates/drydock-server/src/update.rs`), and puts the old Tailscale back unless drydock logs in again while the new one runs. Keep that when you change either side: `crates/drydock-server/tests/container/system.sh` cuts it off at each point.
 

@@ -87,7 +87,7 @@ drydock server restart <name> [--dry-run] [--yes] [--json]
 
 Its apps go down for a moment and come back with their secrets. drydock waits until the server answers after its new start. It refuses while the server is updating itself.
 
-drydock never restarts a server without this. The server's page says when one is due, also when Ubuntu's own daily security updates are what needs it.
+drydock restarts a server only when you ask for it here. Vultr may also restart one when `server update` changes the machine's settings there, and that plan says so first. The server's page says when one is due, also when Ubuntu's own daily security updates are what needs it.
 
 ## server destroy
 
