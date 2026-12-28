@@ -23,12 +23,13 @@
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zones-<page>`, `zone-<domain>` and `record-<host>`;
 //! - `zones-asked`: what `curl` writes, one line per ask of the list of zones;
-//! - the knobs of a volume's stack, in `volume`.
+//! - the knobs of a volume's stack, in `volume`, and of the server as a machine, in `system`.
 #![allow(dead_code)]
 
 pub mod destroy;
 mod kill;
 pub mod outputs;
+pub mod system;
 #[path = "../common/vault.rs"]
 pub mod vault;
 pub mod volume;
@@ -140,6 +141,7 @@ fi
 # holds on standard error. admin's `~/.gitconfig` is `server-gitconfig`. Each call is a line of
 # `install-calls`.
 last=; for a in "$@"; do last=$a; done
+case $last in *"drydock-server system"*|*"systemctl reboot"*|*boot_id*) exec sh "$d/ssh-system" "$last" ;; esac
 case $last in
 *".gitconfig"*"cat >"*)
     echo put-gitconfig >>"$d/install-calls"
@@ -183,6 +185,7 @@ case $last in
     # The person changes git's name and email while the server builds.
     [ -e "$d/build-changes-git" ] && cp "$d/build-changes-git" "$d/git-home/.gitconfig"
     : >"$d/built"; exit 0 ;;
+*"drydock-server plan"*) echo '{"version":1,"steps":[],"notes":[],"failed":null}'; exit 0 ;;
 *"drydock-server apply"*)
     cat >>"$d/server-requests"; echo >>"$d/server-requests"
     [ -e "$d/server-offline" ] && exit 255
@@ -230,6 +233,7 @@ case $url in
 */v2/plans*) k=plans ;;
 */v2/instances*) k=instances; [ -e "$d/curl-out.instances" ] || { echo '{"instances":[]}'; exit 0; } ;;
 */services) k=services ;;
+*/recipe/server/pins.json) k=pins ;;
 */toolchain/flake.lock) k=lock; echo read >>"$d/lock-reads" ;;
 https://*/) echo "$*" >>"$d/https-looks"; [ -e "$d/https-vanishes" ] && rm "$0"; exit "$(cat "$d/https-exit" 2>/dev/null || echo 0)" ;;
 */zones?page=*) echo "$url" >>"$d/zones-asked"; p=${url#*page=}; k=zones-${p%%&*} ;;
@@ -463,6 +467,7 @@ impl World {
             ("DRYDOCK_GIT", &fake.git()),
         ]);
         script("tofu-volume", volume::TOFU_VOLUME);
+        script("ssh-system", system::SYSTEM);
         let work = dir.join("work");
         let world = World {
             workdir: Workdir::new(&work),
@@ -480,6 +485,7 @@ impl World {
         world.set("curl-out.devices", ORCHARD_JOINED);
         world.set("devices-before-apply", r#"{"devices":[]}"#);
         world.set("curl-out.lock", &main_lock(MAIN_DATE));
+        world.set("curl-out.pins", &system::pins(system::PINNED, "2026-01-02"));
         world
     }
 
@@ -508,6 +514,8 @@ impl World {
         engine.join_window = Duration::ZERO;
         engine.join_pause = Duration::ZERO;
         engine.volume_pause = Duration::ZERO;
+        engine.update_pause = Duration::ZERO;
+        engine.update_window = Duration::from_secs(60);
         engine
     }
 

@@ -8,6 +8,7 @@ use std::io::Write;
 use crate::{say, tailscale, ubuntu};
 use drydock_core::error::Result;
 use drydock_core::paths::Paths;
+use drydock_core::process::Runner;
 use drydock_core::request::WireVersion;
 use drydock_core::system::{Restart, SystemStatus};
 
@@ -56,12 +57,21 @@ fn restart(paths: &Paths) -> Restart {
     }
 }
 
-pub fn status(paths: &Paths, out: &mut impl Write) -> Result<()> {
+pub fn status(paths: &Paths, runner: &Runner, out: &mut impl Write) -> Result<()> {
+    let (ubuntu, tailscale) = (ubuntu::load_step(paths)?, tailscale::load(paths)?);
+    // Ended last, so it says whether an update is under way.
+    let under_way = tailscale.as_ref().is_some_and(|step| !step.stage.ended());
     let status = SystemStatus {
         version: WireVersion,
         restart: restart(paths),
-        ubuntu: ubuntu::load_step(paths)?,
-        tailscale: tailscale::load(paths)?,
+        unmet: if under_way {
+            Vec::new()
+        } else {
+            ubuntu::unmet(runner)?
+        },
+        tailscale_version: tailscale::version(runner)?,
+        ubuntu,
+        tailscale,
     };
     say(out, &serde_json::to_string(&status)?)
 }

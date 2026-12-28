@@ -137,6 +137,7 @@ case $last in
   *"drydock-server stop-tunnel"*) kind=stop ;;
   *"secrets refresh"*) kind=refresh ;;
   *"secrets.env"*) kind=names ;;
+  *"drydock-server system"*|*"systemctl reboot"*|*boot_id*) kind=system ;;
   *) kind=other ;;
 esac
 echo "ssh $kind" >>"$d/calls"
@@ -184,6 +185,7 @@ stop) echo "tunnel stopped" ;;
 refresh) cat "$d/refresh-says" 2>/dev/null || echo "drydock-secrets: tally: written"
     exit "$(cat "$d/refresh-exit" 2>/dev/null || echo 0)" ;;
 names) cat "$d/secret-names" 2>/dev/null ;;
+system) exec sh "$d/ssh-system" "$last" ;;
 lists) cp "$d/stdin.lists" "$d/server-lists" ;;
 marker)
     if [ -e "$d/server-lists" ]; then f=$d/server-lists; s=file

@@ -11,6 +11,13 @@ use crate::types::TailscaleVersion;
 pub struct SystemStatus {
     pub version: WireVersion,
     pub restart: Restart,
+    /// The installed packages whose dependencies are not met. While there is one, Ubuntu's daily
+    /// security updates install nothing. Not looked at while an update is under way.
+    #[serde(default)]
+    pub unmet: Vec<String>,
+    /// The installed Tailscale; `None` when it is not there as a package.
+    #[serde(default)]
+    pub tailscale_version: Option<String>,
     /// The last update of Ubuntu's packages; `None` before the first.
     #[serde(default)]
     pub ubuntu: Option<UbuntuStep>,

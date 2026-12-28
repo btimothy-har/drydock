@@ -102,6 +102,7 @@ pub fn action(asked: &Asked) -> &'static str {
         Asked::Server(Action::Secrets { .. }) => "load secrets",
         Asked::Server(Action::Destroy { .. }) => "destroy server",
         Asked::Server(Action::Update { .. }) => "update server",
+        Asked::Server(Action::Restart { .. }) => "restart server",
         Asked::Server(Action::Toolchain { .. }) | Asked::Mac(_) => "update toolchain",
         Asked::Volume(VolumeAction::New { .. }) => "new volume",
         Asked::Volume(VolumeAction::Attach { .. }) => "attach volume",

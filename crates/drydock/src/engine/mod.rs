@@ -14,11 +14,13 @@ mod join;
 mod mac;
 mod new_volume;
 mod record;
+mod restart;
 mod secrets;
 mod server_volume;
 mod service;
 mod storage;
 pub(crate) mod toolchain;
+mod update;
 mod volume;
 mod vultr;
 
@@ -40,7 +42,7 @@ use crate::model::{App, ServerFile, ServerLists, Settings};
 use crate::op::{Item, OpClient};
 use crate::server_request::storage_of;
 use crate::store::{ServerRow, Store, Want, Write};
-use crate::tofu::address::{Addresses, describe, first_address, outside};
+use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
 use crate::tofu::{self, Inputs, Mode, SERVER_OWN, Summary, Tofu};
 use crate::toolchain_pin::MainPin;
@@ -96,10 +98,13 @@ pub enum Action {
     },
     /// Takes the machine down and the server's row out of the store; with `purge`, its volume too.
     Destroy { name: ServerName, purge: bool },
-    /// Brings a server drydock made up to date with this drydock's recipe, in place: OpenTofu
-    /// applies what differs in the server's own resources, never the apps' addresses, and a plan
-    /// that would make or replace the machine is refused.
+    /// Brings a server drydock made up to date: drydock's own program and setup there, Ubuntu's
+    /// packages, Tailscale, the toolchain, and in place what differs from this drydock's recipe
+    /// in the server's own resources. The apps' addresses and a change that would make or
+    /// replace the machine are left to a person.
     Update { name: ServerName },
+    /// Restarts the machine of a server drydock made, and waits until it answers again.
+    Restart { name: ServerName },
     /// Switches the toolchain of a server drydock already made; `profiles` and `packages`, when
     /// given, replace the lists kept on the server.
     Toolchain {
@@ -116,9 +121,10 @@ impl Action {
     /// The server the action is about.
     pub fn name(&self) -> &ServerName {
         match self {
-            Action::New { name, .. } | Action::Destroy { name, .. } | Action::Update { name } => {
-                name
-            }
+            Action::New { name, .. }
+            | Action::Destroy { name, .. }
+            | Action::Update { name }
+            | Action::Restart { name } => name,
             Action::AddApp { server, .. }
             | Action::RemoveApp { server, .. }
             | Action::Toolchain { server, .. }
@@ -157,6 +163,11 @@ pub struct Engine<'a> {
     pub service_pause: Duration,
     /// The pause between the reads of Vultr while a destroyed server's volume is freed.
     pub volume_pause: Duration,
+    /// How long a server that updates itself may be out of reach before a run gives up following
+    /// it, and the pause between looks. The server's own waits fit in it: its check of the
+    /// new Tailscale, the wait for a login, and the old version put back.
+    pub update_window: Duration,
+    pub update_pause: Duration,
     // A test's look at the name; none: the request to it with curl.
     service_check: Option<&'a dyn Fn(&str) -> Service>,
     /// The read of main's toolchain pin that the plans and runs of one run of the program share.
@@ -258,6 +269,8 @@ impl<'a> Engine<'a> {
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
             volume_pause: Duration::from_secs(5),
+            update_window: Duration::from_secs(20 * 60),
+            update_pause: Duration::from_secs(5),
             service_check: None,
             main_pin: MainPin::default(),
         }
@@ -291,6 +304,11 @@ impl<'a> Engine<'a> {
     /// What the action would do, read from the store, the accounts and the recipe; nothing is
     /// held when it returns.
     pub fn plan(&self, action: &Action) -> Result<Plan> {
+        self.plan_again(action, None)
+    }
+
+    // The plan, for a first look or, with the rows `shown` then, for the run of it.
+    fn plan_again(&self, action: &Action, shown: Option<&[Step]>) -> Result<Plan> {
         tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
         let p = self.prepare(&lock, action)?;
@@ -298,6 +316,8 @@ impl<'a> Engine<'a> {
             Action::Secrets { server, app } => self.secrets_plan(&p, server, app)?.plan,
             _ if action.is_app() => self.plan_app(&lock, &p, action)?,
             Action::Toolchain { .. } => self.toolchain_plan(&p, action)?.0,
+            Action::Update { .. } => self.update_plan(&lock, &p, action, shown)?,
+            Action::Restart { .. } => self.restart_plan(&p, action)?,
             _ => {
                 let tofu = self.tofu(&lock, &p, action)?;
                 self.build(&lock, &p, &tofu, action, false)?.0
@@ -351,7 +371,7 @@ impl<'a> Engine<'a> {
             });
             return Ok(Ending::Stopped);
         }
-        let now = match self.plan(action) {
+        let now = match self.plan_again(action, Some(rest)) {
             Ok(now) if now.steps == rest => now,
             Ok(_) => {
                 let message = "the plan changed since it was shown; only what an earlier run left was stored: run the same command again";
@@ -390,14 +410,8 @@ impl<'a> Engine<'a> {
             }
             _ if action.is_app() => self.run_app(action, shown, emit, stop),
             Action::Toolchain { .. } => self.run_toolchain(action, shown, emit, stop),
-            // An update with nothing to change has a plan of no steps and nothing to run;
-            // run_steps needs a record row last and must not see an empty plan.
-            Action::Update { .. } if shown.steps.is_empty() => {
-                emit(Event::Finished {
-                    ending: Ending::Done,
-                });
-                Ok(Ending::Done)
-            }
+            Action::Update { .. } => self.run_update(action, shown, emit, stop),
+            Action::Restart { .. } => self.run_restart(action, shown, emit, stop),
             _ => self.run_steps(action, shown, emit, stop),
         }
     }
@@ -624,7 +638,7 @@ impl<'a> Engine<'a> {
                 "server {name} already exists: bring it up to date with drydock server update {name}, change its toolchain with drydock toolchain {name}, or run drydock server destroy {name} to start over"
             )));
         }
-        if matches!(action, Action::Update { .. }) {
+        if matches!(action, Action::Update { .. } | Action::Restart { .. }) {
             match &row {
                 None => {
                     return Err(Error::failure(format!(
@@ -687,9 +701,9 @@ impl<'a> Engine<'a> {
         // A volume left off the machine is taken again when it is the one asked for, and not
         // told of as left behind.
         let volume = volume.filter(|v| chosen.as_ref().is_none_or(|c| !c.is(&v.name)));
-        // The volume the server holds, read before the first write ends the folder; only an
-        // app action sends it.
-        let storage = match action.is_app() {
+        // The volume the server holds, read before the first write ends the folder; an app
+        // action and an update send it.
+        let storage = match action.is_app() || matches!(action, Action::Update { .. }) {
             true => storage_of(
                 state.as_ref().and_then(|s| s.output("instance_id")),
                 &volumes,
@@ -790,7 +804,6 @@ impl<'a> Engine<'a> {
     ) -> Result<(Plan, bool, Option<GitIdentity>)> {
         let name = action.name();
         let destroy = matches!(action, Action::Destroy { .. });
-        let update = matches!(action, Action::Update { .. });
         // A destroy lists the vault for the server's login keys, whatever its record holds.
         let keys = if destroy {
             self.need_op()?.login_keys_of(name)?
@@ -814,34 +827,6 @@ impl<'a> Engine<'a> {
         } else {
             tofu.plan(mode)?
         };
-        // Straight after the plan, for server new's message below is not for an update.
-        if update && changes.machine_made {
-            return Err(Error::failure(format!(
-                "the plan would make or replace the machine of {name}: server update never does; run drydock server destroy {name}, then drydock server new {name}"
-            )));
-        }
-        // The apps' addresses are not applied by an update, so it only says when one differs. An
-        // object that is neither theirs nor the server's own part is one this drydock does not
-        // know: skipping it would leave a drift no command applies.
-        let address = if update {
-            let everything = tofu.plan_everything()?;
-            if let Some(other) = outside(&everything, &SERVER_OWN) {
-                return Err(Error::failure(format!(
-                    "OpenTofu's plan for {name} also changes {}, which is neither the server's own part nor an app's address: nothing was done; server update does not know that object of the recipe, which is a bug of this drydock: report it with this message",
-                    other.addr
-                )));
-            }
-            first_address(&everything).map(|r| describe(&r.addr))
-        } else {
-            None
-        };
-        if changes.is_empty()
-            && let Some(addr) = &address
-        {
-            return Err(Error::failure(format!(
-                "nothing of server {name} itself differs; {addr}, an app's address, does: run the add or the remove of the app it belongs to again"
-            )));
-        }
         if !destroy && held && changes.machine_made {
             // A machine that answered a login is the server's: `server new` never replaces it.
             if p.record.host_key.is_some() {
@@ -853,17 +838,12 @@ impl<'a> Engine<'a> {
         }
         let what = match action {
             Action::Destroy { .. } => "Remove",
-            Action::Update { .. } => "Update",
             _ => "New",
         };
         let title = format!(
             "{what} server {name} ({}, {})",
             p.record.region, p.record.size
         );
-        if update && changes.is_empty() {
-            let steps = Vec::new();
-            return Ok((Plan { title, steps }, false, None));
-        }
         let step = |account, verb, target: String, undo| Step {
             account,
             verb,
@@ -887,23 +867,13 @@ impl<'a> Engine<'a> {
             &changes
         };
         if !own.is_empty() {
-            let verb = match (destroy, update) {
-                (true, _) => Verb::Remove,
-                (_, true) => Verb::Change,
-                _ => own.verb(),
-            };
+            let verb = if destroy { Verb::Remove } else { own.verb() };
             // A server the store holds before this step is not undone by destroying it; a
             // leftover is stored first, so the plan after it words this step as the one before.
             let undo = (!destroy && p.row.is_none() && p.left.is_none())
                 .then(|| format!("drydock server destroy {name}"));
             let target = server_counts(name, own);
-            let mut row = step(Account::Vultr, verb, target, undo);
-            row.footnote = address.map(|addr| {
-                format!(
-                    "{addr}, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
-                )
-            });
-            steps.push(row);
+            steps.push(step(Account::Vultr, verb, target, undo));
         }
         if destroy {
             let machine = format!("{MACHINE}{name}");
@@ -912,7 +882,7 @@ impl<'a> Engine<'a> {
                 let key = format!("{SSH_KEY}{app}");
                 steps.push(step(Account::OnePassword, Verb::Remove, key, None));
             }
-        } else if !update {
+        } else {
             let log_in = if known {
                 format!("{ADMIN_LOGIN} (host key known)")
             } else {
@@ -935,7 +905,7 @@ impl<'a> Engine<'a> {
         steps.extend(attached);
         steps.extend(volume.last);
         let mut git = None;
-        if !destroy && !update {
+        if !destroy {
             let lists = toolchain::listed(&ServerLists::default(), action);
             git = GitIdentity::of(self.runner, &toolchain::switched_profiles(&lists))?;
             steps.extend(git.as_ref().map(|git| git.row(Account::Server)));

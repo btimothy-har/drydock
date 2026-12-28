@@ -18,7 +18,8 @@ pub(super) struct Left {
 
 // The record of the server the action makes: the known one (the folder's when a leftover is
 // stored first, else the row's), which what a person gave may not change, or a new one made of
-// what they gave and the settings' defaults. A destroy's and an update's is the known one. The
+// what they gave and the settings' defaults. A destroy's is the known one, and so is that of an action
+// that logs in to the server, which needs its host key. The
 // record holds no toolchain lists: they are kept on the server. A server not known yet starts
 // marked as being made.
 pub(super) fn record_of(
@@ -30,7 +31,7 @@ pub(super) fn record_of(
         Action::New {
             name, region, size, ..
         } => (name, region, size),
-        Action::Destroy { name, .. } | Action::Update { name } => {
+        Action::Destroy { name, .. } => {
             return known
                 .cloned()
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
@@ -38,7 +39,9 @@ pub(super) fn record_of(
         Action::AddApp { server, .. }
         | Action::RemoveApp { server, .. }
         | Action::Toolchain { server, .. }
-        | Action::Secrets { server, .. } => {
+        | Action::Secrets { server, .. }
+        | Action::Update { name: server }
+        | Action::Restart { name: server } => {
             return known
                 .filter(|record| record.host_key.is_some())
                 .cloned()

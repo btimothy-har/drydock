@@ -149,11 +149,21 @@ case $last in
 esac
 STANDIN
 mv /opt/units /var/lib/drydock/stage/tree/units
+# 1Password: each Environment has one secret, named after it.
+cat >/opt/standins/op <<'STANDIN'
+#!/bin/sh
+[ -n "$OP_SERVICE_ACCOUNT_TOKEN" ] || exit 1
+case "$*" in
+"service-account ratelimit") echo 'account    read_write    1000     0       1000         23 hours from now' ;;
+"environment secret list "*) echo "[{\"name\":\"KEY\",\"value\":\"of-$4\",\"concealed\":true}]" ;;
+*) exit 2 ;;
+esac
+STANDIN
+chmod 0755 /opt/standins/op
 cat >/var/lib/drydock/stage/tree/setup.sh <<'STANDIN'
 #!/bin/sh
 mkdir -p "$HOME/.nix-profile/bin"
-printf '#!/bin/sh\n' >"$HOME/.nix-profile/bin/op"
-chmod +x "$HOME/.nix-profile/bin/op"
+cp /opt/standins/op "$HOME/.nix-profile/bin/op"
 STANDIN
 chmod 0755 /nix/var/nix/profiles/default/bin/nix /var/lib/drydock/stage/tree/setup.sh
 echo 0123456789abcdef0123456789abcdef01234567 >/var/lib/drydock/stage/COMMIT

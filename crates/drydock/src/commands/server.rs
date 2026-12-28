@@ -1,4 +1,4 @@
-//! `drydock server new`, `destroy` and `update`: the engine's plan and run, printed as lines and
+//! `drydock server new`, `destroy`, `update` and `restart`: the engine's plan and run, printed as lines and
 //! asked about once. `drive` does the same for an app's action and a volume's.
 
 use std::fmt::Display;
@@ -12,11 +12,11 @@ use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 use super::ask::{confirm, confirm_name, type_name};
 use super::{interrupt, toolchain};
 use crate::engine::event::{Ending, Event};
-use crate::engine::plan::{Plan, StorageChoice};
+use crate::engine::plan::{Plan, StorageChoice, Verb};
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json", "purge", "standard"],
@@ -61,10 +61,20 @@ pub trait Order {
 
     fn yes(&self) -> Yes<'_>;
 
+    /// What `Yes::Asked` asks.
+    fn question(&self) -> String {
+        "Do this?".to_owned()
+    }
+
     /// A volume the plan deletes besides, whose name is typed as well: `Yes::NameTyped`'s rule.
     fn also_typed<'p>(&self, plan: &'p Plan) -> Option<&'p str> {
         let _ = plan;
         None
+    }
+
+    /// Whether a plan that changes nothing ends there: an update's does.
+    fn may_change_nothing(&self) -> bool {
+        false
     }
 
     /// Whether the engine needs the operator item: this Mac's toolchain reads no account's key.
@@ -92,15 +102,29 @@ impl Order for Action {
         self.name()
     }
 
+    fn may_change_nothing(&self) -> bool {
+        matches!(self, Action::Update { .. })
+    }
+
     fn yes(&self) -> Yes<'_> {
         match self {
             Action::Destroy { name, .. } => Yes::Name(name.as_str()),
             Action::New { .. }
             | Action::Update { .. }
+            | Action::Restart { .. }
             | Action::AddApp { .. }
             | Action::RemoveApp { .. }
             | Action::Toolchain { .. }
             | Action::Secrets { .. } => Yes::Asked,
+        }
+    }
+
+    fn question(&self) -> String {
+        match self {
+            Action::Restart { name } => {
+                format!("Restart {name} now? Its apps go down for a moment.")
+            }
+            _ => "Do this?".to_owned(),
         }
     }
 
@@ -130,7 +154,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
     let purge = parsed.flags.contains("purge");
     let standard = parsed.flags.contains("standard");
     let storage = parsed.values.get("storage");
-    // `destroy` and `update` take none of the options that `new` does.
+    // `destroy`, `update` and `restart` take none of the options that `new` does.
     let only_flags = !standard
         && profiles.is_none()
         && packages.is_none()
@@ -150,6 +174,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
         },
         "destroy" if only_flags => Action::Destroy { name, purge },
         "update" if only_flags && !purge => Action::Update { name },
+        "restart" if only_flags && !purge => Action::Restart { name },
         _ => return Err(Error::usage(USAGE)),
     };
     Ok(Request {
@@ -245,8 +270,8 @@ pub fn plan_lines(plan: &Plan, name: &dyn Display) -> String {
 }
 
 /// Plans and shows the plan (stops there with `--dry-run`), asks once (for a destroy, the
-/// name typed), runs, and prints each event. A plan with no steps is reported as nothing to
-/// change and neither asked about nor run. A run that does not end done is an error.
+/// name typed), runs, and prints each event. An update that changes nothing is reported
+/// as that and neither asked about nor run. A run that does not end done is an error.
 pub fn drive<A: Order>(
     request: &Request<A>,
     runner: &Runner,
@@ -269,16 +294,18 @@ pub fn drive<A: Order>(
         plan_lines(&plan, request.action.subject())
     };
     emit(out, &shown)?;
-    // Any empty plan (only an update makes one) asks nothing; a script reads the plan alone.
-    if plan.steps.is_empty() {
-        let said = format!(
-            "nothing to change: {} is as this drydock's recipe makes it",
-            request.action.subject()
-        );
+    // A plan that changes nothing asks nothing; a script reads the plan alone.
+    if request.action.may_change_nothing() && plan.changes_nothing() {
+        let by_hand = plan.steps.iter().any(|step| step.verb == Verb::ByHand);
+        let said = if by_hand {
+            "nothing drydock can change: what is left is by hand"
+        } else {
+            "nothing to change"
+        };
         return if request.json {
             Ok(())
         } else {
-            emit(out, &said)
+            emit(out, said)
         };
     }
     if request.dry_run {
@@ -287,7 +314,7 @@ pub fn drive<A: Order>(
     // A script reads a `--json` run: nothing is asked of it.
     let asked = terminal && !request.json;
     let confirmed = match request.action.yes() {
-        Yes::Asked => confirm("Do this?", request.yes, asked, input, out)?,
+        Yes::Asked => confirm(&request.action.question(), request.yes, asked, input, out)?,
         Yes::Name(name) => confirm_name(name, request.yes, asked, input, out)?,
         Yes::NameTyped(name) => type_name(name, asked, input, out)?,
     };

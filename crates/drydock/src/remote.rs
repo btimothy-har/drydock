@@ -14,14 +14,16 @@ use std::time::Duration;
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::{EXIT_LOCK_BUSY, EXIT_SECRETS_FAILED, EXIT_WAITING};
 use drydock_core::process::{
-    Output, RemoteCmd, Secret, apply_cmd, build_cmd, fetch_cmd, gitconfig_cmd, plan_cmd, probe_cmd,
-    purge_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, refresh_cmd, secret_names_cmd,
-    stage_cmd, stop_tunnel_cmd, storage_release_cmd, toolchain_cmd, toolchain_marker_cmd,
-    toolchain_read_cmd,
+    Output, RemoteCmd, Secret, apply_cmd, boot_id_cmd, build_cmd, fetch_cmd, gitconfig_cmd,
+    plan_cmd, probe_cmd, purge_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, refresh_cmd,
+    restart_cmd, secret_names_cmd, stage_cmd, stop_tunnel_cmd, storage_release_cmd,
+    system_keep_cmd, system_packages_cmd, system_start_cmd, system_status_cmd, toolchain_cmd,
+    toolchain_marker_cmd, toolchain_read_cmd,
 };
 use drydock_core::request::{Outcome, Request};
+use drydock_core::system::{PackageList, SystemStatus};
 use drydock_core::types::{
-    AppName, CommitSha, DiskSerial, Package, Profile, ServerRelease, Sha256,
+    AppName, CommitSha, DiskSerial, Package, Profile, ServerRelease, Sha256, TailscaleVersion,
 };
 use serde::Deserialize;
 
@@ -36,6 +38,8 @@ pub const UNREACHABLE: &str = "server unreachable";
 // What `ssh` itself exits with when it cannot reach or log in to the host.
 const SSH_FAILED: i32 = 255;
 const STDERR_LINES: usize = 10;
+// How long one look at a server that updates or restarts may take.
+const LOOK: Duration = Duration::from_secs(45);
 // What each line starts with that the server's program says of the secrets.
 const SECRETS_SAYS: &str = "drydock-secrets: ";
 
@@ -235,6 +239,95 @@ impl<'a> Remote<'a> {
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
+    /// What the server says of itself as a machine; `None` when its program is not there or does
+    /// not know the question. An error is a server that did not answer.
+    pub fn system_status(&self) -> Result<Option<SystemStatus>> {
+        let out = self.login.run_within(&system_status_cmd(), LOOK)?;
+        if out.status == SSH_FAILED {
+            return Err(self.ssh_failed(&out));
+        }
+        let status = (out.status == 0)
+            .then(|| serde_json::from_slice::<SystemStatus>(&out.stdout).ok())
+            .flatten();
+        // The server's free text reaches the person's terminal.
+        Ok(status.map(|mut status| {
+            let words = (status.restart.packages.iter_mut())
+                .chain(&mut status.unmet)
+                .chain(&mut status.tailscale_version)
+                .chain(
+                    status
+                        .ubuntu
+                        .iter_mut()
+                        .filter_map(|step| step.why.as_mut()),
+                )
+                .chain(
+                    (status.tailscale.iter_mut())
+                        .flat_map(|step| [step.why.as_mut(), step.from.as_mut()])
+                        .flatten(),
+                );
+            words.for_each(|word| *word = plain(word));
+            status
+        }))
+    }
+
+    /// What an update of Ubuntu's packages would change; it changes nothing.
+    pub fn system_packages(&self) -> Result<PackageList> {
+        let out = self.login.run(&system_packages_cmd())?;
+        self.step(&out, "the server could not list Ubuntu's packages")?;
+        let mut list: PackageList = serde_json::from_slice(&out.stdout)
+            .map_err(|_| Error::failure("the server's answer is not a list of packages"))?;
+        for change in &mut list.packages {
+            for word in [&mut change.name, &mut change.to]
+                .into_iter()
+                .chain(&mut change.from)
+            {
+                *word = plain(word);
+            }
+        }
+        (list.blocked_by.iter_mut().chain(&mut list.stale)).for_each(|word| *word = plain(word));
+        Ok(list)
+    }
+
+    /// Has the server update Ubuntu's packages and move Tailscale to `to` by itself; one that
+    /// already does goes on with that. False when the connection failed, which leaves open whether
+    /// the server heard it: it is safe to ask again.
+    pub fn start_update(&self, to: &TailscaleVersion) -> Result<bool> {
+        let out = self.login.run(&system_start_cmd(to))?;
+        if out.status == SSH_FAILED {
+            return Ok(false);
+        }
+        self.step(&out, "the server could not start its update")
+            .map(|()| true)
+    }
+
+    /// Tells the server that this login was made while Tailscale `running` runs. Gives the
+    /// server's line; the error is what it says of a word it does not take.
+    pub fn keep_tailscale(&self, running: &TailscaleVersion) -> Result<String> {
+        let out = self.login.run_within(&system_keep_cmd(running), LOOK)?;
+        self.step(
+            &out,
+            "the server did not take the word that keeps Tailscale",
+        )?;
+        Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// The id of the machine's running boot.
+    pub fn boot_id(&self) -> Result<String> {
+        let out = self.login.run_within(&boot_id_cmd(), LOOK)?;
+        self.step(&out, "the server did not say which start it runs")?;
+        Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// Restarts the machine, unless another run holds the server's lock. The connection may end
+    /// before the answer, which is no failure: `boot_id` says whether the machine started again.
+    pub fn restart(&self) -> Result<()> {
+        let out = self.login.run(&restart_cmd())?;
+        if out.status == SSH_FAILED {
+            return Ok(());
+        }
+        self.step(&out, "the server could not be restarted")
+    }
+
     /// The marker of the login account's toolchain, the lock of the tree it names, and the
     /// account's lists.
     pub fn read_marker_and_lists(&self) -> Result<MarkerAndLists> {
@@ -315,6 +408,11 @@ impl<'a> Remote<'a> {
         Some((lists, rest))
     }
 
+    /// Whether the server holds the build of the tree this program carries.
+    pub fn is_current(&self) -> Result<bool> {
+        Ok(self.built()?.as_deref() == Some(server_tree::name().as_str()))
+    }
+
     // The server's name: the first label of the host the login goes to.
     fn server(&self) -> &str {
         self.login.host().split('.').next().unwrap_or_default()
@@ -350,11 +448,10 @@ impl<'a> Remote<'a> {
 
     /// Stages and builds the server code, unless the server holds this tree's build.
     pub fn install_if_missing(&self) -> Result<()> {
-        let name = server_tree::name();
-        if self.built()?.as_deref() == Some(name.as_str()) {
+        if self.is_current()? {
             return Ok(());
         }
-        self.install(&name)
+        self.install(&server_tree::name())
     }
 
     fn program(&self, program: RemoteCmd, request: &Request) -> Result<Outcome> {

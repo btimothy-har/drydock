@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use drydock_core::error::{Error, Result};
+use drydock_core::request::{Outcome, Request};
 use drydock_core::types::{ServerName, VolumeName};
 
 use super::secrets::{holds_an_environment, lacks_a_token};
@@ -36,6 +37,20 @@ impl Engine<'_> {
         notes: &mut Vec<String>,
     ) -> Result<()> {
         self.apply_with_volume(name, instance, notes, "storage-grow", "grown")
+    }
+
+    /// The server's apply of all it should hold. The kept tokens of the apps' Environments go with
+    /// it only when the server says that it lacks one.
+    pub(super) fn apply_whole(
+        &self,
+        remote: &Remote,
+        name: &ServerName,
+        request: &mut Request,
+    ) -> Result<Outcome> {
+        if holds_an_environment(request) && lacks_a_token(request, &remote.plan(request)?) {
+            self.add_kept_tokens(name, request)?;
+        }
+        remote.apply(request)
     }
 
     // The server's apply with the volume of `instance`, which fails unless its answer lists
@@ -76,10 +91,7 @@ impl Engine<'_> {
             self.app_window,
         )?;
         let remote = Remote::new(&login);
-        if holds_an_environment(&request) && lacks_a_token(&request, &remote.plan(&request)?) {
-            self.add_kept_tokens(name, &mut request)?;
-        }
-        let outcome = remote.apply(&request)?;
+        let outcome = self.apply_whole(&remote, name, &mut request)?;
         notes.extend(outcome.notes);
         if let Some(failure) = outcome.failed {
             return Err(Error::failure(failure.message));

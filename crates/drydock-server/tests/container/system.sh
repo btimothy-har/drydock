@@ -124,12 +124,49 @@ no_word="drydock did not log in again within"
 case_word() {
 	update_until_it_waits
 	refused "$older" "the server updates it to $new"
+	same "a restart while the server waits finds the lock taken" 99 "$(restart_machine || echo $?)"
 	keep "$new" >/dev/null
 	is updated "$new"
 	same "from which version" "$old" "$(field from)"
 	start_step "$new"
 	wait_for "the second step" 60 stage_is unchanged
 	is unchanged "$new"
+}
+
+# As drydock's own call over ssh: root, under the server's lock.
+restart_machine() { inside flock -n -E 99 /run/drydock-stage.lock systemctl reboot; }
+due() { inside "$tool" system status | jq -c '[.restart.due, .restart.packages]'; }
+as_alpha() {
+	# shellcheck disable=SC2016 # The variables are the inner shell's.
+	inside sh -c 'exec runuser -u app-alpha -- env HOME=/home/app-alpha XDG_RUNTIME_DIR=/run/user/$(id -u app-alpha) "$@"' sh "$@"
+}
+# What the app's service, up since this start, read of its secrets.
+served() { [ "$(as_alpha cat /run/user/"$(inside id -u app-alpha)"/served 2>/dev/null)" = "KEY=of-envalpha" ]; }
+
+case_restart() {
+	apply '{"alpha":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIalphaalphaalphaalphaalphaalphaalphaalpha alpha","port":18080,"private":null,"environment":"envalpha","environment_token":"made-up-token"}}'
+	wait_for "the app's own systemd" 60 as_alpha systemctl --user is-active default.target
+	pod exec -i "$box" tee /etc/systemd/user/web.service >/dev/null <<'UNIT'
+[Unit]
+Description=an app
+[Service]
+ExecStart=sh -c 'until cp /run/drydock/secrets/app-alpha/secrets.env %t/served; do sleep 1; done; exec sleep infinity'
+[Install]
+WantedBy=default.target
+UNIT
+	as_alpha systemctl --user daemon-reload
+	as_alpha systemctl --user enable --now web.service 2>/dev/null
+	wait_for "the app with its secrets" 60 served
+	same "no restart is due" '[false,[]]' "$(due)"
+	# As the packages do that need one.
+	inside sh -c 'echo "*** System restart required ***" >/run/reboot-required; echo libc6 >/run/reboot-required.pkgs'
+	same "the restart is due" '[true,["libc6"]]' "$(due)"
+	restart_machine || true
+	timeout 90 podman wait "$box" >/dev/null || fail "the machine did not go down"
+	boot
+	same "no restart is due after it" '[false,[]]' "$(due)"
+	wait_for "the app with its secrets after the restart" 60 served
+	same "the app's service" active "$(as_alpha systemctl --user is-active web.service)"
 }
 
 # The caller dies at once, and nobody comes back.
@@ -255,9 +292,11 @@ list() { inside runuser -u admin -- "$tool" system packages; }
 apt_files() { inside sh -c 'find /var/lib/apt /var/lib/dpkg /var/cache/apt -type f -exec sha256sum {} + | sort | sha256sum; ls -A /tmp'; }
 settings() { inside sh -c 'set -e; sha256sum /etc/nftables.conf /etc/ssh/sshd_config.d/10-drydock.conf; cat /etc/drydock-behind.conf'; }
 names() { inside dpkg-query --show "--showformat=\${binary:Package}\n" | sort; }
+# apply [<the apps>]
 apply() {
-	local said
-	said=$(pod exec -i "$box" "$tool" apply --stage /var/lib/drydock/stage <<<'{"version":1,"apps":{},"tunnel_token":null,"storage":null}')
+	local said apps='{}'
+	[ $# -eq 0 ] || apps=$1
+	said=$(pod exec -i "$box" "$tool" apply --stage /var/lib/drydock/stage <<<"{\"version\":1,\"apps\":$apps,\"tunnel_token\":null,\"storage\":null}")
 	same "nothing of the apply failed" "null" "$(jq .failed <<<"$said")" "$said"
 }
 packages_are() {
@@ -276,6 +315,7 @@ case_packages_behind() {
 	same "the list names what is behind, from fresh lists" '{"name":"drydock-behind","from":"1","to":"2"} false null' \
 		"$(list | jq -c '(.packages[] | select(.name == "drydock-behind")), .unfinished, .stale' | paste -sd' ' -)"
 	[ "$(list | jq '.packages | length')" -gt 1 ] || fail "none of Ubuntu's own packages is behind"
+	same "root, as whom drydock asks, gets the same list" "$(list)" "$(inside "$tool" system packages)"
 	same "a list changes no file of apt or dpkg and leaves none" "$files" "$(apt_files)"
 	before=$(settings)
 	names=$(names)
@@ -342,6 +382,7 @@ case_packages_in_conflict() {
 
 # unmet_is <status>: with drydock-unmet in this state, an update removes and updates nothing.
 unmet_is() {
+	local before
 	same "the package that lacks something" "$1 1" "$(package drydock-unmet)"
 	same "the list names it" '["drydock-unmet"] []' "$(list | jq -c '.blocked_by, .packages' | paste -sd' ' -)"
 	start_step "$old"
@@ -350,6 +391,10 @@ unmet_is() {
 	same "the end of the packages" "failed no package was updated, for apt would have to remove drydock-unmet, for good or for a moment" \
 		"$(packages_field stage) $(packages_field why)"
 	same "both packages are as they were" "$1 1, installed 1" "$(package drydock-unmet), $(package drydock-behind)"
+	same "the status names it" '["drydock-unmet"]' "$(inside runuser -u admin -- "$tool" system status | jq -c .unmet)"
+	before=$(inside dpkg-query --show)
+	if inside unattended-upgrade >/dev/null 2>&1; then fail "Ubuntu's own daily run ends well"; fi
+	same "Ubuntu's own daily run installs nothing" "$before" "$(inside dpkg-query --show)"
 }
 
 case_packages_unmet() {
@@ -359,6 +404,7 @@ case_packages_unmet() {
 	if inside dpkg -i /opt/unmet.deb >/dev/null 2>&1; then fail "dpkg configures a package that lacks something"; fi
 	unmet_is unpacked
 	inside dpkg --remove drydock-unmet >/dev/null
+	same "the status names none, and the Tailscale there is" "[] $old" "$(inside "$tool" system status | jq -r '"\(.unmet) \(.tailscale_version)"')"
 	start_step "$old"
 	packages_are updated
 }

@@ -134,6 +134,28 @@ struct Installed {
     version: String,
 }
 
+fn installed(runner: &Runner) -> Result<Installed> {
+    let asked = Cmd::new(Program::DpkgQuery).args([
+        "--show",
+        "--showformat=${db:Status-Status} ${Version}",
+        PACKAGE,
+    ]);
+    let output = runner.run(asked)?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    let (status, version) = said.trim().split_once(' ').unwrap_or_default();
+    Ok(Installed {
+        whole: output.status == 0 && status == "installed",
+        version: version.to_owned(),
+    })
+}
+
+/// The installed version; `None` when it is not whole.
+pub(crate) fn version(runner: &Runner) -> Result<Option<String>> {
+    Ok(Some(installed(runner)?)
+        .filter(|now| now.whole)
+        .map(|now| now.version))
+}
+
 /// What became of the new version.
 enum Tried {
     Kept,
@@ -163,7 +185,7 @@ impl Run<'_> {
         }
         match step.stage {
             Stage::Installing => {
-                let installed = self.installed().and_then(|now| {
+                let installed = installed(self.runner).and_then(|now| {
                     if now.whole && now.version == step.to.as_str() {
                         Ok(())
                     } else {
@@ -199,7 +221,7 @@ impl Run<'_> {
     /// version there is now.
     fn prepare(&self, to: &TailscaleVersion) -> Result<(Stage, String)> {
         self.apt.configure()?;
-        let now = self.installed()?;
+        let now = installed(self.runner)?;
         if !now.whole {
             return Err(Error::failure("Tailscale is not installed as a package"));
         }
@@ -335,10 +357,7 @@ impl Run<'_> {
         let _ = fs::remove_file(self.new_package());
         let _ = save(self.paths, &step);
         let from = step.from.clone().unwrap_or_default();
-        while !self
-            .installed()
-            .is_ok_and(|now| now.whole && now.version == from)
-        {
+        while !installed(self.runner).is_ok_and(|now| now.whole && now.version == from) {
             if self.install(&self.old_package()).is_err() {
                 let _ = self.apt.configure();
             }
@@ -362,21 +381,6 @@ impl Run<'_> {
             quiet("dpkg")
                 .args(["--force-confold", "--install"])
                 .arg(package)
-        })
-    }
-
-    fn installed(&self) -> Result<Installed> {
-        let asked = Cmd::new(Program::DpkgQuery).args([
-            "--show",
-            "--showformat=${db:Status-Status} ${Version}",
-            PACKAGE,
-        ]);
-        let output = self.runner.run(asked)?;
-        let said = String::from_utf8_lossy(&output.stdout);
-        let (status, version) = said.trim().split_once(' ').unwrap_or_default();
-        Ok(Installed {
-            whole: output.status == 0 && status == "installed",
-            version: version.to_owned(),
         })
     }
 

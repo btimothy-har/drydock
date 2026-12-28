@@ -288,7 +288,7 @@ pub fn run_phases(
             let version =
                 |word: &str| TailscaleVersion::try_from(word.to_owned()).map_err(Error::usage);
             match words[..] {
-                ["status"] => system::status(paths, out)?,
+                ["status"] => system::status(paths, runner, out)?,
                 ["packages"] => ubuntu::list(paths, runner, out)?,
                 ["check"] => tailnet::check(paths, runner, &update::Waits::from_env()?)?,
                 ["run"] => update::run(paths, runner, &update::Waits::from_env()?)?,

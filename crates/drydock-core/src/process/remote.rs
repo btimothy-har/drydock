@@ -3,6 +3,7 @@
 use crate::paths::{build_script, exit_lock_busy, fetch_script, locked, stage_script};
 use crate::types::{
     AppName, CloudflareHash, CommitSha, DiskSerial, ReleaseVersion, ServerRelease, Sha256,
+    TailscaleVersion,
 };
 
 mod sealed {
@@ -34,7 +35,8 @@ remote_args!(
     CloudflareHash,
     DiskSerial,
     ReleaseVersion,
-    Sha256
+    Sha256,
+    TailscaleVersion
 );
 
 /// The text `ssh` runs on the server: fixed text and `RemoteArg`s only.
@@ -108,6 +110,45 @@ pub fn storage_release_cmd() -> RemoteCmd {
     RemoteCmd::literal(locked!(
         "/var/lib/drydock/stage/result/bin/drydock-server storage-release"
     ))
+}
+
+/// The remote text that prints what the server says of itself as a machine; it takes no lock, so it
+/// answers while an update is under way.
+pub fn system_status_cmd() -> RemoteCmd {
+    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server system status")
+}
+
+/// The remote text that lists what an update of Ubuntu's packages would change, and changes
+/// nothing.
+pub fn system_packages_cmd() -> RemoteCmd {
+    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server system packages")
+}
+
+/// The remote text that, under the server's lock, has the server update Ubuntu's packages and
+/// move Tailscale to `to` by itself; exits `EXIT_LOCK_BUSY` at once when another run holds the lock.
+pub fn system_start_cmd(to: &TailscaleVersion) -> RemoteCmd {
+    RemoteCmd::literal(locked!(
+        "/var/lib/drydock/stage/result/bin/drydock-server system start"
+    ))
+    .arg(to)
+}
+
+/// The remote text that says somebody logged in while Tailscale `running` runs. The update that
+/// waits for this word holds the server's lock, so this takes none.
+pub fn system_keep_cmd(running: &TailscaleVersion) -> RemoteCmd {
+    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server system keep")
+        .arg(running)
+}
+
+/// The remote text that, under the server's lock, restarts the machine; exits `EXIT_LOCK_BUSY` at
+/// once when another run holds the lock.
+pub fn restart_cmd() -> RemoteCmd {
+    RemoteCmd::literal(locked!("systemctl reboot"))
+}
+
+/// The remote text that prints the id of the machine's running boot, another one after each start.
+pub fn boot_id_cmd() -> RemoteCmd {
+    RemoteCmd::literal("cat /proc/sys/kernel/random/boot_id")
 }
 
 /// The remote text that prints the name the stage was made with, when the stage's build is

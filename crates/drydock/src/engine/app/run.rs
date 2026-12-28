@@ -46,7 +46,7 @@ impl<'r> Course<'r> {
         (self.out)(event);
     }
 
-    fn fail(&mut self, step: usize, message: String) {
+    pub(in crate::engine) fn fail(&mut self, step: usize, message: String) {
         self.emit(Event::StepFailed { step, message });
         self.ending = Ending::Failed;
     }
@@ -60,12 +60,22 @@ impl<'r> Course<'r> {
         self.ending == Ending::Done
     }
 
+    /// Whether a stop was asked for, of a run that goes on after a step that failed: such a run
+    /// still ends as failed.
+    pub(in crate::engine) fn stopped(&mut self) -> bool {
+        let stopped = self.ending == Ending::Stopped || (self.stop)();
+        if stopped && self.ending == Ending::Done {
+            self.ending = Ending::Stopped;
+        }
+        stopped
+    }
+
     pub(super) fn go_on(&self) -> bool {
         self.ending == Ending::Done
     }
 
     // Sends the start of `step`, unless the entry write already sent it.
-    fn start(&mut self, step: usize) {
+    pub(in crate::engine) fn start(&mut self, step: usize) {
         if self.started != Some(step) {
             self.started = Some(step);
             self.emit(Event::StepStarted { step });

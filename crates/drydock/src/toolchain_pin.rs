@@ -11,11 +11,12 @@ use drydock_core::error::Result;
 use drydock_core::process::{Cmd, Program, Runner};
 use serde_json::Value;
 
+use crate::tailscale_pin::{self, TailscalePin};
 use crate::toolchain_tree;
 
-// Where main's lock is read.
-const MAIN_LOCK: &str =
-    "https://raw.githubusercontent.com/btimothy-har/drydock/main/toolchain/flake.lock";
+// Where main's files are read.
+const MAIN: &str = "https://raw.githubusercontent.com/btimothy-har/drydock/main/";
+const LOCK: &str = "toolchain/flake.lock";
 
 // How long ago an input must have been committed for a pin to be taken: a day for the agents'
 // faster channel, so they know new models soon, and 3 days for the rest.
@@ -168,36 +169,54 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// One read of main, which a plan and its run share: clones share it (the command line's one
+/// The file at `path` on main; `None` when it could not be read.
+fn read_main(runner: &Runner, path: &str) -> Result<Option<Vec<u8>>> {
+    // `--disable` first: curl reads no ~/.curlrc of the person. No `--location`: a captive
+    // portal's redirect leaves a body that is no pin.
+    let cmd = Cmd::new(Program::Curl)
+        .arg("--disable")
+        .args(["--silent", "--fail", "--proto", "=https"])
+        .args(["--max-time", "20", "--max-filesize", "1000000"])
+        .arg(format!("{MAIN}{path}"));
+    let out = runner.run(cmd)?;
+    Ok((out.status == 0).then_some(out.stdout))
+}
+
+/// One read of each of main's pins, which a plan and its run share: clones share it (the command line's one
 /// engine for its run, the screen's for a plan and the run that follows it).
 /// A read that did not end (cancelled, or curl that cannot start) is not kept.
 #[derive(Clone, Default)]
-pub struct MainPin(Arc<Mutex<Option<Read>>>);
+pub struct MainPin {
+    toolchain: Arc<Mutex<Option<Read>>>,
+    tailscale: Arc<Mutex<Option<TailscalePin>>>,
+}
 
 impl MainPin {
     fn read(&self, runner: &Runner) -> Result<Read> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = (self.toolchain.lock()).unwrap_or_else(PoisonError::into_inner);
         if let Some(read) = &*kept {
             return Ok(read.clone());
         }
-        // `--disable` first: curl reads no ~/.curlrc of the person. No `--location`: a captive
-        // portal's redirect leaves a body that is no lock.
-        let cmd = Cmd::new(Program::Curl)
-            .arg("--disable")
-            .args(["--silent", "--fail", "--proto", "=https"])
-            .args(["--max-time", "20", "--max-filesize", "1000000"])
-            .arg(MAIN_LOCK);
-        let out = runner.run(cmd)?;
-        let read = if out.status != 0 {
-            Read::Unreachable
-        } else {
-            match accept(&out.stdout, toolchain_tree::lock(), now()) {
+        let read = match read_main(runner, LOCK)? {
+            None => Read::Unreachable,
+            Some(lock) => match accept(&lock, toolchain_tree::lock(), now()) {
                 Ok(pin) => Read::Accepted(pin),
                 Err(reason) => Read::Refused(reason),
-            }
+            },
         };
         *kept = Some(read.clone());
         Ok(read)
+    }
+
+    /// The Tailscale a server is moved to.
+    pub(crate) fn tailscale(&self, runner: &Runner) -> Result<TailscalePin> {
+        let mut kept = (self.tailscale.lock()).unwrap_or_else(PoisonError::into_inner);
+        if let Some(pin) = &*kept {
+            return Ok(pin.clone());
+        }
+        let pin = tailscale_pin::choose(read_main(runner, tailscale_pin::PINS)?, now());
+        *kept = Some(pin.clone());
+        Ok(pin)
     }
 
     /// The pin to switch a machine that holds `held` (the lock of its last switch that ended well).

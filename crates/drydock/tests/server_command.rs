@@ -21,7 +21,7 @@ use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
 use engine_rig::{World, orchard, orchard_in, orchard_name, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
@@ -38,6 +38,12 @@ fn words(line: &str) -> Vec<String> {
 
 fn update_orchard() -> Action {
     Action::Update {
+        name: orchard_name(),
+    }
+}
+
+fn restart_orchard() -> Action {
+    Action::Restart {
         name: orchard_name(),
     }
 }
@@ -136,6 +142,9 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("update orchard --size vc2-2c-4gb", USAGE),
         ("update orchard --standard", USAGE),
         ("update orchard --package jq", USAGE),
+        ("restart", USAGE),
+        ("restart orchard --purge", USAGE),
+        ("restart orchard --size vc2-2c-4gb", USAGE),
     ];
     for (line, message) in rows {
         assert_eq!(
@@ -212,6 +221,7 @@ fn the_words_of_a_server_command_make_the_request() {
             (true, true, true),
         ),
         ("update orchard", update_orchard(), (false, false, false)),
+        ("restart orchard", restart_orchard(), (false, false, false)),
     ];
     for (line, action, (dry_run, yes, json)) in rows {
         let wanted = Request {
@@ -400,13 +410,38 @@ fn an_update_with_nothing_to_change_says_so_in_a_plain_run_asks_nothing_and_succ
     assert_eq!(json_done, Ok(()));
     assert_eq!(
         text,
-        "Update server orchard (sgp, vc2-1c-2gb)\nnothing to change: orchard is as this drydock's recipe makes it\n"
+        "Update server orchard (sgp, vc2-1c-2gb)\n\
+         1. orchard check packages: up to date\n\
+         2. orchard check tailscale: 1.900.2 (unchanged)\n\
+         3. orchard check toolchain: base, private · versions from 17 Dec (unchanged)\n\
+         nothing to change\n"
     );
-    assert_eq!(
-        json,
-        "{\"title\":\"Update server orchard (sgp, vc2-1c-2gb)\",\"steps\":[]}\n"
-    );
+    let plan: Plan = serde_json::from_str(&json).expect("the plan alone");
+    assert!(plan.changes_nothing());
     assert_eq!(world.applies(), applies);
+}
+
+#[test]
+fn a_restart_asks_its_own_question_and_a_no_leaves_the_server_running() {
+    let world = World::in_memory();
+    world.go(&|| false);
+    world.set("after-reboot", "new\n");
+
+    let (no, _) = run(&world, "restart orchard", Some("n\n"));
+    let after_no = world.recorded("system-calls");
+    let (yes, done) = run(&world, "restart orchard", Some("y\n"));
+
+    assert_eq!(
+        no,
+        "Restart server orchard\n\
+         1. orchard restart the machine: its apps go down for a moment\n\
+         2. orchard wait answers after its start\n\
+         Restart orchard now? Its apps go down for a moment. [y/N] Nothing was done.\n"
+    );
+    assert_eq!(after_no, "");
+    assert_eq!(done, Ok(()));
+    assert!(yes.ends_with("2/2 done\nfinished: done\n"), "{yes}");
+    assert_eq!(world.recorded("system-calls"), "reboot\n");
 }
 
 #[test]
