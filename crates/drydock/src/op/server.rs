@@ -24,14 +24,11 @@ pub fn login_key_title(server: &ServerName, app: &AppName) -> ItemTitle {
         .expect("a prefixed name is plain text")
 }
 
-// What the title of every kept token of a server starts with.
-fn token_prefix(server: &ServerName) -> String {
-    format!("service account {server} ")
-}
+const TOKEN_PREFIX: &str = "service account ";
 
 /// The item that holds the token of an app's service account, in the vault.
 pub fn token_title(server: &ServerName, app: &AppName) -> ItemTitle {
-    ItemTitle::try_from(format!("{}{app}", token_prefix(server)))
+    ItemTitle::try_from(format!("{TOKEN_PREFIX}{server} {app}"))
         .expect("a prefixed name is plain text")
 }
 
@@ -42,6 +39,31 @@ const ENVIRONMENT: &str = "environment";
 pub struct KeptToken {
     pub environment: EnvironmentId,
     pub token: Secret,
+}
+
+/// Whether `item`, listed or read, holds the token of an app's service account.
+pub fn is_kept_token(item: &Value) -> bool {
+    is_tagged(item) && app_of_token(item).is_some()
+}
+
+/// The app a kept token is for and the Environment it was given for, of the item as it was read;
+/// none for an item that is not as drydock keeps it.
+pub fn kept_for(item: &Value) -> Option<((ServerName, AppName), EnvironmentId)> {
+    Some((app_of_token(item)?, environment_of(item)?))
+}
+
+fn app_of_token(item: &Value) -> Option<(ServerName, AppName)> {
+    let names = item["title"].as_str()?.strip_prefix(TOKEN_PREFIX)?;
+    let (server, app) = names.split_once(' ')?;
+    Some((
+        ServerName::try_from(server.to_owned()).ok()?,
+        AppName::try_from(app.to_owned()).ok()?,
+    ))
+}
+
+fn environment_of(item: &Value) -> Option<EnvironmentId> {
+    let field = (item["fields"].as_array()?.iter()).find(|field| field["label"] == ENVIRONMENT)?;
+    EnvironmentId::try_from(field["value"].as_str()?.to_owned()).ok()
 }
 
 impl OpClient {
@@ -67,10 +89,10 @@ impl OpClient {
     /// items' fields and of their attachments. An item without an Environment's id or a token is
     /// refused by its title.
     pub fn kept_tokens(&self, server: &ServerName) -> Result<BTreeMap<AppName, KeptToken>> {
-        let prefix = token_prefix(server);
         let app_of = |item: &Value| {
-            let app = item["title"].as_str()?.strip_prefix(&prefix)?;
-            AppName::try_from(app.to_owned()).ok()
+            app_of_token(item)
+                .filter(|(of, _)| of == server)
+                .map(|(_, app)| app)
         };
         let listed: Vec<Value> = self
             .list_own_items()?
@@ -90,11 +112,7 @@ impl OpClient {
         for (item, file) in items.iter().zip(files) {
             let Some(app) = app_of(item) else { continue };
             let title = token_title(server, &app);
-            let environment = (item["fields"].as_array().into_iter().flatten())
-                .find(|field| field["label"] == ENVIRONMENT)
-                .and_then(|field| {
-                    EnvironmentId::try_from(field["value"].as_str()?.to_owned()).ok()
-                });
+            let environment = environment_of(item);
             let token = String::from_utf8(file)
                 .ok()
                 .and_then(|text| Secret::token(text).ok());

@@ -13,8 +13,8 @@ use common::{FakeOp, NO_WAIT, stepping, wait};
 use drydock::model::ServerFile;
 use drydock::operator::read_item;
 use drydock::screen::{Home, read_home};
-use drydock::store::{ServerRow, Snapshot, VolumeRow, Want};
-use drydock_core::types::{DeployKey, VolumeName};
+use drydock::store::{ServerRow, Snapshot, StateFile, Store, VolumeRow, Want, Write};
+use drydock_core::types::{DeployKey, EnvironmentId, VolumeName};
 use serde_json::json;
 
 use screen_rig::{
@@ -45,6 +45,7 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
             .collect(),
         volumes: Default::default(),
         cloudflare_item: false,
+        kept_tokens: Default::default(),
     }
 }
 
@@ -398,4 +399,65 @@ fn home_says_whether_the_vault_holds_the_cloudflare_item_from_the_same_two_op_ca
 
     assert_eq!(read_of(true), (2, true));
     assert_eq!(read_of(false), (2, false));
+}
+
+#[test]
+fn home_says_which_environment_each_app_has_and_which_its_kept_token_is_for_from_the_same_two_op_calls()
+ {
+    let fake = FakeOp::new(&[]);
+    let store = vault_store(&fake, vault::VAULT_OP);
+    fill(&store, &[]);
+    let app = |port: u16, environment: Option<&str>| json!({"port": port, "private": "x", "secrets": [], "environment": environment});
+    let record = record(json!({
+        "bare": app(18080, None), "kept": app(18081, Some("env1")), "waits": app(18082, Some("env2")),
+    }));
+    let state = StateFile::parse(br#"{"serial":1,"lineage":"l","resources":[]}"#.to_vec());
+    store
+        .write(Write {
+            server: named("orchard"),
+            record,
+            state: Some(state.unwrap()),
+        })
+        .unwrap();
+    let vault = fake.path().parent().unwrap().join("vault/vault");
+    // The last is of a server there is none of, and one is not as drydock keeps it.
+    for (id, title, field) in [
+        ("t1", "service account orchard kept", "environment\tenv1"),
+        ("t2", "service account orchard waits", "note\tx"),
+        ("t3", "service account harbor kept", "environment\tenv3"),
+    ] {
+        std::fs::create_dir_all(vault.join(id)).unwrap();
+        for (file, text) in [
+            ("title", title),
+            ("category", "Secure Note"),
+            ("tags", "drydock"),
+            ("version", "1"),
+            ("fields", &format!("service account\t{field}")),
+        ] {
+            std::fs::write(vault.join(id).join(file), format!("{text}\n")).unwrap();
+        }
+    }
+    let before = vault_op_calls(&fake);
+
+    let home = Home::read(&store, "drydock").unwrap();
+
+    assert_eq!(vault_op_calls(&fake) - before, 2);
+    let said: Vec<_> = (home.servers[0].apps.iter())
+        .map(|app| {
+            let id = |id: &Option<EnvironmentId>| id.as_ref().map(ToString::to_string);
+            (app.name.as_str(), id(&app.environment), id(&app.token_for))
+        })
+        .collect();
+    let env = |id: &str| Some(id.to_owned());
+    let row = &home.servers[0].apps[0];
+    let private = Some("x.example-tailnet.ts.net".to_owned());
+    assert_eq!((&row.private, &row.public), (&private, &None));
+    assert_eq!(
+        said,
+        [
+            ("bare", None, None),
+            ("kept", env("env1"), env("env1")),
+            ("waits", env("env2"), None),
+        ]
+    );
 }

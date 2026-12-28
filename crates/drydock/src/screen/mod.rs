@@ -5,6 +5,7 @@
 
 mod address_page;
 mod agent;
+mod app_page;
 mod check;
 mod choice_list;
 mod cloudflare_page;
@@ -32,19 +33,24 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
-use drydock_core::types::{DeployKey, Hostname, Port, ServerName, VolumeKind, Zone};
+use drydock_core::types::{
+    AppName, DeployKey, EnvironmentId, Hostname, Port, ServerName, VolumeKind, Zone,
+};
 use ratatui::Frame;
 
 use crate::agent_file::Change;
 use crate::cloudflare::Outcome;
 use crate::engine::event::Event;
 use crate::engine::plan::Plan;
-use crate::engine::{Action, Mac, ThisMac, VolumeAction};
+use crate::engine::{Action, EnvironmentChoice, Mac, ThisMac, VolumeAction};
 use crate::model::Defaults;
+use crate::op::environments::Environment;
 use crate::operator::FirstStart;
 use crate::vendor::{Check, Listed};
 use address_page::AddressPage;
 use agent::Agent;
+use app_page::AppPage;
+pub use app_page::{AppRead, SERVICE_ACCOUNT_LINK};
 pub use check::Toolchain;
 use choice_list::ChoiceList;
 use cloudflare_page::{CloudflarePage, Heard};
@@ -61,8 +67,10 @@ pub use server::ServerLogin;
 use server::ServerPage;
 use volume_form::VolumeForm;
 pub use work::{
-    check_server_action, create_action, create_worker, keep_action, list_action, plan_action,
-    plan_server, read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
+    check_server_action, choose_environment_action, create_action, create_worker, engine_worker,
+    keep_action, keep_token_action, list_action, open_link_action, plan_action, plan_server,
+    read_app_action, read_cloudflare_action, read_server_action, run_action, run_server,
+    unlock_action,
 };
 pub use workers::Workers;
 
@@ -129,8 +137,15 @@ pub struct VolumeRow {
 #[derive(Debug)]
 pub struct AppRow {
     pub name: String,
+    /// The address the list has room for, led by whether it is public or private.
     pub address: String,
+    pub private: Option<String>,
+    pub public: Option<String>,
     pub port: Port,
+    /// The 1Password Environment the record gives the app.
+    pub environment: Option<EnvironmentId>,
+    /// The Environment that 1Password keeps the app's token for; none when it keeps no token.
+    pub token_for: Option<EnvironmentId>,
 }
 
 /// What the workers (unlock, first start, plan, run and pick list) tell the screen.
@@ -186,6 +201,16 @@ pub enum Msg {
     /// check's number (`ServerLogin::read`) and the server it was for; a read that failed is an
     /// offline server.
     ServerChecked(u64, ServerName, Result<Toolchain>),
+    /// The person's 1Password Environments, with the read's number (`AppRead::read`).
+    Environments(u64, Result<Vec<Environment>>),
+    /// The names of the secrets the server has loaded for the app, with the read's number.
+    SecretNames(u64, Result<Vec<String>>),
+    /// How the choice of an app's Environment ended: its id, once the record holds it.
+    EnvironmentChosen(Result<EnvironmentId>),
+    /// Whether 1Password keeps the token that was given for an app.
+    TokenKept(Result<()>),
+    /// Whether the browser was asked to open the link.
+    LinkOpened(Result<()>),
 }
 
 /// What a pick list of the new-server form is read from Vultr for.
@@ -238,6 +263,24 @@ pub enum Step {
     /// The caller reads the toolchain of this server over its admin login, and answers with
     /// exactly one `Msg::ServerRead` for it.
     ReadServer(ServerLogin),
+    /// The caller has the engine give the app this Environment, and answers with exactly one
+    /// `Msg::EnvironmentChosen`.
+    ChooseEnvironment {
+        server: ServerName,
+        app: AppName,
+        choice: EnvironmentChoice,
+    },
+    /// The caller has the engine keep the token of the app's service account, and answers with
+    /// exactly one `Msg::TokenKept`; when it is kept, it then plans `Action::Secrets` for the app
+    /// and answers with exactly one `Msg::Planned`.
+    KeepToken {
+        server: ServerName,
+        app: AppName,
+        token: Secret,
+    },
+    /// The caller opens `SERVICE_ACCOUNT_LINK` in the browser, and answers with exactly one
+    /// `Msg::LinkOpened`.
+    OpenLink,
 }
 
 /// The tab shown: Cloud's page and Local's page are each kept while the other is shown.
@@ -323,6 +366,12 @@ pub struct Screen {
     server_checks: u64,
     /// The logins of the checks `take_checks` has not handed out.
     due: Vec<ServerLogin>,
+    /// The app page open over Cloud's Home, which shows it in place of the list.
+    opened_app: Option<AppPage>,
+    /// How many reads for an app's page were asked; the last one's number is the open page's.
+    app_reads: u64,
+    /// The read `take_app_read` has not handed out.
+    due_app: Option<AppRead>,
 }
 
 impl Screen {
@@ -344,6 +393,9 @@ impl Screen {
             checks: HashMap::new(),
             server_checks: 0,
             due: Vec::new(),
+            opened_app: None,
+            app_reads: 0,
+            due_app: None,
         }
     }
 
@@ -366,7 +418,9 @@ impl Screen {
         let Some(msg) = (self.local_on(msg))
             .and_then(|msg| self.server_on(msg))
             .and_then(|msg| self.check_on(msg))
+            .and_then(|msg| self.app_on(msg))
         else {
+            self.follow_app();
             return;
         };
         match (&mut self.page, msg) {
@@ -451,13 +505,16 @@ impl Screen {
             _ => {}
         }
         self.close_gone();
+        self.follow_app();
     }
 
-    /// What a quit waits for, when a worker is at work: the first start or the Cloudflare worker.
+    /// What a quit waits for, when a worker is at work: the first start, or the
+    /// worker of the Cloudflare page or of an app's page.
     pub fn working(&self) -> Option<&'static str> {
         match &self.page {
             Page::Creating(_) => Some("the first start"),
             Page::Cloudflare(page) => page.working(),
+            Page::Home => self.app_working(),
             _ => None,
         }
     }
@@ -597,6 +654,10 @@ impl Screen {
                 self.open_server(name);
                 Step::Stay
             }
+            (None, Selected::App(server, app)) if code == KeyCode::Enter => {
+                self.open_app(server, app);
+                Step::Stay
+            }
             (Some('a'), Selected::Volume(name)) => {
                 let servers = self.home.servers_without_volume();
                 if let Some(volume) = self.home.unheld(&name)
@@ -635,6 +696,7 @@ impl Screen {
         let shown = self.server_shown();
         let step = self.page_key(key);
         self.close_gone();
+        self.follow_app();
         match step {
             Step::Stay if !shown && self.server_shown() => self.read_server(),
             step => step,
@@ -669,6 +731,9 @@ impl Screen {
         }
         if self.server_shown() {
             return self.server_key(key.code, letter);
+        }
+        if self.app_shown() {
+            return self.app_key(key.code, letter);
         }
         // Tab leaves for Local only where the tabs are drawn; elsewhere it is the page's own key.
         if key.code == KeyCode::Tab && matches!(self.page, Page::Unlock(_) | Page::Home) {

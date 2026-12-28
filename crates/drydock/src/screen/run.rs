@@ -23,9 +23,10 @@ use crate::toolchain_pin::MainPin;
 use crate::workdir::Workdir;
 
 use super::{
-    HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers, check_server_action,
-    create_worker, keep_action, list_action, plan_action, plan_server, read_cloudflare_action,
-    read_server_action, run_action, run_server, unlock_action,
+    AppRead, HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers, check_server_action,
+    choose_environment_action, create_worker, engine_worker, keep_action, keep_token_action,
+    list_action, open_link_action, plan_action, plan_server, read_app_action,
+    read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
 };
 
 const TICK: Duration = Duration::from_millis(100);
@@ -115,6 +116,42 @@ fn start_plan<A: Order + Send + 'static>(
             with_engine(&cancel, &zones, &main_pin, true, item, |engine, _, _| {
                 plan_action(engine, &action, send);
             })
+        });
+    });
+}
+
+// What an app's page asks for besides plans and runs. A quit stops it: whatever it had written by
+// then, the same key on the page goes on from.
+fn start_on_app(
+    workers: &mut Workers,
+    tx: Sender<Msg>,
+    held: HeldItem,
+    refused: fn(Error) -> Msg,
+    work: impl FnOnce(&Engine, &mut dyn FnMut(Msg)) + Send + 'static,
+) {
+    let zones = workers.zones();
+    let main_pin = workers.plan_main_pin();
+    workers.spawn(move |cancel| {
+        let op = client(Some(&cancel));
+        let mut send = |msg| {
+            let _ = tx.send(msg);
+        };
+        engine_worker(&held, &op, refused, &mut send, |item, send| {
+            with_engine(&cancel, &zones, &main_pin, true, item, |engine, _, _| {
+                work(engine, send);
+            })
+        });
+    });
+}
+
+// A quit stops it.
+fn start_read_app(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, read: AppRead) {
+    workers.spawn(move |cancel| {
+        let runner = Runner::mac().with_cancel(&cancel);
+        let op = client(Some(&cancel));
+        let item = || held.get(|| read_item(&op));
+        read_app_action(&runner, &op, item, &read, &mut |msg| {
+            let _ = tx.send(msg);
         });
     });
 }
@@ -321,6 +358,9 @@ pub fn run() -> Result<()> {
         for login in screen.take_checks() {
             start_check_server(&mut workers, tx.clone(), held.clone(), login);
         }
+        if let Some(read) = screen.take_app_read() {
+            start_read_app(&mut workers, tx.clone(), held.clone(), read);
+        }
         terminal
             .draw(|frame| screen.draw(frame))
             .map_err(terminal_failed)?;
@@ -383,6 +423,32 @@ pub fn run() -> Result<()> {
                 }
                 Step::ReadServer(login) => {
                     start_read_server(&mut workers, tx.clone(), held.clone(), login)
+                }
+                Step::ChooseEnvironment {
+                    server,
+                    app,
+                    choice,
+                } => start_on_app(
+                    &mut workers,
+                    tx.clone(),
+                    held.clone(),
+                    |error| Msg::EnvironmentChosen(Err(error)),
+                    move |engine, send| {
+                        choose_environment_action(engine, &server, &app, &choice, send);
+                    },
+                ),
+                Step::KeepToken { server, app, token } => start_on_app(
+                    &mut workers,
+                    tx.clone(),
+                    held.clone(),
+                    |error| Msg::TokenKept(Err(error)),
+                    move |engine, send| keep_token_action(engine, &server, &app, token, send),
+                ),
+                Step::OpenLink => {
+                    let tx = tx.clone();
+                    workers.spawn(move |cancel| {
+                        let _ = tx.send(open_link_action(&Runner::mac().with_cancel(&cancel)));
+                    });
                 }
             }
         }

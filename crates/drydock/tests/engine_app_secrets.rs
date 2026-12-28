@@ -10,9 +10,10 @@ use app_rig::{Apps, Entry, add, app, held_app, notes, only_reads, remove_app, ro
 use drydock::engine::event::Ending;
 use drydock::engine::plan::{Account, Verb};
 use drydock::engine::{Action, EnvironmentChoice};
+use drydock::op::server::KeptToken;
 use drydock_core::error::Error;
 use drydock_core::process::Secret;
-use drydock_core::types::EnvironmentId;
+use drydock_core::types::{EnvironmentId, ServerName};
 use engine_rig::{orchard_name, what_failed};
 use serde_json::{Value, json};
 
@@ -193,6 +194,24 @@ fn a_new_token_takes_the_place_of_the_kept_one_and_of_the_servers() {
     let titles = apps.world.vault_titles();
     assert_eq!(titles.iter().filter(|t| *t == TOKEN_TITLE).count(), 1);
     assert_eq!(apps.world.recorded("server-token"), NEXT_TOKEN);
+}
+
+#[test]
+fn the_token_of_an_app_of_the_same_name_on_another_server_is_never_sent() {
+    let apps = with_a_token();
+    let other = KeptToken {
+        environment: EnvironmentId::try_from("envtally".to_owned()).unwrap(),
+        token: Secret::token(NEXT_TOKEN.to_owned()).unwrap(),
+    };
+    let harbor = ServerName::try_from("harbor".to_owned()).unwrap();
+    let op = apps.world.op_client();
+    op.keep_token(&harbor, &app("tally"), &other).unwrap();
+
+    let went = apps.go(&secrets(), &|| false);
+
+    assert_eq!(went.ending(), Ending::Done);
+    let sent = sent_app(&apps, "apply", "tally");
+    assert_eq!(sent["environment_token"], TOKEN);
 }
 
 #[test]
