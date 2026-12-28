@@ -202,8 +202,7 @@ fn a_package_apt_would_remove_stops_the_update_and_is_named() {
         (&listed["blocked_by"], &listed["packages"]),
         (&serde_json::json!(["owner-tool"]), &serde_json::json!([]))
     );
-    let why =
-        "no package was updated, for apt would have to remove owner-tool, for good or for a moment";
+    let why = "apt could only do it by removing owner-tool, so no package was updated";
     assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
     let left = fs::read_to_string(world.standins.dir.join("packages")).unwrap();
     assert_eq!(left, BEHIND);
@@ -225,7 +224,7 @@ fn a_package_apt_would_take_out_for_a_moment_stops_the_update_too() {
         (&listed["blocked_by"], &listed["packages"]),
         (&serde_json::json!(["tar"]), &serde_json::json!([]))
     );
-    let why = "no package was updated, for apt would have to remove tar, for good or for a moment";
+    let why = "apt could only do it by removing tar, so no package was updated";
     assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
     let left = fs::read_to_string(world.standins.dir.join("packages")).unwrap();
     assert_eq!(left, BEHIND);
@@ -283,7 +282,7 @@ fn a_repair_that_would_remove_another_package_is_not_made_and_names_it() {
 
     update(&world);
 
-    let why = "no package was updated, for the repair of libc6, which was cut off in its unpack, would remove owner-tool";
+    let why = "repairing libc6, which was cut off halfway, would remove owner-tool, so no package was updated";
     assert_eq!(end(&world), (UbuntuStage::Failed, Some(why.to_owned())));
     assert!(there(&world, "half"));
 }

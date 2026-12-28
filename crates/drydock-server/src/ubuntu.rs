@@ -272,7 +272,7 @@ impl Ubuntu<'_> {
         let removed = removed(&simulated);
         if !removed.is_empty() {
             return Err(Error::failure(format!(
-                "no package was updated, for apt would have to remove {}, for good or for a moment",
+                "apt could only do it by removing {}, so no package was updated",
                 removed.join(", ")
             )));
         }
@@ -342,7 +342,7 @@ impl Ubuntu<'_> {
         replaced.retain(|name| !half.contains(&name.as_str()));
         if !replaced.is_empty() {
             return Err(Error::failure(format!(
-                "no package was updated, for the repair of {}, which was cut off in its unpack, would remove {}",
+                "repairing {}, which was cut off halfway, would remove {}, so no package was updated",
                 half.join(", "),
                 replaced.join(", ")
             )));

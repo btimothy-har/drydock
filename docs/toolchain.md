@@ -55,7 +55,7 @@ Every new server gets a toolchain with `base` and `private`. Give it more profil
 drydock server new test1 --profile development --profile desk --package sqlite
 ```
 
-Change them, or bring an older server to this version of drydock, with:
+Change them with `p` on the server's page of the screen, or with the command below. Without a list, it brings the server's toolchain to the newest pinned versions and leaves the rest of the server alone. To bring the whole server up to date, its toolchain too, use [`drydock server update`](commands.md#server-update).
 
 ```sh
 drydock toolchain <server> [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]
@@ -68,7 +68,7 @@ drydock toolchain test1 --profile development
 - `drydock toolchain <server>` reads the lists from the server for every plan. If the server doesn't answer, there is no plan: check it is online, then run again. A server without the file, such as one made by an older drydock, starts from the toolchain it last switched to, or from `base` and `private` if it has none. That never includes `identity`: if the server had it, give it again with the server's other profiles, such as `--profile development --profile identity`, so that drydock goes on setting git's name and email there.
 - 1Password no longer holds a server's lists: drydock ignores the `profiles` and `packages` fields of an older server's item and removes them the next time it writes the item.
 - The plan says what changes: `install` the first time, `change` with the old and new versions, or `check … (unchanged)`, when nothing on the server changes.
-- Neither a newer drydock nor a newer pin touches a server's toolchain until you run `drydock toolchain` for it.
+- Neither a newer drydock nor a newer pin touches a server's toolchain until you run `drydock toolchain` or `drydock server update` for it.
 
 The toolchain goes on the `admin` account only. It uses sudo for one thing, to set up the weekly [clean-up of the Nix store](#cleaning-the-nix-store), and doesn't touch the apps, their accounts or drydock's server program. Building it takes memory and disk space on the server, so a small server takes longest with `development`.
 

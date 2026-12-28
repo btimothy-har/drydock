@@ -100,6 +100,9 @@ pub fn review_bar(review: &Review) -> String {
         (Some(_), None) => match removal_words(&review.asked) {
             Some((_, false)) => "y remove   P delete its data too   n cancel   ? help",
             Some((_, true)) => "y delete its data and key   n cancel   ? help",
+            None if matches!(review.asked, Asked::Server(Action::Restart { .. })) => {
+                "y restart it   n cancel   ? help"
+            }
             None => "y do it   n cancel   ? help",
         }
         .to_owned(),

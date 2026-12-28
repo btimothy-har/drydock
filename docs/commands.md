@@ -45,7 +45,7 @@ A new volume is made in your default region (the one in your `settings` item), s
 
 ## server update
 
-Brings a whole server up to date, in one plan with one yes.
+Brings a whole server up to date, in one plan with one yes. On the screen, `u` on a server does the same.
 
 ```sh
 drydock server update <name> [--dry-run] [--yes] [--json]
@@ -79,13 +79,15 @@ It stops without changing anything if 1Password holds no server of that name (`s
 
 ## server restart
 
-Restarts a server.
+Restarts a server. On the screen, `R` on the server's page does the same.
 
 ```sh
 drydock server restart <name> [--dry-run] [--yes] [--json]
 ```
 
 Its apps go down for a moment and come back with their secrets. drydock waits until the server answers after its new start. It refuses while the server is updating itself.
+
+drydock restarts a server only when you ask for it here. Vultr may also restart one when `server update` changes the machine's settings there, and that plan says so first. The server's page says when one is due, also when Ubuntu's own daily security updates are what needs it.
 
 ## server destroy
 

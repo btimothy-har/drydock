@@ -3,22 +3,24 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use drydock::engine::event::{Ending, Event};
+use drydock::engine::plan::{Account, Plan, Verb};
 use drydock::engine::{Action, Installed};
 use drydock::model::ServerLists;
 use drydock::remote::HeldLists;
-use drydock::screen::{Home, Msg, Screen, Selected, ServerLogin, Step, Toolchain};
+use drydock::screen::{Home, Msg, Screen, Selected, ServerAnswer, ServerLogin, Step, Toolchain};
 use drydock_core::error::Error;
+use drydock_core::system::SystemStatus;
 use drydock_core::types::VolumeKind::Performance;
 use drydock_core::types::{DeployKey, Hostname, Profile, ServerName};
 
 use super::home::{HEADER, app, server, shown, volume};
-use super::new_server::orchard_plan;
+use super::new_server::{orchard_plan, plan_step};
 use super::*;
 
 const PAGE_BAR: &str =
-    "Esc back   a add app   u update toolchain   p profiles   D destroy   q quit";
-// Without the server's lists `u` and `p` do nothing, and the bar does not name them.
-const UNREAD_BAR: &str = "Esc back   a add app   D destroy   q quit";
+    "Esc back   a add app   u update   R restart   p profiles   D destroy   q quit";
+// Without an answer of the server `R` and `p` do nothing, and the bar does not name them.
+const UNREAD_BAR: &str = "Esc back   a add app   u update   D destroy   q quit";
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee";
 const SCROLL_KEYS: &str = "Up/Down or j/k, PgUp/PgDn scroll";
@@ -26,12 +28,14 @@ const SCROLL_KEYS: &str = "Up/Down or j/k, PgUp/PgDn scroll";
 const PINNED: u64 = 1795932000;
 
 /// The page of orchard right after it opened, before the read answered.
-const READING: [&str; 14] = [
+const READING: [&str; 16] = [
     " drydock ─ cloud server                                                 orchard",
     "────────────────────────────────────────────────────────────────────────────────",
     "  MACHINE           sgp · vc2-1c-2gb",
     "  login             ssh admin@orchard",
     "  volume            data1 · 40 GB · performance",
+    "",
+    "  SYSTEM            reading …",
     "",
     "  TOOLCHAIN         reading …",
     "  profiles          reading …",
@@ -101,7 +105,32 @@ fn runtime() -> HeldLists {
 
 // The answer of the `read`th read asked.
 fn answer(read: u64, installed: Option<Installed>, lists: HeldLists) -> Msg {
-    Msg::ServerRead(read, Ok(Toolchain { installed, lists }))
+    let toolchain = Toolchain { installed, lists };
+    let system = Some(status(NOTHING_DUE));
+    Msg::ServerRead(read, Ok(ServerAnswer { toolchain, system }))
+}
+
+const NOTHING_DUE: &str =
+    r#"{"version":1,"restart":{"due":false,"packages":[]},"tailscale_version":"1.106.4"}"#;
+
+// As the server sends it.
+fn status(json: &str) -> SystemStatus {
+    serde_json::from_str(json).unwrap()
+}
+
+// orchard's page once a server with a toolchain answered with this status.
+fn says(json: Option<&str>) -> Screen {
+    let mut screen = opened(orchard());
+    let toolchain = Toolchain {
+        installed: Some(Installed {
+            at: Some("23 Dec 15:27".to_owned()),
+            nixpkgs_date: Some(PINNED),
+        }),
+        lists: runtime(),
+    };
+    let system = json.map(status);
+    screen.on(Msg::ServerRead(1, Ok(ServerAnswer { toolchain, system })));
+    screen
 }
 
 // The answer of the first read asked, of a server with a toolchain given `runtime`.
@@ -155,9 +184,12 @@ fn destroy(step: &Step) -> bool {
         if name.as_str() == "orchard")
 }
 
-fn toolchain(step: &Step) -> bool {
-    matches!(step, Step::PlanServer(Action::Toolchain { server, profiles: None, packages: None })
-        if server.as_str() == "orchard")
+fn update(step: &Step) -> bool {
+    matches!(step, Step::PlanServer(Action::Update { name }) if name.as_str() == "orchard")
+}
+
+fn restart(step: &Step) -> bool {
+    matches!(step, Step::PlanServer(Action::Restart { name }) if name.as_str() == "orchard")
 }
 
 fn done() -> Msg {
@@ -182,7 +214,7 @@ fn the_toolchain_block_says_what_the_read_found() {
     let profiles = "  profiles          base, private, runtime";
     let packages = "  extra packages    none";
     let apps = "  APPS              ADDRESS                               PORT";
-    // (case, what the read answered, rows 6 to 10)
+    // (case, what the read answered, the block's rows and the one after them)
     let table = [
         (
             "installed",
@@ -282,8 +314,185 @@ fn the_toolchain_block_says_what_the_read_found() {
 
         screen.on(read);
 
-        assert_eq!(rows(&screen, 80, 24)[6..11], wanted, "{case}");
+        let shown = rows(&screen, 80, 24);
+        let at = (shown.iter())
+            .position(|row| row.starts_with("  TOOLCHAIN"))
+            .unwrap();
+        assert_eq!(shown[at..at + 5], wanted, "{case}");
     }
+}
+
+const RESTART_DUE: &str = r#"{"version":1,"restart":{"due":true,"packages":["libc6","linux-base","linux-image-7.0.0-10-generic","openssl","systemd"]},"tailscale_version":"1.106.4"}"#;
+const BLOCKED: &str = r#"{"version":1,"restart":{"due":false,"packages":[]},"unmet":["owner-tool"],"tailscale_version":"1.106.4"}"#;
+const BLOCKED_AND_DUE: &str = r#"{"version":1,"restart":{"due":true,"packages":["libc6"]},"unmet":["owner-tool"],"tailscale_version":"1.106.4"}"#;
+const UPDATING: &str = r#"{"version":1,"restart":{"due":true,"packages":["libc6"]},"tailscale_version":"1.106.3","ubuntu":{"stage":"updated","why":null},"tailscale":{"to":"1.106.4","from":"1.106.3","stage":"waiting","why":null}}"#;
+const PUT_BACK: &str = r#"{"version":1,"restart":{"due":false,"packages":[]},"tailscale_version":"1.106.3","ubuntu":{"stage":"unchanged","why":null},"tailscale":{"to":"1.106.4","from":"1.106.3","stage":"restored","why":"drydock did not log in again within 10 minutes"}}"#;
+const FAILED: &str = r#"{"version":1,"restart":{"due":false,"packages":[]},"tailscale_version":"1.106.3","ubuntu":{"stage":"failed","why":"apt could only do it by removing pa, so no package was updated"},"tailscale":{"to":"1.106.4","from":"1.106.3","stage":"failed","why":"Tailscale 1.106.4 could not be downloaded"}}"#;
+
+// Each state of the machine, whole: all of the page's rows and its bar are in view.
+#[test]
+fn the_page_says_what_the_machine_says_of_itself_and_fits_80_by_24_in_every_state() {
+    let blocked = [
+        "  updates           blocked by owner-tool, and so are Ubuntu's daily security",
+        "                    updates: something it needs is missing. Press u to repair",
+        "                    it. If that fails, run on orchard: sudo apt-get remove",
+        "                    owner-tool",
+    ];
+    // (case, what the server says, the block)
+    let table: [(&str, Option<&str>, Vec<&str>); 8] = [
+        (
+            "nothing due",
+            Some(NOTHING_DUE),
+            vec![
+                "  SYSTEM            no restart needed",
+                "  tailscale         1.106.4",
+            ],
+        ),
+        (
+            "a restart due",
+            Some(RESTART_DUE),
+            vec![
+                "  SYSTEM            needs a restart (libc6, linux-base,",
+                "                    linux-image-7.0.0-10-generic and 2 more)",
+                "  tailscale         1.106.4",
+            ],
+        ),
+        (
+            "blocked by a package",
+            Some(BLOCKED),
+            [
+                &[
+                    "  SYSTEM            no restart needed",
+                    "  tailscale         1.106.4",
+                ][..],
+                &blocked,
+            ]
+            .concat(),
+        ),
+        (
+            "blocked by a package and a restart due",
+            Some(BLOCKED_AND_DUE),
+            [
+                &[
+                    "  SYSTEM            needs a restart (libc6)",
+                    "  tailscale         1.106.4",
+                ][..],
+                &blocked,
+            ]
+            .concat(),
+        ),
+        (
+            "an update under way",
+            Some(UPDATING),
+            vec![
+                "  SYSTEM            updating now. Press u to follow it",
+                "  tailscale         1.106.3",
+            ],
+        ),
+        (
+            "the old Tailscale put back",
+            Some(PUT_BACK),
+            vec![
+                "  SYSTEM            no restart needed",
+                "  tailscale         1.106.3. The update to 1.106.4 was undone: drydock did not",
+                "                    log in again within 10 minutes",
+            ],
+        ),
+        (
+            "an update that failed",
+            Some(FAILED),
+            vec![
+                "  SYSTEM            no restart needed",
+                "  tailscale         1.106.3. The update to 1.106.4 failed: it could not be",
+                "                    downloaded",
+                "  updates           the last one failed: apt could only do it by removing pa,",
+                "                    so no package was updated",
+            ],
+        ),
+        (
+            "a server too old to say",
+            None,
+            vec!["  SYSTEM            not known yet. Press u to update this server first"],
+        ),
+    ];
+    let toolchain = [
+        "",
+        "  TOOLCHAIN         installed 23 Dec 15:27",
+        "  profiles          base, private, runtime",
+        "  extra packages    none",
+        "  versions          29 Nov",
+        "",
+    ];
+    for (case, json, block) in table {
+        let screen = says(json);
+
+        let wanted = [&READING[..6], &block, &toolchain, &READING[13..]].concat();
+        let bar = match case {
+            "an update under way" => {
+                "Esc back   a add app   u update   p profiles   D destroy   q quit"
+            }
+            _ => PAGE_BAR,
+        };
+        assert_eq!(text(&screen), page(&wanted, bar), "{case}");
+    }
+}
+
+#[test]
+fn a_server_that_could_not_be_reached_says_so_in_each_block_and_can_be_updated_but_not_restarted() {
+    let mut screen = opened(orchard());
+
+    screen.on(Msg::ServerRead(
+        1,
+        Err(Error::failure("server unreachable")),
+    ));
+
+    let wanted: Vec<String> = (READING.iter())
+        .map(|row| row.replace("reading …", "could not be reached"))
+        .collect();
+    let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    assert_eq!(text(&screen), page(&wanted, UNREAD_BAR));
+    assert!(is_stay(screen.key(press('R'))));
+    assert!(update(&screen.key(press('u'))));
+}
+
+#[test]
+fn a_restart_is_not_asked_of_a_server_that_updates_itself() {
+    let mut screen = says(Some(UPDATING));
+
+    assert!(is_stay(screen.key(press('R'))));
+
+    assert!(update(&screen.key(press('u'))));
+}
+
+#[test]
+fn the_plan_of_a_restart_says_that_the_apps_go_down_and_asks_a_yes_of_its_own() {
+    let mut screen = says(Some(RESTART_DUE));
+    screen.key(press('R'));
+
+    screen.on(Msg::Planned(Ok(Plan {
+        title: "Restart server orchard".to_owned(),
+        steps: vec![
+            plan_step(
+                Account::Server,
+                Verb::Restart,
+                "the machine: its apps go down for a moment",
+                None,
+            ),
+            plan_step(Account::Server, Verb::Wait, "answers after its start", None),
+        ],
+    })));
+
+    let shown = rows(&screen, 80, 24);
+    assert!(
+        (shown.iter())
+            .any(|row| row.contains("restart  the machine: its apps go down for a moment")),
+        "{shown:?}"
+    );
+    assert_eq!(shown[23].trim(), "y restart it   n cancel   ? help");
+    assert!(matches!(
+        screen.key(press('y')),
+        Step::Run(Action::Restart { .. }, _)
+    ));
 }
 
 #[test]
@@ -295,8 +504,8 @@ fn the_page_says_a_missing_volume_and_no_apps() {
     // (case, the Home, the row that differs from the reading page, what it says, the rows above
     // the blank ones)
     let table = [
-        ("no volume", free, 4, "  volume            none", 14),
-        ("no apps", no_apps, 12, "  No apps yet.", 13),
+        ("no volume", free, 4, "  volume            none", 16),
+        ("no apps", no_apps, 14, "  No apps yet.", 15),
     ];
 
     for (case, home, row, says, drawn) in table {
@@ -310,14 +519,14 @@ fn the_page_says_a_missing_volume_and_no_apps() {
 #[test]
 fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
     let mut home = orchard();
-    home.servers[0].apps = (1..=12)
+    home.servers[0].apps = (1..=10)
         .map(|n| app(&format!("a{n:02}"), "public   x.example.test", 18080))
         .collect();
     let mut screen = opened(home);
     let first = rows(&screen, 80, 24);
-    assert_eq!(first[2..12], READING[2..12]);
+    assert_eq!(first[2..14], READING[2..14]);
     assert_eq!(
-        first[12..21].first().map(String::as_str),
+        first[14..21].first().map(String::as_str),
         Some("  a01               public   x.example.test               18080")
     );
     assert_eq!(first[21], format!("  3 more below   {SCROLL_KEYS}"));
@@ -353,17 +562,17 @@ fn a_long_app_list_scrolls_and_says_how_many_rows_are_out_of_sight() {
     }
     assert_eq!(
         rows(&screen, 80, 24)[20],
-        "  a12               public   x.example.test               18080"
+        "  a10               public   x.example.test               18080"
     );
 
-    // A read that leaves no versions row leaves one row fewer: the page still shows its end.
+    // The answer has a row for Tailscale and none for the versions: the page still shows its end.
     screen.on(answer(1, None, HeldLists::Absent));
 
     let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[21], format!("  2 more above   {SCROLL_KEYS}"));
+    assert_eq!(shown[21], format!("  3 more above   {SCROLL_KEYS}"));
     assert_eq!(
         shown[20],
-        "  a12               public   x.example.test               18080"
+        "  a10               public   x.example.test               18080"
     );
 }
 
@@ -378,7 +587,7 @@ fn only_the_answer_to_the_last_read_asked_fills_the_page() {
     assert_eq!(text(&screen), reading_page());
     screen.on(answer(2, None, HeldLists::Absent));
     assert_eq!(
-        rows(&screen, 80, 24)[6],
+        rows(&screen, 80, 24)[9],
         "  TOOLCHAIN         not installed"
     );
 }
@@ -406,8 +615,9 @@ fn with_no_tailnet_the_page_says_it_could_not_be_reached_and_asks_nothing() {
 
     let shown = rows(&screen, 80, 24);
     assert!(is_stay(step));
-    assert_eq!(shown[6], "  TOOLCHAIN         could not be reached");
-    assert_eq!(shown[9], "  versions          could not be reached");
+    assert_eq!(shown[6], "  SYSTEM            could not be reached");
+    assert_eq!(shown[8], "  TOOLCHAIN         could not be reached");
+    assert_eq!(shown[11], "  versions          could not be reached");
 }
 
 #[test]
@@ -429,20 +639,27 @@ fn coming_back_from_a_form_a_plan_or_a_run_reads_the_server_again() {
     let add: fn(&Step) -> bool = |step| matches!(step, Step::ReadCloudflare { fresh: false });
     let esc = Press(key(KeyCode::Esc));
     let planned = || hear(Msg::Planned(Ok(orchard_plan())));
-    let table: [Away; 4] = [
+    let table: [Away; 5] = [
         ("add form", 'a', add, " drydock ─ add app", vec![esc]),
         (
-            "toolchain plan",
+            "update plan",
             'u',
-            toolchain,
-            " drydock ─ update toolchain ─ plan",
+            update,
+            " drydock ─ update server ─ plan",
             vec![planned(), Press(key(KeyCode::Esc))],
         ),
         (
-            "toolchain run",
+            "restart plan",
+            'R',
+            restart,
+            " drydock ─ restart server ─ plan",
+            vec![planned(), Press(key(KeyCode::Esc))],
+        ),
+        (
+            "update run",
             'u',
-            toolchain,
-            " drydock ─ update toolchain ─ plan",
+            update,
+            " drydock ─ update server ─ plan",
             vec![
                 planned(),
                 Press(press('y')),
@@ -484,8 +701,8 @@ fn a_refused_plan_comes_back_to_the_page_with_its_note_and_no_new_read() {
     screen.on(Msg::Planned(Err(Error::failure("boom"))));
 
     let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[..14], read[..14]);
-    assert_eq!(shown[14..16], ["", "  The plan could not be made: boom"]);
+    assert_eq!(shown[..17], read[..17]);
+    assert_eq!(shown[17..19], ["", "  The plan could not be made: boom"]);
 }
 
 #[test]
@@ -498,7 +715,7 @@ fn the_pages_keys_act_on_its_server_after_a_reload_puts_another_before_it() {
 
     let step = screen.key(press('u'));
 
-    assert!(toolchain(&step), "{step:?}");
+    assert!(update(&step), "{step:?}");
 }
 
 #[test]
@@ -610,8 +827,8 @@ fn a_refused_toolchain_plan_from_the_list_comes_back_to_the_page_with_why() {
     screen.on(Msg::Planned(Err(Error::failure("boom"))));
 
     let shown = rows(&screen, 80, 24);
-    assert_eq!(shown[..14], read[..14]);
-    assert_eq!(shown[14..16], ["", "  The plan could not be made: boom"]);
+    assert_eq!(shown[..17], read[..17]);
+    assert_eq!(shown[17..19], ["", "  The plan could not be made: boom"]);
 }
 
 #[test]
@@ -673,23 +890,29 @@ fn once_the_server_is_gone_the_screen_shows_cloud() {
 }
 
 #[test]
-fn p_and_u_do_nothing_and_the_bar_names_them_only_once_the_read_found_lists_it_can_use() {
-    let reading = None;
-    let unreachable = Some(Msg::ServerRead(1, Err(Error::failure("unreachable"))));
-    let invalid = Some(answer(1, None, HeldLists::Invalid("boom".to_owned())));
-    // (case, what the page heard, the bar then)
+fn p_and_shift_r_do_nothing_and_the_bar_names_them_only_once_the_read_found_what_they_act_on() {
+    let unreachable = Msg::ServerRead(1, Err(Error::failure("unreachable")));
+    let invalid = answer(1, None, HeldLists::Invalid("boom".to_owned()));
+    let no_profiles = "Esc back   a add app   u update   R restart   D destroy   q quit";
+    // (case, what the page heard, the bar then, the keys that do nothing)
     let table = [
-        ("reading", reading, UNREAD_BAR),
-        ("unreachable", unreachable, UNREAD_BAR),
-        ("a lists file that is not valid", invalid, UNREAD_BAR),
+        ("reading", None, UNREAD_BAR, vec!['p', 'R']),
+        ("unreachable", Some(unreachable), UNREAD_BAR, vec!['p', 'R']),
+        (
+            "a lists file that is not valid",
+            Some(invalid),
+            no_profiles,
+            vec!['p'],
+        ),
         (
             "lists",
             Some(installed(Some("23 Dec 15:27"), Some(PINNED))),
             PAGE_BAR,
+            vec![],
         ),
     ];
 
-    for (case, heard, bar) in table {
+    for (case, heard, bar, nothing) in table {
         let mut screen = opened(orchard());
         if let Some(msg) = heard {
             screen.on(msg);
@@ -697,11 +920,9 @@ fn p_and_u_do_nothing_and_the_bar_names_them_only_once_the_read_found_lists_it_c
 
         let shown = rows(&screen, 80, 24);
         assert_eq!(shown[23].trim(), bar, "{case}");
-        if bar == UNREAD_BAR {
-            for letter in ['p', 'u'] {
-                assert!(is_stay(screen.key(press(letter))), "{case}: {letter}");
-                assert_eq!(rows(&screen, 80, 24), shown, "{case}: {letter}");
-            }
+        for letter in nothing {
+            assert!(is_stay(screen.key(press(letter))), "{case}: {letter}");
+            assert_eq!(rows(&screen, 80, 24), shown, "{case}: {letter}");
         }
     }
 }

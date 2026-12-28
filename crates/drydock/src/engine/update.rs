@@ -681,7 +681,7 @@ fn packages_row(name: &ServerName, list: &PackageList, status: Option<&SystemSta
         if !others.is_empty() {
             let others = others.join(", ");
             said = format!(
-                "{said}; apt would also have to remove {others}, for good or for a moment, which drydock never does"
+                "{said}; apt could only do it by removing {others} too, which drydock never does"
             );
             blocking = format!("{blocking}, {others}");
         }
@@ -695,7 +695,7 @@ fn packages_row(name: &ServerName, list: &PackageList, status: Option<&SystemSta
         return noted(
             server_row(Verb::ByHand, format!("{PACKAGES}blocked by {names}")),
             format!(
-                "apt would have to remove {names}, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on {name}: on {name}, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again"
+                "apt could only do it by removing {names}, which drydock never does, so no package of Ubuntu's is updated on {name}: on {name}, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again"
             ),
         );
     }

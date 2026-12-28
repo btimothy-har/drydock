@@ -24,26 +24,32 @@ use crate::toolchain_pin::date;
 use crate::vendor::{Listed, Vendors};
 
 use super::{
-    AppRead, Cloudflare, HeldItem, Home, Msg, SERVICE_ACCOUNT_LINK, ServerLogin, Toolchain, Wanted,
-    read_home,
+    AppRead, Cloudflare, HeldItem, Home, Msg, SERVICE_ACCOUNT_LINK, ServerAnswer, ServerLogin,
+    Toolchain, Wanted, read_home,
 };
 
-// How long the read's login holds the admin key: one call.
+// How long the read's login holds the admin key: a call or two.
 const READ_WINDOW: Duration = Duration::from_secs(60);
 
-/// Reads the toolchain of `login`'s server over its admin login, and says when it was installed
-/// in this Mac's time: exactly one `Msg::ServerRead`.
+/// Reads what `login`'s server says of itself as a machine and its toolchain over its admin login,
+/// and says when that was installed in this Mac's time: exactly one `Msg::ServerRead`.
 pub fn read_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
-    Msg::ServerRead(login.read, read_installed(runner, item, login))
+    let read = admin_login(runner, item, login).and_then(|admin| {
+        Ok(ServerAnswer {
+            toolchain: toolchain_of(runner, &admin)?,
+            system: Remote::new(&admin).system_status()?,
+        })
+    });
+    Msg::ServerRead(login.read, read)
 }
 
-/// The same read, as the check of the server's row: exactly one `Msg::ServerChecked`. The server
-/// is online when the login and the read worked.
+/// The read of the toolchain alone, as the check of the server's row: exactly one
+/// `Msg::ServerChecked`. The server is online when the login and the read worked.
 pub fn check_server_action(runner: &Runner, item: &Item, login: &ServerLogin) -> Msg {
     Msg::ServerChecked(
         login.read,
         login.server.clone(),
-        read_installed(runner, item, login),
+        admin_login(runner, item, login).and_then(|admin| toolchain_of(runner, &admin)),
     )
 }
 
@@ -53,16 +59,15 @@ fn admin_login<'a>(runner: &'a Runner, item: &Item, login: &ServerLogin) -> Resu
     Login::start(runner, key, &login.host, host_key, READ_WINDOW)
 }
 
-fn read_installed(runner: &Runner, item: &Item, login: &ServerLogin) -> Result<Toolchain> {
-    admin_login(runner, item, login)
-        .and_then(|admin| Remote::new(&admin).read_toolchain())
-        .map(|found| Toolchain {
-            installed: found.switched.map(|switched| Installed {
-                at: local_time(runner, switched.at.to_string()),
-                nixpkgs_date: switched.lock.as_deref().and_then(date),
-            }),
-            lists: found.lists,
-        })
+fn toolchain_of(runner: &Runner, admin: &Login) -> Result<Toolchain> {
+    let found = Remote::new(admin).read_toolchain()?;
+    Ok(Toolchain {
+        installed: found.switched.map(|switched| Installed {
+            at: local_time(runner, switched.at.to_string()),
+            nixpkgs_date: switched.lock.as_deref().and_then(date),
+        }),
+        lists: found.lists,
+    })
 }
 
 /// The rows of `wanted`, read from Vultr with the operator item's key.

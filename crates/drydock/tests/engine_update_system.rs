@@ -444,7 +444,7 @@ fn a_package_that_blocks_ubuntus_is_named_before_the_yes_with_what_to_do_and_the
             r#"["other"]"#,
             "owner-tool, other",
             format!(
-                "{lacks}; apt would also have to remove other, for good or for a moment, which drydock never does"
+                "{lacks}; apt could only do it by removing other too, which drydock never does"
             ),
         ),
         (
@@ -452,7 +452,7 @@ fn a_package_that_blocks_ubuntus_is_named_before_the_yes_with_what_to_do_and_the
             "[]",
             owner_tool,
             "owner-tool",
-            "apt would have to remove owner-tool, for good or for a moment, which drydock never does, so it updates no package of Ubuntu's on orchard: on orchard, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again".to_owned(),
+            "apt could only do it by removing owner-tool, which drydock never does, so no package of Ubuntu's is updated on orchard: on orchard, look at what sudo apt-get dist-upgrade would do and settle it there, then run this again".to_owned(),
         ),
     ];
     for (case, unmet, blocked_by, named, said) in rows {
