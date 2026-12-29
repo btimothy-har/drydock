@@ -302,6 +302,24 @@ fn a_kill_while_the_new_program_is_written_leaves_the_old_one_and_a_second_run_f
     assert_eq!(rig.folder(), ["drydock"]);
 }
 
+// Shells differ in what `kill -0` says of a word that is no number, so this runs with `/bin/sh`
+// and with the `sh` on the PATH.
+#[test]
+fn a_waiting_file_that_no_process_id_names_is_removed() {
+    for shell in ["/bin/sh", "\"$(command -v sh)\""] {
+        let rig = Rig::new("v0.8.0");
+        rig.standins
+            .script("sh", &SH.replace("exec /bin/sh", &format!("exec {shell}")));
+        for left in [".drydock.new", ".drydock.new.A0f8g5"] {
+            rig.set(&format!("bin/{left}"), "half a program");
+        }
+
+        assert_eq!(rig.update("bin/drydock", "0.7.0"), Ok(()), "{}", rig.said());
+
+        assert_eq!(rig.folder(), ["drydock"], "{shell}");
+    }
+}
+
 // The test's own process stands for the other run: it is one that has not ended.
 #[test]
 fn the_waiting_file_of_a_run_that_is_still_going_is_left_alone() {

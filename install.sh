@@ -80,7 +80,12 @@ mkdir -p "$dest"
 # waits under ends in this run's process id, so two runs at once never touch one file. What
 # a run that has ended left waiting, because it was killed, is removed.
 for left in "$dest"/.drydock.new*; do
-  [ ! -e "$left" ] || kill -0 "${left##*.}" 2>/dev/null || rm -f "$left" || :
+  [ -e "$left" ] || continue
+  # An ending that is not all digits names no run: some shells' `kill -0` accepts such a word.
+  case ${left##*.} in
+    *[!0-9]*) rm -f "$left" || : ;;
+    *) kill -0 "${left##*.}" 2>/dev/null || rm -f "$left" || : ;;
+  esac
 done
 staged=$dest/.drydock.new.$$
 install -m 755 "$tmp/$asset" "$staged" || die "could not write to $dest: nothing was installed"
