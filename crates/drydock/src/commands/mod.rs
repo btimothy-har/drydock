@@ -6,6 +6,7 @@ pub mod ask;
 pub mod interrupt;
 pub mod server;
 pub mod toolchain;
+pub mod update;
 pub mod volume;
 
 use std::fmt::Display;
@@ -51,6 +52,15 @@ pub const COMMANDS: &[Command] = &[
         run: toolchain_command,
     },
     Command {
+        name: "update",
+        run: update_command,
+    },
+    // The other word for it, which the docs and the help leave out.
+    Command {
+        name: "upgrade",
+        run: update_command,
+    },
+    Command {
         name: "--version",
         run: version,
     },
@@ -59,6 +69,18 @@ pub const COMMANDS: &[Command] = &[
 fn version(_: &[String]) -> Result<()> {
     println!("drydock {}", env!("CARGO_PKG_VERSION"));
     Ok(())
+}
+
+fn update_command(args: &[String]) -> Result<()> {
+    update::parse(args)?;
+    let program = std::env::current_exe()
+        .map_err(|e| Error::failure(format!("cannot tell where drydock is: {e}")))?;
+    update::run(
+        crate::server_tree::release().is_some(),
+        &program,
+        env!("CARGO_PKG_VERSION"),
+        &Runner::mac(),
+    )
 }
 
 fn server_command(args: &[String]) -> Result<()> {

@@ -1,6 +1,6 @@
 # Commands
 
-Every command shows its plan, then asks before it changes anything. Answer `y`, or pass `--yes`. A destroy asks you to type a name instead.
+Every command but [`update`](#update) shows its plan, then asks before it changes anything. Answer `y`, or pass `--yes`. A destroy asks you to type a name instead.
 
 | Flag | What it does |
 |---|---|
@@ -8,9 +8,23 @@ Every command shows its plan, then asks before it changes anything. Answer `y`, 
 | `--yes` | answers the question for you. With no terminal and no `--yes`, nothing happens |
 | `--json` | prints the plan, then one JSON line per event. It never asks, so add `--yes` to change anything |
 
-You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version`, `drydock storage list` and `drydock toolchain --local` work without it.
+You need to have done the [first start](setup.md#first-start). Until then these commands stop with "the first start has not been done". `drydock --version`, `drydock update`, `drydock storage list` and `drydock toolchain --local` work without it.
 
 If a run stops or fails, run the same command again. It carries on where it left off. A plain command ends with `finished: done`, `failed` or `stopped`. If drydock can't reach a server, it says `No response from <server>. Check it is online, then run again`.
+
+## update
+
+Replaces drydock on your Mac with the newest release.
+
+```sh
+drydock update
+```
+
+It says which version you have and which is the newest, and changes something only when the newest is newer. It downloads the program, checks it against the release's `SHA256SUMS`, and puts it where the drydock you ran is (through a link, the file the link points to). Until that last move your old program is left as it is, so a lost connection or a stop harms nothing: run it again.
+
+It needs no 1Password, no server and no setup. If it can't write to the folder drydock is in, it says so. A drydock built from a clone isn't replaced: update the clone with `git pull` and build it again.
+
+It updates your Mac only. Your servers get what is new with [`drydock server update <name>`](#server-update).
 
 ## server new
 
