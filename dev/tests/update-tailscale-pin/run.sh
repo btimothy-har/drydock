@@ -77,20 +77,22 @@ check "an older version is never taken" 0 "there is no newer version to take"
 
 setup
 apt_both "$pinned" "$newer"
-check "apt and GitHub disagreeing, with nothing else to take, fails" 1 \
+check "a version apt has and GitHub has no release of fails" 1 \
   "Tailscale stays at $pinned: Tailscale's apt repository has $newer, but GitHub has no release v$newer"
 
 setup
 apt_both "$pinned" "$newer" "$newest"
 release "$newer" 8
-check "a version without a release does not keep an older one back" 0 "to $newer" "$newer" 8
+check "it fails with an older version there to take, too" 1 "GitHub has no release v$newest"
 
 setup
 apt_both "$pinned" "$newer"
 touch "$dir/gh-error"
 check "an answer from GitHub that is no 404 fails" 1 "GitHub could not say"
 
-for answer in 'not json' '{}' "{\"tag_name\":\"v$newer\",\"draft\":false,\"prerelease\":false,\"published_at\":\"0\"}"; do
+# answer <published_at>: a release of $newer that is well formed but for it.
+answer() { jq -nc --arg tag "v$newer" --arg at "$1" '{tag_name: $tag, draft: false, prerelease: false, published_at: $at}'; }
+for answer in 'not json' '{}' "$(answer 0)" "$(answer 2026-13-45T00:00:00Z)" "$(answer 2026-02-30T00:00:00Z)"; do
   setup
   apt_both "$pinned" "$newer"
   echo "$answer" >"$dir/release-v$newer.json"

@@ -63,7 +63,8 @@ release_of() {
     esac
   fi
   jq -er --arg tag "v$1" 'select(.tag_name == $tag and (.draft | type) == "boolean" and (.prerelease | type) == "boolean"
-      and (.published_at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")))
+      and (.published_at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+      and (.published_at | . == (fromdateiso8601 | todateiso8601)))
     | .published_at[0:10] + " " + (if .draft or .prerelease then "unstable" else "stable" end)' <<<"$out" ||
     fail "GitHub's answer for release v$1 of Tailscale names no such release with its date"
 }

@@ -2,6 +2,8 @@
 # What the tests of dev/update-tailscale-pin.sh and dev/check-tailscale-update.sh share: a scratch
 # root holding copies of the real pins, vendor.rs and the scripts, and stand-ins for gh and curl.
 # Sourced with $repo and $dir set. Every version is counted from the one the real pins have.
+# The test that sources it sets those two and reads what is set here.
+# shellcheck disable=SC2034,SC2154
 
 # gh answers a release from release-<tag>.json, and 404 when there is none; a gh-error file makes
 # every answer a failure that is no 404.

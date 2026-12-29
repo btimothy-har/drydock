@@ -50,6 +50,8 @@ dev/tests/install/run.sh                      # install.sh against a fake releas
 dev/tests/check-flake-age/run.sh
 dev/tests/check-pin-update/run.sh
 dev/tests/update-flake-lock/run.sh
+dev/tests/update-tailscale-pin/run.sh          # against stand-in gh and curl
+dev/tests/check-tailscale-update/run.sh
 dev/tests/toolchain/run.sh                    # toolchain.sh against stand-in nix, nix-store, uname and sudo
 dev/tests/toolchain/store-clean-up.sh         # the weekly clean-up of a Mac's Nix store against stand-in Nix programs
 dev/tests/toolchain/server-store-clean-up.sh  # the same for a server's
@@ -95,7 +97,7 @@ When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on 
 
 ## The pinned Tailscale version
 
-`dev/update-tailscale-pin.sh` moves `tailscale_package` in `recipe/server/pins.json` to the newest stable version that is at least 5 days old and is in Tailscale's apt repository for the Ubuntu release drydock's servers run (`VULTR_OS` in `crates/drydock/src/vendor.rs`), for amd64 and arm64. The apt index says what a server can install, the GitHub release when the version came out. It never moves to an older version. It fails when an answer can't be used, and when nothing moves although apt has a newer version that GitHub has no release of. `dev/check-tailscale-update.sh` then fails the run unless the only change is that pin's version, release date and source, and all of the above holds of the new version. A new Ubuntu release in `VULTR_OS` needs its codename in `dev/tailscale-pin-lib.sh`.
+`dev/update-tailscale-pin.sh` moves `tailscale_package` in `recipe/server/pins.json` to the newest stable version that is at least 5 days old and is in Tailscale's apt repository for the Ubuntu release drydock's servers run (`VULTR_OS` in `crates/drydock/src/vendor.rs`), for amd64 and arm64. The apt index says what a server can install, the GitHub release when the version came out. It never moves to an older version. It fails when an answer can't be used, and when apt has a newer version that GitHub has no release of. `dev/check-tailscale-update.sh` then fails the run unless the only change is that pin's version, release date and source, and all of the above holds of the new version. A new Ubuntu release in `VULTR_OS` needs its codename in `dev/tailscale-pin-lib.sh`.
 
 ## How a server is updated
 

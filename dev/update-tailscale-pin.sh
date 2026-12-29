@@ -3,7 +3,7 @@
 # 5 days old and is in Tailscale's apt repository for the Ubuntu release drydock's servers run, for
 # amd64 and arm64. The apt index says what a server can install, the GitHub release when it came
 # out. It never moves to an older version. It fails, and leaves the file alone, when an answer
-# cannot be used, or when nothing moves and apt has a newer version that GitHub has no release of.
+# cannot be used, or when apt has a newer version that GitHub has no release of.
 # Needs jq, gh and curl; GH and CURL replace those two (the tests use that).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,16 +24,11 @@ done
 candidates=$(grep -xF -f <(echo "$arm64") <<<"$amd64" |
   jq -R . | jq -rs 'unique_by(split(".") | map(tonumber)) | reverse | .[]')
 
-unknown=
 while read -r version; do
   newer "$version" "$current" || break
   code=0
   release=$(release_of "$version") || code=$?
-  if [ "$code" = 4 ]; then
-    unknown="Tailscale's apt repository has $version, but GitHub has no release v$version"
-    echo "$unknown" >&2
-    continue
-  fi
+  [ "$code" != 4 ] || fail "Tailscale stays at $current: Tailscale's apt repository has $version, but GitHub has no release v$version"
   [ "$code" = 0 ] || exit "$code"
   read -r day kind <<<"$release"
   if [ "$kind" != stable ]; then
@@ -50,5 +45,4 @@ while read -r version; do
   fi
 done <<<"$candidates"
 
-[ -z "$unknown" ] || fail "Tailscale stays at $current: $unknown"
 echo "Tailscale stays at $current: there is no newer version to take"
