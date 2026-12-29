@@ -77,10 +77,12 @@ got=$(shasum -a 256 "$tmp/$asset" | awk '{ print $1 }')
 
 mkdir -p "$dest"
 # Moved into place whole, so a program that is running is never half replaced. The name it
-# waits under is its own, so two runs at once never write one file. What a run that was killed
-# left waiting is removed first.
-rm -f "$dest"/.drydock.new* 2>/dev/null || :
-staged=$(mktemp "$dest/.drydock.new.XXXXXX") || die "could not write to $dest: nothing was installed"
+# waits under ends in this run's process id, so two runs at once never touch one file. What
+# a run that has ended left waiting, because it was killed, is removed.
+for left in "$dest"/.drydock.new*; do
+  [ ! -e "$left" ] || kill -0 "${left##*.}" 2>/dev/null || rm -f "$left" || :
+done
+staged=$dest/.drydock.new.$$
 install -m 755 "$tmp/$asset" "$staged" || die "could not write to $dest: nothing was installed"
 mv -f "$staged" "$program" || die "could not replace $program: nothing was installed"
 

@@ -302,6 +302,19 @@ fn a_kill_while_the_new_program_is_written_leaves_the_old_one_and_a_second_run_f
     assert_eq!(rig.folder(), ["drydock"]);
 }
 
+// The test's own process stands for the other run: it is one that has not ended.
+#[test]
+fn the_waiting_file_of_a_run_that_is_still_going_is_left_alone() {
+    let rig = Rig::new("v0.8.0");
+    let other = format!(".drydock.new.{}", std::process::id());
+    rig.set(&format!("bin/{other}"), "half of another run's download");
+
+    assert_eq!(rig.update("bin/drydock", "0.7.0"), Ok(()), "{}", rig.said());
+
+    rig.assert_updated();
+    assert_eq!(rig.folder(), [other.as_str(), "drydock"]);
+}
+
 #[test]
 fn a_build_from_a_clone_is_left_alone_and_says_how_to_update_it() {
     let rig = Rig::new("v0.8.0");
