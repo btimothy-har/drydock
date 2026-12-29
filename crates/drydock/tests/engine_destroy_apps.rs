@@ -103,6 +103,24 @@ fn a_destroy_deletes_the_login_keys_drydock_made_for_the_server_and_no_other_ite
 }
 
 #[test]
+fn a_destroy_deletes_the_ssh_key_item_and_the_old_note_of_an_app() {
+    let world = with_apps();
+    world.put_ssh_key("login key orchard lantern");
+    let before = world.vault_titles().len();
+
+    let ran = world.destroy_with(&world.engine(), &|| false);
+
+    assert_eq!(story(&ran.events), WITH_KEY_DONE);
+    // The two of `lantern`, and the server's own item.
+    assert_eq!(world.vault_titles().len(), before - 3);
+    assert!(
+        !world
+            .vault_titles()
+            .contains(&"login key orchard lantern".to_owned())
+    );
+}
+
+#[test]
 fn a_destroy_whose_apply_failed_deletes_no_login_key() {
     let world = with_apps();
     world.set("apply-fails", "the vendor said no");

@@ -57,8 +57,8 @@ pub const LEFT_ALONE: &str = "left alone: app-tally is an account the server has
 // The vault stand-in (`op-vault`, the engine rig's stand-in under another name) behind the log of its calls and the
 // faults a test arms. A failed `create` still makes its item, as `op` does when its answer is
 // lost; the other kinds fail instead of acting. The stand-in reads ids from standard input
-// only, so `item get <title>`, which the key lookup uses as the real `op` takes it, is turned
-// into the id of the one item of that title.
+// only, so `item get` of an id or a title, as the real `op` takes it, is turned into the id of the one
+// item it names.
 const OP: &str = r#"#!/bin/sh
 d=${0%/*}
 case "$1 $2" in
@@ -100,7 +100,7 @@ if [ "$kind" = env-create ]; then
 fi
 if [ "$kind" = get ] && [ "$3" != - ]; then
     ids=$(for dir in "$d"/vault/*/; do
-        [ "$(cat "$dir/title" 2>/dev/null)" = "$3" ] && basename "$dir"
+        if [ "$(cat "$dir/title" 2>/dev/null)" = "$3" ] || [ "$(basename "$dir")" = "$3" ]; then basename "$dir"; fi
     done)
     # A lookup that is answered here never reaches the stand-in, which counts the calls, so the
     # call is counted here as the real `op` has had it.
@@ -171,6 +171,14 @@ plan|apply)
         [ -z "$held" ] || [ -z "$token" ] || [ "$held" = "$token" ] || did=changed
         [ -z "$did" ] || steps="$steps${steps:+,}{\"step\":\"app-token\",\"app\":\"tally\",\"did\":\"$did\"}"
         [ "$kind" = plan ] || [ -z "$token" ] || [ -e "$d/server-fails" ] || printf %s "$token" >"$d/server-token"
+    fi
+    # The login key of `tally`, for a server that a test gave one.
+    if [ -e "$d/server-key" ]; then
+        key=$(sed -n 's/.*"tally":{"login_key":"\([^"]*\)".*/\1/p' "$d/stdin.$kind")
+        if [ -n "$key" ] && [ "$key" != "$(cat "$d/server-key")" ]; then
+            steps="$steps${steps:+,}{\"step\":\"key\",\"app\":\"tally\",\"did\":\"changed\"}"
+            [ "$kind" = plan ] || [ -e "$d/server-fails" ] || printf %s "$key" >"$d/server-key"
+        fi
     fi
     if [ "$kind" = apply ] && [ -e "$d/server-fails" ]; then
         printf '{"version":1,"steps":[],"notes":[],"failed":{"step":"%s","app":"tally","message":"useradd failed"}}\n' "$(cat "$d/server-fails")"
@@ -562,6 +570,56 @@ impl Apps {
         apps
     }
 
+    /// `orchard` with `tally` as drydock 0.7.0 left it: its pair in a note, and the public half in
+    /// the record and on the server, which says from now on when a request brings another.
+    pub fn with_an_old_note() -> Apps {
+        let apps = Apps::holding(|record| {
+            record
+                .apps
+                .insert(app("tally"), held_app(18080, Some("tally"), true));
+        });
+        apps.world.set("user", "active\n");
+        apps.put_old_note();
+        let key = apps.entry().unwrap().login_key.unwrap();
+        apps.world.set("server-key", key.as_str());
+        apps
+    }
+
+    /// The note with the login key that the record has for `tally`.
+    pub fn put_old_note(&self) {
+        let key = self.entry().unwrap().login_key.unwrap();
+        self.world
+            .put_note(KEY_TITLE, &format!("login key.public key[text]={key}"));
+    }
+
+    /// The items titled `KEY_TITLE`: the category and the public half of each, sorted.
+    pub fn key_items(&self) -> Vec<(String, String)> {
+        let mut items: Vec<_> = fs::read_dir(self.dir.join("vault"))
+            .unwrap()
+            .map(|item| item.unwrap().path())
+            .filter(|path| {
+                fs::read_to_string(path.join("title"))
+                    .is_ok_and(|title| title.trim_end() == KEY_TITLE)
+            })
+            .map(|path| {
+                let read = |file: &str| fs::read_to_string(path.join(file)).unwrap();
+                let public = read("fields")
+                    .lines()
+                    .find_map(|line| line.split_once("public key\t"))
+                    .map(|(_, key)| key.to_owned())
+                    .unwrap_or_default();
+                (read("category").trim_end().to_owned(), public)
+            })
+            .collect();
+        items.sort();
+        items
+    }
+
+    /// The login key of `tally` that the server holds.
+    pub fn server_key(&self) -> String {
+        self.world.recorded("server-key")
+    }
+
     /// `orchard` with no entry of `tally` while 1Password still holds its key item.
     pub fn holding_only_the_key_item() -> Apps {
         let apps = Apps::new();
@@ -705,7 +763,7 @@ impl Apps {
 
     fn arm(&self, fault: &Fault) {
         let (kind, skip) = match fault {
-            Fault::Lookup => ("get", 1),
+            Fault::Lookup => ("list", 1),
             Fault::KeyItemAnswerLost => ("create", 0),
             Fault::EntryWrite => ("edit", 0),
             Fault::KeyWrite => ("edit", 1),
@@ -764,6 +822,30 @@ impl Apps {
         }
     }
 
+    /// `action` planned, then run to its end with `knob` set, which is unset after it.
+    pub fn go_with_knob(&self, action: &Action, knob: &str, value: &str) -> Went {
+        let engine = self.engine();
+        let plan = engine.plan(action).unwrap();
+        self.world.set(knob, value);
+        let mark = self.calls().len();
+        let counted = self.world.op_calls();
+        let mut events = Vec::new();
+        let ended = engine.run(action, &plan, &mut |event| events.push(event), &|| false);
+        let _ = fs::remove_file(self.dir.join(knob));
+        Went {
+            plan,
+            events,
+            ended,
+            calls: self.calls_after(mark),
+            op_calls: self.world.op_calls() - counted,
+        }
+    }
+
+    /// How many pairs 1Password was asked to make so far.
+    pub fn creates_of_ssh_keys(&self) -> usize {
+        self.every_argument().matches("--ssh-generate-key").count()
+    }
+
     /// `action` run to its end.
     pub fn add(&self, action: &Action) -> Went {
         self.go(action, &|| false)
@@ -820,15 +902,22 @@ impl Apps {
             .count()
     }
 
-    /// A file of the item the vault stand-in holds as `KEY_TITLE`: `tags`, `state` (the private
-    /// half), `fields`.
+    /// A file of the item the vault stand-in holds as `KEY_TITLE`: `tags`, `category`, `fields`.
     pub fn key_item(&self, file: &str) -> String {
+        fs::read_to_string(self.key_folder().join(file)).unwrap()
+    }
+
+    pub fn key_item_has(&self, file: &str) -> bool {
+        self.key_folder().join(file).exists()
+    }
+
+    fn key_folder(&self) -> PathBuf {
         for item in fs::read_dir(self.dir.join("vault")).unwrap() {
             let path = item.unwrap().path();
             let titled = fs::read_to_string(path.join("title"))
                 .is_ok_and(|title| title.trim_end() == KEY_TITLE);
             if titled {
-                return fs::read_to_string(path.join(file)).unwrap();
+                return path;
             }
         }
         panic!("the vault holds no item titled {KEY_TITLE}");

@@ -204,11 +204,11 @@ fn a_first_apply_writes_a_root_owned_key_file_with_restrict_and_the_key_for_each
 
     assert_eq!(
         read(&world, "etc/ssh/drydock-keys/app-alpha"),
-        format!("restrict {KEY_A}\n")
+        format!("restrict,pty {KEY_A}\n")
     );
     assert_eq!(
         read(&world, "etc/ssh/drydock-keys/app-hearth"),
-        format!("restrict {KEY_H}\n")
+        format!("restrict,pty {KEY_H}\n")
     );
     assert_eq!(mode(&world, "etc/ssh/drydock-keys/app-alpha"), 0o644);
 }
@@ -223,6 +223,10 @@ fn a_first_apply_writes_the_sshd_drop_in_the_tmpfiles_file_and_the_tools_files()
          Match User app-*\n\
          \tAuthorizedKeysFile /etc/ssh/drydock-keys/%u\n\
          \tSetEnv PATH=/nix/var/nix/profiles/drydock-app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin\n"
+    );
+    assert_eq!(
+        read(&world, "etc/ssh/sshd_config.d/05-drydock-tries.conf"),
+        "MaxAuthTries 100\n"
     );
     assert_eq!(
         read(&world, "etc/tmpfiles.d/drydock.conf"),
@@ -582,7 +586,7 @@ fn an_account_drydock_has_no_record_of_is_named_and_left_alone() {
     assert!(world.state_json()["apps"].get("hearth").is_none());
     assert_eq!(
         read(&world, "etc/ssh/drydock-keys/app-hearth"),
-        format!("restrict {KEY_H}\n")
+        format!("restrict,pty {KEY_H}\n")
     );
     assert!(
         calls_of(&world, "usermod")
@@ -632,14 +636,23 @@ fn a_new_deploy_key_rewrites_the_key_file_by_rename() {
 
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        format!("restrict {KEY_H}\n")
+        format!("restrict,pty {KEY_H}\n")
     );
     assert_ne!(fs::metadata(&file).unwrap().ino(), inode);
 }
 
 #[test]
 fn what_was_removed_by_hand_is_planned_again_and_a_folder_removed_alone_is_made_quietly() {
-    let rows: [(&str, Damage, Vec<String>); 11] = [
+    let rows: [(&str, Damage, Vec<String>); 12] = [
+        (
+            "the terminal and the tries, which 0.7.0 did not give",
+            Box::new(|w| {
+                let key = w.root.join("etc/ssh/drydock-keys/app-alpha");
+                fs::write(key, format!("restrict {KEY_A}\n")).unwrap();
+                fs::remove_file(w.paths.sshd_tries_dropin()).unwrap();
+            }),
+            vec![sshd_step(), key("alpha")],
+        ),
         (
             "a key file",
             Box::new(|w| fs::remove_file(w.root.join("etc/ssh/drydock-keys/app-alpha")).unwrap()),

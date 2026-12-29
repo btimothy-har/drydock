@@ -56,8 +56,11 @@ next_token='scenario-token-77d1.Bw04_r=+/Xn'
 refused_token='scenario-token-refused' # the one the stand-in `op` refuses
 secret='scenario-value-5e90'
 tunnel_token='tunnel-token-value-4c1e'
-key_a='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIalphaalphaalphaalphaalphaalphaalphaalpha alpha'
-key_h='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIhearthhearthhearthhearthhearthhearthhear hearth'
+for name in alpha hearth admin planted; do
+	"$ssh_dir/bin/ssh-keygen" -q -t ed25519 -N '' -C "$name" -f "/tmp/key-$name"
+done
+key_a=$(cat /tmp/key-alpha.pub)
+key_h=$(cat /tmp/key-hearth.pub)
 hash=sha256:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12
 commit=0123456789abcdef0123456789abcdef01234567
 next_commit=89abcdef0123456789abcdef0123456789abcdef
@@ -117,7 +120,7 @@ tunnel_note='tunnel: no run token placed and the request carries none, so the tu
 # The folders drydock-server writes, as a sorted listing of kind, mode, owner and link target (no
 # times) and the hash of each file.
 snapshot() {
-	local roots=("$bundle" /var/lib/drydock "$home" /nix/var/nix/gcroots)
+	local roots=("$bundle" /var/lib/drydock "$home" /nix/var/nix/gcroots /etc/ssh)
 	find "${roots[@]}" -printf '%p %m %U %G %y %l\n' | sort
 	find "${roots[@]}" -type f -exec sha256sum {} + | sort -k2
 }
@@ -129,6 +132,7 @@ echo "scenario: $(sed -n 's/^PRETTY_NAME="\(.*\)"/\1/p' /etc/os-release), $(runu
 
 useradd -m drydock
 useradd -m admin
+install -d -m 0755 /etc/ssh
 uid=$(id -u drydock)
 
 install -d -m 0755 "$standins/bin"
@@ -449,7 +453,7 @@ same "the first apply of two apps lists what it creates, in order" \
 same "the apps have the ids their names give and a bash shell" "58717 51391 /bin/bash" \
 	"$(id -u app-alpha) $(id -u app-hearth) $(getent passwd app-alpha | cut -d: -f7)"
 same "an app's group id is its user id" "58717 51391" "$(id -g app-alpha) $(id -g app-hearth)"
-same "an app's key file is root's, 0644, and holds restrict and the key" "root 644 restrict $key_a" \
+same "an app's key file is root's, 0644, and holds its options and the key" "root 644 restrict,pty $key_a" \
 	"$(stat -c '%U %a' /etc/ssh/drydock-keys/app-alpha) $(cat /etc/ssh/drydock-keys/app-alpha)"
 same "an app's home is private to its user" "app-alpha 700" "$(stat -c '%U %a' /home/app-alpha)"
 same "each app has exactly one range of subordinate ids, from its id, in both files" \
@@ -534,13 +538,13 @@ same "an app cannot enter another app's home" "denied" \
 same "an app's user cannot read the tunnel's token, which is there" "present denied" \
 	"$([ -e "$drydock_dir/tunnel-token" ] && echo present) $(runuser -u app-alpha -- cat "$drydock_dir/tunnel-token" >/dev/null 2>&1 && echo read || echo denied)"
 
-# What the real sshd reads for each kind of user, with the drop-in drydock wrote. MaxAuthTries
+# What the real sshd reads for each kind of user, with the drop-ins drydock wrote. MaxSessions
 # follows the drop-in in the main file: it must reach every user, so the Match block ends with
 # the drop-in.
 install -d -m 0755 /run/sshd /var/empty
 getent passwd sshd >/dev/null || useradd -r -d /var/empty -s /usr/sbin/nologin sshd
 "$ssh_dir/bin/ssh-keygen" -q -t ed25519 -N '' -f /tmp/sshd-hostkey
-printf 'Include /etc/ssh/sshd_config.d/*.conf\nMaxAuthTries 3\n' >/tmp/sshd_config
+printf 'Include /etc/ssh/sshd_config.d/*.conf\nMaxSessions 3\n' >/tmp/sshd_config
 # sshd_setting <user> <setting>: the value sshd gives that user.
 sshd_setting() {
 	"$ssh_dir/bin/sshd" -T -f /tmp/sshd_config -h /tmp/sshd-hostkey -C "user=$1,host=x,addr=127.0.0.1" |
@@ -552,7 +556,9 @@ same "admin and drydock keep the keys of their own homes" \
 	"/etc/ssh/drydock-keys/%u .ssh/authorized_keys|/etc/ssh/drydock-keys/%u .ssh/authorized_keys" \
 	"$(sshd_setting admin authorizedkeysfile)|$(sshd_setting drydock authorizedkeysfile)"
 same "a setting after the drop-in reaches app users and the others alike" "3 3 3" \
-	"$(sshd_setting app-alpha maxauthtries) $(sshd_setting admin maxauthtries) $(sshd_setting drydock maxauthtries)"
+	"$(sshd_setting app-alpha maxsessions) $(sshd_setting admin maxsessions) $(sshd_setting drydock maxsessions)"
+same "an app's login and the admin's may offer 100 keys" "100 100" \
+	"$(sshd_setting app-alpha maxauthtries) $(sshd_setting admin maxauthtries)"
 
 # A real login: an app finds the shared tools by their bare name, and another user does not
 # get that PATH. The app account is made here and removed again, so no later check sees it.
@@ -566,25 +572,96 @@ usermod -p '*' app-login
 usermod -p '*' admin
 printf 'restrict %s\n' "$(cat /tmp/login-key.pub)" >/etc/ssh/drydock-keys/app-login
 install -d -m 0700 -o admin -g admin /home/admin/.ssh
-install -m 0600 -o admin -g admin /tmp/login-key.pub /home/admin/.ssh/authorized_keys
-"$ssh_dir/bin/sshd" -D -e -f /tmp/sshd_config -h /tmp/sshd-hostkey -o ListenAddress=127.0.0.1 -p 2222 2>/tmp/sshd.log &
+install -m 0600 -o admin -g admin /tmp/key-admin.pub /home/admin/.ssh/authorized_keys
+# After a refused login, sshd turns the same address away for some seconds. Logins are refused here
+# on purpose, so that is off.
+"$ssh_dir/bin/sshd" -D -e -f /tmp/sshd_config -h /tmp/sshd-hostkey -o ListenAddress=127.0.0.1 \
+	-o PerSourcePenalties=no -p 2222 2>/tmp/sshd.log &
 sshd_pid=$!
 for _ in $(seq 100); do
 	(exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && break
 	sleep 0.1
 done
-# login <user> <command>: runs the command over a real SSH login as the user.
+# login <key> <user> <command> [<option of ssh>...]: runs the command over a real SSH login as the
+# user, with that key and no other.
 login() {
-	"$ssh_dir/bin/ssh" -i /tmp/login-key -p 2222 -o IdentitiesOnly=yes -o BatchMode=yes \
-		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$1@127.0.0.1" "$2"
+	"$ssh_dir/bin/ssh" -i "$1" -p 2222 -o IdentitiesOnly=yes -o BatchMode=yes \
+		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${@:4}" -l "$2" 127.0.0.1 "$3" </dev/null
 }
 same "an SSH login as an app finds podman by its bare name, in the tools' profile" \
-	"$app_profile/bin/podman" "$(login app-login 'command -v podman' || cat /tmp/sshd.log)"
-same "an SSH login as another user does not find it" "ran" "$(login admin 'echo ran; command -v podman' || true)"
-kill "$sshd_pid"
-wait "$sshd_pid" || true
+	"$app_profile/bin/podman" "$(login /tmp/login-key app-login 'command -v podman' || cat /tmp/sshd.log)"
+same "an SSH login as another user does not find it" "ran" "$(login /tmp/key-admin admin 'echo ran; command -v podman' || true)"
+
+# Which key opens which account. The container has no PAM, without which sshd refuses an account
+# whose password is locked, as useradd leaves it.
+usermod -p '*' app-alpha
+usermod -p '*' app-hearth
+# opens <key> <user>: the user the login ran as, or `refused`.
+opens() { login "/tmp/key-$1" "$2" 'id -un' 2>/dev/null || echo refused; }
+# terminal <key> <user>: whether a login that insists on a terminal gets one; ssh gives up without.
+terminal() { login "/tmp/key-$1" "$2" 'test -t 0 && echo -n terminal' -tt 2>/dev/null || echo none; }
+same "an app's key opens its own account, and no other app or admin" "app-alpha refused refused" \
+	"$(opens alpha app-alpha) $(opens alpha app-hearth) $(opens alpha admin)"
+same "the admin key opens admin and no app" "admin refused" "$(opens admin admin) $(opens admin app-alpha)"
+same "an app's key gets a terminal" "terminal" "$(terminal alpha app-alpha)"
+runuser -u app-alpha -- sh -c 'umask 077; mkdir -p ~/.ssh; cat >~/.ssh/authorized_keys' </tmp/key-planted.pub
+same "a key an app puts in its own home opens nothing" "refused refused refused" \
+	"$(opens planted app-alpha) $(opens planted app-hearth) $(opens planted admin)"
+rm -r /home/app-alpha/.ssh
+
+# An agent like the owner's, which offers dozens of other keys first.
+eval "$("$ssh_dir/bin/ssh-agent" -s)" >/dev/null
+for n in $(seq 60); do
+	"$ssh_dir/bin/ssh-keygen" -q -t ed25519 -N '' -f "/tmp/other-$n"
+	"$ssh_dir/bin/ssh-add" -q "/tmp/other-$n"
+done
+"$ssh_dir/bin/ssh-add" -q /tmp/key-alpha /tmp/key-admin
+# agent_login <user> <command> [<option of ssh>...]: the same with every key of the agent in turn.
+agent_login() {
+	"$ssh_dir/bin/ssh" -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-o LogLevel=ERROR "${@:3}" "$1@127.0.0.1" "$2" </dev/null
+}
+same "the login works for an app and for admin after 60 other keys" "app-alpha admin" \
+	"$(agent_login app-alpha 'id -un') $(agent_login admin 'id -un')"
+# shellcheck disable=SC2016 # the server's shell reads the variable
+agent_seen='test -S "$SSH_AUTH_SOCK" && echo yes || echo no'
+same "a forwarded ssh-agent reaches admin and no app" "yes no" \
+	"$(agent_login admin "$agent_seen" -A) $(agent_login app-alpha "$agent_seen" -A)"
+# -W asks the server for a connection to an address: here sshd itself, which greets.
+greeting() { timeout 10 "$ssh_dir/bin/ssh" -i "/tmp/key-$1" -p 2222 -o IdentitiesOnly=yes -o BatchMode=yes \
+	-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -W 127.0.0.1:2222 -l "$2" 127.0.0.1 </dev/null 2>/dev/null | head -c 4 || true; }
+same "a port is forwarded for admin and for no app" "SSH- " "$(greeting admin admin) $(greeting alpha app-alpha)"
+"$ssh_dir/bin/ssh-agent" -k >/dev/null
+unset SSH_AUTH_SOCK SSH_AGENT_PID
+
 userdel -r app-login 2>/dev/null || true
 rm -f /etc/ssh/drydock-keys/app-login
+
+# A server as drydock 0.7.0 leaves it: its key lines and its one sshd file.
+reload_sshd() { # the stand-in systemctl reloads nothing
+	kill -HUP "$sshd_pid"
+	sleep 0.5
+	for _ in $(seq 100); do
+		(exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && break
+		sleep 0.1
+	done
+}
+printf 'restrict %s\n' "$key_a" >/etc/ssh/drydock-keys/app-alpha
+printf 'restrict %s\n' "$key_h" >/etc/ssh/drydock-keys/app-hearth
+rm /etc/ssh/sshd_config.d/05-drydock-tries.conf
+reload_sshd
+same "0.7.0 gives an app's key a login without a terminal, and 6 tries" "app-alpha none 6" \
+	"$(opens alpha app-alpha) $(terminal alpha app-alpha) $(sshd_setting app-alpha maxauthtries)"
+run "$(request)" apply
+same "an apply gives a server set up by 0.7.0 the tries and the terminal" \
+	'exit 0 {"version":1,"steps":[{"step":"sshd","did":"changed"},{"step":"key","app":"alpha","did":"changed"},{"step":"key","app":"hearth","did":"changed"}],"notes":[],"failed":null}' "exit $status $output"
+reload_sshd
+same "the key then gets a terminal, and 100 tries" "terminal 100" \
+	"$(terminal alpha app-alpha) $(sshd_setting app-alpha maxauthtries)"
+run "$(request)" plan
+same "the plan after it is an empty document" "exit 0 $empty" "exit $status $output"
+kill "$sshd_pid"
+wait "$sshd_pid" || true
 
 app_world() { { cat /etc/passwd /etc/shadow /etc/group /etc/subuid /etc/subgid; snapshot; } | sha256sum; }
 apps_before=$(app_world)
@@ -617,7 +694,7 @@ desired alpha:h hearth
 run "$(request)" apply
 same "a key change over a link planted in the home is applied" '{"step":"key","app":"alpha","did":"changed"}' "$(app_steps)"
 same "the link planted in the home moved no write of root's" "" "$(ls -A "$victim_dir")"
-same "the new key is in the root-owned key file" "root 644 restrict $key_h" \
+same "the new key is in the root-owned key file" "root 644 restrict,pty $key_h" \
 	"$(stat -c '%U %a' /etc/ssh/drydock-keys/app-alpha) $(cat /etc/ssh/drydock-keys/app-alpha)"
 
 desired alpha

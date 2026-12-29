@@ -16,17 +16,19 @@ use std::time::Instant;
 use drydock_core::error::{Error, Result};
 use drydock_core::request::{Did, Request, WireToken};
 use drydock_core::system::{PackageList, Stage, SystemStatus, TailscaleStep, UbuntuStage};
-use drydock_core::types::{ServerName, TailscaleVersion};
+use drydock_core::types::{AppName, DeployKey, ServerName, TailscaleVersion};
 
-use super::app::rows::target_of;
+use super::app::rows::{PLACEHOLDER_KEY, target_of};
 use super::app::run::{Course, refuse_unless_shown};
 use super::destroy::any_public;
 use super::event::{Ending, Event};
 use super::plan::{
-    Account, PACKAGES, Plan, SERVER_INSTALL, Step, TAILSCALE, TOOLCHAIN, UNDER_WAY, Verb,
+    Account, OLD_SSH_KEY, PACKAGES, Plan, SERVER_INSTALL, SSH_KEY, Step, TAILSCALE, TOOLCHAIN,
+    UNDER_WAY, Verb,
 };
 use super::toolchain::{Switch, row};
 use super::{Action, Engine, Prepared, server_counts};
+use crate::op::server::login_key_title;
 use crate::remote::{Planned, Remote};
 use crate::server_request::request_of;
 use crate::tailscale_pin::TailscalePin;
@@ -57,11 +59,23 @@ struct Built<'a> {
     // Where each part's rows begin; a part without a row has none.
     follow: Option<usize>,
     server: Option<usize>,
+    new_keys: Vec<NewKey>,
     // The packages' row; Tailscale's is the one after it.
     system: Option<usize>,
     // None when the whole server is left to a person, on the first row.
     toolchain: Option<usize>,
     recipe: Option<usize>,
+}
+
+/// An app whose login key is still in a note of an older drydock, and gets a new pair.
+struct NewKey {
+    app: AppName,
+    // Whether the record already has the new key, from a run that was cut.
+    recorded: bool,
+    // The row that makes it; none when it is recorded.
+    make: Option<usize>,
+    // The row that removes the note, once the server has the new key.
+    remove: usize,
 }
 
 /// The rows an update of the system is told on.
@@ -72,6 +86,14 @@ struct Rows {
     tailscale: usize,
     // Whether the row of Tailscale stands for the packages too: an update already under way.
     whole: bool,
+}
+
+/// What the server has after its setup.
+struct Setup {
+    // The current program: a setup that fails leaves it there, and what needs only that goes on.
+    current: bool,
+    // All of the request.
+    done: bool,
 }
 
 impl<'a> Engine<'a> {
@@ -105,6 +127,7 @@ impl<'a> Engine<'a> {
                 .map(WireToken::from_secret)
                 .transpose()?;
         }
+        let mut new_keys = self.new_keys(p, name, &mut request)?;
         let login = self.admin_login(p, name)?;
         let remote = Remote::new(&login);
         let pin = self.main_pin.tailscale(self.runner)?;
@@ -135,6 +158,7 @@ impl<'a> Engine<'a> {
                     status: None,
                     follow: None,
                     server: None,
+                    new_keys: Vec::new(),
                     system: None,
                     toolchain: None,
                     recipe: Some(1),
@@ -152,9 +176,31 @@ impl<'a> Engine<'a> {
         let follow = shown_row(UNDER_WAY)
             .or_else(|| under_way(status.as_ref()).map(|step| under_way_row(name, step)));
         steps.extend(follow.clone());
+        for key in new_keys.iter_mut().filter(|key| !key.recorded) {
+            key.make = Some(steps.len());
+            steps.push(noted(
+                row(
+                    Account::OnePassword,
+                    Verb::Create,
+                    format!("{SSH_KEY}{}", key.app),
+                ),
+                format!(
+                    "a new key for {}, which your ssh is offered; whatever uses the old one elsewhere, such as GitHub, needs the new one",
+                    key.app
+                ),
+            ));
+        }
         let server = setup_row(&planned);
         let server_at = server.is_some().then_some(steps.len());
         steps.extend(server);
+        for key in &mut new_keys {
+            key.remove = steps.len();
+            steps.push(row(
+                Account::OnePassword,
+                Verb::Remove,
+                format!("{OLD_SSH_KEY}{}", key.app),
+            ));
+        }
         let system_at = follow.is_none().then_some(steps.len());
         if follow.is_none() {
             let packages = match (shown_row(PACKAGES), &planned) {
@@ -204,10 +250,43 @@ impl<'a> Engine<'a> {
             status,
             follow: follow.map(|_| 0),
             server: server_at,
+            new_keys,
             system: system_at,
             toolchain: Some(toolchain),
             recipe,
         })
+    }
+
+    // The apps of the record whose login key is still in a note. `request` is given the new key of
+    // each: the one a cut run made, else a placeholder, so that the server's plan lists it.
+    fn new_keys(
+        &self,
+        p: &Prepared,
+        name: &ServerName,
+        request: &mut Request,
+    ) -> Result<Vec<NewKey>> {
+        let mut found = Vec::new();
+        for app in &p.login_notes {
+            let Some(wanted) = request.apps.get_mut(app) else {
+                continue;
+            };
+            let op = self.op_for_apps()?;
+            let made = (op.login_key_items(name, app)?.ssh_key)
+                .map(|id| op.public_key_of(&id, &login_key_title(name, app)))
+                .transpose()?;
+            let recorded = made.as_ref() == Some(&wanted.login_key);
+            wanted.login_key = match made {
+                Some(key) => key,
+                None => DeployKey::try_from(PLACEHOLDER_KEY.to_owned()).expect("a valid key"),
+            };
+            found.push(NewKey {
+                app: app.clone(),
+                recorded,
+                make: None,
+                remove: 0,
+            });
+        }
+        Ok(found)
     }
 
     // What differs from the recipe: the server's own part, applied in place and followed by the
@@ -333,16 +412,66 @@ impl<'a> Engine<'a> {
                 None => answers = false,
             }
         }
-        let mut current = true;
+        for key in &mut built.new_keys {
+            if let Some(at) = key.make {
+                if c.stopped() {
+                    return;
+                }
+                if answers {
+                    key.recorded = c.did(at, || self.replace_login_key(p, name, &key.app));
+                } else {
+                    c.start(at);
+                    c.fail(at, not_answering(name));
+                }
+            }
+            // The server is sent the key the record holds, which has its item in either case.
+            let recorded = p.record.apps.get(&key.app);
+            if let (Some(wanted), Some(login_key)) = (
+                built.request.apps.get_mut(&key.app),
+                recorded.and_then(|app| app.login_key.clone()),
+            ) {
+                wanted.login_key = login_key;
+            }
+        }
+        let mut setup = Setup {
+            current: true,
+            done: answers,
+        };
         if let Some(at) = built.server {
             if c.stopped() {
                 return;
             }
             if answers {
-                current = self.set_the_server_up(p, name, &mut built.request, at, c);
+                setup = self.set_the_server_up(p, name, &mut built.request, at, c);
             } else {
                 c.start(at);
                 c.fail(at, not_answering(name));
+            }
+        }
+        let current = setup.current;
+        for NewKey {
+            app,
+            recorded,
+            remove,
+            ..
+        } in &built.new_keys
+        {
+            if c.stopped() {
+                return;
+            }
+            if !(*recorded && setup.done) {
+                c.start(*remove);
+                c.fail(
+                    *remove,
+                    format!("kept: {name} does not have the new key of {app} yet; run this again"),
+                );
+            } else if c.did(*remove, || self.op_for_apps()?.delete_login_note(name, app)) {
+                c.emit(Event::Note {
+                    message: format!(
+                        "{app} has a new login key, in the 1Password item \"{}\": give it to whatever used the old one, such as GitHub",
+                        login_key_title(name, app)
+                    ),
+                });
             }
         }
         if let Some(at) = built.system {
@@ -440,8 +569,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    // drydock's own program and setup. Whether the server has the current program after it: a
-    // setup that fails leaves the program there, and what needs only that goes on.
+    // drydock's own program and setup.
     fn set_the_server_up(
         &self,
         p: &Prepared,
@@ -449,13 +577,17 @@ impl<'a> Engine<'a> {
         request: &mut Request,
         at: usize,
         c: &mut Course,
-    ) -> bool {
+    ) -> Setup {
         c.start(at);
+        let mut done = false;
         let login = match self.admin_login(p, name) {
             Ok(login) => login,
             Err(e) => {
                 c.fail(at, e.message);
-                return false;
+                return Setup {
+                    current: false,
+                    done,
+                };
             }
         };
         let remote = Remote::new(&login);
@@ -468,12 +600,18 @@ impl<'a> Engine<'a> {
                         let what = target_of(&failure.step, failure.app.as_ref());
                         c.fail(at, format!("{what}: {}", failure.message));
                     }
-                    None => c.emit(Event::StepDone { step: at }),
+                    None => {
+                        done = true;
+                        c.emit(Event::StepDone { step: at });
+                    }
                 }
             }
             Err(e) => c.fail(at, e.message),
         }
-        remote.is_current().unwrap_or(false)
+        Setup {
+            current: remote.is_current().unwrap_or(false),
+            done,
+        }
     }
 
     // Follows the server through its update to the end, after starting it when `start` names the

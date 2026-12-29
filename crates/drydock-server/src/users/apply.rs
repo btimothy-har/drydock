@@ -8,7 +8,7 @@ use super::super::journal::Journal;
 use super::super::services::service_set;
 use super::super::{Ctx, Report, require_root, tools};
 use super::plan::{Change, Observed, Verb, changes, observe, zero_commit};
-use super::{key_text, sshd_text, tmpfiles_text, user};
+use super::{key_text, sshd_text, tmpfiles_text, tries_text, user};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::process::{Cmd, Program};
@@ -176,6 +176,8 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                 let journal = Journal::new(paths.journal());
                 journal.start("sshd-reload")?;
                 files::write_atomic(&paths.sshd_dropin(), sshd_text().as_bytes(), 0o644, 0o755)?;
+                let tries = tries_text();
+                files::write_atomic(&paths.sshd_tries_dropin(), tries.as_bytes(), 0o644, 0o755)?;
                 let reload = Cmd::new(Program::Systemctl).args(["reload", "ssh"]);
                 if should(ctx, report, reload, "could not reload sshd".to_owned()) {
                     journal.done("sshd-reload")?;

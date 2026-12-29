@@ -194,6 +194,8 @@ struct Prepared<'l> {
     chosen: Option<Chosen>,
     // The apps of the server whose service account token drydock's vault keeps, in the record or not.
     kept_tokens: BTreeSet<AppName>,
+    // Those whose login key is still in a note of an older drydock, in the record or not.
+    login_notes: BTreeSet<AppName>,
 }
 
 impl Prepared<'_> {
@@ -629,8 +631,12 @@ impl<'a> Engine<'a> {
             .settings
             .ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let row = snapshot.servers.remove(name);
+        let of_this = |(server, app): (ServerName, AppName)| (server == *name).then_some(app);
         let kept_tokens = (snapshot.kept_tokens.into_keys())
-            .filter_map(|(server, app)| (server == *name).then_some(app))
+            .filter_map(of_this)
+            .collect();
+        let login_notes = (snapshot.login_notes.into_iter())
+            .filter_map(of_this)
             .collect();
         // Before the folder is taken: a made server is refused with nothing on disk changed.
         if matches!(action, Action::New { .. }) && row.as_ref().is_some_and(|r| !r.record.making) {
@@ -722,6 +728,7 @@ impl<'a> Engine<'a> {
             volume,
             chosen,
             kept_tokens,
+            login_notes,
         })
     }
 

@@ -84,12 +84,23 @@ impl<'r> Course<'r> {
 
     // One plan step of one piece of work; whether the run goes on.
     pub(in crate::engine) fn step(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
+        self.did(at, work);
+        self.go_on()
+    }
+
+    // The same; whether this step was done, for a run that goes on after one that failed.
+    pub(in crate::engine) fn did(&mut self, at: usize, work: impl FnOnce() -> Result<()>) -> bool {
         self.start(at);
         match work() {
-            Ok(()) => self.emit(Event::StepDone { step: at }),
-            Err(e) => self.fail(at, e.message),
+            Ok(()) => {
+                self.emit(Event::StepDone { step: at });
+                true
+            }
+            Err(e) => {
+                self.fail(at, e.message);
+                false
+            }
         }
-        self.go_on()
     }
 
     // What the server did: its steps are the output of the server's row, and one note counts
@@ -225,7 +236,7 @@ impl<'a> Engine<'a> {
         if job.wanted().is_some() && c.go_on() {
             c.emit(Event::Note {
                 message: format!(
-                    "To deploy: ssh {APP_USER_PREFIX}{app}@{server}   key: 1Password item \"{title}\"",
+                    "To log in: ssh {APP_USER_PREFIX}{app}@{server}   key: 1Password item \"{title}\"",
                     app = job.app,
                     server = job.server,
                     title = login_key_title(job.server, job.app),

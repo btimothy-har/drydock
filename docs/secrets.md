@@ -37,7 +37,7 @@ If you stop halfway, open the page again. It shows what is still missing.
 
 1. Press `o` on the app's page, or open [Create a Service Account](https://start.1password.com/developer-tools/infrastructure-secrets/serviceaccount/?source=dev-portal). By hand, it is **Developer** > **Directory**, **Other** under Infrastructure Secrets Management, then **Create a Service Account**.
 2. **Set up your service account:** give it a name. drydock's page suggests `drydock <server> <app>`. It doesn't need to create vaults.
-3. **Vault access:** choose none. We haven't confirmed that the website lets you go on without a vault. If it insists on one, make an empty vault and choose that.
+3. **Vault access:** choose none.
 4. **Environment access:** under **Choose environments**, tick this app's Environment and no other.
 5. **Save service account token:** save the token in 1Password, then copy it. The website shows it only once.
 

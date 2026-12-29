@@ -146,6 +146,8 @@ pub struct AppRow {
     pub environment: Option<EnvironmentId>,
     /// The Environment that 1Password keeps the app's token for; none when it keeps no token.
     pub token_for: Option<EnvironmentId>,
+    /// Whether its login key is still in a note of an older drydock, which no ssh is offered.
+    pub old_key: bool,
 }
 
 /// What the workers (unlock, first start, plan, run and pick list) tell the screen.

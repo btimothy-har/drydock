@@ -4,13 +4,12 @@
 use drydock_core::error::{Error, Result};
 
 use super::Job;
-use super::key::refuse_foreign;
+use super::key::not_drydocks;
 use super::rows::{Built, key_removal, token_removal};
 use super::run::Course;
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, SSH_KEY, Step};
 use crate::engine::{Action, Engine, Prepared};
-use crate::op::server::login_key_title;
 use crate::remote::Remote;
 use crate::tofu::Tofu;
 
@@ -22,11 +21,12 @@ impl Engine<'_> {
         if !job.purge() || held.record.apps.contains_key(app) {
             return Ok(None);
         }
-        let title = login_key_title(server, app);
         let mut steps = Vec::new();
-        if let Some(item) = self.op_for_apps()?.item(title.as_str())? {
-            refuse_foreign(&item, &title)?;
+        let items = self.op_for_apps()?.login_key_items(server, app)?;
+        if items.ssh_key.or(items.note).is_some() {
             steps.push(key_removal(app));
+        } else if items.foreign {
+            return Err(not_drydocks(job));
         }
         if held.kept_tokens.contains(app) {
             steps.push(token_removal(app));

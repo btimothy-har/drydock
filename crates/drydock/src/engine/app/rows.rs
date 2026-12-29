@@ -14,9 +14,10 @@ use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
 
-// The server's plan compares the key, so an add asks for its plan before the key exists with
-// this one, valid and no one's: the plan lists the same rows the apply will.
-const PLACEHOLDER_KEY: &str =
+// The server's plan compares the key, so an add, or an update that replaces a key, asks for its
+// plan before the key exists with this one, valid and no one's: the plan lists the same rows the
+// apply will.
+pub(in crate::engine) const PLACEHOLDER_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexampleexampleexampleexampleexampleexamplee placeholder";
 
 // What the plan was made from, which the run goes on with.

@@ -34,7 +34,7 @@ by_title() {
   done
   return 1
 }
-# The item an edit or a delete names, by id or by title as the real `op` takes it.
+# The item a get, an edit or a delete names, by id or by title as the real `op` takes it.
 find_item() {
   if [ -f "$v/$1/title" ]; then printf '%s' "$v/$1"; else by_title "$1"; fi
 }
@@ -132,7 +132,7 @@ case "$1 $2" in
         show "$v/$id"
       done
     else
-      dir=$(by_title "$3") || fail "\"$3\" isn't an item in the \"$want_vault\" vault"
+      dir=$(find_item "$3") || fail "\"$3\" isn't an item in the \"$want_vault\" vault"
       show "$dir"
     fi ;;
   "item create")
@@ -149,7 +149,11 @@ case "$1 $2" in
         --category) echo "$2" >"$dir/category"; shift 2 ;;
         --title) echo "$2" >"$dir/title"; shift 2 ;;
         --tags) echo "$2" >"$dir/tags"; shift 2 ;;
-        --vault|--format|--ssh-generate-key) shift 2 ;;
+        # A pair of its own for each item: the private half is a word to look for in what is said.
+        --ssh-generate-key)
+          printf -- '-\tprivate key\tprivate-half-of-i%s\n-\tpublic key\tssh-ed25519 AAAAmade%s\n' "$n" "$n" >"$dir/fields"
+          shift 2 ;;
+        --vault|--format) shift 2 ;;
         --*) fail "unknown option $1" ;;
         *) assign "$dir" "$1"; shift ;;
       esac

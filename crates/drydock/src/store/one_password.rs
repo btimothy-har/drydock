@@ -22,7 +22,7 @@ use crate::cloudflare;
 use crate::model::{RETIRED_LISTS, ServerFile, Settings, VolumeFile};
 use crate::op::OpClient;
 use crate::op::items::{Assign, is_tagged};
-use crate::op::server::{is_kept_token, kept_for};
+use crate::op::server::{is_kept_token, kept_for, login_note_of};
 
 const SETTINGS_TITLE: &str = "settings";
 const SERVER_PREFIX: &str = "server ";
@@ -463,6 +463,7 @@ impl Store for OnePasswordStore {
         let cloudflare_item = listed
             .iter()
             .any(|item| item["title"].as_str() == Some(cloudflare::ITEM));
+        let login_notes = listed.iter().filter_map(login_note_of).collect();
         let listed: Vec<Value> = listed
             .into_iter()
             .filter(|item| ours(item) || is_kept_token(item))
@@ -580,6 +581,7 @@ impl Store for OnePasswordStore {
             volumes,
             cloudflare_item,
             kept_tokens: tokens.iter().filter_map(kept_for).collect(),
+            login_notes,
         })
     }
 

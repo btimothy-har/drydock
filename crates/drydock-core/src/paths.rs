@@ -22,6 +22,7 @@ pub const NIX_BIN: &str = "/nix/var/nix/profiles/default/bin/nix";
 pub const NIX_STORE: &str = "/nix/store";
 pub const KEYS_DIR: &str = "/etc/ssh/drydock-keys";
 pub const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/10-drydock.conf";
+pub const SSHD_TRIES_DROPIN: &str = "/etc/ssh/sshd_config.d/05-drydock-tries.conf";
 pub const TMPFILES: &str = "/etc/tmpfiles.d/drydock.conf";
 pub const SECRETS_DIR: &str = "/run/drydock/secrets";
 pub const APP_PROFILE: &str = "/nix/var/nix/profiles/drydock-app";
@@ -262,6 +263,10 @@ impl Paths {
 
     pub fn sshd_dropin(&self) -> PathBuf {
         self.under(SSHD_DROPIN)
+    }
+
+    pub fn sshd_tries_dropin(&self) -> PathBuf {
+        self.under(SSHD_TRIES_DROPIN)
     }
 
     pub fn tmpfiles(&self) -> PathBuf {

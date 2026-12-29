@@ -4,12 +4,13 @@
 
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
-use drydock_core::paths::{APP_USER_PREFIX, SECRETS_DIR};
+use drydock_core::paths::{APP_USER_PREFIX, DATA_DIR, SECRETS_DIR};
 use drydock_core::process::Secret;
 use drydock_core::types::{AppName, EnvironmentId, ServerName};
 
 use crate::engine::{Action, EnvironmentChoice};
 use crate::op::environments::{Environment, environment_name};
+use crate::op::server::login_key_title;
 
 use super::draw::{TEXT_WIDTH, broken, chars, right_aligned, rule, windowed_to};
 use super::draw_plan_run::indented;
@@ -630,8 +631,28 @@ impl Screen {
         rows.extend(row("public address", &or_none(&app.public)));
         rows.extend(row("port", &app.port.to_string()));
         rows.extend(row(
-            "deploy login",
+            "login",
             &format!("ssh {APP_USER_PREFIX}{name}@{server}"),
+        ));
+        if app.old_key {
+            rows.extend(row(
+                "",
+                &format!("works after an update: press u on {server}'s page"),
+            ));
+        }
+        rows.extend(row(
+            "login key",
+            &format!("\"{}\" in 1Password", login_key_title(server, name)),
+        ));
+        let on_a_volume = (self.home.volumes.iter())
+            .any(|volume| volume.server.as_deref() == Some(server.as_str()));
+        rows.extend(row(
+            "data",
+            &if on_a_volume {
+                format!("{DATA_DIR}/{name}")
+            } else {
+                format!("none: {server} has no volume")
+            },
         ));
         rows.push(String::new());
         match stand(app) {
@@ -713,10 +734,7 @@ fn token_steps(page: &AppPage, id: &EnvironmentId) -> Vec<String> {
     let own = environment_name(&page.server, &page.app);
     for (at, what) in [
         ("Set up your service account", format!("name it \"{own}\"")),
-        (
-            "Vault access",
-            "choose none, or an empty one if it insists".to_owned(),
-        ),
+        ("Vault access", "choose none".to_owned()),
         (
             "Environment access",
             format!("Choose environments: only {only}"),

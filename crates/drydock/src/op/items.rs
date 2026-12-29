@@ -53,6 +53,14 @@ impl Assign<'_> {
     }
 }
 
+/// The id of the item that `op item create` printed.
+pub(super) fn made_id(printed: &[u8]) -> Result<String> {
+    serde_json::from_slice::<Value>(printed)
+        .ok()
+        .and_then(|made| made["id"].as_str().map(str::to_owned))
+        .ok_or_else(|| Error::failure("op item create did not print the item it made"))
+}
+
 fn not_items() -> Error {
     Error::failure("op item get did not print items")
 }
@@ -146,10 +154,7 @@ impl OpClient {
             "json",
         ];
         let printed = self.write_item(&args, assignments, state)?;
-        serde_json::from_slice::<Value>(&printed)
-            .ok()
-            .and_then(|made| made["id"].as_str().map(str::to_owned))
-            .ok_or_else(|| Error::failure("op item create did not print the item it made"))
+        made_id(&printed)
     }
 
     /// Changes the item with the id `id` as `assignments` say, and replaces its attachment

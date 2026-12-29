@@ -30,6 +30,7 @@ fn home_of(servers: Servers) -> Home {
                 public: None,
                 environment: None,
                 token_for: None,
+                old_key: false,
             })
             .collect(),
         ..ServerRow::default()

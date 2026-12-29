@@ -10,13 +10,25 @@ use app_rig::{Apps, Fault, KEY_TITLE, NOT_DRYDOCKS, story, tally};
 use drydock::engine::event::Ending;
 use engine_rig::what_failed;
 
+/// What the private half of every pair the stand-in `op` makes starts with.
+const PRIVATE_HALF: &str = "private-half-of-";
+
 #[test]
-fn the_item_of_an_app_key_is_tagged_as_drydocks_own() {
+fn the_pair_of_a_new_app_is_an_ssh_key_item_that_1password_makes_tagged_as_drydocks_own() {
     let apps = Apps::new();
 
     assert_eq!(apps.add(&tally()).ending(), Ending::Done);
 
     assert_eq!(apps.key_item("tags").trim_end(), "drydock");
+    assert_eq!(apps.key_item("category").trim_end(), "ssh");
+    assert!(
+        apps.every_argument()
+            .contains("--ssh-generate-key\ned25519\n")
+    );
+    assert!(
+        !apps.key_item_has("state"),
+        "the private half is in no attachment"
+    );
 }
 
 #[test]
@@ -93,9 +105,7 @@ fn the_private_half_of_a_key_is_in_no_plan_no_event_no_argument_and_no_error() {
 
         let went = apps.add(&tally());
 
-        let private = apps.key_item("state");
-        let body = private.lines().nth(1).unwrap();
-        assert!(body.len() > 20, "{given}: {body}");
+        assert!(apps.key_item("fields").contains(PRIVATE_HALF), "{given}");
         let everything = format!(
             "{:?} {:?} {:?} {}",
             went.plan,
@@ -103,7 +113,7 @@ fn the_private_half_of_a_key_is_in_no_plan_no_event_no_argument_and_no_error() {
             went.ended,
             apps.every_argument()
         );
-        for secret in [body, "private-login-key"] {
+        for secret in [PRIVATE_HALF, "private-login-key"] {
             assert!(!everything.contains(secret), "{given}: {secret}");
         }
     }
