@@ -59,7 +59,9 @@ impl Home {
                         .iter()
                         .map(|(app, details)| {
                             let kept = snapshot.kept_tokens.get(&(name.clone(), app.clone()));
-                            app_row(app, details, tailnet, kept)
+                            let old_key =
+                                (snapshot.login_notes).contains(&(name.clone(), app.clone()));
+                            app_row(app, details, tailnet, kept, old_key)
                         })
                         .collect(),
                     region: record.region.to_string(),
@@ -104,6 +106,7 @@ fn app_row(
     app: &App,
     tailnet: Option<&impl Display>,
     kept: Option<&EnvironmentId>,
+    old_key: bool,
 ) -> AppRow {
     let public = app.public.as_ref().map(ToString::to_string);
     let private = app.private.as_ref().map(|service| match tailnet {
@@ -121,6 +124,7 @@ fn app_row(
         port: app.port,
         environment: app.environment.clone(),
         token_for: kept.cloned(),
+        old_key,
     }
 }
 

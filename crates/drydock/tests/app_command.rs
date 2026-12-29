@@ -147,7 +147,7 @@ const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
     3/4 done\n\
     4/4 1Password record app: tally\n\
     4/4 done\n\
-    note: To deploy: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"\n\
+    note: To log in: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"\n\
     finished: done\n";
 
 #[test]

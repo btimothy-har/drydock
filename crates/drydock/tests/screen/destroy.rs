@@ -35,6 +35,7 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
                 public: None,
                 environment: None,
                 token_for: None,
+                old_key: false,
             })
             .collect(),
         ..ServerRow::default()

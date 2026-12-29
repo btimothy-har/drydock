@@ -97,7 +97,7 @@ How the release is made is in [AGENTS.md](../AGENTS.md#release-builds).
 
 ## The SSH agent file
 
-After the first start, and each time drydock opens while 1Password's SSH agent file lacks the vault, the screen offers to add it. The file is `~/.config/1Password/ssh/agent.toml`. Once it's added, your own `ssh admin@<server>.<tailnet>` is offered the admin key. drydock's own logins use an ssh-agent of their own and don't need it.
+After the first start, and each time drydock opens while 1Password's SSH agent file lacks the vault, the screen offers to add it. The file is `~/.config/1Password/ssh/agent.toml`. Once it's added, your own `ssh admin@<server>.<tailnet>` is offered the admin key, and `ssh app-<app>@<server>` the app's. drydock's own logins use an ssh-agent of their own and don't need it.
 
 - If the file is missing or empty, drydock writes it with the `Private` vault listed as well as yours.
 - Nothing is written until you press `y`.
@@ -109,7 +109,7 @@ After the first start, and each time drydock opens while 1Password's SSH agent f
 | `DRYDOCK_VAULT` | the vault's name; `drydock` if not set |
 | `OP_ACCOUNT` | which 1Password account to use |
 | `DRYDOCK_TOFU` | where `tofu` is |
-| `DRYDOCK_OP`, `DRYDOCK_SSH`, `DRYDOCK_SSH_KEYGEN`, `DRYDOCK_SSH_AGENT`, `DRYDOCK_SSH_ADD`, `DRYDOCK_CURL`, `DRYDOCK_TAILSCALE`, `DRYDOCK_GIT`, `DRYDOCK_DATE`, `DRYDOCK_OPEN` | where each of these programs is, if it isn't on your `PATH` |
+| `DRYDOCK_OP`, `DRYDOCK_SSH`, `DRYDOCK_SSH_AGENT`, `DRYDOCK_SSH_ADD`, `DRYDOCK_CURL`, `DRYDOCK_TAILSCALE`, `DRYDOCK_GIT`, `DRYDOCK_DATE`, `DRYDOCK_OPEN` | where each of these programs is, if it isn't on your `PATH` |
 | `DRYDOCK_NIX` | the absolute path of `nix`, if it isn't at `/nix/var/nix/profiles/default/bin/nix` |
 | `XDG_STATE_HOME` | where drydock's folder on your Mac is (an absolute path) |
 | `XDG_CONFIG_HOME` | where the file of your Mac's toolchain lists is kept (an absolute path) |
@@ -120,7 +120,7 @@ Nothing is kept in git. The vault holds:
 
 - one `settings` item
 - one `server <name>` item per server, with its record and its OpenTofu state
-- one `login key <server> <app>` item per app
+- one `login key <server> <app>` item per app, an SSH Key item that 1Password makes
 - one `service account <server> <app>` item per app that has [secrets](secrets.md), with the token that reads its 1Password Environment. The secrets themselves are in the Environment, not in the vault
 - one `volume <name>` item per volume, with its record and its OpenTofu state
 - the `operator` and `admin key` items

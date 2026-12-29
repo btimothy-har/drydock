@@ -83,7 +83,7 @@ fn a_purge_of_an_app_the_record_lacks_is_planned_from_what_1password_holds() {
     );
     let [_, key] = purge_rows();
     assert_eq!(plan.steps, [key]);
-    assert_eq!(calls, ["op list", "op get", "op other", "op get"]);
+    assert_eq!(calls, ["op list", "op get", "op other", "op list"]);
     assert_eq!(apps.world.op_calls() - before, 4);
 }
 

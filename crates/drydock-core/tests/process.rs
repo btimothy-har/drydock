@@ -182,7 +182,6 @@ fn a_token_for_any_program_but_op_is_refused() {
         Program::ApparmorParser,
         Program::Id,
         Program::Tofu,
-        Program::SshKeygen,
         Program::SshAgent,
         Program::SshAdd,
         Program::Sh,

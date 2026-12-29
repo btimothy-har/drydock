@@ -7,18 +7,54 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Secret;
-use drydock_core::types::{AppName, EnvironmentId, ItemTitle, ServerName};
+use drydock_core::types::{AppName, DeployKey, EnvironmentId, ItemTitle, ServerName};
 use serde_json::Value;
 
-use super::OpClient;
-use super::items::{Assign, is_tagged};
+use super::items::{Assign, TAG, is_tagged, made_id};
+use super::{Item, OpClient};
 
 // What the title of every login key item of a server starts with.
 fn login_key_prefix(server: &ServerName) -> String {
     format!("login key {server} ")
 }
 
-/// The item that holds the private half of an app's login key, in the vault.
+const PUBLIC_KEY: &str = "public key";
+
+/// The items of the vault titled as one app's login key. `op` makes a second item of a title
+/// without a word, so they are told apart by their category and named by their ids.
+#[derive(Debug, Default)]
+pub struct LoginKeyItems {
+    /// The SSH Key item drydock had 1Password make.
+    pub ssh_key: Option<String>,
+    /// The note in which drydock 0.7.0 and older kept the pair, its private half as a file.
+    pub note: Option<String>,
+    /// Whether the owner has an item of that title, which drydock never uses or deletes.
+    pub foreign: bool,
+}
+
+// ASSUMPTION, from the help pages of `op` 2.43.0 (a real account must confirm): a listing gives
+// the category of an SSH Key item as `SSH_KEY`, in capitals like `SECURE_NOTE`.
+fn is_ssh_key(listed: &Value) -> bool {
+    listed["category"]
+        .as_str()
+        .is_some_and(|category| category.to_ascii_uppercase().starts_with("SSH"))
+}
+
+/// The server and the app whose login key the item is an old note of, as the vault's list gives
+/// it; none for any other item.
+pub fn login_note_of(listed: &Value) -> Option<(ServerName, AppName)> {
+    let names = listed["title"].as_str()?.strip_prefix("login key ")?;
+    let (server, app) = names.split_once(' ')?;
+    if !is_tagged(listed) || is_ssh_key(listed) {
+        return None;
+    }
+    Some((
+        ServerName::try_from(server.to_owned()).ok()?,
+        AppName::try_from(app.to_owned()).ok()?,
+    ))
+}
+
+/// The item that holds an app's login key, in the vault.
 pub fn login_key_title(server: &ServerName, app: &AppName) -> ItemTitle {
     ItemTitle::try_from(format!("{}{app}", login_key_prefix(server)))
         .expect("a prefixed name is plain text")
@@ -154,12 +190,94 @@ impl OpClient {
         }
     }
 
-    /// Deletes the app's login key by the id of the item drydock tagged and titled for it. An
+    /// The items titled as the app's login key, by one list of the vault. Two of one kind that
+    /// drydock tagged are refused: which of them the server knows would be a guess.
+    pub fn login_key_items(&self, server: &ServerName, app: &AppName) -> Result<LoginKeyItems> {
+        let title = login_key_title(server, app);
+        let mut found = LoginKeyItems::default();
+        for listed in self.list_own_items()? {
+            if listed["title"] != title.as_str() {
+                continue;
+            }
+            if !is_tagged(&listed) {
+                found.foreign = true;
+                continue;
+            }
+            let id = (listed["id"].as_str())
+                .ok_or_else(|| Error::failure("op item list printed an item without an id"))?;
+            let kind = if is_ssh_key(&listed) {
+                &mut found.ssh_key
+            } else {
+                &mut found.note
+            };
+            if kind.replace(id.to_owned()).is_some() {
+                return Err(self.held_twice(&title));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The public half of the login key in the item with the id `id`, of either kind.
+    pub fn public_key_of(&self, id: &str, title: &ItemTitle) -> Result<DeployKey> {
+        self.item(id)?
+            .as_ref()
+            .and_then(|item: &Item| item.field(PUBLIC_KEY).ok()?.deploy_key().ok())
+            .ok_or_else(|| {
+                Error::failure(format!(
+                    "the item \"{title}\" holds no public key: delete it in 1Password, then run this again"
+                ))
+            })
+    }
+
+    /// Has 1Password make the app's pair as an SSH Key item, which its agent offers to the
+    /// owner's ssh, and gives the public half. The private half is not asked for.
+    ///
+    /// ASSUMPTION, from the help pages of `op` 2.43.0 (a real account must confirm): `--tags`
+    /// and `--format json` go with `--ssh-generate-key`.
+    pub fn make_login_key(&self, server: &ServerName, app: &AppName) -> Result<DeployKey> {
+        let title = login_key_title(server, app);
+        let made = self.checked(&[
+            "item",
+            "create",
+            "--category",
+            "ssh",
+            "--title",
+            title.as_str(),
+            "--vault",
+            self.vault(),
+            "--tags",
+            TAG,
+            "--ssh-generate-key",
+            "ed25519",
+            "--format",
+            "json",
+        ])?;
+        self.public_key_of(&made_id(&made.stdout)?, &title)
+    }
+
+    /// Deletes the app's login key: the SSH Key item, the old note, or both, by their ids. An
     /// item of that title the owner made (untagged) is never touched, and never counted.
     pub fn delete_login_key(&self, server: &ServerName, app: &AppName) -> Result<()> {
-        match self.own_item_titled(&login_key_title(server, app))? {
-            Some(id) => self.remove_own_item(&id),
-            None => Ok(()),
+        let items = self.login_key_items(server, app)?;
+        [items.note, items.ssh_key]
+            .iter()
+            .flatten()
+            .try_for_each(|id| self.remove_own_item(id))
+    }
+
+    /// Deletes the old note of the app's login key, when there is an SSH Key item in its place.
+    pub fn delete_login_note(&self, server: &ServerName, app: &AppName) -> Result<()> {
+        match self.login_key_items(server, app)? {
+            LoginKeyItems { note: None, .. } => Ok(()),
+            LoginKeyItems {
+                note: Some(note),
+                ssh_key: Some(_),
+                ..
+            } => self.remove_own_item(&note),
+            LoginKeyItems { ssh_key: None, .. } => Err(Error::failure(format!(
+                "1Password holds no SSH Key item \"{}\", so the old one is kept: run the same command again",
+                login_key_title(server, app)
+            ))),
         }
     }
 

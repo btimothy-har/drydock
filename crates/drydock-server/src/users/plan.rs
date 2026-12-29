@@ -7,7 +7,7 @@ use super::super::accounts::{Accounts, SubIds, app_uid, sub_range};
 use super::super::journal::Journal;
 use super::super::tools;
 use super::super::{Ctx, Report, wanted_route};
-use super::{key_text, sshd_text, tmpfiles_line, user};
+use super::{key_text, sshd_text, tmpfiles_line, tries_text, user};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::paths::{APP_USER_PREFIX, SUBGID, SUBUID};
@@ -120,6 +120,7 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
         .as_ref()
         .map_or_else(zero_commit, |s| s.drydock_commit.clone());
     let sshd = files::read_optional(&paths.sshd_dropin())?;
+    let tries = files::read_optional(&paths.sshd_tries_dropin())?;
     let tmpfiles = files::read_optional(&paths.tmpfiles())?.unwrap_or_default();
     let listed: BTreeSet<&str> = tmpfiles.lines().collect();
     let mut keys_current = BTreeSet::new();
@@ -135,11 +136,11 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
             folders_listed.insert(app.clone());
         }
     }
-    let sshd_wanted = Some(sshd_text());
     Ok(Observed {
         tools_due: tools::due(paths, &built_from, &commit),
         apparmor: tools::has_apparmor(paths),
-        sshd_current: sshd == sshd_wanted
+        sshd_current: sshd == Some(sshd_text())
+            && tries == Some(tries_text())
             && !Journal::new(paths.journal())
                 .open_steps()?
                 .contains("sshd-reload"),

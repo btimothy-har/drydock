@@ -114,6 +114,8 @@ pub struct Snapshot {
     /// The Environment each kept token of an app was given for. The tokens themselves are not
     /// read.
     pub kept_tokens: BTreeMap<(ServerName, AppName), EnvironmentId>,
+    /// The apps whose login key the vault still has in a note of an older drydock.
+    pub login_notes: BTreeSet<(ServerName, AppName)>,
 }
 
 pub type ServerRow = Row<ServerFile>;

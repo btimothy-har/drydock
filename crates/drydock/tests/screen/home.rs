@@ -32,6 +32,7 @@ pub(super) fn app(name: &str, address: &str, port: u32) -> AppRow {
         public: None,
         environment: None,
         token_for: None,
+        old_key: false,
     }
 }
 
@@ -145,6 +146,7 @@ pub(super) fn on_instance_only(id: &str) -> Home {
         .into(),
         cloudflare_item: false,
         kept_tokens: Default::default(),
+        login_notes: Default::default(),
     };
     Home::from_snapshot(&snapshot, VAULT)
 }

@@ -33,8 +33,21 @@ fn user(app: &str) -> String {
     format!("{APP_USER_PREFIX}{app}")
 }
 
+/// How many keys a login may offer before sshd gives up. 1Password's agent offers every key of the
+/// owner's vault in turn, oldest first: the admin's and one per app of every server, beside any of
+/// the owner's own. sshd's 6 would refuse the owner at the seventh. 100 leaves room for more apps
+/// than a personal cloud has. It helps nobody to guess: there are no passwords, only keys.
+const MAX_AUTH_TRIES: u32 = 100;
+
+/// The sshd drop-in for every login, the admin's too. It is a file of its own because drydock 0.7.0
+/// and older put `sshd_text` back as they know it, and would take the tries away with it.
+fn tries_text() -> String {
+    format!("MaxAuthTries {MAX_AUTH_TRIES}\n")
+}
+
+/// The login has a terminal, for the owner; forwarding and all else stays off.
 fn key_text(key: &str) -> String {
-    format!("restrict {key}\n")
+    format!("restrict,pty {key}\n")
 }
 
 fn tmpfiles_line(app: &str) -> String {

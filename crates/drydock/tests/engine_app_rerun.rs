@@ -179,13 +179,14 @@ fn a_rerun_writes_only_what_the_runs_before_it_did_not() {
                 "ssh-add",
                 "ssh probe",
                 "ssh plan",
-                "op get",
+                "op list",
                 "op create",
+                "op get",
                 "op edit",
                 "ssh probe",
                 "ssh apply",
             ],
-            op_calls: 6,
+            op_calls: 7,
         },
     ];
     for Rerun {

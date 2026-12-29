@@ -309,6 +309,20 @@ impl World {
         self.by_hand(&[&make[..], &[title, "--tags", tag, "--vault", "drydock"]].concat());
     }
 
+    /// An SSH Key item of drydock's own.
+    pub fn put_ssh_key(&self, title: &str) {
+        let make = ["item", "create", "--category", "ssh", "--title", title];
+        let rest = ["--tags", "drydock", "--vault", "drydock"];
+        self.by_hand(&[&make[..], &rest, &["--ssh-generate-key", "ed25519"]].concat());
+    }
+
+    /// A note of drydock's own with one field, `assign` as `op` takes it.
+    pub fn put_note(&self, title: &str, assign: &str) {
+        let make = ["item", "create", "--category", "secure note", "--title"];
+        let named = [title, "--tags", "drydock", "--vault", "drydock", assign];
+        self.by_hand(&[&make[..], &named].concat());
+    }
+
     /// The item the public address of an app is made through, which holds the token only, and
     /// the answer Cloudflare gives to the list of zones: `example.test`, of `example-account`.
     /// The stand-in vault keeps a field's label only under a section.

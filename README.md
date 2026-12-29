@@ -24,7 +24,7 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 
 - OpenTofu 1.8 or newer
 - the 1Password app and its command-line client
-- ssh (with ssh-agent, ssh-add and ssh-keygen) and curl
+- ssh (with ssh-agent and ssh-add) and curl
 - Rust 1.89 or newer, only to build from source
 - Nix, only to give your Mac a toolchain
 

@@ -68,6 +68,7 @@ drydock server update <name> [--dry-run] [--yes] [--json]
 | Part | What happens |
 |---|---|
 | drydock's own program and setup on the server | the current `drydock-server` is installed, and what differs in drydock's setup is put right |
+| the login key of an app that drydock 0.7.0 or older added | replaced with one your own ssh is offered, once: see [an app from an older drydock](#an-app-from-an-older-drydock) |
 | Ubuntu's packages | every package with a newer version is updated. No package is removed, no settings file you or drydock changed is replaced, and no question is asked. Ubuntu's release stays the same |
 | Tailscale | moves to the version drydock pins, which is at least 5 days old. A newer one on the server is left as it is |
 | the toolchain | switched as [`drydock toolchain <name>`](toolchain.md) does, with the profiles and packages it has |
@@ -131,7 +132,7 @@ drydock app add test1 blog --public example.com
 
 Give `--private`, `--public` or both. `--private` makes the address `<app>.<your tailnet>`, served over https and reachable only on your tailnet. `--public example.com` makes `<app>.example.com` through a Cloudflare Tunnel. The domain must be one your Cloudflare token can see. Without `--port`, drydock picks a free port on the server, from 10000 to 19999.
 
-It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. To deploy, log in with `ssh app-<app>@<server>` and the key in the item `login key <server> <app>`.
+It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. You then log in to it with `ssh app-<app>@<server>`: see [logging in to an app](#logging-in-to-an-app).
 
 If your tailnet's policy doesn't approve the host automatically, approve it in Tailscale. The plan says so, and the wait fails until you do. Then run the same command again. If the name still doesn't answer after five minutes, drydock tells you the likely cause: the host isn't approved, or your policy has no grant from your Mac to the apps' tag.
 
@@ -141,6 +142,48 @@ It stops without changing anything if:
 - a Service or DNS record with that name already exists in your accounts and drydock didn't make it
 - OpenTofu's plan would change more than the addresses: `drydock server update <server>` shows that change and, when it is in place, makes it
 - you gave `--public` and Cloudflare isn't set up, doesn't answer or refuses the token, or the host isn't `<app>.<one of your token's domains>`
+
+## Logging in to an app
+
+```sh
+ssh app-web@test1
+```
+
+This opens a terminal as the app `web` on the server `test1`. Each app has a login key of its own, which 1Password makes and keeps as the SSH Key item `login key <server> <app>`. Your ssh is offered it by 1Password's [SSH agent](setup.md#the-ssh-agent-file).
+
+- The key opens that app's account and no other. It can't forward ports or your ssh-agent.
+- No other key opens the account, not even the admin key. A key the app puts in its own `~/.ssh/authorized_keys` is ignored.
+- The agent offers the keys of your vault one after another. drydock's servers accept 100 tries per login, so up to 99 other keys may come first. sshd's own limit is 6.
+
+### Deploying from GitHub Actions
+
+Give the job the app's own login key, never the admin key, which opens the whole server. These two commands hand GitHub the app's key and the server's host key without showing them. Run them in the repository that deploys the app:
+
+```sh
+op read "op://drydock/login key test1 web/private key?ssh-format=openssh" | gh secret set DEPLOY_KEY
+op read "op://drydock/server test1/machine/host key" | gh variable set DEPLOY_HOST_KEY
+```
+
+If your vault isn't called `drydock`, put its name after `op://`.
+
+The job also needs:
+
+- your tailnet, for example through [Tailscale's GitHub Action](https://tailscale.com/kb/1276/tailscale-github-action), and a tailnet policy that lets it reach port 22 of the server
+- the server's host key in its `known_hosts`, as the line `test1 <the host key>`
+- a newline at the end of the key. `gh` drops it, and ssh refuses the key without it. This puts it back and gives the key to an ssh-agent, with no file: `printf '%s\n' "$DEPLOY_KEY" | ssh-add -`
+
+### An app from an older drydock
+
+drydock 0.7.0 and older kept an app's key in a Secure Note, which 1Password's agent doesn't offer. 1Password's command line can't turn it into an SSH Key item, so the next `drydock server update <server>` (`u` on the screen) gives each such app a new key, once. The plan has a row for the new key and one for the old key's removal.
+
+- **Whatever uses the old key elsewhere, such as GitHub, stops working** and needs the new one.
+- The old note is deleted only once the server has the new key. If the update stops on the way, one of the two keys still opens the app: run it again.
+
+Use the same, current drydock on every Mac. A Mac with 0.7.0 still works with such a server and vault, with these limits:
+
+- When it changes an app or the server, the app's key gives no terminal any more, only commands and file copies. The next `drydock server update` from a current drydock brings the terminal back.
+- An app it adds has its key in a note again, until that same update.
+- While an update that was cut off has left both the note and the new item, it can't tell them apart and deletes neither. A purge still removes the app, its account and its home from the server, and a `server destroy` still destroys the server; each then fails at the login key. Run the same command again from a current drydock: it deletes both items.
 
 ## app remove
 

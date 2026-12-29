@@ -8,6 +8,7 @@ use drydock_core::types::{AppName, ServerName};
 
 const LIST_DRYDOCK: &str = "item|list|--vault|drydock|--format|json";
 const DELETE_KEY_BY_ID: &str = "item|delete|key-id|--vault|drydock";
+const DELETE_NEW_KEY_BY_ID: &str = "item|delete|new-id|--vault|drydock";
 
 fn server(name: &str) -> ServerName {
     ServerName::try_from(name.to_owned()).unwrap()
@@ -27,6 +28,11 @@ fn apps(list: &[&str]) -> Vec<AppName> {
 fn a_login_key_is_deleted_by_the_id_of_the_item_drydock_tagged_and_by_nothing_else() {
     let key = |id, tags: &str| {
         format!(r#"{{"id":"{id}","title":"login key orchard tally","tags":{tags}}}"#)
+    };
+    let ssh_key = |id: &str| {
+        format!(
+            r#"{{"id":"{id}","title":"login key orchard tally","category":"SSH_KEY","tags":["drydock"]}}"#
+        )
     };
     let listing = |items: &[String]| format!("[{}]", items.join(","));
     let other = r#"{"id":"o","title":"login key other tally","tags":["drydock"]}"#;
@@ -67,6 +73,18 @@ fn a_login_key_is_deleted_by_the_id_of_the_item_drydock_tagged_and_by_nothing_el
             vec![],
         ),
         (
+            "an SSH Key item and the old note beside it both go, the note first",
+            listing(&[ssh_key("new-id"), key("key-id", r#"["drydock"]"#)]),
+            Ok(()),
+            vec![DELETE_KEY_BY_ID, DELETE_NEW_KEY_BY_ID],
+        ),
+        (
+            "two SSH Key items of that title are refused and none is deleted",
+            listing(&[ssh_key("new-id"), ssh_key("again")]),
+            Err(two.to_owned()),
+            vec![],
+        ),
+        (
             "an untagged twin does not make a tagged item ambiguous",
             listing(&[key("owner-id", "[]"), key("key-id", r#"["drydock"]"#)]),
             Ok(()),
@@ -74,7 +92,7 @@ fn a_login_key_is_deleted_by_the_id_of_the_item_drydock_tagged_and_by_nothing_el
         ),
     ];
     for (case, listed, want, deletes) in rows {
-        let op = FakeOp::new(&[(&listed, "", 0), ("", "", 0)]);
+        let op = FakeOp::new(&[(&listed, "", 0), ("", "", 0), ("", "", 0)]);
         let client = op.child();
 
         let got = client

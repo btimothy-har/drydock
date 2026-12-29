@@ -360,7 +360,7 @@ fn a_purge_of_what_the_record_lacks_deletes_the_key_item_while_the_run_holds_the
             "op list",
             "op get",
             "op other",
-            "op get",
+            "op list",
             "op list",
             "op delete"
         ]

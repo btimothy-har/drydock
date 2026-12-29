@@ -18,7 +18,7 @@ const DONE: &str =
     "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done";
 
 const NEXT: &str =
-    "To deploy: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"";
+    "To log in: ssh app-tally@orchard   key: 1Password item \"login key orchard tally\"";
 
 const SAYS_USER_ONLY: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"created"}],"notes":[],"failed":null}"#;
 
@@ -31,7 +31,7 @@ fn an_add_stores_its_entry_then_makes_its_key_then_has_the_server_do_its_part() 
     assert_eq!(went.ending(), Ending::Done);
     assert_eq!(story(&went.events), DONE);
     // The load, the login and the server's plan come first; then the entry without its key, the
-    // lookup of the key item, its creation, the entry with its key, and the apply.
+    // lookup of the key item, its creation and its read, the entry with its key, and the apply.
     assert_eq!(
         went.calls,
         [
@@ -42,21 +42,18 @@ fn an_add_stores_its_entry_then_makes_its_key_then_has_the_server_do_its_part() 
             "ssh probe",
             "ssh plan",
             "op edit",
-            "op get",
+            "op list",
             "op create",
+            "op get",
             "op edit",
             "ssh probe",
             "ssh apply"
         ]
     );
-    assert_eq!(went.op_calls, 7);
+    assert_eq!(went.op_calls, 8);
     let fields = apps.key_item("fields");
     let public = fields.trim_end().rsplit('\t').next().unwrap();
-    assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" app-tally"));
-    assert!(
-        apps.key_item("state")
-            .starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
-    );
+    assert!(public.starts_with("ssh-ed25519 "), "{public}");
     let keyed = App {
         login_key: Some(public.to_owned().try_into().unwrap()),
         ..held_app(18080, Some("tally"), false)
@@ -265,8 +262,9 @@ fn a_server_without_the_build_tells_its_steps_and_notes_before_its_row_is_done()
             "ssh-add",
             "ssh probe",
             "op edit",
-            "op get",
+            "op list",
             "op create",
+            "op get",
             "op edit",
             "ssh probe",
             "ssh stage",

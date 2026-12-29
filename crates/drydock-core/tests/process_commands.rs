@@ -68,7 +68,6 @@ fn the_account_service_and_key_programs_run_under_their_own_name_and_variable() 
             "DRYDOCK_SYSTEMD_TMPFILES",
         ),
         (Program::Id, "id", "DRYDOCK_ID"),
-        (Program::SshKeygen, "ssh-keygen", "DRYDOCK_SSH_KEYGEN"),
         (Program::SshAgent, "ssh-agent", "DRYDOCK_SSH_AGENT"),
         (Program::SshAdd, "ssh-add", "DRYDOCK_SSH_ADD"),
         (

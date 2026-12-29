@@ -7,9 +7,9 @@ use drydock::engine::{Action, EnvironmentChoice};
 use drydock::op::environments::Environment;
 use drydock::screen::{AppRead, AppRow, Home, Msg, Screen, Selected, ServerLogin, Step};
 use drydock_core::error::Error;
-use drydock_core::types::{AppName, EnvironmentId, Hostname, Port, ServerName};
+use drydock_core::types::{AppName, EnvironmentId, Hostname, Port, ServerName, VolumeKind};
 
-use super::home::{server, shown};
+use super::home::{server, shown, volume};
 use super::new_server::plan_step;
 use super::*;
 
@@ -21,14 +21,16 @@ const KEPT_BAR: &str =
 const TOKEN_BAR: &str = "Enter continue   Esc back";
 
 /// What every state of web's page begins with.
-const APP: [&str; 8] = [
+const APP: [&str; 10] = [
     " drydock ─ cloud app                                                test1 · web",
     "────────────────────────────────────────────────────────────────────────────────",
     "  APP               web on test1",
     "  private address   web.example-tailnet.ts.net",
     "  public address    none",
     "  port              18080",
-    "  deploy login      ssh app-web@test1",
+    "  login             ssh app-web@test1",
+    "  login key         \"login key test1 web\" in 1Password",
+    "  data              none: test1 has no volume",
     "",
 ];
 
@@ -55,6 +57,7 @@ fn home_with(environment: Option<&str>, token_for: Option<&str>) -> Home {
         port: Port::try_from(18080).unwrap(),
         environment: environment.map(id),
         token_for: token_for.map(id),
+        old_key: false,
     };
     Home {
         servers: vec![server("test1", vec![web])],
@@ -413,7 +416,7 @@ const STEPS: [&str; 12] = [
     "     https://start.1password.com/developer-tools/infrastructure-secrets/",
     "     serviceaccount/?source=dev-portal",
     "     Set up your service account name it \"drydock test1 web\"",
-    "     Vault access                choose none, or an empty one if it insists",
+    "     Vault access                choose none",
     "     Environment access          Choose environments: only \"drydock test1 web\"",
     "     Save service account token  save it in 1Password, then copy it",
     "  3  Press t here and paste the token.",
@@ -429,9 +432,42 @@ fn a_chosen_environment_is_shown_with_the_steps_to_its_token() {
     screen.on(Msg::EnvironmentChosen(Ok(id("env1"))));
 
     // Its name is read: the list from before it was made does not hold it.
-    assert_eq!(rows(&screen, 80, 24)[9], "  Environment       reading …");
+    assert_eq!(rows(&screen, 80, 24)[11], "  Environment       reading …");
     answer(&mut screen, &[("env1", "drydock test1 web")]);
     assert_eq!(text(&screen), web_page(&STEPS, NEEDS_BAR));
+}
+
+#[test]
+fn the_data_folder_of_an_app_is_shown_when_its_own_server_holds_a_volume() {
+    let rows_with = |held_by: Option<&str>| {
+        let home = Home {
+            volumes: vec![volume("data1", 40, VolumeKind::Performance, held_by)],
+            ..home_with(None, None)
+        };
+        rows(&opened(home), 80, 24)[8].clone()
+    };
+
+    assert_eq!(rows_with(Some("test1")), "  data              /data/web");
+    for elsewhere in [None, Some("test2")] {
+        assert_eq!(rows_with(elsewhere), APP[8], "{elsewhere:?}");
+    }
+}
+
+#[test]
+fn an_app_whose_key_is_still_in_an_old_note_says_that_its_login_works_after_an_update() {
+    let mut home = home_with(None, None);
+    home.servers[0].apps[0].old_key = true;
+
+    let drawn = rows(&opened(home), 80, 24);
+
+    assert_eq!(
+        drawn[6..9],
+        [
+            APP[6],
+            "                    works after an update: press u on test1's page",
+            APP[7],
+        ]
+    );
 }
 
 #[test]
@@ -445,7 +481,7 @@ fn an_environment_that_could_not_be_set_says_why_and_leaves_the_app_without_one(
 
     let drawn = rows(&screen, 80, 24);
     assert_eq!(drawn[2], "  The Environment was not set: boom");
-    assert_eq!(drawn[10], "  SECRETS           none");
+    assert_eq!(drawn[12], "  SECRETS           none");
     // The next try starts without it.
     screen.key(press('s'));
     screen.key(key(KeyCode::Esc));
@@ -682,11 +718,11 @@ fn a_server_that_loaded_none_or_does_not_answer_is_said() {
     });
     for screen in [&offline, &unknown] {
         let drawn = rows(screen, 80, 24);
-        assert_eq!(drawn[8], "  SECRETS           could not be reached");
-        assert_eq!(drawn[11], "  names             could not be reached");
+        assert_eq!(drawn[10], "  SECRETS           could not be reached");
+        assert_eq!(drawn[13], "  names             could not be reached");
     }
     assert_eq!(
-        rows(&offline, 80, 24)[9],
+        rows(&offline, 80, 24)[11],
         "  Environment       env1, which is not among those 1Password lists for you"
     );
 }
@@ -761,8 +797,8 @@ fn e_marks_the_environment_the_app_has_and_another_one_needs_its_own_token() {
 
     answer(&mut screen, &both);
     let drawn = rows(&screen, 80, 24);
-    assert_eq!(drawn[8], "  SECRETS           needs a token");
-    assert_eq!(drawn[9], "  Environment       shop");
+    assert_eq!(drawn[10], "  SECRETS           needs a token");
+    assert_eq!(drawn[11], "  Environment       shop");
 }
 
 #[test]
@@ -772,11 +808,11 @@ fn only_the_answers_to_the_last_read_fill_the_page() {
     screen.key(key(KeyCode::Esc));
 
     screen.on(Msg::SecretNames(1, Ok(vec!["OLD".to_owned()])));
-    assert_eq!(rows(&screen, 80, 24)[8], "  SECRETS           reading …");
+    assert_eq!(rows(&screen, 80, 24)[10], "  SECRETS           reading …");
 
     let read = screen.take_app_read().unwrap().read;
     screen.on(Msg::SecretNames(read, Ok(vec!["NEW".to_owned()])));
-    assert_eq!(rows(&screen, 80, 24)[11], "  names             NEW");
+    assert_eq!(rows(&screen, 80, 24)[13], "  names             NEW");
 }
 
 #[test]

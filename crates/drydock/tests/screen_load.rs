@@ -46,6 +46,7 @@ fn snapshot(with_settings: bool, servers: &[(&str, ServerFile)]) -> Snapshot {
         volumes: Default::default(),
         cloudflare_item: false,
         kept_tokens: Default::default(),
+        login_notes: Default::default(),
     }
 }
 
