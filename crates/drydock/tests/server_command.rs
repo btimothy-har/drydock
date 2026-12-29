@@ -21,7 +21,7 @@ use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
 use engine_rig::{World, orchard, orchard_in, orchard_name, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock --version";
+const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock update\n       drydock --version";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
