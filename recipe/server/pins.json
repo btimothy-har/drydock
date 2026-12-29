@@ -2,9 +2,9 @@
   {
     "name": "tailscale_package",
     "kind": "package",
-    "version": "1.106.4",
-    "released": "2026-12-04",
-    "source": "https://github.com/tailscale/tailscale/releases/tag/v1.106.4"
+    "version": "1.106.6",
+    "released": "2026-12-15",
+    "source": "https://github.com/tailscale/tailscale/releases/tag/v1.106.6"
   },
   {
     "name": "nix_installer",
