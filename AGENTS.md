@@ -76,13 +76,26 @@ Three checks run on changes to what they cover:
 - **Nothing personal or machine-specific.** The repository is public. `dev/scan` fails on an email, a path into a user's home folder, a key, an IP address, a tailnet name or a ticket reference, in files and in the messages and added lines of a pull request's commits. Use example names (`test1`, `web.example.com`) and reserved addresses. An allowed exception is a line in `dev/scan-allow`.
 - **Commits and pull requests.** Sign your commits. Pull requests are squash merged, so the title becomes the commit subject on `main`: a short sentence that starts with a verb, such as "Grow the filesystem on the server after storage grow of an attached volume". GitHub adds the pull request's number.
 
+## The daily move of the pins
+
+`.github/workflows/update-flake-lock.yml`, "Update pins", runs every day and can also be started by hand. It moves the pinned Nix packages, and then the pinned Tailscale version, each on a branch and in a pull request of its own. A failure of one doesn't skip the other: Tailscale's jobs start once the Nix jobs are done with, however they ended. A pin that can't move fails the run, with a sentence saying why.
+
+For each, the run first moves the files and checks the change with a read-only token. `.github/workflows/propose-pins.yml` then commits them to the branch and starts the checks that cover them there. Its `propose` job doesn't open the pull request: the run's summary links to the page that opens it. Its `merge` job does nothing unless the repository variable `UPDATE_FLAKE_LOCK_MERGE` is `true`, which turns on the merge of both kinds. Then it waits for those checks on the proposed commit, opens the pull request and squash merges it, unless `main` moved in the meantime. It needs two settings as well: "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), and a ruleset on `main` that lets the workflow's change in.
+
+| | Branch | Checks |
+|---|---|---|
+| Nix packages | `automation/update-flake-lock` | CI, container, toolchain |
+| Tailscale | `automation/update-tailscale-pin` | CI, recipe, container, toolchain |
+
 ## Pinned Nix packages
 
-`server/flake.lock` and `toolchain/flake.lock` pin the same revisions of nixpkgs and Home Manager. `toolchain/flake.lock` also pins `nixpkgs-agents`, the `nixos-unstable-small` channel the agents profile takes its coding agents from, so they know new models sooner. Every day, `.github/workflows/update-flake-lock.yml` runs `dev/update-flake-lock.sh`, which moves both locks to the newest nixpkgs revision its channel has held for 3 days and the newest Home Manager commit at least 3 days old, and the toolchain lock's `nixpkgs-agents` to the newest revision its channel has held for 1 day. `dev/check-pin-update.sh` then fails the run unless only the two locks changed, and in them only `rev`, `narHash` and `lastModified`; each new revision is on its input's branch; each `narHash` is the hash nix computes for its revision; and the profiles of the newest published release that carries a toolchain still evaluate with the new pin on every system (skipped while no release carries one; a release evaluates with the new pins of only the inputs its own lock holds). The workflow commits the locks to the branch `automation/update-flake-lock` and starts CI, the container check and the toolchain check there. It can also be started by hand.
-
-The workflow's `propose` job doesn't open the pull request: the run's summary links to the page that opens it. Its `merge` job does nothing unless the repository variable `UPDATE_FLAKE_LOCK_MERGE` is `true`. Then it waits for the three checks, opens the pull request and squash merges it. It needs two settings as well: "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), and a ruleset on `main` that lets the workflow's change in.
+`server/flake.lock` and `toolchain/flake.lock` pin the same revisions of nixpkgs and Home Manager. `toolchain/flake.lock` also pins `nixpkgs-agents`, the `nixos-unstable-small` channel the agents profile takes its coding agents from, so they know new models sooner. Every day the workflow above runs `dev/update-flake-lock.sh`, which moves both locks to the newest nixpkgs revision its channel has held for 3 days and the newest Home Manager commit at least 3 days old, and the toolchain lock's `nixpkgs-agents` to the newest revision its channel has held for 1 day. `dev/check-pin-update.sh` then fails the run unless only the two locks changed, and in them only `rev`, `narHash` and `lastModified`; each new revision is on its input's branch; each `narHash` is the hash nix computes for its revision; and the profiles of the newest published release that carries a toolchain still evaluate with the new pin on every system (skipped while no release carries one; a release evaluates with the new pins of only the inputs its own lock holds).
 
 When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on `main` (`crates/drydock/src/toolchain_pin.rs`), so a pin merged there reaches every machine at its next `drydock toolchain` or `drydock server update`, without a release. drydock refuses that lock when its inputs differ from the lock it carries, so a change of inputs reaches machines only with a release.
+
+## The pinned Tailscale version
+
+`dev/update-tailscale-pin.sh` moves `tailscale_package` in `recipe/server/pins.json` to the newest stable version that is at least 5 days old and is in Tailscale's apt repository for the Ubuntu release drydock's servers run (`VULTR_OS` in `crates/drydock/src/vendor.rs`), for amd64 and arm64. The apt index says what a server can install, the GitHub release when the version came out. It never moves to an older version. It fails when an answer can't be used, and when nothing moves although apt has a newer version that GitHub has no release of. `dev/check-tailscale-update.sh` then fails the run unless the only change is that pin's version, release date and source, and all of the above holds of the new version. A new Ubuntu release in `VULTR_OS` needs its codename in `dev/tailscale-pin-lib.sh`.
 
 ## How a server is updated
 
@@ -90,7 +103,7 @@ When drydock plans a toolchain, it takes the pin from `toolchain/flake.lock` on 
 
 Tailscale is the only way into a server, so the server updates its packages and Tailscale by itself, in a systemd unit (`crates/drydock-server/src/update.rs`), and puts the old Tailscale back unless drydock logs in again while the new one runs. Keep that when you change either side: `crates/drydock-server/tests/container/system.sh` cuts it off at each point.
 
-The Tailscale version comes from `recipe/server/pins.json` on `main` when that pin is at least 5 days old, else from the file drydock carries (`crates/drydock/src/tailscale_pin.rs`). So a pin merged there reaches every server at its next `drydock server update`, without a release. A person moves it, in a pull request.
+The Tailscale version comes from `recipe/server/pins.json` on `main` when that pin is at least 5 days old, else from the file drydock carries (`crates/drydock/src/tailscale_pin.rs`). So a pin merged there reaches every server at its next `drydock server update`, without a release. The daily workflow moves it (see The pinned Tailscale version); a person can too, in a pull request.
 
 ## Release builds
 

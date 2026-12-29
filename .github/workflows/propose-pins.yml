@@ -1,0 +1,164 @@
+name: Propose pins
+
+# What update-flake-lock.yml does with each kind of pin once its files are moved and checked: keeps
+# a branch at them as one commit, starts the checks there, and merges the change only when the
+# repository variable UPDATE_FLAKE_LOCK_MERGE is "true", which it is not unless the owner sets it.
+# It runs no program it downloads and no script of the repository.
+on:
+  workflow_call:
+    inputs:
+      base:
+        description: The commit the files were moved on.
+        type: string
+        required: true
+      artifact:
+        description: The artifact holding pins.tar, a tar of the moved files.
+        type: string
+        required: true
+      files:
+        description: The files this proposal may change, separated by spaces. Nothing else is taken from the tar.
+        type: string
+        required: true
+      branch:
+        type: string
+        required: true
+      title:
+        description: The title of the commit and of the pull request.
+        type: string
+        required: true
+      body:
+        description: The body of the pull request.
+        type: string
+        required: true
+      checks:
+        description: The workflows that cover the files, separated by spaces.
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: ${{ inputs.branch }}
+  TITLE: ${{ inputs.title }}
+  CHECKS: ${{ inputs.checks }}
+
+jobs:
+  # Puts the files on the branch as one commit that GitHub signs, and starts the checks by hand: a
+  # run dispatched by this token is allowed, and reports on the branch's head commit. It does not
+  # open the pull request: that needs the repository setting "Allow GitHub Actions to create and
+  # approve pull requests", so the job summary links to opening it.
+  propose:
+    # The caller decides whether to propose. Without this, a failed job further up in the caller's
+    # run could skip it.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEFAULT: ${{ github.event.repository.default_branch }}
+      FILES: ${{ inputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: /tmp/pins
+      # Only the named files are taken out of the tar, whatever else it holds.
+      - name: Stop when nothing moved
+        id: changed
+        run: |
+          for f in $FILES; do
+            if tar -t -f /tmp/pins/pins.tar | grep -qx "$f"; then tar -x -f /tmp/pins/pins.tar "$f"; fi
+          done
+          if git diff --quiet; then echo "changed=false" >>"$GITHUB_OUTPUT"; else echo "changed=true" >>"$GITHUB_OUTPUT"; fi
+      # The commit is made first and the branch moved once, to it: a branch reset to the default
+      # branch's head in between would show an open pull request as merged.
+      - name: Commit the files to the branch
+        id: commit
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          base=$(git rev-parse HEAD)
+          entries=$(for f in $(git diff --name-only); do
+            blob=$(gh api "repos/$GH_REPO/git/blobs" -f encoding=base64 -f content="$(base64 -w0 "$f")" --jq .sha)
+            jq -n --arg path "$f" --arg sha "$blob" '{path: $path, mode: "100644", type: "blob", sha: $sha}'
+          done | jq -s .)
+          tree=$(jq -n --arg base "$(git rev-parse 'HEAD^{tree}')" --argjson tree "$entries" '{base_tree: $base, tree: $tree}' |
+            gh api "repos/$GH_REPO/git/trees" --input - --jq .sha)
+          commit=$(gh api "repos/$GH_REPO/git/commits" -f message="$TITLE" -f tree="$tree" -f "parents[]=$base" --jq .sha)
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+          if gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$BRANCH" -f sha="$commit" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$commit" >/dev/null
+          fi
+          for workflow in $CHECKS; do gh workflow run "$workflow" --ref "$BRANCH"; done
+          echo "Open the pull request: https://github.com/$GH_REPO/compare/$DEFAULT...$BRANCH?expand=1" >>"$GITHUB_STEP_SUMMARY"
+
+  # Off unless the owner sets the repository variable UPDATE_FLAKE_LOCK_MERGE to "true". It waits
+  # for the dispatched runs on the proposed commit, opens the pull request when none is open and
+  # squash merges it only if that commit is still the branch's head and still sits on the default
+  # branch's head. A merge by this token starts no run on the default branch, so it dispatches
+  # them. It needs the setting "Allow GitHub Actions to create and approve pull requests" and a
+  # ruleset on the default branch that lets this token's change in.
+  merge:
+    needs: propose
+    if: ${{ !cancelled() && needs.propose.result == 'success' && needs.propose.outputs.commit != '' && vars.UPDATE_FLAKE_LOCK_MERGE == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEFAULT: ${{ github.event.repository.default_branch }}
+      COMMIT: ${{ needs.propose.outputs.commit }}
+      BODY: ${{ inputs.body }}
+    steps:
+      - name: Wait for the checks of the proposed commit
+        run: |
+          deadline=$((SECONDS + 6000))
+          for workflow in $CHECKS; do
+            while :; do
+              run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event workflow_dispatch --json headSha,status,conclusion \
+                --jq "[.[] | select(.headSha == \"$COMMIT\")] | first // empty | .status + \" \" + .conclusion")
+              case $run in
+                "completed success") break ;;
+                completed*) echo "$workflow failed on $COMMIT: not merging" >&2; exit 1 ;;
+              esac
+              [ "$SECONDS" -lt "$deadline" ] || { echo "$workflow did not finish on $COMMIT in time: not merging" >&2; exit 1; }
+              sleep 30
+            done
+          done
+      - name: Open the pull request and merge it
+        run: |
+          parent=$(gh api "repos/$GH_REPO/commits/$COMMIT" --jq '.parents[0].sha')
+          [ "$parent" = "$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT" --jq .object.sha)" ] ||
+            { echo "$DEFAULT moved since $COMMIT was proposed: not merging" >&2; exit 1; }
+          # Only a pull request from this repository: a fork may use the same branch name.
+          list() { gh pr list --head "$BRANCH" --base "$DEFAULT" --state open --json number,headRepositoryOwner \
+            --jq "[.[] | select(.headRepositoryOwner.login == \"${GH_REPO%%/*}\")][0].number // empty"; }
+          number=$(list)
+          if [ -z "$number" ]; then
+            gh pr create --head "$BRANCH" --base "$DEFAULT" --title "$TITLE" --body "$BODY"
+            number=$(list)
+          else
+            # An open one may name what an earlier day proposed; the merged commit does not take that.
+            gh pr edit "$number" --title "$TITLE" || echo "could not retitle pull request $number" >&2
+          fi
+          gh pr merge "$number" --squash --match-head-commit "$COMMIT"
+          for workflow in $CHECKS; do gh workflow run "$workflow" --ref "$DEFAULT"; done
