@@ -294,10 +294,12 @@ fn a_kill_while_the_new_program_is_written_leaves_the_old_one_and_a_second_run_f
 
     assert_eq!(rig.update("bin/drydock", "0.7.0"), unfinished());
     assert_eq!(rig.program(), OLD);
+    assert_eq!(rig.folder().len(), 2, "the half-written file is left");
 
     fs::remove_file(rig.path("install")).unwrap();
     assert_eq!(rig.update("bin/drydock", "0.7.0"), Ok(()), "{}", rig.said());
     rig.assert_updated();
+    assert_eq!(rig.folder(), ["drydock"]);
 }
 
 #[test]
