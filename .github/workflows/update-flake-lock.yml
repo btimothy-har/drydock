@@ -1,10 +1,16 @@
-name: Update Nix pins
+name: Update pins
 
-# Once a day, moves the pinned Nix packages to the newest revisions at least 3 days old, and the
-# agents' to the newest at least 1 day old (dev/update-flake-lock.sh), checks the change
-# (dev/check-pin-update.sh) and keeps the branch automation/update-flake-lock at it. Only a
-# schedule or a person starts it, so nothing a fork sends can. It merges the change only when the
-# repository variable UPDATE_FLAKE_LOCK_MERGE is "true", which it is not unless the owner sets it.
+# Once a day, moves two kinds of pin, checks each change and keeps a branch at it, through
+# propose-pins.yml, which says when it merges:
+#   - the pinned Nix packages, to the newest revisions at least 3 days old, and the agents' to the
+#     newest at least 1 day old (dev/update-flake-lock.sh, dev/check-pin-update.sh), on the branch
+#     automation/update-flake-lock;
+#   - the pinned Tailscale version, to the newest at least 5 days old that a server can install
+#     (dev/update-tailscale-pin.sh, dev/check-tailscale-update.sh), on the branch
+#     automation/update-tailscale-pin.
+# Neither waits for the other to succeed. Tailscale goes after the Nix packages, so that it is
+# proposed on the default branch as their merge left it. Only a schedule or a person starts it, so
+# nothing a fork sends can.
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -18,12 +24,9 @@ defaults:
   run:
     shell: bash
 
-env:
-  BRANCH: automation/update-flake-lock
-
 jobs:
   # Runs Nix and the script with a read-only token; the write token never meets them.
-  update:
+  nix-update:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -59,124 +62,84 @@ jobs:
       - run: |
           files=(server/flake.lock)
           if [ -f toolchain/flake.lock ]; then files+=(toolchain/flake.lock); fi
-          tar -c -f /tmp/locks.tar "${files[@]}"
+          tar -c -f /tmp/pins.tar "${files[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: locks
-          path: /tmp/locks.tar
+          path: /tmp/pins.tar
           if-no-files-found: error
           retention-days: 1
 
-  # Puts the locks on a branch as one commit that GitHub signs, and starts the checks by hand: a
-  # run dispatched by this token is allowed, and reports on the branch's head commit. It does not
-  # open the pull request: that needs the repository setting "Allow GitHub Actions to create and
-  # approve pull requests", which is off, so the job summary links to opening it.
-  propose:
-    needs: update
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      commit: ${{ steps.commit.outputs.commit }}
-    permissions:
-      contents: write
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      DEFAULT: ${{ github.event.repository.default_branch }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.update.outputs.base }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: locks
-          path: /tmp/locks
-      # Only the two locks are taken out of the tar, whatever else it holds.
-      - name: Stop when nothing moved
-        id: changed
-        run: |
-          for f in server/flake.lock toolchain/flake.lock; do
-            if tar -t -f /tmp/locks/locks.tar | grep -qx "$f"; then tar -x -f /tmp/locks/locks.tar "$f"; fi
-          done
-          if git diff --quiet; then echo "changed=false" >>"$GITHUB_OUTPUT"; else echo "changed=true" >>"$GITHUB_OUTPUT"; fi
-      # The commit is made first and the branch moved once, to it: a branch reset to the default
-      # branch's head in between would show an open pull request as merged.
-      - name: Commit the locks to the branch
-        id: commit
-        if: steps.changed.outputs.changed == 'true'
-        run: |
-          base=$(git rev-parse HEAD)
-          entries=$(for f in $(git diff --name-only); do
-            blob=$(gh api "repos/$GH_REPO/git/blobs" -f encoding=base64 -f content="$(base64 -w0 "$f")" --jq .sha)
-            jq -n --arg path "$f" --arg sha "$blob" '{path: $path, mode: "100644", type: "blob", sha: $sha}'
-          done | jq -s .)
-          tree=$(jq -n --arg base "$(git rev-parse 'HEAD^{tree}')" --argjson tree "$entries" '{base_tree: $base, tree: $tree}' |
-            gh api "repos/$GH_REPO/git/trees" --input - --jq .sha)
-          commit=$(gh api "repos/$GH_REPO/git/commits" -f message="Move the pinned Nix packages to newer revisions" \
-            -f tree="$tree" -f "parents[]=$base" --jq .sha)
-          echo "commit=$commit" >>"$GITHUB_OUTPUT"
-          if gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$BRANCH" -f sha="$commit" -F force=true >/dev/null
-          else
-            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$commit" >/dev/null
-          fi
-          gh workflow run ci.yml --ref "$BRANCH"
-          gh workflow run container.yml --ref "$BRANCH"
-          gh workflow run toolchain.yml --ref "$BRANCH"
-          echo "Open the pull request: https://github.com/$GH_REPO/compare/$DEFAULT...$BRANCH?expand=1" >>"$GITHUB_STEP_SUMMARY"
-
-  # Off unless the owner sets the repository variable UPDATE_FLAKE_LOCK_MERGE to "true". It waits
-  # for the three dispatched runs on the proposed commit, opens the pull request when none is open
-  # and squash merges it only if that commit is still the branch's head and still sits on the
-  # default branch's head. A merge by this token starts no run on the default branch, so it
-  # dispatches them. It needs the setting "Allow GitHub Actions to create and approve pull
-  # requests" and a ruleset on the default branch that lets this token's change in.
-  merge:
-    needs: propose
-    if: needs.propose.outputs.commit != '' && vars.UPDATE_FLAKE_LOCK_MERGE == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+  nix:
+    needs: nix-update
     permissions:
       contents: write
       pull-requests: write
       actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      DEFAULT: ${{ github.event.repository.default_branch }}
-      COMMIT: ${{ needs.propose.outputs.commit }}
+      statuses: write
+    uses: ./.github/workflows/propose-pins.yml
+    with:
+      base: ${{ needs.nix-update.outputs.base }}
+      artifact: locks
+      files: server/flake.lock toolchain/flake.lock
+      branch: automation/update-flake-lock
+      title: Move the pinned Nix packages to newer revisions
+      body: The daily move of the pinned Nix packages. dev/check-pin-update.sh and the workflows that cover the locks passed on this commit.
+      checks: ci.yml container.yml toolchain.yml
+
+  # Reads Tailscale's apt index and releases with a read-only token. It starts once the Nix
+  # packages are done with, however that ended.
+  tailscale-update:
+    needs: nix
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      base: ${{ steps.base.outputs.sha }}
+      changed: ${{ steps.pin.outputs.changed }}
+      version: ${{ steps.pin.outputs.version }}
+    permissions:
+      contents: read
     steps:
-      - name: Wait for the checks of the proposed commit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+      - run: dev/update-tailscale-pin.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: dev/check-tailscale-update.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - id: pin
         run: |
-          deadline=$((SECONDS + 6000))
-          for workflow in ci.yml container.yml toolchain.yml; do
-            while :; do
-              run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event workflow_dispatch --json headSha,status,conclusion \
-                --jq "[.[] | select(.headSha == \"$COMMIT\")] | first // empty | .status + \" \" + .conclusion")
-              case $run in
-                "completed success") break ;;
-                completed*) echo "$workflow failed on $COMMIT: not merging" >&2; exit 1 ;;
-              esac
-              [ "$SECONDS" -lt "$deadline" ] || { echo "$workflow did not finish on $COMMIT in time: not merging" >&2; exit 1; }
-              sleep 30
-            done
-          done
-      - name: Open the pull request and merge it
-        run: |
-          parent=$(gh api "repos/$GH_REPO/commits/$COMMIT" --jq '.parents[0].sha')
-          [ "$parent" = "$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT" --jq .object.sha)" ] ||
-            { echo "$DEFAULT moved since $COMMIT was proposed: not merging" >&2; exit 1; }
-          # Only a pull request from this repository: a fork may use the same branch name.
-          list() { gh pr list --head "$BRANCH" --base "$DEFAULT" --state open --json number,headRepositoryOwner \
-            --jq "[.[] | select(.headRepositoryOwner.login == \"${GH_REPO%%/*}\")][0].number // empty"; }
-          number=$(list)
-          if [ -z "$number" ]; then
-            gh pr create --head "$BRANCH" --base "$DEFAULT" \
-              --title "Move the pinned Nix packages to newer revisions" \
-              --body "The daily move of the pinned Nix packages. dev/check-pin-update.sh and the three workflows passed on this commit."
-            number=$(list)
-          fi
-          gh pr merge "$number" --squash --match-head-commit "$COMMIT"
-          for workflow in ci.yml container.yml toolchain.yml; do gh workflow run "$workflow" --ref "$DEFAULT"; done
+          if git diff --quiet; then echo "changed=false" >>"$GITHUB_OUTPUT"; else echo "changed=true" >>"$GITHUB_OUTPUT"; fi
+          echo "version=$(jq -r '.[] | select(.name == "tailscale_package") | .version' recipe/server/pins.json)" >>"$GITHUB_OUTPUT"
+          tar -c -f /tmp/pins.tar recipe/server/pins.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tailscale-pin
+          path: /tmp/pins.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  tailscale:
+    needs: tailscale-update
+    # Said out in full: by default a failure of the Nix jobs, further up, would skip this too.
+    if: ${{ !cancelled() && needs.tailscale-update.result == 'success' && needs.tailscale-update.outputs.changed == 'true' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      statuses: write
+    uses: ./.github/workflows/propose-pins.yml
+    with:
+      base: ${{ needs.tailscale-update.outputs.base }}
+      artifact: tailscale-pin
+      files: recipe/server/pins.json
+      branch: automation/update-tailscale-pin
+      title: Move the pinned Tailscale to ${{ needs.tailscale-update.outputs.version }}
+      body: The daily move of the pinned Tailscale version. dev/check-tailscale-update.sh and the workflows that cover the pin passed on this commit.
+      checks: ci.yml recipe.yml container.yml toolchain.yml
