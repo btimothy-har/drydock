@@ -34,7 +34,15 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 curl -fsSL https://raw.githubusercontent.com/btimothy-har/drydock/main/install.sh | sh
 ```
 
-On a Mac with Apple silicon, this checks the download, installs `drydock` to `~/.local/bin/drydock`, and updates it when you run it again.
+On a Mac with Apple silicon, this checks the download and installs `drydock` to `~/.local/bin/drydock`.
+
+### Update
+
+```sh
+drydock update
+```
+
+This replaces your `drydock` with the newest release, if there is a newer one. Your servers then get what is new with `u` on the screen, or `drydock server update <name>`.
 
 ### From source
 
