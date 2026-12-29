@@ -52,6 +52,7 @@ dev/tests/check-pin-update/run.sh
 dev/tests/update-flake-lock/run.sh
 dev/tests/update-tailscale-pin/run.sh          # against stand-in gh and curl
 dev/tests/check-tailscale-update/run.sh
+dev/tests/propose-pins/run.sh                  # the merge job's report of the required checks
 dev/tests/toolchain/run.sh                    # toolchain.sh against stand-in nix, nix-store, uname and sudo
 dev/tests/toolchain/store-clean-up.sh         # the weekly clean-up of a Mac's Nix store against stand-in Nix programs
 dev/tests/toolchain/server-store-clean-up.sh  # the same for a server's
@@ -82,7 +83,7 @@ Three checks run on changes to what they cover:
 
 `.github/workflows/update-flake-lock.yml`, "Update pins", runs every day and can also be started by hand. It moves the pinned Nix packages, and then the pinned Tailscale version, each on a branch and in a pull request of its own. A failure of one doesn't skip the other: Tailscale's jobs start once the Nix jobs are done with, however they ended. A pin that can't move fails the run, with a sentence saying why.
 
-For each, the run first moves the files and checks the change with a read-only token. `.github/workflows/propose-pins.yml` then commits them to the branch and starts the checks that cover them there. Its `propose` job doesn't open the pull request: the run's summary links to the page that opens it. Its `merge` job does nothing unless the repository variable `UPDATE_FLAKE_LOCK_MERGE` is `true`, which turns on the merge of both kinds. Then it waits for those checks on the proposed commit, opens the pull request and squash merges it, unless `main` moved in the meantime. It needs two settings as well: "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), and a ruleset on `main` that lets the workflow's change in.
+For each, the run first moves the files and checks the change with a read-only token. `.github/workflows/propose-pins.yml` then commits them to the branch and starts the checks that cover them there. Its `propose` job doesn't open the pull request: the run's summary links to the page that opens it. Its `merge` job does nothing unless the repository variable `UPDATE_FLAKE_LOCK_MERGE` is `true`, which turns on the merge of both kinds. Then it waits for those checks on the proposed commit. They are started by hand, and GitHub doesn't count such a run's checks for a ruleset, so the job reports each check `main`'s rules require as a commit status, linked to the job of that name it saw succeed; if one has no such job, it reports none. Then it opens the pull request and squash merges it, unless `main` moved in the meantime. It needs two settings as well: "Allow GitHub Actions to create and approve pull requests" (Settings › Actions › General › Workflow permissions), and a ruleset on `main` that lets the workflow's change in.
 
 | | Branch | Checks |
 |---|---|---|

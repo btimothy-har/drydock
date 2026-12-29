@@ -76,6 +76,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      statuses: write
     uses: ./.github/workflows/propose-pins.yml
     with:
       base: ${{ needs.nix-update.outputs.base }}
@@ -132,6 +133,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      statuses: write
     uses: ./.github/workflows/propose-pins.yml
     with:
       base: ${{ needs.tailscale-update.outputs.base }}

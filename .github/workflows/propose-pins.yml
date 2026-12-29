@@ -108,9 +108,11 @@ jobs:
           echo "Open the pull request: https://github.com/$GH_REPO/compare/$DEFAULT...$BRANCH?expand=1" >>"$GITHUB_STEP_SUMMARY"
 
   # Off unless the owner sets the repository variable UPDATE_FLAKE_LOCK_MERGE to "true". It waits
-  # for the dispatched runs on the proposed commit, opens the pull request when none is open and
-  # squash merges it only if that commit is still the branch's head and still sits on the default
-  # branch's head. A merge by this token starts no run on the default branch, so it dispatches
+  # for the dispatched runs on the proposed commit. GitHub doesn't count the checks of a
+  # dispatched run for a ruleset, but it counts commit statuses, so the job then reports each
+  # required check as one, from the job of that name it has seen succeed. It opens the pull request
+  # when none is open and squash merges it only if that commit is still the branch's head and still
+  # sits on the default branch's head. A merge by this token starts no run on the default branch, so it dispatches
   # them. It needs the setting "Allow GitHub Actions to create and approve pull requests" and a
   # ruleset on the default branch that lets this token's change in.
   merge:
@@ -122,6 +124,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -134,15 +137,39 @@ jobs:
           deadline=$((SECONDS + 6000))
           for workflow in $CHECKS; do
             while :; do
-              run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event workflow_dispatch --json headSha,status,conclusion \
-                --jq "[.[] | select(.headSha == \"$COMMIT\")] | first // empty | .status + \" \" + .conclusion")
+              run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event workflow_dispatch --json headSha,status,conclusion,databaseId \
+                --jq "[.[] | select(.headSha == \"$COMMIT\")] | first // empty | .status + \" \" + .conclusion + \" \" + (.databaseId | tostring)")
               case $run in
-                "completed success") break ;;
+                "completed success "*) echo "${run##* }" >>"$RUNNER_TEMP/runs"; break ;;
                 completed*) echo "$workflow failed on $COMMIT: not merging" >&2; exit 1 ;;
               esac
               [ "$SECONDS" -lt "$deadline" ] || { echo "$workflow did not finish on $COMMIT in time: not merging" >&2; exit 1; }
               sleep 30
             done
+          done
+      # Every required check is looked up before the first status is set. Nothing is reported that
+      # no job of the runs above gave.
+      - name: Report the required checks as commit statuses
+        run: |
+          gh api "repos/$GH_REPO/rules/branches/$DEFAULT" --jq '.[] | select(.type == "required_status_checks") |
+            .parameters.required_status_checks[].context' >"$RUNNER_TEMP/required"
+          : >"$RUNNER_TEMP/jobs"
+          while read -r run; do
+            gh api --paginate "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" --jq '.jobs[]' >>"$RUNNER_TEMP/jobs"
+          done <"$RUNNER_TEMP/runs"
+          contexts=()
+          urls=()
+          while IFS= read -r context; do
+            url=$(jq -rs --arg name "$context" --arg sha "$COMMIT" '[.[] | select(.name == $name)]
+              | select(length > 0 and all(.head_sha == $sha and .conclusion == "success")) | .[0].html_url' "$RUNNER_TEMP/jobs")
+            [ -n "$url" ] || { echo "no job named $context succeeded on $COMMIT: reporting nothing and not merging" >&2; exit 1; }
+            contexts+=("$context")
+            urls+=("$url")
+          done <"$RUNNER_TEMP/required"
+          for i in "${!contexts[@]}"; do
+            gh api "repos/$GH_REPO/statuses/$COMMIT" -f state=success -f context="${contexts[$i]}" -f target_url="${urls[$i]}" \
+              -f description="Seen to succeed on this commit" >/dev/null
+            echo "set the status \"${contexts[$i]}\" to success on $COMMIT, from ${urls[$i]}"
           done
       - name: Open the pull request and merge it
         run: |
@@ -160,5 +187,17 @@ jobs:
             # An open one may name what an earlier day proposed; the merged commit does not take that.
             gh pr edit "$number" --title "$TITLE" || echo "could not retitle pull request $number" >&2
           fi
-          gh pr merge "$number" --squash --match-head-commit "$COMMIT"
+          # GitHub takes a moment to see that the statuses let the pull request in.
+          for try in 1 2 3 4 5 6; do
+            gh pr merge "$number" --squash --match-head-commit "$COMMIT" && break
+            if [ "$try" -ge 6 ]; then
+              # GitHub's words are above; this is what it holds against the pull request. The
+              # statuses set, and their jobs, are in the step before.
+              echo "GitHub refused to merge pull request $number at $COMMIT. What it says of it:" >&2
+              gh pr view "$number" --json mergeStateStatus,mergeable,reviewDecision,statusCheckRollup >&2 || true
+              gh api "repos/$GH_REPO/commits/$COMMIT/status" --jq '.statuses[] | [.context, .state, .target_url] | @tsv' >&2 || true
+              exit 1
+            fi
+            sleep 10
+          done
           for workflow in $CHECKS; do gh workflow run "$workflow" --ref "$DEFAULT"; done
