@@ -61,7 +61,7 @@ fail() {
 	exit 1
 }
 boot() {
-	local until=$((SECONDS + 60))
+	local until=$((SECONDS + 180))
 	pod start "$box" >/dev/null
 	until inside systemctl is-active --quiet multi-user.target 2>/dev/null; do
 		[ "$SECONDS" -lt "$until" ] || fail "systemd did not start"

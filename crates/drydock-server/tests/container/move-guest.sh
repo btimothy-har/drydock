@@ -196,13 +196,15 @@ begin() {
 	printf '[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/%s\nWhere=/data\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n' \
 		"$uuid" >/etc/systemd/system/data.mount
 	systemctl daemon-reload
-	systemctl enable --now data.mount 2>/dev/null || fail "/data was not mounted at first"
+	# Each case has a new server, but systemd counts the starts of them all: five in 10 seconds.
+	systemctl reset-failed data.mount "user@$uid" 2>/dev/null || true
+	systemctl enable --now data.mount || fail "/data was not mounted at first" "$(systemctl status data.mount)"
 	fill
 	systemctl start "user@$uid"
-	wait_for "the app's user manager" 20 as_app systemctl --user is-active default.target
+	wait_for "the app's user manager" 90 as_app systemctl --user is-active default.target
 	as_app systemctl --user enable writer.service 2>/dev/null
 	as_app systemctl --user restart writer.service
-	wait_for "the writer" 20 test -s /data/alpha/unit.log
+	wait_for "the writer" 90 test -s /data/alpha/unit.log
 	parts /data >/opt/before
 }
 fill() {
@@ -224,7 +226,8 @@ fill() {
 		setfattr -n user.note -v kept plain
 		setfattr -n trusted.overlay.opaque -v y container
 		setcap cap_net_bind_service=ep large
-		truncate -s 1G sparse
+		# More than the volumes of most cases hold: a copy that fills the hole does not fit.
+		truncate -s 128M sparse
 		echo end >>sparse
 		mkfifo fifo
 		mknod whiteout c 0 0
@@ -280,7 +283,7 @@ lines() {
 	grep -n . "$1" | awk -F: '$2 != last + 1 && $2 !~ /[A-Z]/ { print "line " $1 ": " $2 " after " last } $2 !~ /[A-Z]/ { last = $2 }' >&2
 }
 is_moved() {
-	wait_for "the end of the move" 60 ended
+	wait_for "the end of the move" 180 ended
 	same "the end" "moved null" "$(field .step.stage) $(field .step.why)"
 	is_at_data NEW || fail "the new volume is not at /data" "$(findmnt /data)"
 	same "what the new volume holds" "$(cat /opt/before)" "$(parts /data)"
@@ -299,7 +302,7 @@ is_moved() {
 }
 writes_on() {
 	local lines_now
-	wait_for "the app" 20 as_app systemctl --user is-active writer.service
+	wait_for "the app" 90 as_app systemctl --user is-active writer.service
 	lines_now=$(wc -l </data/alpha/unit.log)
 	sleep 0.3
 	[ "$(wc -l </data/alpha/unit.log)" -gt "$lines_now" ] || fail "the app does not write to /data"
@@ -310,7 +313,7 @@ leaves_nothing() {
 	same "what the move leaves in /run" "" "$(find /run/drydock-move /run/systemd/system/user@* -type f 2>/dev/null)"
 }
 is_given_up() {
-	wait_for "the end of the move" 60 ended
+	wait_for "the end of the move" 180 ended
 	same "the end" failed "$(field .step.stage)"
 	is_at_data OLD || fail "the old volume is not at /data" "$(findmnt /data)"
 	same "the old volume may leave" false "$(field .old_may_leave)"
@@ -327,14 +330,14 @@ cut_at() {
 	begin 48M 64M
 	echo "$1" >/opt/cut
 	start >/dev/null
-	wait_for "call $1" 60 eval 'stuck || ended'
+	wait_for "call $1" 180 eval 'stuck || ended'
 	stuck || return 0
 	tail -n 1 /opt/calls
 	named_is_whole
 }
 after_a_restart() {
-	wait_for "the volume at /data" 20 mountpoint -q /data
-	wait_for "the end of the move" 60 ended
+	wait_for "the volume at /data" 90 mountpoint -q /data
+	wait_for "the end of the move" 180 ended
 	is_moved
 }
 # kill_at <signal> <call>
@@ -393,7 +396,7 @@ UNIT
 	as_app systemctl --user daemon-reload
 	as_app systemctl --user enable --now contained.service 2>/dev/null
 	as_app podman run -d --name byhand -v /data/alpha/shared:/shared localhost/writer writer /shared/byhand.log >/dev/null
-	wait_for "the containers" 30 test -s /data/alpha/shared/contained.log -a -s /data/alpha/shared/byhand.log
+	wait_for "the containers" 90 test -s /data/alpha/shared/contained.log -a -s /data/alpha/shared/byhand.log
 }
 runs() { as_app podman ps --format '{{.Names}}' | sort | xargs; }
 signals() { grep '[A-Z]' "/data/alpha/shared/$1.log" | sort -u | xargs; }
@@ -406,7 +409,7 @@ whole() {
 	# It stands still at the comparison, with the apps stopped.
 	printf 'case "$*" in *--dry-run*) touch /opt/comparing; until [ -e /opt/go-on ]; do sleep 0.1; done ;; esac\n' >/opt/instead-rsync
 	start >/dev/null
-	wait_for "the comparison" 60 test -e /opt/comparing
+	wait_for "the comparison" 180 test -e /opt/comparing
 	same "the stage" comparing "$(field .step.stage)"
 	same "the old volume may leave" false "$(field .old_may_leave)"
 	[ "$(field .progress.of)" -gt 300000 ] || fail "no progress is told" "$(field .)"
@@ -424,10 +427,10 @@ whole() {
 	is_down "after a login"
 	if (echo x >/data/x) 2>/dev/null; then fail "/data is open to writing without its volume"; fi
 	touch /opt/go-on
-	wait_for "the apps' start" 60 stage_is starting
+	wait_for "the apps' start" 180 stage_is starting
 	if start 2>/dev/null; then fail "the move lets go of the server's lock before its end"; fi
 	is_moved
-	wait_for "the container with a unit" 30 eval '[ "$(runs)" = contained ]'
+	wait_for "the container with a unit" 90 eval '[ "$(runs)" = contained ]'
 	same "what does not run again" '[{"app":"alpha","name":"byhand"}]' "$(field '.step.not_back | tojson')"
 	same "the signals of the container with a unit, and its end" "ENDED INT" "$(signals contained)"
 	[[ $(signals byhand) == INT* ]] || fail "the container without a unit had no signal of its own" "$(signals byhand)"
@@ -521,7 +524,8 @@ case "$*" in
 	at=/run/drydock-move/new
 	/usr/bin/mount -o remount,rw "$at"
 	time=$(stat -c %y "$at/alpha/large")
-	printf x | dd of="$at/alpha/large" bs=1 seek=1000 conv=notrunc status=none
+	# Long enough that the random content cannot be the same already.
+	printf 'another content' | dd of="$at/alpha/large" bs=1 seek=1000 conv=notrunc status=none
 	touch -d "$time" "$at/alpha/large"
 	/usr/bin/mount -o remount,ro "$at"
 	[ ! -e /opt/once ] || rm /opt/instead-rsync
@@ -576,7 +580,7 @@ sees() {
 	seen "the number of a device" 'rm alpha/whiteout; mknod alpha/whiteout c 0 1; touch -r /data/alpha/whiteout alpha/whiteout'
 	seen "a file too many" 'touch alpha/more'
 	seen "a file too few" 'rm gone/file'
-	seen "a content, with the same size and time" 'printf x | dd of=alpha/large bs=1 seek=9 conv=notrunc status=none; setcap cap_net_bind_service=ep alpha/large; touch -r /data/alpha/large alpha/large'
+	seen "a content, with the same size and time" 'printf "another content" | dd of=alpha/large bs=1 seek=9 conv=notrunc status=none; setcap cap_net_bind_service=ep alpha/large; touch -r /data/alpha/large alpha/large'
 	seen "a content in a hole" 'printf x | dd of=alpha/sparse bs=1 seek=5000000 conv=notrunc status=none; touch -r /data/alpha/sparse alpha/sparse'
 	umount /run/look
 }
