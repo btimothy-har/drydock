@@ -477,7 +477,7 @@ entry() {
 two_apps() { echo "{$(entry alpha 18080),$(entry beta 18081)}"; }
 manager() { echo "user@$(inside id -u "app-$1").service"; }
 limit() { inside systemctl show -p TimeoutStopUSec --value "$(manager "$1")"; }
-dropin() { echo "/etc/systemd/system/$(manager "$1").d/zz-drydock-stop.conf"; }
+dropin() { echo "/etc/systemd/system/$(manager "$1").d/zz-drydock.conf"; }
 as_app() {
 	# shellcheck disable=SC2016 # The variables are the inner shell's.
 	inside sh -c 'user=app-$1; shift; exec runuser -u $user -- env HOME=/home/$user XDG_RUNTIME_DIR=/run/user/$(id -u $user) "$@"' sh "$@"
@@ -494,7 +494,7 @@ if [ "$seconds" = never ]; then
 else
 	# Ignored from then on, and so by the sleep: systemd also signals a process that appears
 	# while it signals the unit's.
-	trap 'trap "" TERM; sleep "$seconds"; echo >"$HOME/ended"; exit 0' TERM
+	trap 'trap "" TERM; sleep "$seconds"; echo >"$HOME/ended"; [ ! -e "$HOME/save-to" ] || echo saved >"$(cat "$HOME/save-to")"; exit 0' TERM
 fi
 echo $$ >"$HOME/pid"
 while :; do
@@ -591,6 +591,77 @@ case_stop_at_a_release() {
 	! inside findmnt /data >/dev/null || fail "/data is still mounted"
 }
 
+# data_mount <what> <type> <options>: a data.mount that starts with the server, with the options
+# that order it that drydock's own has. drydock's is of a disk by its UUID.
+data_mount() {
+	printf '[Mount]\nWhat=%s\nWhere=/data\nType=%s\nOptions=%s,nofail\n\n[Install]\nWantedBy=local-fs.target\n' "$@" |
+		pod exec -i "$box" tee /etc/systemd/system/data.mount >/dev/null
+	inside systemctl daemon-reload
+	inside systemctl enable data.mount 2>/dev/null
+}
+restart_and_boot() {
+	restart_machine || true
+	timeout 150 podman wait "$box" >/dev/null || fail "the machine did not go down"
+	boot
+}
+# Both programs run again, started by their managers.
+programs_come_back() {
+	wait_for "the program of alpha after the start" "$1" inside test -s /home/app-alpha/pid
+	wait_for "the program of beta after the start" "$1" inside test -s /home/app-beta/pid
+}
+
+case_stop_data_stays() {
+	programs_of_two_apps
+	# The volume is a folder here. What is under /data takes no write, as on a server.
+	inside sh -c 'mkdir -p /var/lib/volume/alpha /data && chown app-alpha: /var/lib/volume/alpha'
+	data_mount /var/lib/volume none bind
+	inside systemctl start data.mount
+	# It has nothing open on /data until it writes, after some seconds.
+	start_program alpha 5
+	inside sh -c 'echo /data/alpha/saved >/home/app-alpha/save-to'
+	restart_and_boot
+	same "what the app wrote as it ended is on the volume" saved "$(inside cat /var/lib/volume/alpha/saved 2>&1)"
+}
+
+case_stop_without_a_volume() {
+	programs_of_two_apps
+	start_program alpha 3
+	start_program beta 3
+	inside rm /home/app-alpha/pid /home/app-beta/pid
+	restart_and_boot
+	programs_come_back 60
+	ended_by_itself alpha || fail "the program of alpha was killed as the machine went down"
+	ended_by_itself beta || fail "the program of beta was killed as the machine went down"
+	inside rm /home/app-alpha/ended
+	inside systemctl stop "$(manager alpha)"
+	ended_by_itself alpha || fail "the program was killed"
+}
+
+case_stop_with_the_disk_missing() {
+	local from
+	programs_of_two_apps
+	start_program alpha 3
+	start_program beta 3
+	data_mount /dev/disk/by-uuid/00000000-0000-0000-0000-000000000000 ext4 noatime
+	# A container has no udev, and its mount of a disk that is not there fails at once. A server's
+	# systemd waits for the disk first, 90 seconds, which a unit that fails after 30 stands for.
+	pod exec -i "$box" tee /etc/systemd/system/no-disk.service >/dev/null <<'UNIT'
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'sleep 30; exit 1'
+UNIT
+	inside sh -c 'mkdir -p /etc/systemd/system/data.mount.d && printf "[Unit]\nRequires=no-disk.service\nAfter=no-disk.service\n" >/etc/systemd/system/data.mount.d/disk.conf'
+	inside systemctl daemon-reload
+	inside rm /home/app-alpha/pid /home/app-beta/pid
+	restart_machine || true
+	timeout 150 podman wait "$box" >/dev/null || fail "the machine did not go down"
+	from=$SECONDS
+	boot
+	programs_come_back 100
+	[ $((SECONDS - from)) -ge 29 ] || fail "the managers did not wait for the volume: $((SECONDS - from)) seconds"
+	! inside findmnt /data >/dev/null || fail "/data is mounted"
+}
+
 case_stop_limit_of_an_older_server() {
 	local alpha beta said
 	programs_of_two_apps
@@ -605,7 +676,7 @@ case_stop_limit_of_an_older_server() {
 	beta=$(pid beta)
 	said=$(managers)
 	asked() { pod exec -i "$box" "$tool" "$1" --stage /var/lib/drydock/stage <<<"{\"version\":1,\"apps\":$(two_apps),\"tunnel_token\":null,\"storage\":null}"; }
-	same "what the plan would change" '["stop-limit alpha","stop-limit beta"]' \
+	same "what the plan would change" '["app-manager alpha","app-manager beta"]' \
 		"$(asked plan | jq -c '[.steps[] | "\(.step) \(.app)"]')"
 	apply "$(two_apps)"
 	same "the limit after one apply" "5min 5min" "$(limit alpha) $(limit beta)"
@@ -644,7 +715,7 @@ one() {
 	local caps=(--cap-add NET_ADMIN)
 	# To mount a /data, which SELinux's labels and AppArmor's profile for containers would not
 	# let systemd's own units live with.
-	[ "$name" != stop_at_a_release ] ||
+	[[ $name != stop_at_a_release && $name != stop_data_stays ]] ||
 		caps+=(--cap-add SYS_ADMIN --security-opt label=disable --security-opt apparmor=unconfined)
 	pod create --name "$box" --systemd=always "${caps[@]}" "$image" >/dev/null
 	boot

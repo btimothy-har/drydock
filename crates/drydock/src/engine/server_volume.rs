@@ -205,7 +205,8 @@ impl Engine<'_> {
     }
 
     /// Stops the apps and unmounts the volume over the admin login: the login within
-    /// `connector_window`, the release within `release_window`. It never fails the run: the person typed the server's name, so a failure is a note.
+    /// `connector_window`, the release within `release_window`. It never fails the run: the
+    /// person typed the server's name, so a failure is a note.
     pub(super) fn release_volume(&self, p: &Prepared, name: &ServerName) -> Option<String> {
         let volume = p.volume.as_ref()?;
         let Err(why) = self.try_release(p, name) else {

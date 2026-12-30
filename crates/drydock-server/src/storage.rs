@@ -26,7 +26,7 @@ use drydock_core::process::{Cmd, Output, Program, Runner};
 use drydock_core::request::{Did, RequestStorage};
 
 const MIB: u64 = 1 << 20;
-const UNIT: &str = "data.mount";
+pub(crate) const UNIT: &str = "data.mount";
 const FORMAT_STEP: &str = "storage-format";
 const REFUSED: &str = "drydock formats only a disk that shows no data at all and mounts only ext4";
 const UNRECORDED: &str = "storage: /data is mounted but no volume is recorded for this server";

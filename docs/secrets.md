@@ -138,7 +138,7 @@ WantedBy=default.target
 
 ### How long the app has to end
 
-The server stops an app's systemd user manager when it restarts or shuts down, when you remove the app, and when `server destroy` unmounts the server's volume. The app's units and containers say how long they get, **up to 5 minutes**. Then everything still running in the app's account is killed. An app that ends sooner holds nothing up.
+The server stops an app's systemd user manager when it restarts or shuts down, when you remove the app, and when `server destroy` unmounts the server's volume. The app's units and containers say how long they get, **up to 5 minutes**. Then everything still running in the app's account is killed. An app that ends sooner holds nothing up. A volume's `/data` stays mounted until the app has ended, so it can still write there.
 
 | What runs | How it asks for its time | Without asking |
 |---|---|---|

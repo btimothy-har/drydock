@@ -164,8 +164,8 @@ fn app_step(word: &str, app: &str, did: &str) -> String {
     format!(r#"{{"step":"{word}","app":"{app}","did":"{did}"}}"#)
 }
 
-pub fn stop_limit(app: &str) -> String {
-    app_step("stop-limit", app, "changed")
+pub fn app_manager(app: &str) -> String {
+    app_step("app-manager", app, "changed")
 }
 
 pub fn key(app: &str) -> String {

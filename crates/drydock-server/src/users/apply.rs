@@ -9,9 +9,7 @@ use super::super::journal::Journal;
 use super::super::services::service_set;
 use super::super::{Ctx, Report, require_root, tools};
 use super::plan::{Change, Observed, Verb, changes, observe, zero_commit};
-use super::{
-    STOP_LIMIT_RELOAD, key_text, sshd_text, stop_limit_text, tmpfiles_text, tries_text, user,
-};
+use super::{MANAGER_RELOAD, key_text, manager_text, sshd_text, tmpfiles_text, tries_text, user};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::process::{Cmd, Program};
@@ -45,9 +43,14 @@ fn linger(ctx: &Ctx, report: &mut Report, verb: &str, name: &str, note: &str) {
 
 /// Writes the account's drop-in, or takes it away, and has systemd read it: it then holds for
 /// a manager that already runs, which is left running.
-fn set_stop_limit(ctx: &Ctx, report: &mut Report, uid: Uid, text: Option<String>) -> Result<()> {
+fn set_manager_dropin(
+    ctx: &Ctx,
+    report: &mut Report,
+    uid: Uid,
+    text: Option<String>,
+) -> Result<()> {
     let journal = Journal::new(ctx.paths.journal());
-    journal.start(STOP_LIMIT_RELOAD)?;
+    journal.start(MANAGER_RELOAD)?;
     let path = ctx.paths.user_manager_dropin(uid);
     match text {
         Some(text) => files::write_atomic(&path, text.as_bytes(), 0o644, 0o755)?,
@@ -55,7 +58,7 @@ fn set_stop_limit(ctx: &Ctx, report: &mut Report, uid: Uid, text: Option<String>
     }
     let reload = Cmd::new(Program::Systemctl).arg("daemon-reload");
     if should(ctx, report, reload, "could not reload systemd".to_owned()) {
-        journal.done(STOP_LIMIT_RELOAD)?;
+        journal.done(MANAGER_RELOAD)?;
     }
     Ok(())
 }
@@ -110,7 +113,7 @@ fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName, uid: U
         format!("could not end the sessions of {name}"),
     );
     if stopped && ctx.paths.user_manager_dropin(uid).exists() {
-        set_stop_limit(ctx, report, uid, None)?;
+        set_manager_dropin(ctx, report, uid, None)?;
     }
     remove_secrets(ctx, app)
 }
@@ -290,8 +293,8 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                     journal.done(&service_set(&route.name))?;
                 }
             }
-            Change::StopLimit(_, uid) => {
-                set_stop_limit(ctx, report, *uid, Some(stop_limit_text()))?;
+            Change::Manager(_, uid) => {
+                set_manager_dropin(ctx, report, *uid, Some(manager_text()))?;
             }
             Change::Key(app) => {
                 let key = seen.request.apps[app].login_key.as_str();

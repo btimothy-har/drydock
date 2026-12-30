@@ -7,7 +7,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 
 use common::world::{
-    COMMIT_1, World, environment, folder, key, shown, sshd_step, stop_limit, tools_step, uid,
+    COMMIT_1, World, app_manager, environment, folder, key, shown, sshd_step, tools_step, uid,
     user_step,
 };
 use serde_json::{Value, json};
@@ -195,7 +195,7 @@ fn a_server_whose_app_has_no_environment_is_recorded_as_older_programs_read_it()
             tools_step(),
             sshd_step(),
             user_step("alpha", "created"),
-            stop_limit("alpha"),
+            app_manager("alpha"),
             key("alpha"),
         ]
     );
@@ -335,7 +335,7 @@ fn without_apparmor_the_tools_say_so_in_a_note_in_plan_and_apply_and_write_and_l
             tools_step(),
             sshd_step(),
             user_step("alpha", "created"),
-            stop_limit("alpha"),
+            app_manager("alpha"),
             key("alpha"),
             folder("alpha"),
             note.to_owned()

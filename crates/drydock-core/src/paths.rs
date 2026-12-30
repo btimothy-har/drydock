@@ -274,7 +274,7 @@ impl Paths {
     pub fn user_manager_dropin(&self, uid: Uid) -> PathBuf {
         self.under("/etc/systemd/system")
             .join(format!("user@{}.service.d", u32::from(uid)))
-            .join("zz-drydock-stop.conf")
+            .join("zz-drydock.conf")
     }
 
     pub fn tmpfiles(&self) -> PathBuf {
