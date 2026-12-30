@@ -28,7 +28,7 @@ use drydock_core::process::{Cmd, Output, Program, Runner};
 use drydock_core::request::{Did, RequestStorage};
 
 const MIB: u64 = 1 << 20;
-const UNIT: &str = "data.mount";
+pub(crate) const UNIT: &str = "data.mount";
 const FORMAT_STEP: &str = "storage-format";
 const REFUSED: &str = "drydock formats only a disk that shows no data at all and mounts only ext4";
 const UNRECORDED: &str = "storage: /data is mounted but no volume is recorded for this server";
@@ -447,12 +447,17 @@ pub fn release(paths: &Paths, runner: &Runner, out: &mut dyn Write) -> Result<()
         return say(out, "storage: already unmounted");
     }
     let accounts = Accounts::load(&paths.passwd())?;
-    for app in accounts.app_names() {
-        if let Some(uid) = accounts.uid_of(&format!("{APP_USER_PREFIX}{app}")) {
-            let service = format!("user@{uid}.service");
-            let stop = Cmd::new(Program::Systemctl).args(["stop", service.as_str()]);
-            run_ok(runner, stop, &format!("systemctl stop {service}"))?;
-        }
+    let managers: Vec<String> = accounts
+        .app_names()
+        .into_iter()
+        .filter_map(|app| accounts.uid_of(&format!("{APP_USER_PREFIX}{app}")))
+        .map(|uid| format!("user@{uid}.service"))
+        .collect();
+    // In one call, so that they stop side by side: each has minutes to end its apps.
+    if !managers.is_empty() {
+        let stop = Cmd::new(Program::Systemctl).arg("stop").args(&managers);
+        let what = format!("systemctl stop {}", managers.join(" "));
+        run_ok(runner, stop, &what)?;
     }
     run_ok(runner, Cmd::new(Program::Sync), "sync")?;
     let stop = runner.run(Cmd::new(Program::Systemctl).args(["stop", UNIT]))?;

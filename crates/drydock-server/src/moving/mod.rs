@@ -37,12 +37,11 @@ use drydock_core::process::{Cmd, Program, Runner};
 use drydock_core::request::{RequestStorage, WireVersion};
 
 use crate::platform::{point, tool_path};
-use crate::storage::{self, COPY_LABEL, Disk, mounted_source, run_ok};
+use crate::storage::{self, COPY_LABEL, Disk, UNIT as DATA_UNIT, mounted_source, run_ok};
 use crate::update::{load, lock, save, sync};
 use crate::{require_root, say, systemctl};
 
 const UNIT: &str = "drydock-move.service";
-const DATA_UNIT: &str = "data.mount";
 const WAIT_VAR: &str = "DRYDOCK_MOVE_WAIT";
 /// How `/data` is mounted, but for what a move adds.
 const OPTIONS: &str = "noatime,nosuid,nodev";

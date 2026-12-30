@@ -159,6 +159,9 @@ pub struct Engine<'a> {
     /// How long a destroy, or the remove of the last public app, waits for the server to stop the
     /// tunnel connector.
     pub connector_window: Duration,
+    /// How long a destroy waits for the server to stop its apps and unmount the volume. The
+    /// server gives an app 5 minutes to end, and stops them side by side.
+    pub release_window: Duration,
     /// How long an add waits for its Service to answer, the pause between looks, and the look.
     pub service_window: Duration,
     pub service_pause: Duration,
@@ -271,6 +274,7 @@ impl<'a> Engine<'a> {
             join_pause: Duration::from_secs(10),
             app_window: Duration::from_secs(30 * 60),
             connector_window: Duration::from_secs(45),
+            release_window: Duration::from_secs(6 * 60),
             service_window: Duration::from_secs(300),
             service_pause: Duration::from_secs(5),
             volume_pause: Duration::from_secs(5),

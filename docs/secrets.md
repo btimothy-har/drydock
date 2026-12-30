@@ -93,6 +93,7 @@ EnvironmentFile=/run/drydock/secrets/app-web/secrets.env
 ExecStart=%h/web/server
 Restart=on-failure
 RestartSec=10
+TimeoutStopSec=120
 
 [Install]
 WantedBy=default.target
@@ -125,14 +126,26 @@ Description=web
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/bin/env podman run --rm --replace --name web --env-file /run/drydock/secrets/app-web/secrets.env ghcr.io/example/web
+ExecStart=/usr/bin/env podman run --rm --replace --name web --stop-timeout 120 --env-file /run/drydock/secrets/app-web/secrets.env ghcr.io/example/web
 ExecStop=/usr/bin/env podman stop web
 Restart=on-failure
 RestartSec=10
+TimeoutStopSec=150
 
 [Install]
 WantedBy=default.target
 ```
+
+### How long the app has to end
+
+The server stops an app's systemd user manager when it restarts or shuts down, when you remove the app, and when `server destroy` unmounts the server's volume. The app's units and containers say how long they get, **up to 5 minutes**. Then everything still running in the app's account is killed. An app that ends sooner holds nothing up. A volume's `/data` stays mounted until the app has ended, so it can still write there.
+
+| What runs | How it asks for its time | Without asking |
+|---|---|---|
+| a systemd unit | `TimeoutStopSec=` in `[Service]` | 90 seconds |
+| a container | `--stop-timeout` on `podman run`, or `StopTimeout=` in `[Container]` of a Quadlet file | 10 seconds |
+
+Both are in seconds. A container run by a unit needs both: the container's time, and a `TimeoutStopSec=` in the unit that is a bit longer, so that podman can finish. A database that writes its data out as it ends is the usual reason to ask for more.
 
 ## After a restart of the server
 

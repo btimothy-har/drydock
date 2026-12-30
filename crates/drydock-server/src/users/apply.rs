@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::Path;
 
 use super::super::accounts::sub_range;
 use super::super::journal::Journal;
 use super::super::services::service_set;
 use super::super::{Ctx, Report, require_root, tools};
 use super::plan::{Change, Observed, Verb, changes, observe, zero_commit};
-use super::{key_text, sshd_text, tmpfiles_text, tries_text, user};
+use super::{MANAGER_RELOAD, key_text, manager_text, sshd_text, tmpfiles_text, tries_text, user};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::process::{Cmd, Program};
@@ -40,7 +41,45 @@ fn linger(ctx: &Ctx, report: &mut Report, verb: &str, name: &str, note: &str) {
     should(ctx, report, cmd, format!("{note} {name}"));
 }
 
-fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName) -> Result<()> {
+/// Writes the account's drop-in, or takes it away, and has systemd read it: it then holds for
+/// a manager that already runs, which is left running.
+fn set_manager_dropin(
+    ctx: &Ctx,
+    report: &mut Report,
+    uid: Uid,
+    text: Option<String>,
+) -> Result<()> {
+    let journal = Journal::new(ctx.paths.journal());
+    journal.start(MANAGER_RELOAD)?;
+    let path = ctx.paths.user_manager_dropin(uid);
+    match text {
+        Some(text) => files::write_atomic(&path, text.as_bytes(), 0o644, 0o755)?,
+        None => remove_dropin(&path)?,
+    }
+    let reload = Cmd::new(Program::Systemctl).arg("daemon-reload");
+    if should(ctx, report, reload, "could not reload systemd".to_owned()) {
+        journal.done(MANAGER_RELOAD)?;
+    }
+    Ok(())
+}
+
+fn remove_dropin(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(Error::failure(format!(
+            "cannot remove {}: {e}",
+            path.display()
+        ))),
+        _ => {
+            // Only when empty: a drop-in of the owner's stays.
+            if let Some(folder) = path.parent() {
+                let _ = std::fs::remove_dir(folder);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName, uid: Uid) -> Result<()> {
     let name = user(app.as_str());
     // Expire the account and empty the key first, so no new login can start while the
     // sessions end.
@@ -58,6 +97,13 @@ fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName) -> Res
         &name,
         "could not disable linger for",
     );
+    // Waited for, so that the app ends under its own limit: with the drop-in gone, systemd
+    // would give a manager that is still stopping Ubuntu's 5 seconds.
+    let stopped = seen.accounts.uid_of(&name).is_none() || {
+        let service = format!("user@{}.service", u32::from(uid));
+        let stop = Cmd::new(Program::Systemctl).args(["stop", &service]);
+        should(ctx, report, stop, format!("could not stop {service}"))
+    };
     // The account is closed already, so a session that cannot be ended is a note.
     let end = Cmd::new(Program::Loginctl).arg("terminate-user").arg(&name);
     should(
@@ -66,6 +112,9 @@ fn retire(ctx: &Ctx, report: &mut Report, seen: &Observed, app: &AppName) -> Res
         end,
         format!("could not end the sessions of {name}"),
     );
+    if stopped && ctx.paths.user_manager_dropin(uid).exists() {
+        set_manager_dropin(ctx, report, uid, None)?;
+    }
     remove_secrets(ctx, app)
 }
 
@@ -183,8 +232,8 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                     journal.done("sshd-reload")?;
                 }
             }
-            Change::Retire(app, _) => {
-                retire(ctx, report, &seen, app)?;
+            Change::Retire(app, uid) => {
+                retire(ctx, report, &seen, app, *uid)?;
                 if let Some(recorded) = state.apps.get_mut(app) {
                     recorded.retired = true;
                     recorded.environment = None;
@@ -243,6 +292,9 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
                 for route in &entry.private {
                     journal.done(&service_set(&route.name))?;
                 }
+            }
+            Change::Manager(_, uid) => {
+                set_manager_dropin(ctx, report, *uid, Some(manager_text()))?;
             }
             Change::Key(app) => {
                 let key = seen.request.apps[app].login_key.as_str();

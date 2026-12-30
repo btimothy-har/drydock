@@ -87,6 +87,9 @@ STANDIN
 	for name in rsync mount umount mkfs.ext4 tune2fs systemctl systemd-run chattr sync; do
 		ln -s any "/opt/standins/$name"
 	done
+	# As drydock's apply leaves it: the manager waits for /data, and has more than Ubuntu's 5 seconds.
+	mkdir -p "/etc/systemd/system/user@$uid.service.d"
+	printf '[Unit]\nAfter=data.mount\n\n[Service]\nTimeoutStopSec=5min\n' >"/etc/systemd/system/user@$uid.service.d/zz-drydock.conf"
 	mkdir -p /etc/systemd/system/drydock-move.service.d
 	printf '[Service]\nRestartSec=1\nEnvironment=DRYDOCK_MOVE_WAIT=6 PATH=/opt/standins:/usr/sbin:/usr/bin:/sbin:/bin\n' \
 		>/etc/systemd/system/drydock-move.service.d/test.conf
@@ -104,11 +107,12 @@ STANDIN
 	printf '[Unit]\nAfter=data.mount\n' >/etc/systemd/system/systemd-logind.service.d/test.conf
 	systemctl enable test-shared.service test-disks.service test-events.service >/dev/null 2>&1
 
-	# A program that writes all the time, one line after another, and says which signal ended it.
+	# A program that writes all the time, one line after another, and says which signal ended it. Told
+	# to take some seconds for its end, it says when they are over.
 	cat >/opt/writer <<'WRITER'
 #!/bin/sh
 file=$1
-for signal in TERM INT; do trap "echo $signal >>$file; exit 0" $signal; done
+for signal in TERM INT; do trap "echo $signal >>$file; [ -z '$2' ] || { sleep $2; echo ENDED >>$file; }; exit 0" $signal; done
 n=$(grep -c '^[0-9]' "$file" 2>/dev/null)
 while :; do
 	n=$((n + 1))
@@ -117,8 +121,7 @@ while :; do
 done
 WRITER
 	chmod 0755 /opt/writer
-	# At a boot the managers do not wait for /data.
-	printf '[Service]\nExecStartPre=/bin/sh -c "until mountpoint -q /data; do sleep 0.1; done"\nExecStart=/opt/writer /data/alpha/unit.log\n[Install]\nWantedBy=default.target\n' >/etc/systemd/user/writer.service
+	printf '[Service]\nExecStart=/opt/writer /data/alpha/unit.log\n[Install]\nWantedBy=default.target\n' >/etc/systemd/user/writer.service
 }
 
 # The disks as virtio has them, by their serial. The links are not left to udev: every container's
@@ -367,7 +370,8 @@ taken_for_a_volume() {
 	is_moved
 }
 
-# The containers of the app: one that a unit runs, and one that nothing starts by itself.
+# The containers of the app: one that a unit runs, which takes longer to end than Ubuntu gives a
+# manager, and one that nothing starts by itself.
 containers() {
 	mkdir -p /tmp/root/bin
 	cp /bin/busybox /tmp/root/bin/
@@ -378,8 +382,9 @@ containers() {
 	chown "$uid:$uid" /data/alpha/shared
 	cat >/etc/systemd/user/contained.service <<'UNIT'
 [Service]
-ExecStart=/usr/bin/podman run --rm --replace --name contained -v /data/alpha/shared:/shared localhost/writer writer /shared/contained.log
+ExecStart=/usr/bin/podman run --rm --replace --name contained --stop-timeout 60 -v /data/alpha/shared:/shared localhost/writer writer /shared/contained.log 8
 ExecStop=/usr/bin/podman stop contained
+TimeoutStopSec=90
 Restart=on-failure
 RestartSec=10
 [Install]
@@ -424,7 +429,7 @@ whole() {
 	is_moved
 	wait_for "the container with a unit" 30 eval '[ "$(runs)" = contained ]'
 	same "what does not run again" '[{"app":"alpha","name":"byhand"}]' "$(field '.step.not_back | tojson')"
-	same "the signals of the container with a unit" INT "$(signals contained)"
+	same "the signals of the container with a unit, and its end" "ENDED INT" "$(signals contained)"
 	[[ $(signals byhand) == INT* ]] || fail "the container without a unit had no signal of its own" "$(signals byhand)"
 	for name in contained byhand; do same "the log of $name" whole "$(lines "/data/alpha/shared/$name.log")"; done
 	if grep -qE 'podman.* (stop|start|run|restart|kill)' /opt/calls; then fail "drydock starts or stops a container" "$(cat /opt/calls)"; fi

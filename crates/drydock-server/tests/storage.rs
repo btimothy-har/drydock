@@ -721,8 +721,7 @@ fn a_release_stops_the_apps_then_syncs_then_unmounts_and_a_second_release_finds_
     assert_eq!(
         changes,
         [
-            "systemctl [stop] [user@20001.service]",
-            "systemctl [stop] [user@20002.service]",
+            "systemctl [stop] [user@20001.service] [user@20002.service]",
             "sync",
             "systemctl [stop] [data.mount]",
         ]

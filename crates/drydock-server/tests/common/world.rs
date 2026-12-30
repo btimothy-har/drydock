@@ -82,7 +82,7 @@ if [ "$1" = terminate-user ]; then
 fi
 "#;
 
-const SYSTEMCTL: &str = "exit 0\n";
+const SYSTEMCTL: &str = "[ -e \"$d/fail-systemctl-$1\" ] && exit 1\nexit 0\n";
 
 // Whose the process is: root, unless a file `euid` beside the script says another id.
 const ID: &str = "[ -e \"$d/euid\" ] && cat \"$d/euid\" || echo 0\n";
@@ -162,6 +162,10 @@ pub fn sshd_step() -> String {
 /// The JSON of the step `word` of an app, as the document prints it.
 fn app_step(word: &str, app: &str, did: &str) -> String {
     format!(r#"{{"step":"{word}","app":"{app}","did":"{did}"}}"#)
+}
+
+pub fn app_manager(app: &str) -> String {
+    app_step("app-manager", app, "changed")
 }
 
 pub fn key(app: &str) -> String {

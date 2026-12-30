@@ -15,6 +15,8 @@ pub use plan::plan;
 use drydock_core::paths::{APP_PROFILE, APP_USER_PREFIX, KEYS_DIR, PLATFORM_USER, SECRETS_DIR};
 use drydock_core::request::Request;
 
+use super::storage::UNIT as DATA_UNIT;
+
 /// The path sshd gives a login on Ubuntu, which `SetEnv` replaces whole: `SetEnv` cannot add to
 /// it, so the app's PATH is this list with the tools' profile in front.
 const LOGIN_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin";
@@ -49,6 +51,23 @@ fn tries_text() -> String {
 fn key_text(key: &str) -> String {
     format!("restrict,pty {key}\n")
 }
+
+/// How long an app's user manager has to stop, after which everything in it is killed. Within
+/// it the app's own units and containers say how long they get. drydock waits 10 minutes for a
+/// server to answer after a restart, which an app that never ends must not use up.
+const STOP_LIMIT: &str = "5min";
+
+/// The drop-in for an app's manager. It comes after the volume's mount, so at a shutdown the
+/// volume stays until the manager has stopped: a mount with `nofail` is otherwise ordered
+/// before nothing, and would go while an app that has no file open on it still ends. `After=`
+/// alone needs no volume: the manager starts on a server without one, and after a mount that
+/// failed.
+fn manager_text() -> String {
+    format!("[Unit]\nAfter={DATA_UNIT}\n\n[Service]\nTimeoutStopSec={STOP_LIMIT}\n")
+}
+
+/// The journal's name for a change of a drop-in that systemd has not read yet.
+const MANAGER_RELOAD: &str = "app-manager-reload";
 
 fn tmpfiles_line(app: &str) -> String {
     format!(

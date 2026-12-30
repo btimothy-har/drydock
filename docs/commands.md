@@ -100,7 +100,9 @@ Restarts a server. On the screen, `R` on the server's page does the same.
 drydock server restart <name> [--dry-run] [--yes] [--json]
 ```
 
-Its apps go down for a moment and come back with their secrets. drydock waits until the server answers after its new start. It refuses while the server is updating itself.
+Its apps go down for a moment and come back with their secrets. Each app has up to 5 minutes to end before it is killed, all of them at the same time: its units and containers say [how long they need](secrets.md#how-long-the-app-has-to-end). drydock waits until the server answers after its new start. It refuses while the server is updating itself.
+
+A server gets the 5 minutes with its next [`server update`](#server-update) from a current drydock; until then an app has 5 seconds. A drydock 0.8.0 that changes such a server leaves the limit of each app it finds. An app it adds has 5 seconds until the next update from a current drydock. Its `server destroy` waits only 45 seconds for the apps to end, and then destroys the machine all the same.
 
 drydock restarts a server only when you ask for it here. Vultr may also restart one when `server update` changes the machine's settings there, and that plan says so first. The server's page says when one is due, also when Ubuntu's own daily security updates are what needs it.
 
@@ -116,7 +118,7 @@ It takes down the server's apps (their Services and Cloudflare entries), removes
 
 If its apps have [secrets](secrets.md), their Environments, their service accounts and the tokens drydock keeps all stay, so that a server made again can have the secrets back. The plan and the end of the run say so. If the server doesn't come back, [clean them up](secrets.md#when-an-app-or-a-server-goes) yourself.
 
-A volume on the server is unmounted first and then kept. It stays in your account, free, and `drydock storage attach` can put it on another server. With `--purge` the volume is deleted too, and drydock asks you to type the volume's name as well. `--yes` doesn't answer that question, so it needs a terminal.
+A volume on the server is unmounted first and then kept. For that the apps are stopped, each with up to 5 minutes [to end](secrets.md#how-long-the-app-has-to-end). It stays in your account, free, and `drydock storage attach` can put it on another server. With `--purge` the volume is deleted too, and drydock asks you to type the volume's name as well. `--yes` doesn't answer that question, so it needs a terminal.
 
 It stops without changing anything if the server has a public app and Cloudflare isn't set up, doesn't answer or refuses the token. If drydock can't tell which Tailscale machine is the server's, it leaves it and tells you to remove it in Tailscale's console.
 
@@ -193,7 +195,7 @@ Takes an app down.
 drydock app remove <server> <app> [--purge]
 ```
 
-It removes the app's Service, Cloudflare route and DNS record, and the tunnel if this was the last public app, then takes the app off the server. The app's account, home and login key stay, and so does the token for its [secrets](secrets.md), so adding the app again brings it back. For its secrets, then run [`drydock app secrets`](#app-secrets).
+It removes the app's Service, Cloudflare route and DNS record, and the tunnel if this was the last public app, then takes the app off the server, which waits up to 5 minutes for the app [to end](secrets.md#how-long-the-app-has-to-end). The app's account, home and login key stay, and so does the token for its [secrets](secrets.md), so adding the app again brings it back. For its secrets, then run [`drydock app secrets`](#app-secrets).
 
 `--purge` deletes the account, the home, the login key and the kept token too. It leaves the app's 1Password Environment and service account, and its plan says so: [how to delete them](secrets.md#when-an-app-or-a-server-goes). On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
 

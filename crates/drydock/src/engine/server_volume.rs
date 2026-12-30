@@ -245,8 +245,9 @@ impl Engine<'_> {
         }
     }
 
-    /// Stops the apps and unmounts the volume over the admin login, within `connector_window`. It
-    /// never fails the run: the person typed the server's name, so a failure is a note.
+    /// Stops the apps and unmounts the volume over the admin login: the login within
+    /// `connector_window`, the release within `release_window`. It never fails the run: the
+    /// person typed the server's name, so a failure is a note.
     pub(super) fn release_volume(&self, p: &Prepared, name: &ServerName) -> Option<String> {
         let volume = p.volume.as_ref()?;
         let Err(why) = self.try_release(p, name) else {
@@ -269,7 +270,7 @@ impl Engine<'_> {
             self.connector_window,
         )
         .map_err(|_| Error::failure("the server did not answer"))?;
-        Remote::new(&login).release_storage_held(self.connector_window)
+        Remote::new(&login).release_storage_held(self.release_window)
     }
 
     /// Runs the volume's rows that start at `first` up to the first that ends in 1Password, as
