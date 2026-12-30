@@ -98,6 +98,9 @@ jobs:
       # container needs a cgroup of its own.
       - name: Update Ubuntu's packages and Tailscale under systemd, cut off and with nobody connected
         run: sudo crates/drydock-server/tests/container/system.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
+      # Real ext4 disks, rsync, mount, systemd and rootless podman. As root, for the loop devices.
+      - name: Move /data to another volume, cut off before every program it starts
+        run: sudo crates/drydock-server/tests/container/move.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
       # The script a server runs to fetch its program, on the real store: only `curl` is a
       # stand-in, copying the file the URL names, because a runner has no release to download.
       # The right hash leaves a `result` in the store; another hash is refused and leaves none.

@@ -4,6 +4,7 @@
 pub mod cli;
 pub mod error;
 pub mod files;
+pub mod moving;
 pub mod paths;
 pub mod process;
 pub mod request;

@@ -2,8 +2,9 @@
 //! at `/data` by a unit of our own, and grown to the size of the disk; and `storage-release`,
 //! which unmounts it cleanly before its server is destroyed.
 //!
-//! `mkfs.ext4` here is the only command of the server program that writes over a volume. It runs
-//! only on a disk that `look` read as `Disk::Formattable`, after every check of the run has
+//! `mkfs.ext4` here is the only command of the server program that writes over a volume. A move of
+//! `/data` (`moving`) keeps marks of its own for when it may. For an apply it runs only on a disk
+//! that `look` read as `Disk::Formattable`, after every check of the run has
 //! passed: no signature, nothing mounted on `/data`, a readable disk of at least 2 MiB, and zeros
 //! at both ends unless the format this server started on it was cut short. That format step stays
 //! open only until the next apply that reaches this phase (one whose platform row passed),
@@ -18,6 +19,7 @@ use std::path::Path;
 
 use super::accounts::Accounts;
 use super::journal::Journal;
+use super::moving;
 use super::{Ctx, Report, require_root, say};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
@@ -40,12 +42,15 @@ fn format_step(storage: &RequestStorage) -> String {
     format!("{FORMAT_STEP} {}", storage.serial)
 }
 
-enum Disk {
+/// The label of a filesystem that a move of `/data` is still copying to.
+pub(crate) const COPY_LABEL: &str = "drydock-copy";
+
+pub(crate) enum Disk {
     /// No signature, and zeros in the first and the last MiB; or no signature and data at an
     /// end, after a format of it that this server started did not end.
     Formattable,
     /// One signature, ext4.
-    Ext4 { uuid: String },
+    Ext4 { uuid: String, label: String },
 }
 
 /// What the checks found, before anything was changed.
@@ -55,7 +60,7 @@ struct Seen {
     mounted: bool,
 }
 
-fn unit(uuid: &str) -> String {
+pub(crate) fn unit(uuid: &str) -> String {
     format!(
         "[Unit]\nDescription=drydock volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere={DATA_DIR}\nType=ext4\nOptions=noatime,nofail,nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n"
     )
@@ -108,11 +113,37 @@ fn unreadable(program: &str, out: &Output) -> String {
     }
 }
 
+/// A block device's metadata has no length; seeking to its end gives it.
+fn length(disk: &mut File) -> io::Result<u64> {
+    disk.seek(SeekFrom::End(0))
+}
+
+pub(crate) fn size_of(disk: &Path) -> Result<u64> {
+    File::open(disk)
+        .and_then(|mut file| length(&mut file))
+        .map_err(|e| refuse(format!("an unreadable disk ({e})")))
+}
+
+/// Makes an ext4 on the disk. The caller has seen with `probe` that nothing is on it: without a
+/// terminal mke2fs does not look for an existing filesystem. Never -F, which overrides mke2fs's
+/// own refusals (a mounted disk among them).
+pub(crate) fn format(runner: &Runner, disk: &Path, label: Option<&str>) -> Result<()> {
+    let mut mkfs = Cmd::new(Program::MkfsExt4).args(["-E", "nodiscard"]);
+    if let Some(label) = label {
+        mkfs = mkfs.args(["-L", label]);
+    }
+    run_ok(runner, mkfs.arg(disk), "mkfs.ext4").map(drop)
+}
+
+pub(crate) fn clear_label(runner: &Runner, disk: &Path) -> Result<()> {
+    let clear = Cmd::new(Program::Tune2fs).args(["-L", ""]).arg(disk);
+    run_ok(runner, clear, "tune2fs").map(drop)
+}
+
 /// Which end of the disk holds a byte that is not zero, if one does.
 fn data_at_an_end(disk: &Path) -> io::Result<Option<&'static str>> {
     let mut file = File::open(disk)?;
-    // A block device's metadata has no length; seeking to its end gives it.
-    let size = file.seek(SeekFrom::End(0))?;
+    let size = length(&mut file)?;
     if size < 2 * MIB {
         return Err(io::Error::other("smaller than 2 MiB"));
     }
@@ -133,7 +164,7 @@ fn refuse(what: impl std::fmt::Display) -> Error {
 /// What the disk shows, or the refusal that names what it shows. Reads only. `format_open`: a
 /// format of this disk that this server started did not end, so data at an end of a disk
 /// showing no signature is that format's leftover and is made again.
-fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
+pub(crate) fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
     let blkid = runner.run(
         Cmd::new(Program::Blkid)
             .args(["-p", "-o", "export"])
@@ -189,7 +220,10 @@ fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
         },
         ([], _) => Err(refuse(unreadable("blkid", &blkid))),
         ([one], 0) if one == "ext4" => field("UUID")
-            .map(|uuid| Disk::Ext4 { uuid })
+            .map(|uuid| Disk::Ext4 {
+                uuid,
+                label: field("LABEL").unwrap_or_default(),
+            })
             .ok_or_else(|| refuse(unreadable("blkid", &blkid))),
         ([one], _) => Err(refuse(format!("the signature {one}"))),
         (many, _) => Err(refuse(format!("the signatures {}", many.join(", ")))),
@@ -199,6 +233,7 @@ fn probe(runner: &Runner, disk: &Path, format_open: bool) -> Result<Disk> {
 /// Every check, before any change: the disk is there and is not the system's, `/data` is not
 /// another disk's, the disk shows nothing or one ext4, and an unmounted `/data` is empty.
 fn look(ctx: &Ctx, storage: &RequestStorage) -> Result<Seen> {
+    moving::allows(ctx.paths, storage)?;
     let disk = ctx.paths.disk(&storage.serial);
     if !disk.exists() {
         return Err(Error::failure(format!(
@@ -237,6 +272,12 @@ fn look(ctx: &Ctx, storage: &RequestStorage) -> Result<Seen> {
             .open_steps()?
             .contains(&format_step(storage));
     let disk = probe(ctx.runner, &disk, format_open)?;
+    if matches!(&disk, Disk::Ext4 { label, .. } if label == COPY_LABEL) {
+        return Err(Error::failure(format!(
+            "storage: volume {} holds an unfinished copy of another volume: storage move finishes it, or storage destroy then storage new",
+            storage.volume
+        )));
+    }
     let data = ctx.paths.data_dir();
     let empty = match fs::symlink_metadata(&data) {
         Err(_) => true,
@@ -262,7 +303,7 @@ fn without_volume(ctx: &Ctx, report: &mut Report) {
 }
 
 fn mount_is_due(ctx: &Ctx, seen: &Seen) -> Result<bool> {
-    let Disk::Ext4 { uuid } = &seen.disk else {
+    let Disk::Ext4 { uuid, .. } = &seen.disk else {
         return Ok(true);
     };
     let current = files::read_optional(&ctx.paths.data_unit())?;
@@ -321,15 +362,10 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
     let seen = looked?;
     let disk = ctx.paths.disk(&storage.serial);
     let seen = if matches!(seen.disk, Disk::Formattable) {
-        // Never -F, which overrides mke2fs's own refusals (a mounted disk among them).
-        // Without a terminal mke2fs does not look for an existing filesystem: `look` is
-        // the guard. The journal keeps the format open while it runs, so a run cut during
-        // it is finished by the next if the disk still shows no signature.
+        // The journal keeps the format open while it runs, so a run cut during it is finished
+        // by the next if the disk still shows no signature.
         journal.start(&step)?;
-        let mkfs = Cmd::new(Program::MkfsExt4)
-            .args(["-E", "nodiscard"])
-            .arg(&disk);
-        let made = run_ok(ctx.runner, mkfs, "mkfs.ext4");
+        let made = format(ctx.runner, &disk, None);
         journal.done(&step)?;
         made?;
         report.step("storage-format", Did::Created);
@@ -340,7 +376,7 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
     } else {
         seen
     };
-    let Disk::Ext4 { uuid } = &seen.disk else {
+    let Disk::Ext4 { uuid, .. } = &seen.disk else {
         return Err(Error::failure(
             "storage: mkfs.ext4 left no ext4 on the disk",
         ));
@@ -397,6 +433,9 @@ pub fn apply(ctx: &Ctx, report: &mut Report) -> Result<()> {
 /// containers to stop), syncs, and unmounts `/data`. Deletes nothing and removes no unit.
 pub fn release(paths: &Paths, runner: &Runner, out: &mut dyn Write) -> Result<()> {
     require_root(runner, "storage-release")?;
+    if let Some(why) = moving::under_way(paths)? {
+        return Err(Error::failure(format!("storage: {why}")));
+    }
     if mounted_source(paths, runner)?.is_none() {
         return say(out, "storage: already unmounted");
     }

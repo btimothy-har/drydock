@@ -689,10 +689,15 @@ fn host_with_apps() -> Host {
 
 /// `drydock-server storage-release`: its result and what it printed.
 fn release(host: &Host) -> (Result<i32>, String) {
+    command(host, &["storage-release"])
+}
+
+fn command(host: &Host, words: &[&str]) -> (Result<i32>, String) {
+    let words: Vec<String> = words.iter().map(|&word| word.to_owned()).collect();
     let mut out = Vec::new();
     let result = run_with_exe(
         &host.world.exe,
-        &["storage-release".to_owned()],
+        &words,
         &host.world.paths,
         &host.world.runner(),
         &mut Cursor::new(&b""[..]),
@@ -735,4 +740,126 @@ fn a_release_of_a_busy_mount_fails_saying_what_holds_it() {
 
     let busy = Error::failure("storage: /data is in use: target is busy");
     assert_eq!((result, out), (Err(busy), String::new()));
+}
+
+/// A move of `/data` from `pgdata` on the disk `S1` to `bigger` on `S2`, at `stage`.
+fn moving(host: &Host, stage: &str) {
+    let file = host.world.paths.move_step();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let step = json!({
+        "from": {"volume": "pgdata", "serial": "S1"},
+        "to": {"volume": "bigger", "serial": "S2"},
+        "stage": stage,
+    });
+    fs::write(file, step.to_string()).unwrap();
+}
+
+const FINISH: &str = "storage: the move of /data from volume pgdata to bigger has not ended: drydock storage move pgdata bigger finishes it";
+
+#[test]
+fn an_apply_in_a_move_works_on_the_volume_at_data_or_refuses_and_changes_nothing() {
+    const OUT_OF_DATE: &str =
+        "storage: the data of volume pgdata was moved to bigger, and what is on it is out of date";
+    let host = Host::new();
+    for (stage, refusal) in [
+        ("preparing", None),
+        ("formatting", None),
+        ("copying", None),
+        ("stopping", Some(FINISH)),
+        ("last-copy", Some(FINISH)),
+        ("comparing", Some(FINISH)),
+        ("switching", Some(FINISH)),
+        ("starting", Some(FINISH)),
+        ("moved", Some(OUT_OF_DATE)),
+        ("failed", None),
+    ] {
+        host.fresh();
+        host.mounted();
+        moving(&host, stage);
+
+        let document = host.run(true);
+
+        let expected = match refusal {
+            Some(message) => outcome(&[], &[], Some(("storage", message))),
+            None => outcome(
+                &[MOUNT_UNCHANGED, GROW_UNCHANGED].map(str::to_owned),
+                &[],
+                None,
+            ),
+        };
+        assert_eq!(document, expected, "{stage}");
+        if refusal.is_some() {
+            assert_eq!(host.changes(), Vec::<String>::new(), "{stage}");
+        }
+    }
+}
+
+#[test]
+fn an_unfinished_copy_is_never_mounted_at_data_by_an_apply() {
+    let host = Host::new();
+    host.shows(0, "LABEL=drydock-copy\nUUID=u-2\nTYPE=ext4\n", 0, "ext4\n");
+
+    let document = host.run(true);
+
+    let message = "storage: volume pgdata holds an unfinished copy of another volume: storage move finishes it, or storage destroy then storage new";
+    assert_eq!(document, outcome(&[], &[], Some(("storage", message))));
+    assert_eq!(host.changes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_release_is_refused_until_the_move_has_ended_and_stops_no_app() {
+    let host = host_with_apps();
+    moving(&host, "copying");
+
+    let during = release(&host);
+    let changes = host.changes();
+    moving(&host, "moved");
+    let after = release(&host);
+
+    assert_eq!(during, (Err(Error::failure(FINISH)), String::new()));
+    assert_eq!(changes, Vec::<String>::new());
+    assert_eq!(after, (Ok(0), "storage: unmounted\n".to_owned()));
+}
+
+#[test]
+fn a_move_is_refused_beside_another_one_or_from_a_volume_that_is_not_at_data() {
+    let host = Host::new();
+    host.world.standin("rsync", "");
+    let rows: [(&str, SetUp, [&str; 4], &str); 3] = [
+        (
+            "another move has not ended",
+            |h| moving(h, "copying"),
+            ["pgdata", "S1", "third", "S3"],
+            FINISH,
+        ),
+        (
+            "the old volume is not at /data",
+            |_| (),
+            ["bigger", "S2", "third", "S3"],
+            "storage: /data is not mounted from volume bigger",
+        ),
+        (
+            "both are one volume",
+            |_| (),
+            ["pgdata", "S1", "pgdata", "S1"],
+            "storage: the two volumes are the same",
+        ),
+    ];
+    for (case, set_up, volumes, message) in rows {
+        host.fresh();
+        host.mounted();
+        // Without the refusal the move would wait for this disk.
+        let third = host.disk().with_file_name("virtio-S3");
+        let _ = fs::remove_file(&third);
+        symlink(host.device(), third).unwrap();
+        set_up(&host);
+        let before = host.world.snapshot();
+
+        let refused = command(&host, &[&["move", "start"][..], &volumes].concat());
+
+        let expected = (Err(Error::failure(message)), String::new());
+        assert_eq!(refused, expected, "{case}");
+        assert_eq!(host.changes(), Vec::<String>::new(), "{case}");
+        assert_eq!(host.world.snapshot(), before, "{case}");
+    }
 }
