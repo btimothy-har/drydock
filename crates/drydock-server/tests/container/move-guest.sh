@@ -469,7 +469,7 @@ left_down() {
 	begin 300M 400M
 	containers
 	parts /data >/opt/before
-	sleep 1000 </data/alpha/plain &
+	(cd /data/alpha && exec sleep 1000) &
 	pid=$!
 	start >/dev/null
 	is_given_up
