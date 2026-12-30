@@ -356,7 +356,7 @@ fn cloud_bar(screen: &Screen, marked: &Selected) -> &'static str {
             match (unheld, !screen.home.servers_without_volume().is_empty()) {
                 (true, true) => "Tab local   n new volume   a attach   g grow   D destroy   q quit",
                 (true, false) => "Tab local   n new volume   g grow   D destroy   q quit",
-                (false, _) => "Tab local   n new volume   g grow   q quit",
+                (false, _) => "Tab local   n new volume   m move   g grow   q quit",
             }
         }
         Selected::NoVolume => "Tab local   n new volume   q quit",

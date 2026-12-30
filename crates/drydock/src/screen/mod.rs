@@ -132,6 +132,8 @@ pub struct VolumeRow {
     /// The server it is on, `instance <id>` when its record names no server, none when it is
     /// free: as `drydock storage list` says it.
     pub server: Option<String>,
+    /// The server a free volume was on before, when 1Password says so: it is not empty.
+    pub was_on: Option<String>,
 }
 
 #[derive(Debug)]
@@ -662,6 +664,13 @@ impl Screen {
                     && !servers.is_empty()
                 {
                     self.page = Page::Volume(VolumeForm::attach(name, volume.clone(), servers));
+                }
+                Step::Stay
+            }
+            (Some('m'), Selected::Volume(name)) => {
+                if let Some(volume) = self.home.held(&name) {
+                    let targets = self.home.targets_of(volume);
+                    self.page = Page::Volume(VolumeForm::move_to(name, volume.clone(), targets));
                 }
                 Step::Stay
             }

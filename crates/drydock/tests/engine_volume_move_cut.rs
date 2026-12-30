@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use drydock::engine::event::{Ending, Event};
-use engine_rig::moving::{bigger, move_data, ready_to_move, ready_to_move_in};
-use engine_rig::volume::{data, orchard_on_its_instance};
+use engine_rig::moving::{bigger, in_a_move, move_data, ready_to_move, ready_to_move_in};
+use engine_rig::volume::{data, orchard_on_its_instance, with_orchard};
 use engine_rig::{World, story, what_failed};
 
 const KILLED_RUN: &str = "the_move_that_the_kill_test_starts";
@@ -124,6 +124,21 @@ fn a_start_whose_answer_was_lost_is_not_sent_again_and_the_run_goes_on() {
 
     assert_eq!(ran.ending, Ending::Done, "{}", what_failed(&ran.events));
     is_moved(&world, "the start's answer is lost");
+}
+
+// An older drydock put its own server program there, which the move does not need to go on.
+#[test]
+fn a_move_whose_server_has_an_older_program_since_is_finished_by_the_same_command() {
+    let world = in_a_move(with_orchard(), "moved\n");
+    world.set("move-starts", "data sgp-0123456789abcd bigger sgp-bigger\n");
+    world.set("knows-no-moves", "");
+    world.unset("built");
+    world.set(
+        "server-says",
+        r#"{"version":1,"steps":[],"notes":[],"failed":{"step":"storage","message":"what is on volume data is out of date"}}"#,
+    );
+
+    is_finished_by_the_same_command(&world, "an older program on the server");
 }
 
 // OpenTofu has attached the new volume, and 1Password was not told: its record still says free.

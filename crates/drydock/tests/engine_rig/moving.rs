@@ -8,6 +8,7 @@
 //!   of its `move-goes`;
 //! - `move-refused`: the server refuses the start with these words; `start-unheard`: the first start
 //!   is taken, and its answer is lost; `old-in-use`: the old volume is still mounted somewhere;
+//! - `knows-no-moves`: the server's program is an older one, until the next build;
 //! - `not-back`: the JSON list of the containers that do not run again;
 //! - `vultr.<id>` and `at-vultr.<id>`: the instance a volume is on, as its last apply left it, and
 //!   as something else than OpenTofu left it since;
@@ -29,6 +30,7 @@ pub const SERVER: &str = r#"#!/bin/sh
 d=${0%/*}; asked=$1
 unreachable() { echo "ssh: connect to host orchard port 22: Operation timed out" >&2; exit 255; }
 [ -e "$d/server-offline" ] && unreachable
+[ -e "$d/knows-no-moves" ] && { echo "usage: drydock-server" >&2; exit 2; }
 case $asked in
 *"move start"*)
     [ -e "$d/move-refused" ] && { cat "$d/move-refused" >&2; exit 1; }

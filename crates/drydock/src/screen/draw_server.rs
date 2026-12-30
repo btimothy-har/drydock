@@ -93,6 +93,7 @@ pub fn volume_form_header(form: &VolumeForm) -> String {
         Shape::New { .. } => " drydock ─ new volume".to_owned(),
         Shape::Attach { name, .. } => right_aligned(" drydock ─ attach volume", name.as_str()),
         Shape::Grow { name, .. } => right_aligned(" drydock ─ grow volume", name.as_str()),
+        Shape::Move { name, .. } => right_aligned(" drydock ─ move volume", name.as_str()),
     }
 }
 
@@ -102,7 +103,10 @@ pub fn volume_form_bar(form: &VolumeForm) -> &'static str {
         (Shape::New { .. }, SIZE) => "Tab next field   0-9 size in GB   Enter review   Esc cancel",
         (Shape::New { .. }, KIND) => "Tab next field   Space/←/→ pick   Enter review   Esc cancel",
         (Shape::New { .. }, _) => "Tab next field   Enter review   Esc cancel",
-        (Shape::Attach { .. }, _) => "Space/←/→ pick   Enter review   Esc cancel",
+        (Shape::Move { targets, .. }, _) if targets.is_empty() => "Esc cancel",
+        (Shape::Attach { .. } | Shape::Move { .. }, _) => {
+            "Space/←/→ pick   Enter review   Esc cancel"
+        }
         (Shape::Grow { .. }, _) => "0-9 size in GB   Enter review   Esc cancel",
     }
 }
@@ -128,6 +132,21 @@ pub fn volume_form_rows(form: &VolumeForm) -> Vec<String> {
     {
         rows.push(String::new());
         rows.push(format!("  Made in region {region}, attached to nothing."));
+    }
+    if let Shape::Move {
+        volume, targets, ..
+    } = &form.shape
+    {
+        rows.push(String::new());
+        rows.extend(indented(&if targets.is_empty() {
+            format!(
+                "There is no free volume in {}, the region of {}. Make one first, with n on a row of the volumes: a new one, with room for all that is on this one.",
+                volume.region, volume.name
+            )
+        } else {
+            "The volume it goes to has to be new and empty: one that was used before is refused."
+                .to_owned()
+        }));
     }
     if let Some(error) = &form.error {
         rows.push(String::new());

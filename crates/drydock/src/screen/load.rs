@@ -79,6 +79,7 @@ impl Home {
                 size_gb: row.record.size_gb,
                 kind: row.record.kind,
                 server: row.record.holder(),
+                was_on: row.record.was_on().map(ToString::to_string),
             })
             .collect();
         Home {

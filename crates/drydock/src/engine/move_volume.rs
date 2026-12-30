@@ -450,8 +450,13 @@ impl<'a> Engine<'a> {
         let (server, new) = (&m.server, &m.new.volume);
         let login = self.admin_login(&m.p, server)?;
         let remote = Remote::new(&login);
-        let step = remote.move_status()?.and_then(|status| status.step);
-        if let Some(step) = step {
+        let mut status = remote.move_status()?;
+        // An older drydock may have put its program there since the move began, which knows of none.
+        if status.is_none() {
+            remote.install_if_missing()?;
+            status = remote.move_status()?;
+        }
+        if let Some(step) = status.and_then(|status| status.step) {
             let ours = m.is_ours(&step);
             if ours && step.stage != MoveStage::Failed {
                 c.emit(Event::Output {

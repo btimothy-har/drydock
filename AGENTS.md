@@ -108,6 +108,20 @@ Tailscale is the only way into a server, so the server updates its packages and 
 
 The Tailscale version comes from `recipe/server/pins.json` on `main` when that pin is at least 5 days old, else from the file drydock carries (`crates/drydock/src/tailscale_pin.rs`). So a pin merged there reaches every server at its next `drydock server update`, without a release. The daily workflow moves it (see The pinned Tailscale version); a person can too, in a pull request.
 
+## How a server's data moves to another volume
+
+`drydock storage move <old> <new>` and `m` on the screen are one action, `VolumeAction::Move` (`crates/drydock/src/engine/move_volume.rs`). The server moves the data by itself, in a systemd unit (`crates/drydock-server/src/moving/`), and the Mac attaches the new volume before and takes the old one off after. A change of either side keeps this:
+
+- One volume always holds everything, and it is the one that `data.mount` names. The rewrite of that unit is the switch: before it a move can give up and go back to the old volume, after it only go on.
+- Nothing can write to the old volume from the last copy on: the apps' user managers are kept from starting, and the volume is mounted read-only where only root can enter. The two are compared by content before the switch.
+- drydock starts and stops no container, only the apps' user managers.
+- The server's record in 1Password names the volume at `/data` before a second one is attached, and names the new one once the old one is off. The other actions tell the two apart by it (`on_machine` in `crates/drydock/src/server_request.rs`). With two on a server, an update, a restart, a destroy, a grow and an app's actions first ask the server whether a move is under way.
+- The old volume is taken off only when the server has just said that it may leave.
+- Every step finds out what is done already, so the same command finishes a run cut anywhere. `crates/drydock-server/tests/container/move.sh` cuts the server's half before each program it starts, and `crates/drydock/tests/engine_volume_move_cut.rs` the Mac's half before each change it makes.
+- drydock 0.8.0 reads every record that a move writes: it refuses an item with a field it doesn't know.
+
+**Everything drydock changes at Vultr goes through OpenTofu, but for one call:** the detach of the old volume, `vultr_detach` in `crates/drydock/src/vendor.rs`, which says why. Add no second one.
+
 ## Release builds
 
 A build from a clone has the server build its own program. A release build has the server download one, checked against a hash built into the Mac program. Releases are made by a tag, not by hand.
