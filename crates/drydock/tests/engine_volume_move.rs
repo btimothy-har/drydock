@@ -144,7 +144,7 @@ fn a_move_ends_with_the_new_volume_on_the_server_and_the_old_one_free() {
         notes(&ran.events),
         [
             "orchard ran 2 steps",
-            "tally: container tally-db ran before the move and does not run now: nothing on orchard starts it by itself",
+            "tally: container tally-db ran before the move and did not run again after it: nothing on orchard starts it by itself",
             KEPT
         ]
     );
@@ -566,6 +566,47 @@ fn a_move_that_gave_up_for_another_reason_goes_on_with_the_same_command() {
     assert_eq!(rerun.ending, Ending::Done, "{}", what_failed(&rerun.events));
     assert_eq!(world.recorded("move-starts").lines().count(), 2);
     assert_eq!(world.at_data(), seen(bigger()));
+}
+
+const BY_HAND: &str = "tally: container tally-db ran before the move and did not run again after it: nothing on orchard starts it by itself";
+
+#[test]
+fn a_move_that_gave_up_names_the_containers_it_left_down_also_when_the_next_try_is_refused() {
+    let world = ready_to_move();
+    world.set("not-back", r#"[{"app":"tally","name":"tally-db"}]"#);
+    world.set("move-goes", "stopping\nfailed 0 0 storage: in use\n");
+
+    let gave_up = go(&world);
+    world.set("move-refused", "storage: this server has no rsync");
+    let refused = go(&world);
+
+    for ran in [gave_up, refused] {
+        assert_eq!(ran.ending, Ending::Failed);
+        assert!(notes(&ran.events).contains(&BY_HAND), "{:?}", ran.events);
+    }
+}
+
+#[test]
+fn a_run_with_only_the_last_record_left_names_the_containers_that_did_not_come_back() {
+    let world = ready_to_move();
+    world.set("not-back", r#"[{"app":"tally","name":"tally-db"}]"#);
+    let engine = world.engine();
+    let plan = engine.plan_volume(&move_data()).unwrap();
+    let heard = std::cell::Cell::new(false);
+    let stopped = engine
+        .run_volume(
+            &move_data(),
+            &plan,
+            &mut |event| heard.set(heard.get() || event == Event::StepStarted { step: 7 }),
+            &|| heard.get(),
+        )
+        .unwrap();
+    assert_eq!(stopped, Ending::Stopped);
+
+    let rerun = go(&world);
+
+    assert_eq!(rerun.ending, Ending::Done);
+    assert_eq!(notes(&rerun.events), [BY_HAND, KEPT]);
 }
 
 #[test]

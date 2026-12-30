@@ -344,15 +344,10 @@ impl<'a> Engine<'a> {
             if !c.asked() {
                 return;
             }
-            let Some(step) = self.follow_the_move(m, at, c) else {
+            let Some(step) = self.follow_the_move(m, at, notes, c) else {
                 return;
             };
-            notes.extend(step.not_back.iter().map(|container| {
-                format!(
-                    "{}: container {} ran before the move and does not run now: nothing on {} starts it by itself",
-                    container.app, container.name, m.server
-                )
-            }));
+            notes.extend(left_down(m, &step));
             at += 1;
             let mut lost = false;
             if c.asked() && c.step(at, || self.detach(lock, m)) {
@@ -374,6 +369,17 @@ impl<'a> Engine<'a> {
         }
         if !c.asked() || !c.step(last, || self.record_at_data(m, &new)) {
             return;
+        }
+        // The run that saw the move end was cut before it could say this. It is for naming only, so
+        // a server that does not answer is no failure.
+        if m.only_the_record {
+            let step = (self.admin_login(&m.p, &m.server))
+                .and_then(|login| Remote::new(&login).move_status())
+                .ok()
+                .flatten()
+                .and_then(|status| status.step)
+                .filter(|step| m.is_ours(step));
+            notes.extend(step.iter().flat_map(|step| left_down(m, step)));
         }
         let (size, kind) = (m.old_record.size_gb, kind_word(m.old_record.kind));
         if notes
@@ -503,8 +509,14 @@ impl<'a> Engine<'a> {
 
     // Has the server move, unless it already does, and follows it to its end, which it reaches
     // without this Mac. The move as it ended; `None` when that was not seen or it gave up: the row
-    // says why.
-    fn follow_the_move(&self, m: &Moving, at: usize, c: &mut Course) -> Option<MoveStep> {
+    // says why, and `notes` what the try left down.
+    fn follow_the_move(
+        &self,
+        m: &Moving,
+        at: usize,
+        notes: &mut Vec<String>,
+        c: &mut Course,
+    ) -> Option<MoveStep> {
         let (server, new) = (&m.server, &m.new.volume);
         c.start(at);
         let mut login = None;
@@ -580,14 +592,16 @@ impl<'a> Engine<'a> {
                             ));
                         }
                         Some(step) if begun => {
+                            notes.extend(left_down(m, &step));
                             let why = step.why.unwrap_or_else(|| "the move gave up".to_owned());
                             c.fail(at, self.given_up(m, &why));
                             return None;
                         }
-                        _ => match remote.start_move(&m.old, &m.new) {
+                        earlier => match remote.start_move(&m.old, &m.new) {
                             // Whether the server heard it is open, and asking again is safe.
                             Ok(heard_it) => begun = heard_it,
                             Err(e) => {
+                                notes.extend(earlier.iter().flat_map(|step| left_down(m, step)));
                                 c.fail(at, self.given_up(m, &e.message));
                                 return None;
                             }
@@ -671,6 +685,19 @@ impl<'a> Engine<'a> {
             ))),
         }
     }
+}
+
+// The containers that ran before the move and did not come back after it, or after a try that gave
+// up, in words.
+fn left_down(m: &Moving, step: &MoveStep) -> Vec<String> {
+    (step.not_back.iter())
+        .map(|container| {
+            format!(
+                "{}: container {} ran before the move and did not run again after it: nothing on {} starts it by itself",
+                container.app, container.name, m.server
+            )
+        })
+        .collect()
 }
 
 fn percent(progress: &Progress) -> u64 {

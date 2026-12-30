@@ -462,6 +462,24 @@ in_use() {
 	same "how often the new volume was formatted" 1 "$(grep -c ^mkfs /opt/calls)"
 }
 
+# A container that no unit starts is down after a try that gave up: that try names it, and so does
+# the one that moves the data, which found it down.
+left_down() {
+	local pid
+	begin 300M 400M
+	containers
+	parts /data >/opt/before
+	sleep 1000 </data/alpha/plain &
+	pid=$!
+	start >/dev/null
+	is_given_up
+	same "what does not run after the move gave up" '[{"app":"alpha","name":"byhand"}]' "$(field '.step.not_back | tojson')"
+	kill "$pid"
+	start >/dev/null
+	is_moved
+	same "what does not run after the move" '[{"app":"alpha","name":"byhand"}]' "$(field '.step.not_back | tojson')"
+}
+
 # is_refused <why>: before anything is changed.
 is_refused() {
 	local said

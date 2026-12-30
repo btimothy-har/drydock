@@ -71,6 +71,7 @@ boot() {
 
 case_whole() { guest whole; }
 case_in_use() { guest in_use; }
+case_left_down() { guest left_down; }
 case_refused() { guest refused; }
 case_differs() { guest differs; }
 case_taken_for_a_volume() { guest taken_for_a_volume; }

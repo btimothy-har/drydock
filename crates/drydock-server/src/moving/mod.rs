@@ -256,6 +256,16 @@ pub fn start(
             String::from_utf8_lossy(&points.stdout).trim()
         )));
     }
+    // What a try that gave up left down, and nobody started since: nothing else remembers it.
+    let mut left_down = Vec::new();
+    if let Some(step) = last
+        .as_ref()
+        .filter(|step| step.stage == MoveStage::Failed && !step.not_back.is_empty())
+    {
+        let running = apps::containers(paths, runner, &step.managers);
+        left_down.clone_from(&step.not_back);
+        left_down.retain(|container| !running.contains(container));
+    }
     let ours = last.filter(|_| same).and_then(|step| step.uuid);
     let (stage, uuid) = match probe_new(runner, &disk, &to, false)? {
         Disk::Formattable => (MoveStage::Preparing, None),
@@ -289,7 +299,7 @@ pub fn start(
         uuid,
         managers: Vec::new(),
         ran: Vec::new(),
-        not_back: Vec::new(),
+        not_back: left_down,
         compared_from: None,
         why: None,
     };
@@ -762,7 +772,8 @@ impl Mover<'_> {
         self.at(MoveStage::Moved)
     }
 
-    /// Names the containers that ran before and do not run again.
+    /// Names the containers that ran before and do not run again, with those that an earlier try
+    /// left down.
     fn look_what_runs(&mut self) -> Result<()> {
         let mut missing = self.step.ran.clone();
         if !missing.is_empty() {
@@ -771,6 +782,14 @@ impl Mover<'_> {
                 missing.retain(|container| !running.contains(container));
                 Ok(missing.is_empty())
             })?;
+        }
+        if !self.step.not_back.is_empty() {
+            let running = apps::containers(self.paths, self.runner, &self.step.managers);
+            for container in std::mem::take(&mut self.step.not_back) {
+                if !running.contains(&container) && !missing.contains(&container) {
+                    missing.push(container);
+                }
+            }
         }
         self.step.not_back = missing;
         Ok(())
