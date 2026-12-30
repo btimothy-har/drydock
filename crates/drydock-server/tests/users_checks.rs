@@ -5,7 +5,9 @@ mod common;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
 
-use common::world::{KEY_A, KEY_H, World, folder, key, sshd_step, tools_step, user_step};
+use common::world::{
+    KEY_A, KEY_H, World, app_manager, folder, key, sshd_step, tools_step, user_step,
+};
 use drydock_core::types::{AppName, CloudflareHash};
 use drydock_server::admin::{parse_hash_arg, purge, set_hash};
 
@@ -526,6 +528,7 @@ fn a_request_at_the_edge_of_what_is_allowed_plans_its_app_for_creation() {
                 tools_step(),
                 sshd_step(),
                 user_step(created, "created"),
+                app_manager(created),
                 key(created),
                 folder(created),
             ],
@@ -683,6 +686,7 @@ fn a_purged_app_can_come_back_with_its_recorded_id_and_its_sub_ids() {
         world.plan("users").unwrap(),
         [
             user_step("hearth", "created"),
+            app_manager("hearth"),
             key("hearth"),
             folder("hearth")
         ]

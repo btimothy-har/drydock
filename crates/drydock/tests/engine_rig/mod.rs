@@ -200,10 +200,11 @@ case "$*" in *stop-tunnel*)
     [ -e "$d/stop-hangs" ] && exec sleep 30 ;;
 esac
 # The release of the volume, a line of `calls`; `release-fails` makes it say /data is busy and
-# `release-hangs` makes it not answer.
+# `release-hangs` makes it not answer, `release-slow` answer only after two seconds.
 case "$*" in *storage-release*)
     echo "ssh storage-release" >>"$d/calls"
     [ -e "$d/release-hangs" ] && exec sleep 30
+    [ -e "$d/release-slow" ] && sleep 2
     [ -e "$d/release-fails" ] && { echo "storage: /data is in use: postgres" >&2; exit 1; }
     echo "storage: unmounted"; exit 0 ;;
 esac

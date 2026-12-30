@@ -6,6 +6,8 @@ mod common;
 mod engine_rig;
 mod support;
 
+use std::time::Duration;
+
 use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Verb};
@@ -99,6 +101,20 @@ fn a_destroy_releases_the_volume_then_waits_for_it_free_and_keeps_it() {
     );
     assert_eq!(refreshes(&world) - before, 1, "a free volume ends the wait");
     assert!(world.row().is_none());
+}
+
+// The apps have minutes to end, far longer than the tunnel connector is given.
+#[test]
+fn a_destroy_waits_for_a_slow_release_longer_than_for_the_connector() {
+    let world = holding_data();
+    world.set("release-slow", "");
+    let mut engine = world.engine();
+    engine.connector_window = Duration::from_millis(500);
+
+    let ran = world.destroy_with(&engine, &|| false);
+
+    assert_eq!(ran.ending, Ending::Done, "{}", story(&ran.events));
+    assert_eq!(notes(&ran.events), [KEPT]);
 }
 
 #[test]
