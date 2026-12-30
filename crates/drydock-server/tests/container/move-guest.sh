@@ -341,6 +341,14 @@ kill_at() {
 	is_moved
 }
 
+# The storage-release of a drydock that knows no moves, just when the program ends.
+released_at() {
+	cut_at "$1"
+	systemctl stop "user@$uid" data.mount
+	! stuck || systemctl kill -s KILL --kill-whom=main drydock-move
+	is_moved
+}
+
 # An apply of a drydock that knows no moves, between the end of the program and its next start, takes
 # the unfinished copy for a volume with data and mounts it at /data.
 taken_for_a_volume() {

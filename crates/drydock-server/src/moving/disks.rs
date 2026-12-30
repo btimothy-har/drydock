@@ -122,6 +122,12 @@ pub(super) fn unmount(runner: &Runner, at: &Path) -> Result<()> {
     run_mount(runner, Cmd::new(Program::Umount).arg(at), "an unmount")
 }
 
+/// With what is mounted in it.
+pub(super) fn unmount_all(runner: &Runner, at: &Path) -> Result<()> {
+    let cmd = Cmd::new(Program::Umount).arg("-R").arg(at);
+    run_mount(runner, cmd, "an unmount")
+}
+
 fn rsync(runner: &Runner, more: &[&str], from: &Path, to: &Path) -> Result<Output> {
     let content = |folder: &Path| format!("{}/", folder.display());
     runner.run(

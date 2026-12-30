@@ -162,6 +162,11 @@ fn new_at(paths: &Paths) -> PathBuf {
     paths.move_dir().join("new")
 }
 
+/// Where the root filesystem is mounted a second time, for a moment.
+fn root_at(paths: &Paths) -> PathBuf {
+    paths.move_dir().join("root")
+}
+
 /// Whether anything is mounted at `at`.
 fn holds_a_mount(runner: &Runner, at: &Path) -> Result<bool> {
     let ask = Cmd::new(Program::Findmnt)
@@ -335,8 +340,8 @@ pub fn run(paths: &Paths, runner: &Runner, waits: &Waits) -> Result<()> {
         step,
         alone: None,
     };
-    let mut done = Ok(());
-    if !mover.switched()? {
+    let mut done = mover.free_the_root();
+    if done.is_ok() && !mover.switched()? {
         done = mover.name_the_old().and_then(|()| mover.up_to_the_switch());
     }
     if done.is_ok() {
@@ -551,26 +556,49 @@ impl Mover<'_> {
     /// apply of a drydock that knows no moves mounts nothing there. It is under the mount, so it is
     /// reached over a second mount of the root filesystem.
     fn close_the_folder_below(&self) -> Result<()> {
-        let at = self.paths.move_dir().join("root");
-        self.free(&at)?;
+        let at = root_at(self.paths);
+        self.free_the_root()?;
         self.folder(&at)?;
         let bind = Cmd::new(Program::Mount)
             .arg("--bind")
             .arg(self.paths.root())
             .arg(&at);
         run_ok(self.runner, bind, "mount --bind")?;
+        self.keep_apart(&at)?;
         let below = at.join(DATA_DIR.trim_start_matches('/'));
         let chattr = |change: &str| {
             let cmd = Cmd::new(Program::Chattr).arg(change).arg(&below);
             run_ok(self.runner, cmd, "chattr").map(drop)
         };
         let marked = chattr("-i").and_then(|()| {
-            let text = "The volume of this server is not mounted here. A move of the data may be under way: drydock storage move finishes it.\n";
-            files::write_atomic(&below.join(NO_VOLUME_MARK), text.as_bytes(), 0o644, 0o755)
+            // In place, for only its name counts: a temporary file that a cut leaves here would
+            // keep every apply from mounting a volume.
+            fs::write(below.join(NO_VOLUME_MARK), "").map_err(|e| {
+                Error::failure(format!("storage: cannot mark the folder under /data: {e}"))
+            })
         });
         let closed = chattr("+i");
-        self.free(&at)?;
+        self.free_the_root()?;
         marked.and(closed)
+    }
+
+    /// The second mount of the root filesystem shares no mounts with the first: else a volume
+    /// that is mounted at `/data` is mounted in it too, and what is unmounted in it is unmounted
+    /// at `/data`.
+    fn keep_apart(&self, at: &Path) -> Result<()> {
+        let private = Cmd::new(Program::Mount).arg("--make-rprivate").arg(at);
+        run_ok(self.runner, private, "mount --make-rprivate").map(drop)
+    }
+
+    /// The second mount of the root filesystem is gone, also one that a cut left, before it was
+    /// kept apart or after.
+    fn free_the_root(&self) -> Result<()> {
+        let at = root_at(self.paths);
+        while holds_a_mount(self.runner, &at)? {
+            self.keep_apart(&at)?;
+            disks::unmount_all(self.runner, &at)?;
+        }
+        Ok(())
     }
 
     /// The apps are stopped and the old volume is at `old_at`, read-only, and used by nobody.

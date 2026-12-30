@@ -96,6 +96,7 @@ cuts() {
 	done
 }
 killed() { guest kill_at KILL "$1"; }
+released() { guest released_at "$1"; }
 # As `kill` sends it, which systemd takes for a clean end.
 ended_by_term() { guest kill_at TERM "$1"; }
 restarted() {
@@ -108,6 +109,10 @@ case_killed_1() { cuts killed 1; }
 case_killed_2() { cuts killed 2; }
 case_killed_3() { cuts killed 3; }
 case_killed_4() { cuts killed 4; }
+case_released_1() { cuts released 1; }
+case_released_2() { cuts released 2; }
+case_released_3() { cuts released 3; }
+case_released_4() { cuts released 4; }
 case_restarted_1() { cuts restarted 1; }
 case_restarted_2() { cuts restarted 2; }
 case_restarted_3() { cuts restarted 3; }
