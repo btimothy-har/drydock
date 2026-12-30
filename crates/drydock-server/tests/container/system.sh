@@ -492,7 +492,9 @@ seconds=$(cat "$HOME/seconds")
 if [ "$seconds" = never ]; then
 	trap '' TERM
 else
-	trap 'sleep "$seconds"; echo >"$HOME/ended"; exit 0' TERM
+	# Ignored from then on, and so by the sleep: systemd also signals a process that appears
+	# while it signals the unit's.
+	trap 'trap "" TERM; sleep "$seconds"; echo >"$HOME/ended"; exit 0' TERM
 fi
 echo $$ >"$HOME/pid"
 while :; do
