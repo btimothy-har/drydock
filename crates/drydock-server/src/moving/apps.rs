@@ -7,7 +7,7 @@ use std::path::Path;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::moving::Container;
+use drydock_core::moving::{Container, NOT_STARTED};
 use drydock_core::paths::{APP_PROFILE, APP_USER_PREFIX, APPS_STOPPED, Paths};
 use drydock_core::process::{Cmd, Program, Runner};
 use drydock_core::types::AppName;
@@ -117,7 +117,7 @@ pub(super) fn let_start(paths: &Paths, runner: &Runner, apps: &[AppName]) -> Res
         return Ok(());
     }
     Err(Error::failure(format!(
-        "the user manager did not start of {}",
+        "{NOT_STARTED} {}",
         failed.join(", ")
     )))
 }

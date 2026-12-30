@@ -22,6 +22,7 @@ fail() {
 	journalctl -u drydock-move --no-pager -n 25 >&2 || true
 	journalctl -u "user@$uid" --no-pager -n 40 >&2 || true
 	"$tool" move status >&2 || true
+	dmesg 2>/dev/null | grep DENIED | tail -n 5 >&2 || true
 	exit 1
 }
 # same <what> <expected> <actual>
@@ -91,7 +92,7 @@ STANDIN
 	mkdir -p "/etc/systemd/system/user@$uid.service.d"
 	printf '[Unit]\nAfter=data.mount\n\n[Service]\nTimeoutStopSec=5min\n' >"/etc/systemd/system/user@$uid.service.d/zz-drydock.conf"
 	mkdir -p /etc/systemd/system/drydock-move.service.d
-	printf '[Service]\nRestartSec=1\nEnvironment=DRYDOCK_MOVE_WAIT=6 PATH=/opt/standins:/usr/sbin:/usr/bin:/sbin:/bin\n' \
+	printf '[Service]\nRestartSec=1\nEnvironment=DRYDOCK_MOVE_WAIT=20 PATH=/opt/standins:/usr/sbin:/usr/bin:/sbin:/bin\n' \
 		>/etc/systemd/system/drydock-move.service.d/test.conf
 
 	# On a server systemd shares its mounts, so that a service with mounts of its own lets go of
@@ -106,6 +107,12 @@ STANDIN
 	mkdir -p /etc/systemd/system/systemd-logind.service.d
 	printf '[Unit]\nAfter=data.mount\n' >/etc/systemd/system/systemd-logind.service.d/test.conf
 	systemctl enable test-shared.service test-disks.service test-events.service >/dev/null 2>&1
+
+	# A server's podman and its helpers are Nix's. Ubuntu has an AppArmor profile for /usr/bin/pasta,
+	# under which systemd may not kill it, and where the host has loaded it, it holds in here too.
+	mkdir -p /opt/net /etc/containers/containers.conf.d
+	mv /usr/bin/pasta* /opt/net/
+	printf '[engine]\nhelper_binaries_dir = ["/opt/net", "/usr/libexec/podman", "/usr/lib/podman"]\n' >/etc/containers/containers.conf.d/pasta.conf
 
 	# A program that writes all the time, one line after another, and says which signal ended it. Told
 	# to take some seconds for its end, it says when they are over.

@@ -31,6 +31,9 @@ pub const UNFIT: &str = "cannot be used for a move";
 /// What it says of one that is too small, before how much is needed.
 pub const TOO_SMALL: &str = "it needs a volume of";
 
+/// What the server says when an app's user manager could not be started again, before the accounts.
+pub const NOT_STARTED: &str = "the user manager did not start of";
+
 /// Whether `why` finds fault with the new volume itself, so that the same move never gets
 /// further. After any other reason it may.
 pub fn refuses_the_volume(why: &str) -> bool {

@@ -568,6 +568,22 @@ fn a_move_that_gave_up_for_another_reason_goes_on_with_the_same_command() {
     assert_eq!(world.at_data(), seen(bigger()));
 }
 
+#[test]
+fn a_move_that_gave_up_and_could_not_start_an_app_says_so_and_how_to_start_it() {
+    let world = ready_to_move();
+    let why = "storage: a mount failed: busy; the user manager did not start of app-tally";
+    world.set("move-goes", &format!("stopping\nfailed 0 0 {why}\n"));
+
+    let ran = go(&world);
+
+    assert_eq!(
+        what_failed(&ran.events),
+        format!(
+            "{why}\nThe data is on volume data as before, but not every app runs again. To start them: drydock server restart orchard. Then run the same command again"
+        )
+    );
+}
+
 const BY_HAND: &str = "tally: container tally-db ran before the move and did not run again after it: nothing on orchard starts it by itself";
 
 #[test]

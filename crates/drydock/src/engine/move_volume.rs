@@ -16,7 +16,9 @@ use std::thread;
 use std::time::Instant;
 
 use drydock_core::error::{Error, Result};
-use drydock_core::moving::{MoveStage, MoveStatus, MoveStep, Progress, refuses_the_volume};
+use drydock_core::moving::{
+    MoveStage, MoveStatus, MoveStep, NOT_STARTED, Progress, refuses_the_volume,
+};
 use drydock_core::request::RequestStorage;
 use drydock_core::types::{DiskSerial, NonEmpty, ServerName, VendorWord, VolumeName};
 
@@ -643,6 +645,11 @@ impl<'a> Engine<'a> {
     // What to do after a move that ended before the switch.
     fn given_up(&self, m: &Moving, why: &str) -> String {
         let (server, old, new) = (&m.server, &m.old.volume, &m.new.volume);
+        if why.contains(NOT_STARTED) {
+            return format!(
+                "{why}\nThe data is on volume {old} as before, but not every app runs again. To start them: drydock server restart {server}. Then run the same command again"
+            );
+        }
         let as_before = format!("The apps run on volume {old} as before");
         if refuses_the_volume(why) {
             format!(
