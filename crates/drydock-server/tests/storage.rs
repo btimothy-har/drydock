@@ -759,8 +759,7 @@ const FINISH: &str = "storage: the move of /data from volume pgdata to bigger ha
 
 #[test]
 fn an_apply_in_a_move_works_on_the_volume_at_data_or_refuses_and_changes_nothing() {
-    const OUT_OF_DATE: &str =
-        "storage: the data of volume pgdata was moved to bigger, and what is on it is out of date";
+    const OUT_OF_DATE: &str = "storage: the data of volume pgdata was moved to bigger, and what is on it is out of date: drydock storage move pgdata bigger finishes the move";
     let host = Host::new();
     for (stage, refusal) in [
         ("preparing", None),

@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use drydock::model::{ServerFile, VolumeFile};
-use drydock::server_request::{request_of, storage_of};
+use drydock::model::{SeenVolume, ServerFile, VolumeFile};
+use drydock::server_request::{on_machine, request_of};
 use drydock_core::types::VolumeName;
 use serde_json::{Value, json};
 
@@ -32,36 +32,76 @@ fn a_server_is_told_every_app_that_has_a_login_key_with_its_port_and_no_environm
     assert_eq!(request["tunnel_token"], Value::Null);
 }
 
+fn volume(serial: &str, instance: Option<&str>) -> VolumeFile {
+    serde_json::from_value(json!({
+        "region": "sgp", "size_gb": 40, "kind": "performance",
+        "mount_id": serial, "instance": instance,
+    }))
+    .unwrap()
+}
+
+fn name(n: &str) -> VolumeName {
+    VolumeName::try_from(n.to_owned()).unwrap()
+}
+
 #[test]
 fn a_server_is_sent_the_volume_whose_item_names_its_own_instance_and_no_other() {
-    let volume = |instance: Option<&str>| -> VolumeFile {
-        serde_json::from_value(json!({
-            "region": "sgp", "size_gb": 40, "kind": "performance",
-            "mount_id": "sgp-0123456789abcd", "instance": instance,
-        }))
-        .unwrap()
-    };
-    let name = |n: &str| VolumeName::try_from(n.to_owned()).unwrap();
     let volumes = BTreeMap::from([
-        (name("free"), volume(None)),
-        (name("held"), volume(Some("i-1"))),
+        (name("free"), volume("sgp-1", None)),
+        (name("held"), volume("sgp-2", Some("i-1"))),
     ]);
     let cases = [
-        (Some("i-1"), Some("held")),
+        (Some("i-1"), Some("sgp-2")),
         (Some("i-2"), None),
         (None, None),
     ];
 
     for (instance, expected) in cases {
-        let storage = storage_of(instance, &volumes);
+        let on = on_machine(instance, &volumes, None).unwrap();
 
         assert_eq!(
-            storage.as_ref().map(|s| s.volume.as_str()),
+            on.as_ref().map(|on| on.data.serial.as_str()),
             expected,
             "{instance:?}"
         );
-        if let Some(storage) = storage {
-            assert_eq!(storage.serial.as_str(), "sgp-0123456789abcd");
+        assert!(on.is_none_or(|on| on.beside.is_none()), "{instance:?}");
+    }
+}
+
+#[test]
+fn of_two_volumes_on_a_machine_data_is_the_one_the_servers_record_names_there() {
+    let volumes = BTreeMap::from([
+        (name("bigger"), volume("sgp-1", Some("i-1"))),
+        (name("data"), volume("sgp-2", Some("i-1"))),
+    ]);
+    let seen = |volume: &str, instance: &str| SeenVolume {
+        name: name(volume),
+        instance: instance.to_owned().try_into().unwrap(),
+    };
+    let cases = [
+        (Some(seen("data", "i-1")), Some(("data", "bigger"))),
+        (Some(seen("bigger", "i-1")), Some(("bigger", "data"))),
+        (Some(seen("data", "i-0")), None),
+        (Some(seen("logs", "i-1")), None),
+        (None, None),
+    ];
+
+    for (seen, expected) in cases {
+        let on = on_machine(Some("i-1"), &volumes, seen.as_ref());
+
+        match expected {
+            Some((data, beside)) => {
+                let on = on.unwrap().unwrap();
+                assert_eq!(on.data.volume.as_str(), data, "{seen:?}");
+                assert_eq!(on.beside.unwrap().volume.as_str(), beside, "{seen:?}");
+            }
+            None => {
+                let said = on.unwrap_err().message;
+                assert!(
+                    said.starts_with("volumes bigger and data are both on this server's machine"),
+                    "{seen:?}: {said}"
+                );
+            }
         }
     }
 }

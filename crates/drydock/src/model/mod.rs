@@ -150,7 +150,8 @@ pub struct SeenVolume {
 /// One volume's record, kept under its name in the store: what Home, the plans and the request
 /// to a server need, read with no state. `region`, `size_gb` and `kind` are what Vultr said at
 /// the last refresh; the volume is attached to the instance `instance` (and `server` is that
-/// server's name, for display), and free when both are absent.
+/// server's name, for display), and free when `instance` is absent. A free volume with a `server`
+/// was on that server before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeFile {
@@ -166,6 +167,11 @@ pub struct VolumeFile {
 }
 
 impl VolumeFile {
+    /// The server a free volume was on before: what it held there is still on it.
+    pub fn was_on(&self) -> Option<&ServerName> {
+        self.server.as_ref().filter(|_| self.instance.is_none())
+    }
+
     /// What holds the volume: its server's name, or `instance <id>` when the record names no
     /// server; none when it is free, whatever server name the record kept.
     pub fn holder(&self) -> Option<String> {

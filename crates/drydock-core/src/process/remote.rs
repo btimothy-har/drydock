@@ -1,9 +1,10 @@
 //! The text `ssh` runs on the server, and the fixed commands the Mac sends.
 
 use crate::paths::{build_script, exit_lock_busy, fetch_script, locked, stage_script};
+use crate::request::RequestStorage;
 use crate::types::{
     AppName, CloudflareHash, CommitSha, DiskSerial, ReleaseVersion, ServerRelease, Sha256,
-    TailscaleVersion,
+    TailscaleVersion, VolumeName,
 };
 
 mod sealed {
@@ -36,7 +37,8 @@ remote_args!(
     DiskSerial,
     ReleaseVersion,
     Sha256,
-    TailscaleVersion
+    TailscaleVersion,
+    VolumeName
 );
 
 /// The text `ssh` runs on the server: fixed text and `RemoteArg`s only.
@@ -138,6 +140,25 @@ pub fn system_start_cmd(to: &TailscaleVersion) -> RemoteCmd {
 pub fn system_keep_cmd(running: &TailscaleVersion) -> RemoteCmd {
     RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server system keep")
         .arg(running)
+}
+
+/// The remote text that, under the server's lock, has the server move `/data` from one volume to
+/// the other by itself; exits `EXIT_LOCK_BUSY` at once when another run holds the lock, as the move
+/// does while the apps are down.
+pub fn move_start_cmd(from: &RequestStorage, to: &RequestStorage) -> RemoteCmd {
+    RemoteCmd::literal(locked!(
+        "/var/lib/drydock/stage/result/bin/drydock-server move start"
+    ))
+    .arg(&from.volume)
+    .arg(&from.serial)
+    .arg(&to.volume)
+    .arg(&to.serial)
+}
+
+/// The remote text that prints where the move of `/data` stands; it takes no lock, so it answers
+/// while one is under way.
+pub fn move_status_cmd() -> RemoteCmd {
+    RemoteCmd::literal("sudo /var/lib/drydock/stage/result/bin/drydock-server move status")
 }
 
 /// The remote text that, under the server's lock, restarts the machine; exits `EXIT_LOCK_BUSY` at

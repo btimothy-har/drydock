@@ -1,4 +1,4 @@
-//! `drydock storage new|attach|grow|destroy|list`: the words they take, and the volumes as
+//! `drydock storage new|attach|grow|move|destroy|list`: the words they take, and the volumes as
 //! `list` prints them. The plan, the question and the run of the others are `server::drive`'s.
 
 use std::fmt::Display;
@@ -15,7 +15,7 @@ use crate::engine::{Engine, VolumeAction};
 use crate::store::{Store, Want};
 use crate::tofu::volume::kind_word;
 
-const USAGE: &str = "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]\n       drydock storage list";
+const USAGE: &str = "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]\n       drydock storage list";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json", "standard"],
@@ -63,6 +63,10 @@ pub fn parse(args: &[String]) -> Result<Storage> {
             name: volume(name)?,
             size_gb: size(gb)?,
         },
+        ["move", old, new] => VolumeAction::Move {
+            name: volume(old)?,
+            to: volume(new)?,
+        },
         ["destroy", name] => VolumeAction::Destroy {
             name: volume(name)?,
         },
@@ -101,6 +105,7 @@ impl Order for VolumeAction {
             VolumeAction::New { .. }
             | VolumeAction::Attach { .. }
             | VolumeAction::Grow { .. }
+            | VolumeAction::Move { .. }
             | VolumeAction::Free { .. } => Yes::Asked,
         }
     }

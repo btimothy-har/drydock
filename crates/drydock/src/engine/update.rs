@@ -22,6 +22,7 @@ use super::app::rows::{PLACEHOLDER_KEY, target_of};
 use super::app::run::{Course, refuse_unless_shown};
 use super::destroy::any_public;
 use super::event::{Ending, Event};
+use super::move_volume::refuse_in_a_move;
 use super::plan::{
     Account, OLD_SSH_KEY, PACKAGES, Plan, SERVER_INSTALL, SSH_KEY, Step, TAILSCALE, TOOLCHAIN,
     UNDER_WAY, Verb,
@@ -135,6 +136,7 @@ impl<'a> Engine<'a> {
             "Update server {name} ({}, {})",
             p.record.region, p.record.size
         );
+        refuse_in_a_move(&remote, p.storage.as_ref(), p.beside.as_ref())?;
         let looked = (remote.system_status())
             .and_then(|status| remote.plan(&request).map(|planned| (status, planned)));
         let (status, planned) = match looked {

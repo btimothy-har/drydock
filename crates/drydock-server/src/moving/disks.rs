@@ -5,6 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use drydock_core::error::{Error, Result};
+use drydock_core::moving::TOO_SMALL;
 use drydock_core::paths::Paths;
 use drydock_core::process::{Cmd, Output, Program, Runner};
 
@@ -59,6 +60,12 @@ pub(super) fn usage(runner: &Runner, mounted_at: &Path) -> Result<Usage> {
     })
 }
 
+/// How large a volume has to be for what a filesystem holds.
+pub(super) fn needs(old: &Usage) -> u64 {
+    // mkfs.ext4 makes one inode for each 16 KiB.
+    volume_for(old.used).max(old.files * (16 << 10))
+}
+
 /// Bytes as whole GB, rounded up, or as MB below one.
 fn shown(bytes: u64) -> String {
     match bytes.div_ceil(1 << 20) {
@@ -69,16 +76,16 @@ fn shown(bytes: u64) -> String {
 
 /// The size of a volume that has room for `bytes`: ext4 keeps 5% for root, and its own tables
 /// take up to 2%.
-fn volume_for(bytes: u64) -> String {
-    shown(bytes / 92 * 100 + (64 << 20))
+fn volume_for(bytes: u64) -> u64 {
+    bytes / 92 * 100 + (64 << 20)
 }
 
 pub(super) fn too_small(volume: &str, room: u64, holds: u64) -> Error {
     Error::failure(format!(
-        "storage: /data holds {} and volume {volume} has room for {}: it needs a volume of {} or more",
+        "storage: /data holds {} and volume {volume} has room for {}: {TOO_SMALL} {} or more",
         shown(holds),
         shown(room),
-        volume_for(holds)
+        shown(volume_for(holds))
     ))
 }
 
@@ -89,8 +96,10 @@ pub(super) fn fits(old: &Usage, new: &Usage, volume: &str) -> Result<()> {
     }
     if old.files > new.files_room {
         return Err(Error::failure(format!(
-            "storage: /data holds {} files and volume {volume} has room for {}: it needs a larger volume",
-            old.files, new.files_room
+            "storage: /data holds {} files and volume {volume} has room for {}: {TOO_SMALL} {} or more",
+            old.files,
+            new.files_room,
+            shown(needs(old))
         )));
     }
     Ok(())

@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::moving::{MoveStage, MoveStatus, MoveStep, Progress};
+use drydock_core::moving::{MoveStage, MoveStatus, MoveStep, NOT_EMPTY, Progress};
 use drydock_core::paths::{DATA_DIR, MOVE_TOOL_LINK, NO_VOLUME_MARK, Paths};
 use drydock_core::process::{Cmd, Program, Runner};
 use drydock_core::request::{RequestStorage, WireVersion};
@@ -136,7 +136,7 @@ pub(crate) fn allows(paths: &Paths, wanted: &RequestStorage) -> Result<()> {
     }
     if step.stage == MoveStage::Moved && step.from.serial == wanted.serial {
         return Err(Error::failure(format!(
-            "storage: the data of volume {} was moved to {}, and what is on it is out of date",
+            "storage: the data of volume {0} was moved to {1}, and what is on it is out of date: drydock storage move {0} {1} finishes the move",
             step.from.volume, step.to.volume
         )));
     }
@@ -250,7 +250,7 @@ pub fn start(
         }
         Disk::Ext4 { .. } => {
             return Err(Error::failure(format!(
-                "storage: volume {} is not empty: a move needs a new volume, from storage new",
+                "storage: volume {} {NOT_EMPTY}",
                 to.volume
             )));
         }
@@ -295,8 +295,14 @@ pub fn status(paths: &Paths, runner: &Runner, out: &mut impl Write) -> Result<()
         }
         _ => false,
     };
+    let data = paths.data_dir();
+    let needs = match holds_a_mount(runner, &data)? {
+        true => Some(disks::needs(&disks::usage(runner, &data)?)),
+        false => None,
+    };
     let status = MoveStatus {
         version: WireVersion,
+        needs,
         progress: step.as_ref().and_then(|step| progress(paths, runner, step)),
         step,
         old_may_leave,
@@ -525,7 +531,7 @@ impl Mover<'_> {
 
     fn not_empty(&self) -> Error {
         Error::failure(format!(
-            "storage: volume {} is not empty",
+            "storage: volume {} {NOT_EMPTY}",
             self.step.to.volume
         ))
     }

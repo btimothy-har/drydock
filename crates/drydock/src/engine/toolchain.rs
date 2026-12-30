@@ -23,7 +23,7 @@ use super::event::{Ending, Event};
 use super::git::GitIdentity;
 use super::plan::{Account, Plan, Step, TOOLCHAIN, Verb};
 use super::{Action, Engine, Prepared};
-use crate::model::{LISTS_FILE, ServerLists, unique};
+use crate::model::{LISTS_FILE, ServerFile, ServerLists, Settings, unique};
 use crate::remote::{Held, HeldLists, MarkerAndLists, Remote};
 use crate::server_tree::{File, tar_of};
 use crate::ssh::Login;
@@ -313,12 +313,21 @@ impl<'a> Engine<'a> {
     }
 
     pub(super) fn admin_login(&self, p: &Prepared, server: &ServerName) -> Result<Login<'a>> {
-        let host = format!("{server}.{}", p.settings.tailnet);
+        self.login_to(&p.settings, server, &p.record)
+    }
+
+    pub(super) fn login_to(
+        &self,
+        settings: &Settings,
+        server: &ServerName,
+        record: &ServerFile,
+    ) -> Result<Login<'a>> {
+        let host = format!("{server}.{}", settings.tailnet);
         Login::start(
             self.runner,
             self.item.field("admin key")?,
             &host,
-            p.record.host_key.as_ref(),
+            record.host_key.as_ref(),
             self.app_window,
         )
     }

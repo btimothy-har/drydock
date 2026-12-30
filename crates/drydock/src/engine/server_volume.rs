@@ -10,11 +10,13 @@ use drydock_core::error::{Error, Result};
 use drydock_core::types::{NonEmpty, ServerName, VolumeName};
 
 use super::event::{Ending, Event};
+use super::move_volume::refuse_unfinished;
 use super::plan::{Account, Step, VOLUME, Verb};
 use super::volume::VolumeAction;
 use super::{Action, Engine, Prepared, Want};
 use crate::model::{SeenVolume, ServerFile, VolumeFile};
 use crate::remote::Remote;
+use crate::server_request::two_volumes;
 use crate::ssh::Login;
 use crate::store::{StateFile, VolumeRow};
 use crate::tofu::volume::kind_word;
@@ -27,8 +29,10 @@ pub(super) struct ServerVolume {
     record: VolumeFile,
     // The machine's instance it was seen on; none once the machine is gone.
     machine: Option<String>,
-    // A second volume seen on the machine: a destroy is refused, for a server holds one.
+    // A second volume seen on the machine.
     also: Option<VolumeName>,
+    // The server's record names this one of the two as its `/data`.
+    named: bool,
     // The item still names the server, but the volume is not on its machine: the machine went
     // in an earlier run of a destroy.
     pub(super) gone: bool,
@@ -98,25 +102,39 @@ impl Engine<'_> {
             Action::New { .. } => true,
             _ => return Ok(None),
         };
-        let bound = |name: &VolumeName, machine: Option<&str>, also, gone| ServerVolume {
+        let bound = |name: &VolumeName, machine: Option<&str>, also, named, gone| ServerVolume {
             name: name.clone(),
             server: server.clone(),
             record: volumes[name].record.clone(),
             machine: machine.map(str::to_owned),
             also,
+            named,
             gone,
             released: Cell::new(false),
             lost: Cell::new(false),
         };
         let instance = state.and_then(|s| s.output("instance_id"));
         if let Some(instance) = instance {
-            let mut on = self.volumes_on(lock, volumes, instance)?.into_iter();
-            if let Some(name) = on.next() {
+            let mut on = self.volumes_on(lock, volumes, instance)?;
+            let named = record
+                .volume
+                .as_ref()
+                .filter(|seen| seen.instance.as_str() == instance)
+                .and_then(|seen| on.iter().position(|name| *name == seen.name));
+            if !on.is_empty() {
+                let name = on.remove(named.unwrap_or(0));
                 record.volume = Some(SeenVolume {
                     name: name.clone(),
                     instance: NonEmpty::try_from(instance.to_owned()).map_err(Error::failure)?,
                 });
-                return Ok(Some(bound(&name, Some(instance), on.next(), false)));
+                let also = on.into_iter().next();
+                return Ok(Some(bound(
+                    &name,
+                    Some(instance),
+                    also,
+                    named.is_some(),
+                    false,
+                )));
             }
         }
         let seen = record.volume.as_ref().filter(|seen| {
@@ -128,7 +146,7 @@ impl Engine<'_> {
                         .is_none_or(|i| *i == seen.instance)
                 })
         });
-        let held = seen.map(|seen| bound(&seen.name, None, None, true));
+        let held = seen.map(|seen| bound(&seen.name, None, None, true, true));
         if held.is_none() {
             record.volume = None;
         }
@@ -152,13 +170,11 @@ impl Engine<'_> {
         let Some(volume) = &p.volume else {
             return Ok(rows);
         };
-        let (name, server) = (&volume.name, &volume.server);
+        let name = &volume.name;
         match action {
             Action::Destroy { purge, .. } => {
                 if let Some(other) = &volume.also {
-                    return Err(Error::failure(format!(
-                        "volumes {name} and {other} are both on the machine of {server}: a server holds one volume; storage list shows them"
-                    )));
+                    self.refuse_two_volumes(p, volume, other)?;
                 }
                 let free = VolumeAction::Free { name: name.clone() };
                 rows.last = self.volume_plan_under(lock, &free)?.steps;
@@ -177,6 +193,31 @@ impl Engine<'_> {
             _ => rows.last.push(Step::mount(name)),
         }
         Ok(rows)
+    }
+
+    // A destroy releases, waits for and may purge the volume at `/data`, so of two it has to know
+    // which one that is: the server's record names it, unless the server says that a move got
+    // further. A second volume that a move did not get to use is freed with the machine.
+    fn refuse_two_volumes(
+        &self,
+        p: &Prepared,
+        volume: &ServerVolume,
+        other: &VolumeName,
+    ) -> Result<()> {
+        let (name, server) = (&volume.name, &volume.server);
+        if !volume.named {
+            return Err(Error::failure(two_volumes(name, other)));
+        }
+        let status = self
+            .admin_login(p, server)
+            .and_then(|login| Remote::new(&login).move_status())
+            .map_err(|e| {
+                Error::failure(format!(
+                    "volumes {name} and {other} are both on the machine of {server}, and drydock could not ask it which of them holds the data now: {}\nRun this again when it answers, or take the volume you do not need off in Vultr's console, then run drydock storage grow with its name and its present size, which reads Vultr again",
+                    e.message
+                ))
+            })?;
+        refuse_unfinished(status.as_ref(), &volume.record.mount_id)
     }
 
     /// What a `server new` says of the volume it bound as gone: the machine it was seen on is not
@@ -291,6 +332,12 @@ impl Engine<'_> {
             // The rows of the purge that follow have nothing to do: they are left without a
             // mark, for its item stays.
             return (ending, n + group(&rows[n..]));
+        }
+        if let (VolumeAction::Free { .. }, Ending::Done, Some(other)) = (&own, ending, &volume.also)
+        {
+            notes.push(format!(
+                "volume {other} was on the same machine: drydock storage destroy {other} deletes it and all data on it"
+            ));
         }
         // The purge that follows the wait runs on in the same call, so a stop answered before it
         // still says what is left to do.

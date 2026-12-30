@@ -23,11 +23,12 @@
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zones-<page>`, `zone-<domain>` and `record-<host>`;
 //! - `zones-asked`: what `curl` writes, one line per ask of the list of zones;
-//! - the knobs of a volume's stack, in `volume`, and of the server as a machine, in `system`.
+//! - the knobs of a volume's stack, in `volume`, of the server as a machine, in `system`, and of a move, in `moving`.
 #![allow(dead_code)]
 
 pub mod destroy;
 mod kill;
+pub mod moving;
 pub mod outputs;
 pub mod system;
 #[path = "../common/vault.rs"]
@@ -141,6 +142,7 @@ fi
 # holds on standard error. admin's `~/.gitconfig` is `server-gitconfig`. Each call is a line of
 # `install-calls`.
 last=; for a in "$@"; do last=$a; done
+case $last in *"drydock-server move"*) exec sh "$d/ssh-move" "$last" ;; esac
 case $last in *"drydock-server system"*|*"systemctl reboot"*|*boot_id*) exec sh "$d/ssh-system" "$last" ;; esac
 case $last in
 *".gitconfig"*"cat >"*)
@@ -225,6 +227,7 @@ const SSH_ADD: &str = "#!/bin/sh\ncat >/dev/null\nexit 0\n";
 const CURL: &str = r#"#!/bin/sh
 d=${0%/*}
 for a in "$@"; do url=$a; done
+case $url in */v2/blocks*) exec sh "$d/curl-blocks" "$@" ;; esac
 cat >/dev/null
 case $url in
 */oauth/token) k=token ;;
@@ -468,6 +471,8 @@ impl World {
         ]);
         script("tofu-volume", volume::TOFU_VOLUME);
         script("ssh-system", system::SYSTEM);
+        script("ssh-move", moving::SERVER);
+        script("curl-blocks", moving::VULTR);
         let work = dir.join("work");
         let world = World {
             workdir: Workdir::new(&work),

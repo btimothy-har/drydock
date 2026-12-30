@@ -6,6 +6,7 @@ mod common;
 use common::{FakeOp, first, runner_of};
 use drydock::vendor::{Check, Listed, VULTR_OS, Vendors, check_first_start};
 use drydock_core::process::{Runner, Secret};
+use drydock_core::types::VendorWord;
 
 const FLAGS: [&str; 5] = ["--silent", "--show-error", "--fail", "--max-time", "20"];
 const VPCS: &str = "https://api.vultr.com/v2/vpcs?per_page=500";
@@ -132,6 +133,73 @@ fn a_network_is_missing_unless_a_description_is_exactly_the_one_asked() {
             )
         );
     }
+}
+
+#[test]
+fn a_volume_is_looked_up_by_its_id_and_an_answer_that_does_not_say_where_it_is_is_an_error() {
+    let id = |id: &str| VendorWord::try_from(id.to_owned()).unwrap();
+    let answer = r#"{"blocks":[{"id":"b-1","attached_to_instance":"i-1"},{"id":"b-2","attached_to_instance":""},{"id":"b-3"}]}"#;
+    let cases = [
+        ("b-1", Ok(Some("i-1".to_owned()))),
+        ("b-2", Ok(Some(String::new()))),
+        ("b-4", Ok(None)),
+        (
+            "b-3",
+            Err("Vultr's answer does not say what the volume is attached to".to_owned()),
+        ),
+    ];
+    for (asked, expected) in cases {
+        let (op, runner) = world_with(&[("blocks", answer, 0)]);
+
+        let on = Vendors::new(&runner).vultr_volume_is_on(&secret("vk1"), &id(asked));
+
+        assert_eq!(on.map_err(|e| e.message), expected, "{asked}");
+        assert_eq!(
+            op.curl_run(1).unwrap(),
+            (
+                args(
+                    &["--header", "@-"],
+                    "https://api.vultr.com/v2/blocks?per_page=500"
+                ),
+                "Authorization: Bearer vk1\n".to_owned()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_detach_names_one_volume_and_gives_the_key_on_standard_input_alone() {
+    let (op, runner) = world_with(&[("detach", "", 0)]);
+    let id = VendorWord::try_from("b-1".to_owned()).unwrap();
+
+    let done = Vendors::new(&runner).vultr_detach(&secret("vk1"), &id);
+
+    assert_eq!(done, Ok(()));
+    let own = [
+        "--header",
+        "@-",
+        "--header",
+        "Content-Type: application/json",
+        "--data",
+        r#"{"live":true}"#,
+    ];
+    assert_eq!(
+        op.curl_run(1).unwrap(),
+        (
+            args(&own, "https://api.vultr.com/v2/blocks/b-1/detach"),
+            "Authorization: Bearer vk1\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_detach_that_vultr_refuses_is_an_error_that_shows_no_key() {
+    let (_op, runner) = world_with(&[("detach", "", 22)]);
+    let id = VendorWord::try_from("b-1".to_owned()).unwrap();
+
+    let refused = Vendors::new(&runner).vultr_detach(&secret("vk1"), &id);
+
+    assert_eq!(refused.unwrap_err().message, NETWORK_FAILED);
 }
 
 #[test]

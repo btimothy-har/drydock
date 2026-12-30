@@ -107,6 +107,7 @@ pub fn action(asked: &Asked) -> &'static str {
         Asked::Volume(VolumeAction::New { .. }) => "new volume",
         Asked::Volume(VolumeAction::Attach { .. }) => "attach volume",
         Asked::Volume(VolumeAction::Grow { .. }) => "grow volume",
+        Asked::Volume(VolumeAction::Move { .. }) => "move volume",
         Asked::Volume(VolumeAction::Destroy { .. }) => "destroy volume",
         Asked::Volume(VolumeAction::Free { .. }) => "free volume",
     }

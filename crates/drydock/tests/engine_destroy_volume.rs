@@ -91,7 +91,12 @@ fn a_destroy_releases_the_volume_then_waits_for_it_free_and_keeps_it() {
     assert!(world.recorded("calls").contains("ssh storage-release"));
     assert_eq!(notes(&ran.events), [KEPT]);
     let kept = world.data_row().unwrap();
-    assert_eq!((kept.record.instance, kept.record.server), (None, None));
+    assert_eq!(kept.record.instance, None);
+    assert_eq!(
+        kept.record.was_on(),
+        Some(&orchard_name()),
+        "that its data is of orchard is still known"
+    );
     assert_eq!(
         world.volume_applies(),
         applies,
@@ -171,7 +176,7 @@ fn a_destroy_of_a_machine_two_volumes_are_on_is_refused() {
 
     assert_eq!(
         refused.message,
-        "volumes data and logs are both on the machine of orchard: a server holds one volume; storage list shows them"
+        "volumes data and logs are both on this server's machine, and 1Password does not say which of them is /data: take the one that is not off in Vultr's console, then run drydock storage grow with its name and its present size, which reads Vultr again"
     );
     assert!(world.engine().plan(&orchard()).is_ok());
 }

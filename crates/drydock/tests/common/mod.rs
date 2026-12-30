@@ -45,6 +45,8 @@ cat >"$d/curl-stdin.$n"
 case $url in
 */v2/vpcs*) k=vpcs ;;
 */v2/os*) k=os ;;
+*/v2/blocks/*/detach) k=detach ;;
+*/v2/blocks*) k=blocks ;;
 */v2/regions*) k=regions ;;
 */v2/plans*) k=plans ;;
 */oauth/token) k=token ;;

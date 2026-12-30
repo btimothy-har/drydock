@@ -16,6 +16,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
 use drydock_core::types::{ServerName, VolumeName};
 
+use super::moving::move_data;
 use super::vault::VAULT_OP;
 use super::volume::{attach_data_to, destroy_data, grow_data, new_data};
 use super::{World, operator_item, orchard};
@@ -170,6 +171,40 @@ impl World {
         self.fake.script("op", VAULT_OP);
     }
 
+    /// Runs the volume action `words` names in another process, as above, and kills that one with
+    /// SIGKILL at the call `n`, counted from 1, that would change something in 1Password, at Vultr,
+    /// on the server or in a state, before it does: what the calls between them leave is the same.
+    /// False when the run ended before that call.
+    pub fn kill_a_volume_run_at_its_change(&self, child: &str, words: &str, n: usize) -> bool {
+        let programs = ["op", "ssh", "tofu", "curl"];
+        for program in programs {
+            let own = self.dir.join(program);
+            fs::rename(&own, self.dir.join(format!("{program}-whole"))).unwrap();
+            self.fake.script(
+                program,
+                &format!(
+                    "#!/bin/sh\nd=${{0%/*}}; case \"$*\" in *'item edit'*|*'item create'*|*'item delete'*|apply*|*'drydock-server apply'*|*'move start'*|*/detach*) ;; *) exec \"$d/{program}-whole\" \"$@\" ;; esac\necho {program} >>\"$d/killed-calls\"\n[ $(grep -c '' \"$d/killed-calls\") -eq {n} ] && {{ kill -9 $PPID; exit 1; }}\nexec \"$d/{program}-whole\" \"$@\"\n"
+                ),
+            );
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", child, "--ignored", "--nocapture"])
+            .env(WORLD_DIR, &self.dir)
+            .env(VOLUME_ACTION, words)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        for program in programs {
+            fs::rename(
+                self.dir.join(format!("{program}-whole")),
+                self.dir.join(program),
+            )
+            .unwrap();
+        }
+        !status.success()
+    }
+
     /// The run `kill_a_run_in_its_state_write` starts, in the world it names. It does not return
     /// while its `op` is stuck.
     pub fn run_for_the_test_that_kills_it() {
@@ -190,12 +225,15 @@ impl World {
         let (dir, runner, store) = killed_world();
         let workdir = Workdir::new(dir.join("work"));
         let item = operator_item("vault-a");
-        let engine = Engine::new(&runner, &store, &workdir, &item);
+        let mut engine = Engine::new(&runner, &store, &workdir, &item);
+        engine.volume_pause = Duration::ZERO;
+        engine.update_pause = Duration::ZERO;
         let action = match std::env::var(VOLUME_ACTION).unwrap().as_str() {
             "new" => new_data(40),
             "attach" => attach_data_to("orchard"),
             "grow" => grow_data(80),
             "destroy" => destroy_data(),
+            "move" => move_data(),
             other => panic!("no volume action {other}"),
         };
         let plan = engine.plan_volume(&action).unwrap();

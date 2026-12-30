@@ -485,6 +485,7 @@ refused() {
 	is_given_up
 	[[ $(field .step.why) == "storage: /data holds 61 MB and volume new has room for "*" MB: it needs a volume of 130 MB or more" ]] ||
 		fail "why" "$(field .step.why)"
+	same "the MB that /data needs" 130 "$((($(field .needs) + 1048575) / 1048576))"
 	if grep -q ^rsync /opt/calls; then fail "something was copied"; fi
 }
 
