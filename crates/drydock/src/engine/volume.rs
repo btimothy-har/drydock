@@ -13,7 +13,7 @@ use drydock_core::types::{DiskSerial, NonEmpty, ServerName, VendorWord, VolumeKi
 use serde_json::Value;
 
 use super::event::{Ending, Event};
-use super::move_volume::refuse_in_a_move;
+use super::move_volume::refuse_unfinished;
 use super::plan::{Account, Plan, Step, VOLUME, Verb};
 use super::record::{Left, settle, unreadable};
 use super::{Engine, NO_SETTINGS};
@@ -360,8 +360,8 @@ impl<'a> Engine<'a> {
         })?;
         let settings = (snapshot.settings.take()).ok_or_else(|| Error::failure(NO_SETTINGS))?;
         let beside = Self::beside(&snapshot, name);
-        if let (VolumeAction::Grow { .. }, Some(_)) = (action, &beside) {
-            self.refuse_grow_in_a_move(&settings, &snapshot, name)?;
+        if let (VolumeAction::Grow { size_gb, .. }, Some(other)) = (action, &beside) {
+            self.refuse_grow_in_a_move(&settings, &snapshot, name, *size_gb, other)?;
         }
         let target = server.and_then(|server| snapshot.servers.remove(server));
         // Another volume on the target's instance, as its item or a killed run's leftover says.
@@ -562,12 +562,16 @@ impl<'a> Engine<'a> {
     }
 
     // A grow of one of the two volumes a move is between waits for its end, and a server whose
-    // record names neither has no move.
+    // record names neither has no move. A server that does not answer is no hindrance to a grow
+    // to the size the volume has: that one changes nothing at Vultr and reads it again, and is the
+    // way to have a volume recorded that was taken off in Vultr's console.
     fn refuse_grow_in_a_move(
         &self,
         settings: &Settings,
         snapshot: &Snapshot,
         name: &VolumeName,
+        size_gb: u32,
+        other: &VolumeName,
     ) -> Result<()> {
         let record = &snapshot.volumes[name].record;
         let Some((server, row)) = record
@@ -585,8 +589,17 @@ impl<'a> Engine<'a> {
         let Ok(Some(on)) = on_machine(instance, volumes, row.record.volume.as_ref()) else {
             return Ok(());
         };
-        let login = self.login_to(settings, server, &row.record)?;
-        refuse_in_a_move(&Remote::new(&login), Some(&on.data), on.beside.as_ref())
+        let asked = self
+            .login_to(settings, server, &row.record)
+            .and_then(|login| Remote::new(&login).move_status());
+        match asked {
+            Ok(status) => refuse_unfinished(status.as_ref(), &on.data.serial),
+            Err(_) if size_gb == record.size_gb => Ok(()),
+            Err(e) => Err(Error::failure(format!(
+                "1Password has volumes {name} and {other} both on {server}, and drydock could not ask it whether a move between them has ended: {}\nIf one of them was taken off in Vultr's console, run drydock storage grow with its name and its present size first, which only reads Vultr again",
+                e.message
+            ))),
+        }
     }
 
     // The instance of the server an attach is for, from the state 1Password holds for it.

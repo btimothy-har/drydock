@@ -189,6 +189,14 @@ impl<'a> Engine<'a> {
                     "volume {other} is on {server} too, from an earlier move or from Vultr's console: finish a move to it with drydock storage move {old} {other}, or, when that move was refused, take volume {other} off in Vultr's console and run drydock storage destroy {other}"
                 )));
             }
+            // Whatever Vultr says of it now: what was written to it there is still on it.
+            if let (Some(on), Some(holder)) = (&new_record.instance, new_record.holder())
+                && *on != *instance
+            {
+                return Err(Error::failure(format!(
+                    "1Password has volume {new} on {holder}, not free: a move needs a new volume that was on no server, from drydock storage new"
+                )));
+            }
             if let Some(before) = new_record.was_on() {
                 return Err(Error::failure(format!(
                     "volume {new} was on {before} before and is not empty: a move needs a new volume, from drydock storage new"

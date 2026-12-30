@@ -180,14 +180,45 @@ fn a_destroy_after_a_move_that_gave_up_frees_the_old_volume_and_names_the_new_on
 }
 
 #[test]
-fn a_destroy_that_cannot_ask_the_server_which_volume_holds_the_data_says_how_to_go_on() {
+fn a_destroy_of_a_server_that_does_not_answer_names_the_volume_to_take_off_and_then_works() {
     let world = in_a_move(with_orchard(), "copying 1 4\n").ready_to_destroy();
-    world.set("move-now", "offline\n");
+    world.set("server-offline", "");
 
     let refused = world.engine().plan(&destroy_orchard()).unwrap_err().message;
 
     assert_eq!(
         refused,
-        "volumes data and bigger are both on the machine of orchard, and drydock could not ask it which of them holds the data now: No response from orchard. Check it is online, then run again\nRun this again when it answers, or take the volume you do not need off in Vultr's console, then run drydock storage grow with its name and its present size, which reads Vultr again"
+        "volumes data and bigger are both on the machine of orchard, and drydock could not ask it whether a move from data to bigger has ended: No response from orchard. Check it is online, then run again\nRun this again when it answers. If it no longer does: take volume bigger off in Vultr's console, then run drydock storage grow bigger 80, its present size, which only reads Vultr again, and then this again. Both volumes keep their data: look at both before you destroy one"
     );
+
+    world.set("at-vultr.vol-bigger", "");
+    let read_again = VolumeAction::Grow {
+        name: bigger(),
+        size_gb: 80,
+    };
+    let read = world.volume(&read_again).unwrap();
+    assert_eq!(read.ending, Ending::Done, "{}", what_failed(&read.events));
+    assert_eq!(world.record_of(&bigger()).instance, None);
+    world.set("attached-at-vultr", "");
+    let destroy = destroy_orchard();
+    let engine = world.engine();
+    let plan = engine.plan(&destroy).unwrap();
+    let ending = engine.run(&destroy, &plan, &mut |_| (), &|| false).unwrap();
+    assert_eq!(ending, Ending::Done);
+    assert_eq!(world.record_of(&data()).instance, None);
+}
+
+#[test]
+fn a_grow_that_cannot_ask_the_server_of_a_move_changes_nothing_and_says_what_to_do() {
+    let world = in_a_move(with_orchard(), "copying 1 4\n");
+    world.set("server-offline", "");
+    let applies = world.volume_applies();
+
+    let refused = world.engine().plan_volume(&grow_data(80)).unwrap_err();
+
+    assert_eq!(
+        refused.message,
+        "1Password has volumes data and bigger both on orchard, and drydock could not ask it whether a move between them has ended: No response from orchard. Check it is online, then run again\nIf one of them was taken off in Vultr's console, run drydock storage grow with its name and its present size first, which only reads Vultr again"
+    );
+    assert_eq!(world.volume_applies(), applies);
 }

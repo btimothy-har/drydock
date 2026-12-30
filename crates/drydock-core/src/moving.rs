@@ -26,13 +26,17 @@ pub struct MoveStatus {
 
 /// What the server says of a new volume that already holds something, after the volume's name.
 pub const NOT_EMPTY: &str = "is not empty: a move needs a new volume, from storage new";
+/// What it says of one whose disk it does not format, before what the disk shows.
+pub const UNFIT: &str = "cannot be used for a move";
 /// What it says of one that is too small, before how much is needed.
 pub const TOO_SMALL: &str = "it needs a volume of";
 
 /// Whether `why` finds fault with the new volume itself, so that the same move never gets
 /// further. After any other reason it may.
 pub fn refuses_the_volume(why: &str) -> bool {
-    why.contains(NOT_EMPTY) || why.contains(TOO_SMALL)
+    [NOT_EMPTY, UNFIT, TOO_SMALL]
+        .iter()
+        .any(|fault| why.contains(fault))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

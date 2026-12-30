@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::moving::{MoveStage, MoveStatus, MoveStep, NOT_EMPTY, Progress};
+use drydock_core::moving::{MoveStage, MoveStatus, MoveStep, NOT_EMPTY, Progress, UNFIT};
 use drydock_core::paths::{DATA_DIR, MOVE_TOOL_LINK, NO_VOLUME_MARK, Paths};
 use drydock_core::process::{Cmd, Program, Runner};
 use drydock_core::request::{RequestStorage, WireVersion};
@@ -99,6 +99,22 @@ impl Waits {
 // named here, for the apps may be stopped just then. At a boot it waits until the server's services
 // are up: one that is being given a mount namespace of its own while `/data` is unmounted keeps the
 // old volume in it. It does not wait for `/data`, which may be what it has to put right.
+/// What the new volume's disk shows. A refusal of it says that no move can use this volume.
+fn probe_new(
+    runner: &Runner,
+    disk: &Path,
+    new: &RequestStorage,
+    format_open: bool,
+) -> Result<Disk> {
+    storage::probe(runner, disk, format_open).map_err(|e| {
+        if !e.message.contains(storage::REFUSED) {
+            return e;
+        }
+        let shows = e.message.trim_start_matches("storage: ");
+        Error::failure(format!("storage: volume {} {UNFIT}: {shows}", new.volume))
+    })
+}
+
 fn unit() -> String {
     format!(
         "[Unit]\nDescription=drydock's move of {DATA_DIR} to another volume\nAfter=multi-user.target\nStartLimitIntervalSec=0\n\n[Service]\nEnvironment=LANG=C.UTF-8\nExecStart={MOVE_TOOL_LINK}/bin/drydock-server move run\nRestart=on-failure\nRestartForceExitStatus=SIGTERM\nRestartSec=10\nKillMode=mixed\nOOMScoreAdjust=-900\n\n[Install]\nWantedBy=multi-user.target\n"
@@ -241,7 +257,7 @@ pub fn start(
         )));
     }
     let ours = last.filter(|_| same).and_then(|step| step.uuid);
-    let (stage, uuid) = match storage::probe(runner, &disk, false)? {
+    let (stage, uuid) = match probe_new(runner, &disk, &to, false)? {
         Disk::Formattable => (MoveStage::Preparing, None),
         // What an earlier try of this same move copied: it is gone on with.
         Disk::Ext4 { uuid, label } if label == COPY_LABEL && ours.as_ref() == Some(&uuid) => {
@@ -495,7 +511,7 @@ impl Mover<'_> {
         let again = self.step.stage == MoveStage::Formatting;
         // An ext4 found here when the format was cut is its own, whole or not; but the disk may
         // have been elsewhere since, so it is taken only when it holds nothing.
-        let make = match storage::probe(self.runner, disk, again)? {
+        let make = match probe_new(self.runner, disk, &self.step.to, again)? {
             Disk::Formattable => true,
             Disk::Ext4 { label, .. } if again && label == COPY_LABEL => {
                 let at = new_at(self.paths);

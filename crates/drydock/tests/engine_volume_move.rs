@@ -371,6 +371,21 @@ fn a_volume_that_cannot_take_the_data_is_refused_before_it_is_attached() {
             })
             .unwrap();
     };
+    // Taken off in Vultr's console since, which 1Password was not told.
+    let on_another = |world: &World| {
+        ready(world);
+        let mut row = world.item_of(&bigger()).unwrap();
+        row.record.server = Some("grove".to_owned().try_into().unwrap());
+        row.record.instance = Some("inst-grove".to_owned().try_into().unwrap());
+        world
+            .store()
+            .write_volume(drydock::store::VolumeWrite {
+                volume: bigger(),
+                record: row.record,
+                state: None,
+            })
+            .unwrap();
+    };
     let old_free = |world: &World| {
         world.volume(&new_data(40)).unwrap();
         world
@@ -378,7 +393,7 @@ fn a_volume_that_cannot_take_the_data_is_refused_before_it_is_attached() {
             .unwrap();
     };
     type Setup<'a> = &'a dyn Fn(&World);
-    let cases: [(&str, Setup, VolumeAction, &str); 6] = [
+    let cases: [(&str, Setup, VolumeAction, &str); 7] = [
         (
             "of another region",
             &elsewhere,
@@ -390,6 +405,12 @@ fn a_volume_that_cannot_take_the_data_is_refused_before_it_is_attached() {
             &used,
             to("bigger"),
             "volume bigger was on grove before and is not empty: a move needs a new volume, from drydock storage new",
+        ),
+        (
+            "recorded on another server",
+            &on_another,
+            to("bigger"),
+            "1Password has volume bigger on grove, not free: a move needs a new volume that was on no server, from drydock storage new",
         ),
         (
             "unknown",
@@ -485,7 +506,12 @@ fn a_new_volume_the_server_refuses_is_told_with_the_way_out_and_can_be_destroyed
         "storage: volume bigger is not empty: a move needs a new volume, from storage new";
     let too_small = "storage: /data holds 61 GB and volume bigger has room for 60 GB: it needs a volume of 67 GB or more";
     let goes_and_fails = format!("preparing\nfailed 0 0 {too_small}\n");
+    let unfit = "storage: volume bigger cannot be used for a move: the disk has the signature xfs: drydock formats only a disk that shows no data at all and mounts only ext4";
     let cases = [
+        (
+            ("move-refused", unfit),
+            format!("the server did not start the move (status 1): {unfit}\n{WAY_OUT}"),
+        ),
         (
             ("move-refused", not_empty),
             format!("the server did not start the move (status 1): {not_empty}\n{WAY_OUT}"),

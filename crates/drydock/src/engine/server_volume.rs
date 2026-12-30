@@ -29,8 +29,8 @@ pub(super) struct ServerVolume {
     record: VolumeFile,
     // The machine's instance it was seen on; none once the machine is gone.
     machine: Option<String>,
-    // A second volume seen on the machine.
-    also: Option<VolumeName>,
+    // A second volume seen on the machine, and its size in GB.
+    also: Option<(VolumeName, u32)>,
     // The server's record names this one of the two as its `/data`.
     named: bool,
     // The item still names the server, but the volume is not on its machine: the machine went
@@ -127,7 +127,10 @@ impl Engine<'_> {
                     name: name.clone(),
                     instance: NonEmpty::try_from(instance.to_owned()).map_err(Error::failure)?,
                 });
-                let also = on.into_iter().next();
+                let also = (on.into_iter().next()).map(|name| {
+                    let size_gb = volumes[&name].record.size_gb;
+                    (name, size_gb)
+                });
                 return Ok(Some(bound(
                     &name,
                     Some(instance),
@@ -173,8 +176,8 @@ impl Engine<'_> {
         let name = &volume.name;
         match action {
             Action::Destroy { purge, .. } => {
-                if let Some(other) = &volume.also {
-                    self.refuse_two_volumes(p, volume, other)?;
+                if let Some((other, size_gb)) = &volume.also {
+                    self.refuse_two_volumes(p, volume, other, *size_gb)?;
                 }
                 let free = VolumeAction::Free { name: name.clone() };
                 rows.last = self.volume_plan_under(lock, &free)?.steps;
@@ -203,6 +206,7 @@ impl Engine<'_> {
         p: &Prepared,
         volume: &ServerVolume,
         other: &VolumeName,
+        size_gb: u32,
     ) -> Result<()> {
         let (name, server) = (&volume.name, &volume.server);
         if !volume.named {
@@ -213,7 +217,7 @@ impl Engine<'_> {
             .and_then(|login| Remote::new(&login).move_status())
             .map_err(|e| {
                 Error::failure(format!(
-                    "volumes {name} and {other} are both on the machine of {server}, and drydock could not ask it which of them holds the data now: {}\nRun this again when it answers, or take the volume you do not need off in Vultr's console, then run drydock storage grow with its name and its present size, which reads Vultr again",
+                    "volumes {name} and {other} are both on the machine of {server}, and drydock could not ask it whether a move from {name} to {other} has ended: {}\nRun this again when it answers. If it no longer does: take volume {other} off in Vultr's console, then run drydock storage grow {other} {size_gb}, its present size, which only reads Vultr again, and then this again. Both volumes keep their data: look at both before you destroy one",
                     e.message
                 ))
             })?;
@@ -334,7 +338,8 @@ impl Engine<'_> {
             // mark, for its item stays.
             return (ending, n + group(&rows[n..]));
         }
-        if let (VolumeAction::Free { .. }, Ending::Done, Some(other)) = (&own, ending, &volume.also)
+        if let (VolumeAction::Free { .. }, Ending::Done, Some((other, _))) =
+            (&own, ending, &volume.also)
         {
             notes.push(format!(
                 "volume {other} was on the same machine: drydock storage destroy {other} deletes it and all data on it"

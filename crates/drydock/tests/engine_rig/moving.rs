@@ -28,6 +28,7 @@ pub const GOES_WELL: &str = "preparing\nformatting\ncopying 10000000000 40000000
 pub const SERVER: &str = r#"#!/bin/sh
 d=${0%/*}; asked=$1
 unreachable() { echo "ssh: connect to host orchard port 22: Operation timed out" >&2; exit 255; }
+[ -e "$d/server-offline" ] && unreachable
 case $asked in
 *"move start"*)
     [ -e "$d/move-refused" ] && { cat "$d/move-refused" >&2; exit 1; }

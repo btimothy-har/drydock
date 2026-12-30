@@ -477,7 +477,7 @@ refused() {
 	is_refused "volume new is not empty: a move needs a new volume, from storage new"
 	begin 64M 64M
 	echo data | dd of="$(disk NEW)" conv=notrunc status=none
-	is_refused "the disk has data in its first MiB and no signature: drydock formats only a disk that shows no data at all and mounts only ext4; if nothing was ever written to this volume, storage destroy then storage new"
+	is_refused "volume new cannot be used for a move: the disk has data in its first MiB and no signature: drydock formats only a disk that shows no data at all and mounts only ext4; if nothing was ever written to this volume, storage destroy then storage new"
 	begin 200M 32M
 	head -c 60M /dev/zero >/data/alpha/zeros
 	parts /data >/opt/before

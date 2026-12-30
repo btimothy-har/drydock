@@ -30,7 +30,9 @@ use drydock_core::request::{Did, RequestStorage};
 const MIB: u64 = 1 << 20;
 pub(crate) const UNIT: &str = "data.mount";
 const FORMAT_STEP: &str = "storage-format";
-const REFUSED: &str = "drydock formats only a disk that shows no data at all and mounts only ext4";
+/// Ends every refusal of what a disk shows.
+pub(crate) const REFUSED: &str =
+    "drydock formats only a disk that shows no data at all and mounts only ext4";
 const UNRECORDED: &str = "storage: /data is mounted but no volume is recorded for this server";
 const HALF_MADE: &str =
     "if nothing was ever written to this volume, storage destroy then storage new";
