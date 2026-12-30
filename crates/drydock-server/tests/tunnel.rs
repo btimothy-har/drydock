@@ -867,6 +867,7 @@ fn services_users_and_tunnel_are_planned_and_applied_as_one_run_in_the_order_of_
             r#"{"step":"tools","did":"changed"}"#,
             r#"{"step":"sshd","did":"changed"}"#,
             r#"{"step":"user","app":"hearth","did":"created","uid":51391}"#,
+            r#"{"step":"stop-limit","app":"hearth","did":"changed"}"#,
             r#"{"step":"key","app":"hearth","did":"changed"}"#,
             UNIT_STEP,
             ENABLE_STEP,

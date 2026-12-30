@@ -98,6 +98,7 @@ pub(in crate::engine) fn target_of(step: &StepName, app: Option<&AppName>) -> St
         ("sshd", _) => ("ssh", "app logins"),
         ("key", Some(app)) => ("ssh key", app.as_str()),
         ("app-token", Some(app)) => ("1Password token", app.as_str()),
+        ("stop-limit", Some(app)) => ("time to stop", app.as_str()),
         ("secrets-folder", Some(app)) => ("secrets folder", app.as_str()),
         ("tunnel-token", _) => ("tunnel", "token"),
         ("tunnel-unit", _) => ("tunnel", "unit"),

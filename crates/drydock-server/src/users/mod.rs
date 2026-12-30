@@ -50,6 +50,19 @@ fn key_text(key: &str) -> String {
     format!("restrict,pty {key}\n")
 }
 
+/// How long an app's user manager has to stop, after which everything in it is killed. Within
+/// it the app's own units and containers say how long they get. drydock waits 10 minutes for a
+/// server to answer after a restart, which an app that never ends must not use up.
+const STOP_LIMIT: &str = "5min";
+
+/// The drop-in that gives an app's manager that long.
+fn stop_limit_text() -> String {
+    format!("[Service]\nTimeoutStopSec={STOP_LIMIT}\n")
+}
+
+/// The journal's name for a change of a drop-in that systemd has not read yet.
+const STOP_LIMIT_RELOAD: &str = "stop-limit-reload";
+
 fn tmpfiles_line(app: &str) -> String {
     format!(
         "d {SECRETS_DIR}/{} 0750 {PLATFORM_USER} {} -",

@@ -7,8 +7,8 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use common::world::{
-    COMMIT_1, KEY_A, KEY_H, World, environment, folder, key, outcome, sshd_step, tools_step, uid,
-    user_step,
+    COMMIT_1, KEY_A, KEY_H, World, environment, folder, key, outcome, sshd_step, stop_limit,
+    tools_step, uid, user_step,
 };
 use serde_json::json;
 
@@ -17,9 +17,11 @@ fn first_apply() -> Vec<String> {
         tools_step(),
         sshd_step(),
         user_step("alpha", "created"),
+        stop_limit("alpha"),
         key("alpha"),
         folder("alpha"),
         user_step("hearth", "created"),
+        stop_limit("hearth"),
         key("hearth"),
         folder("hearth"),
     ]
@@ -84,6 +86,7 @@ fn the_steps_come_in_the_order_tools_sshd_retirements_then_each_wanted_app() {
             user_step("hearth", "removed"),
             user_step("zulu", "removed"),
             user_step("alpha", "created"),
+            stop_limit("alpha"),
             key("alpha"),
             folder("alpha"),
         ]
@@ -161,6 +164,7 @@ fn root_opens_nothing_inside_an_apps_home() {
         restore,
         [
             user_step("hearth", "changed"),
+            stop_limit("hearth"),
             key("hearth"),
             folder("hearth")
         ]
@@ -317,6 +321,7 @@ fn an_app_removed_from_the_desired_set_is_retired_keeps_its_home_and_id_and_is_r
         go(&world, &["alpha", "hearth"]),
         [
             user_step("hearth", "changed"),
+            stop_limit("hearth"),
             key("hearth"),
             folder("hearth")
         ]
@@ -355,6 +360,7 @@ fn retire_steps_come_in_name_order_before_the_steps_of_added_apps() {
             user_step("hearth", "removed"),
             user_step("zulu", "removed"),
             user_step("new", "created"),
+            stop_limit("new"),
             key("new"),
             folder("new")
         ]
@@ -396,6 +402,7 @@ fn a_retired_app_listed_again_after_the_state_is_lost_is_adopted_and_reopened() 
             tools_step(),
             user_step("alpha", "changed"),
             user_step("hearth", "changed"),
+            stop_limit("hearth"),
             key("hearth"),
             folder("hearth")
         ]
@@ -411,28 +418,29 @@ fn a_retired_app_listed_again_after_the_state_is_lost_is_adopted_and_reopened() 
 fn a_failed_sshd_reload_is_a_note_the_run_goes_on_and_sshd_stays_due_until_a_reload_succeeds() {
     let world = World::new();
     world.desired(&["alpha"]);
-    world.fail("systemctl");
+    world.fail("systemctl-reload");
 
     let document = world.document(&["users"], true);
     let journal_after_failure = journal(&world);
     let next_plan = world.plan("users").unwrap();
-    fs::remove_file(world.standins.dir.join("fail-systemctl")).unwrap();
+    fs::remove_file(world.standins.dir.join("fail-systemctl-reload")).unwrap();
     world.clear_calls();
     world.apply("users").unwrap();
 
     assert_eq!(
         document,
-        outcome(&first_apply()[..5], &["could not reload sshd"], None)
+        outcome(&first_apply()[..6], &["could not reload sshd"], None)
     );
+    let own = "starting stop-limit-reload\ndone stop-limit-reload\n";
     assert_eq!(
-        journal_after_failure.as_deref(),
-        Some("starting sshd-reload\n")
+        journal_after_failure,
+        Some(format!("starting sshd-reload\n{own}"))
     );
     assert_eq!(next_plan, [sshd_step()]);
     assert_eq!(calls_of(&world, "systemctl"), ["systemctl [reload] [ssh]"]);
     assert_eq!(
         journal(&world).as_deref(),
-        Some("starting sshd-reload\ndone sshd-reload\n")
+        Some(format!("starting sshd-reload\n{own}done sshd-reload\n").as_str())
     );
     assert!(world.plan("users").unwrap().is_empty());
 }
@@ -445,7 +453,7 @@ fn the_reload_finds_the_journal_open_and_the_drop_in_already_written() {
     world.standins.script(
         "systemctl",
         &format!(
-            "#!/bin/sh\ncat {} {} >{}\n",
+            "#!/bin/sh\n[ \"$1\" = daemon-reload ] || cat {} {} >{}\n",
             world.paths.journal().display(),
             world.paths.sshd_dropin().display(),
             saw.display()
@@ -558,8 +566,10 @@ fn a_failed_tmpfiles_run_reports_no_secrets_folder_step() {
                 tools_step(),
                 sshd_step(),
                 user_step("alpha", "created"),
+                stop_limit("alpha"),
                 key("alpha"),
                 user_step("hearth", "created"),
+                stop_limit("hearth"),
                 key("hearth")
             ],
             &[],
@@ -843,7 +853,7 @@ fn a_failed_linger_of_a_new_account_is_a_note_and_the_account_is_reported() {
     assert_eq!(
         world.document(&["users"], true),
         outcome(
-            &first_apply()[..5],
+            &first_apply()[..6],
             &["could not enable linger for app-alpha"],
             None
         )
@@ -990,4 +1000,89 @@ fn a_wrong_or_missing_sub_id_range_of_an_app_is_replaced_by_exactly_its_own() {
         assert_eq!(read(&world, "etc/subgid"), RIGHT, "{case}");
         assert!(world.plan("users").unwrap().is_empty(), "{case}");
     }
+}
+
+/// Where the limit of the app's user manager is written.
+fn limit_file(app: &str) -> String {
+    format!(
+        "etc/systemd/system/user@{}.service.d/zz-drydock-stop.conf",
+        uid(app)
+    )
+}
+
+#[test]
+fn an_app_has_five_minutes_to_stop_by_a_drop_in_that_sorts_after_ubuntus() {
+    let world = applied(&["alpha"]);
+
+    assert_eq!(
+        read(&world, &limit_file("alpha")),
+        "[Service]\nTimeoutStopSec=5min\n"
+    );
+    assert_eq!(mode(&world, &limit_file("alpha")), 0o644);
+    let name = limit_file("alpha").rsplit('/').next().unwrap().to_owned();
+    assert!(name.as_str() > "timeout.conf", "{name}");
+}
+
+#[test]
+fn a_server_without_the_limits_gets_them_from_one_apply_that_stops_nothing() {
+    let world = applied(&["alpha", "hearth"]);
+    for app in ["alpha", "hearth"] {
+        fs::remove_file(world.root.join(limit_file(app))).unwrap();
+    }
+    world.clear_calls();
+
+    assert_eq!(
+        go(&world, &["alpha", "hearth"]),
+        [stop_limit("alpha"), stop_limit("hearth")]
+    );
+
+    assert_eq!(
+        calls_of(&world, "systemctl"),
+        ["systemctl [daemon-reload]", "systemctl [daemon-reload]"]
+    );
+    assert!(calls_of(&world, "loginctl").is_empty());
+    assert!(world.plan("users").unwrap().is_empty());
+}
+
+#[test]
+fn a_limit_systemd_could_not_read_is_a_note_and_stays_due() {
+    let world = World::new();
+    world.desired(&["alpha"]);
+    world.fail("systemctl-daemon-reload");
+
+    let document = world.document(&["users"], true);
+
+    assert!(document.contains("could not reload systemd"), "{document}");
+    assert_eq!(world.plan("users").unwrap(), [stop_limit("alpha")]);
+    fs::remove_file(world.standins.dir.join("fail-systemctl-daemon-reload")).unwrap();
+    world.apply("users").unwrap();
+    assert!(world.plan("users").unwrap().is_empty());
+}
+
+#[test]
+fn a_removed_app_is_stopped_under_its_limit_before_the_limit_goes() {
+    let world = applied(&["alpha", "hearth"]);
+    world.clear_calls();
+
+    go(&world, &["alpha"]);
+
+    let stop = format!("systemctl [stop] [user@{}.service]", uid("hearth"));
+    assert_eq!(
+        calls_of(&world, "systemctl"),
+        [stop, "systemctl [daemon-reload]".to_owned()]
+    );
+    assert!(!world.root.join(limit_file("hearth")).exists());
+    assert!(world.root.join(limit_file("alpha")).exists());
+}
+
+#[test]
+fn a_removed_app_that_could_not_be_stopped_keeps_its_limit() {
+    let world = applied(&["hearth"]);
+    world.fail("systemctl-stop");
+    world.desired(&[]);
+
+    let document = world.document(&["users"], true);
+
+    assert!(document.contains("could not stop user@"), "{document}");
+    assert!(world.root.join(limit_file("hearth")).exists());
 }

@@ -464,13 +464,187 @@ case_daily_upgrade() {
 	same "a look that finds nothing wrong again" "$started" "$(tailscaled_started)"
 }
 
+# The time an app's user manager has to stop. Each app runs one program, which takes as long to
+# end as its file `seconds` says, or never ends. Its unit puts no limit of its own on that.
+
+# The apps of these cases, as an apply is asked for them.
+entry() {
+	local key
+	# The name, over and over, to the length of a key.
+	key=$(for _ in {1..20}; do printf %s "$1"; done | cut -c1-43)
+	printf '"%s":{"login_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI%s %s","port":%s,"private":null,"environment":null,"environment_token":null}' "$1" "$key" "$1" "$2"
+}
+two_apps() { echo "{$(entry alpha 18080),$(entry beta 18081)}"; }
+manager() { echo "user@$(inside id -u "app-$1").service"; }
+limit() { inside systemctl show -p TimeoutStopUSec --value "$(manager "$1")"; }
+dropin() { echo "/etc/systemd/system/$(manager "$1").d/zz-drydock-stop.conf"; }
+as_app() {
+	# shellcheck disable=SC2016 # The variables are the inner shell's.
+	inside sh -c 'user=app-$1; shift; exec runuser -u $user -- env HOME=/home/$user XDG_RUNTIME_DIR=/run/user/$(id -u $user) "$@"' sh "$@"
+}
+programs_of_two_apps() {
+	# Else an apply cannot reload it, and lists that again.
+	inside systemctl start ssh
+	apply "$(two_apps)"
+	pod exec -i "$box" tee /opt/program >/dev/null <<'PROGRAM'
+#!/bin/bash
+seconds=$(cat "$HOME/seconds")
+if [ "$seconds" = never ]; then
+	trap '' TERM
+else
+	trap 'sleep "$seconds"; echo >"$HOME/ended"; exit 0' TERM
+fi
+echo $$ >"$HOME/pid"
+while :; do
+	sleep 1 &
+	wait $!
+done
+PROGRAM
+	pod exec -i "$box" tee /etc/systemd/user/program.service >/dev/null <<'UNIT'
+[Service]
+ExecStart=/bin/bash /opt/program
+TimeoutStopSec=infinity
+[Install]
+WantedBy=default.target
+UNIT
+}
+# start_program <app> <seconds to end, or never>
+start_program() {
+	wait_for "the systemd of $1" 60 as_app "$1" systemctl --user is-active default.target
+	inside rm -f "/home/app-$1/ended" "/home/app-$1/pid"
+	as_app "$1" sh -c "echo $2 >\$HOME/seconds; systemctl --user daemon-reload; systemctl --user enable program.service 2>/dev/null; systemctl --user restart program.service"
+	wait_for "the program of $1" 30 inside test -s "/home/app-$1/pid"
+}
+pid() { inside cat "/home/app-$1/pid"; }
+alive() { inside kill -0 "$1" 2>/dev/null; }
+ended_by_itself() { inside test -e "/home/app-$1/ended"; }
+# lower_limit <seconds> <app...>: a later drop-in, so that a case need not take five minutes.
+lower_limit() {
+	local seconds=$1 app
+	shift
+	for app; do
+		inside sh -c "printf '[Service]\nTimeoutStopSec=$seconds\n' >'/etc/systemd/system/$(manager "$app").d/zzz-test.conf'"
+	done
+	inside systemctl daemon-reload
+}
+# took <command...>: runs it and leaves how many seconds it took in `seconds_taken`.
+took() {
+	local from=$SECONDS
+	"$@"
+	seconds_taken=$((SECONDS - from))
+}
+# one_limit <what>: about the 40 seconds of one lowered limit, and not those of two.
+one_limit() {
+	[ "$seconds_taken" -ge 39 ] && [ "$seconds_taken" -lt 70 ] || fail "$1 took $seconds_taken seconds, with a limit of 40"
+}
+
+case_stop_time() {
+	local program
+	programs_of_two_apps
+	same "the limit of an app's manager" "5min 5min" "$(limit alpha) $(limit beta)"
+	for user in admin drydock; do
+		same "the limit of $user's own manager" "5s" "$(inside systemctl show -p TimeoutStopUSec --value "user@$(inside id -u "$user").service")"
+	done
+	# Longer than Ubuntu's 5 seconds.
+	start_program alpha 20
+	program=$(pid alpha)
+	took inside systemctl stop "$(manager alpha)"
+	ended_by_itself alpha || fail "the program was killed after $seconds_taken seconds"
+	! alive "$program" || fail "the program runs on"
+	[ "$seconds_taken" -ge 19 ] || fail "the stop took only $seconds_taken seconds"
+	inside systemctl start "$(manager alpha)"
+	start_program alpha never
+	program=$(pid alpha)
+	lower_limit 40 alpha
+	took inside systemctl stop "$(manager alpha)"
+	one_limit "the stop of a program that never ends"
+	! alive "$program" || fail "the program is not killed at the limit"
+}
+
+case_stop_at_a_restart() {
+	local from
+	programs_of_two_apps
+	start_program alpha never
+	start_program beta never
+	lower_limit 40 alpha beta
+	from=$SECONDS
+	restart_machine || true
+	timeout 150 podman wait "$box" >/dev/null || fail "the machine did not go down"
+	seconds_taken=$((SECONDS - from))
+	one_limit "going down with two programs that never end"
+}
+
+case_stop_at_a_release() {
+	local alpha beta
+	programs_of_two_apps
+	start_program alpha never
+	start_program beta never
+	alpha=$(pid alpha)
+	beta=$(pid beta)
+	lower_limit 40 alpha beta
+	inside sh -c 'mkdir -p /data && mount -t tmpfs none /data'
+	took inside "$tool" storage-release
+	one_limit "the release with two programs that never end"
+	if alive "$alpha" || alive "$beta"; then fail "a program runs on"; fi
+	! inside findmnt /data >/dev/null || fail "/data is still mounted"
+}
+
+case_stop_limit_of_an_older_server() {
+	local alpha beta said
+	programs_of_two_apps
+	start_program alpha 20
+	start_program beta 20
+	# What drydock 0.8.0 leaves: the same server without the drop-ins.
+	inside rm "$(dropin alpha)" "$(dropin beta)"
+	inside systemctl daemon-reload
+	same "the limit 0.8.0 leaves" "5s 5s" "$(limit alpha) $(limit beta)"
+	managers() { inside systemctl show -p MainPID --value "$(manager alpha)" "$(manager beta)"; }
+	alpha=$(pid alpha)
+	beta=$(pid beta)
+	said=$(managers)
+	asked() { pod exec -i "$box" "$tool" "$1" --stage /var/lib/drydock/stage <<<"{\"version\":1,\"apps\":$(two_apps),\"tunnel_token\":null,\"storage\":null}"; }
+	same "what the plan would change" '["stop-limit alpha","stop-limit beta"]' \
+		"$(asked plan | jq -c '[.steps[] | "\(.step) \(.app)"]')"
+	apply "$(two_apps)"
+	same "the limit after one apply" "5min 5min" "$(limit alpha) $(limit beta)"
+	same "the managers run on" "$said" "$(managers)"
+	alive "$alpha" || fail "the program of alpha was stopped"
+	alive "$beta" || fail "the program of beta was stopped"
+	same "the programs are the same" "$alpha $beta" "$(pid alpha) $(pid beta)"
+	same "a second plan is empty" '[]' "$(asked plan | jq -c .steps)"
+	same "a second apply is empty" '[]' "$(asked apply | jq -c .steps)"
+	# The limit holds for the manager that ran all the while.
+	inside systemctl stop "$(manager alpha)"
+	ended_by_itself alpha || fail "the program was killed"
+}
+
+case_stop_of_a_removed_app() {
+	local alpha beta file
+	programs_of_two_apps
+	start_program alpha 20
+	start_program beta 20
+	alpha=$(pid alpha)
+	beta=$(pid beta)
+	file=$(dropin alpha)
+	apply "{$(entry beta 18081)}"
+	ended_by_itself alpha || fail "the removed app's program was killed"
+	! alive "$alpha" || fail "the removed app's program runs on"
+	! inside test -e "$file" || fail "the drop-in of the removed app is still there"
+	alive "$beta" || fail "the other app's program was stopped"
+}
+
 one() {
 	name=${1#case_}
 	box=$prefix-$name
 	local image=$image_name
 	[[ $name != packages_* ]] || image=$behind
 	# The firewall is the container's own.
-	pod create --name "$box" --systemd=always --cap-add NET_ADMIN "$image" >/dev/null
+	local caps=(--cap-add NET_ADMIN)
+	# To mount a /data, which SELinux's labels and AppArmor's profile for containers would not
+	# let systemd's own units live with.
+	[ "$name" != stop_at_a_release ] ||
+		caps+=(--cap-add SYS_ADMIN --security-opt label=disable --security-opt apparmor=unconfined)
+	pod create --name "$box" --systemd=always "${caps[@]}" "$image" >/dev/null
 	boot
 	"$1"
 	echo "ok: $name"

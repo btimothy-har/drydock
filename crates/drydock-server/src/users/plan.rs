@@ -7,7 +7,9 @@ use super::super::accounts::{Accounts, SubIds, app_uid, sub_range};
 use super::super::journal::Journal;
 use super::super::tools;
 use super::super::{Ctx, Report, wanted_route};
-use super::{key_text, sshd_text, tmpfiles_line, tries_text, user};
+use super::{
+    STOP_LIMIT_RELOAD, key_text, sshd_text, stop_limit_text, tmpfiles_line, tries_text, user,
+};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::paths::{APP_USER_PREFIX, SUBGID, SUBUID};
@@ -44,6 +46,7 @@ pub(super) enum Change {
         uid: Uid,
         entry: Entry,
     },
+    StopLimit(AppName, Uid),
     Key(AppName),
     SecretsFolder(AppName),
     Commit,
@@ -72,6 +75,9 @@ impl Change {
                 };
                 report.step_for("user", Some(app), did, Some(*uid));
             }
+            Change::StopLimit(app, _) => {
+                report.step_for("stop-limit", Some(app), Did::Changed, None);
+            }
             Change::Key(app) => report.step_for("key", Some(app), Did::Changed, None),
             Change::SecretsFolder(app) => {
                 report.step_for("secrets-folder", Some(app), Did::Changed, None);
@@ -94,6 +100,7 @@ pub(super) struct Observed<'a> {
     apparmor: bool,
     sshd_current: bool,
     keys_current: BTreeSet<AppName>,
+    limits_current: BTreeSet<AppName>,
     folders_listed: BTreeSet<AppName>,
     held_back: BTreeSet<ServiceName>,
 }
@@ -125,6 +132,10 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
     let listed: BTreeSet<&str> = tmpfiles.lines().collect();
     let mut keys_current = BTreeSet::new();
     let mut folders_listed = BTreeSet::new();
+    let mut limits_current = BTreeSet::new();
+    let unread = Journal::new(paths.journal())
+        .open_steps()?
+        .contains(STOP_LIMIT_RELOAD);
     for (app, wanted) in &request.apps {
         let key_file = paths.keys_dir().join(user(app.as_str()));
         if files::read_optional(&key_file)?.as_deref()
@@ -134,6 +145,10 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
         }
         if listed.contains(tmpfiles_line(app.as_str()).as_str()) {
             folders_listed.insert(app.clone());
+        }
+        let dropin = paths.user_manager_dropin(app_uid(app));
+        if !unread && files::read_optional(&dropin)? == Some(stop_limit_text()) {
+            limits_current.insert(app.clone());
         }
     }
     Ok(Observed {
@@ -153,6 +168,7 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
         commit,
         keys_current,
         folders_listed,
+        limits_current,
         held_back: ctx.held_back.borrow().clone(),
     })
 }
@@ -295,6 +311,9 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
                 uid,
                 entry,
             });
+        }
+        if !seen.limits_current.contains(app) {
+            list.push(Change::StopLimit(app.clone(), uid));
         }
         if !seen.keys_current.contains(app) {
             list.push(Change::Key(app.clone()));

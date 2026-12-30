@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::types::{AppName, DiskSerial};
+use crate::types::{AppName, DiskSerial, Uid};
 
 // Users and group.
 pub const PLATFORM_USER: &str = "drydock";
@@ -267,6 +267,14 @@ impl Paths {
 
     pub fn sshd_tries_dropin(&self) -> PathBuf {
         self.under(SSHD_TRIES_DROPIN)
+    }
+
+    /// drydock's drop-in for one account's user manager. Its name sorts after `timeout.conf`,
+    /// with which Ubuntu gives a manager 5 seconds to stop: of two drop-ins the later name wins.
+    pub fn user_manager_dropin(&self, uid: Uid) -> PathBuf {
+        self.under("/etc/systemd/system")
+            .join(format!("user@{}.service.d", u32::from(uid)))
+            .join("zz-drydock-stop.conf")
     }
 
     pub fn tmpfiles(&self) -> PathBuf {

@@ -401,12 +401,17 @@ pub fn release(paths: &Paths, runner: &Runner, out: &mut dyn Write) -> Result<()
         return say(out, "storage: already unmounted");
     }
     let accounts = Accounts::load(&paths.passwd())?;
-    for app in accounts.app_names() {
-        if let Some(uid) = accounts.uid_of(&format!("{APP_USER_PREFIX}{app}")) {
-            let service = format!("user@{uid}.service");
-            let stop = Cmd::new(Program::Systemctl).args(["stop", service.as_str()]);
-            run_ok(runner, stop, &format!("systemctl stop {service}"))?;
-        }
+    let managers: Vec<String> = accounts
+        .app_names()
+        .into_iter()
+        .filter_map(|app| accounts.uid_of(&format!("{APP_USER_PREFIX}{app}")))
+        .map(|uid| format!("user@{uid}.service"))
+        .collect();
+    // In one call, so that they stop side by side: each has minutes to end its apps.
+    if !managers.is_empty() {
+        let stop = Cmd::new(Program::Systemctl).arg("stop").args(&managers);
+        let what = format!("systemctl stop {}", managers.join(" "));
+        run_ok(runner, stop, &what)?;
     }
     run_ok(runner, Cmd::new(Program::Sync), "sync")?;
     let stop = runner.run(Cmd::new(Program::Systemctl).args(["stop", UNIT]))?;
