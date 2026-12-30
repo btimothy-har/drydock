@@ -14,6 +14,8 @@
 //!   compared is what is on the disk, and nothing changes it after.
 //! - A cut before the switch starts again with the last copy, however far it was. After a restart of
 //!   the server the apps have run on the old volume since.
+//! - The folder under the mount holds a file, for good: with nothing mounted there, a drydock that
+//!   knows no moves refuses to mount a volume, and so never the old one or a half-made copy.
 //! - Until the switch the new filesystem has the label `COPY_LABEL`: no apply takes it for a volume
 //!   with data, and a move finds its own copy by it.
 
@@ -30,7 +32,7 @@ use std::time::{Duration, Instant};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
 use drydock_core::moving::{MoveStage, MoveStatus, MoveStep, Progress};
-use drydock_core::paths::{DATA_DIR, MOVE_TOOL_LINK, Paths};
+use drydock_core::paths::{DATA_DIR, MOVE_TOOL_LINK, NO_VOLUME_MARK, Paths};
 use drydock_core::process::{Cmd, Program, Runner};
 use drydock_core::request::{RequestStorage, WireVersion};
 
@@ -355,7 +357,8 @@ struct Mover<'a> {
     runner: &'a Runner,
     waits: &'a Waits,
     step: MoveStep,
-    /// The server's lock. It is not held while the apps run, for the first copy can take hours.
+    /// The server's lock. It is not held for the first copy, which can take hours, and is from the
+    /// stop of the apps until the move has ended.
     alone: Option<File>,
 }
 
@@ -543,9 +546,10 @@ impl Mover<'_> {
         self.is_room()
     }
 
-    /// Closes the folder that `/data` is mounted on to writing, as the first mount of a volume
-    /// does: once the volume is gone from there, nothing fills the root disk. It is under the
-    /// mount, so it is reached over a second mount of the root filesystem.
+    /// Marks the folder that `/data` is mounted on, and closes it to writing as the first mount of
+    /// a volume does: once the volume is gone from there, nothing fills the root disk, and an
+    /// apply of a drydock that knows no moves mounts nothing there. It is under the mount, so it is
+    /// reached over a second mount of the root filesystem.
     fn close_the_folder_below(&self) -> Result<()> {
         let at = self.paths.move_dir().join("root");
         self.free(&at)?;
@@ -556,10 +560,17 @@ impl Mover<'_> {
             .arg(&at);
         run_ok(self.runner, bind, "mount --bind")?;
         let below = at.join(DATA_DIR.trim_start_matches('/'));
-        let close = Cmd::new(Program::Chattr).arg("+i").arg(&below);
-        let closed = run_ok(self.runner, close, "chattr");
+        let chattr = |change: &str| {
+            let cmd = Cmd::new(Program::Chattr).arg(change).arg(&below);
+            run_ok(self.runner, cmd, "chattr").map(drop)
+        };
+        let marked = chattr("-i").and_then(|()| {
+            let text = "The volume of this server is not mounted here. A move of the data may be under way: drydock storage move finishes it.\n";
+            files::write_atomic(&below.join(NO_VOLUME_MARK), text.as_bytes(), 0o644, 0o755)
+        });
+        let closed = chattr("+i");
         self.free(&at)?;
-        closed.map(drop)
+        marked.and(closed)
     }
 
     /// The apps are stopped and the old volume is at `old_at`, read-only, and used by nobody.
@@ -697,7 +708,6 @@ impl Mover<'_> {
         let new = self.paths.disk(&self.step.to.serial);
         storage::clear_label(self.runner, &new)?;
         apps::let_start(self.paths, self.runner, &self.step.managers)?;
-        self.alone = None;
         self.look_what_runs()?;
         self.step.why = None;
         self.at(MoveStage::Moved)
@@ -732,7 +742,6 @@ impl Mover<'_> {
             if let Err(e) = apps::let_start(self.paths, self.runner, &self.step.managers) {
                 why.push(e.message);
             }
-            self.alone = None;
             self.look_what_runs()?;
         }
         self.step.why = Some(why.join("; "));

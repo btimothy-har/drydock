@@ -40,6 +40,10 @@ pub const SUBGID: &str = "/etc/subgid";
 pub const TUNNEL_UNIT: &str = "/etc/systemd/user/drydock-tunnel.service";
 /// Where the volume is mounted, by the unit of that name.
 pub const DATA_DIR: &str = "/data";
+/// A file in the folder that the volume is mounted on, seen only while no volume is. A move of the
+/// data leaves it for good: a drydock that knows no moves mounts nothing on a folder that is not
+/// empty, and so never puts the old volume there again.
+pub const NO_VOLUME_MARK: &str = "no-volume-is-mounted-here";
 pub const DATA_UNIT: &str = "/etc/systemd/system/data.mount";
 /// What drydock sets for apt; its name sorts after every other file of that folder.
 pub const APT_SETTINGS: &str = "/etc/apt/apt.conf.d/zz-drydock";

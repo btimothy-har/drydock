@@ -20,6 +20,7 @@ fail() {
 	shift
 	[ $# -eq 0 ] || printf '%s\n' "$@" >&2
 	journalctl -u drydock-move --no-pager -n 25 >&2 || true
+	journalctl -u "user@$uid" --no-pager -n 40 >&2 || true
 	"$tool" move status >&2 || true
 	exit 1
 }
@@ -40,6 +41,8 @@ field() { "$tool" move status | jq -r "$1"; }
 stage_is() { [ "$(field .step.stage)" = "$1" ]; }
 ended() { case $(field .step.stage) in moved | failed) ;; *) return 1 ;; esac; }
 manager() { systemctl is-active "user@$uid" || true; }
+# `failed` too is a manager that does not run: one that had to be killed at its end.
+is_down() { case $(manager) in inactive | failed) ;; *) fail "the user manager runs $1" "$(manager)" ;; esac; }
 at_data() { findmnt -no SOURCE --mountpoint /data; }
 is_at_data() { [ "$(at_data)" = "$(readlink -f "$(disk "$1")")" ]; }
 
@@ -88,11 +91,18 @@ STANDIN
 	printf '[Service]\nRestartSec=1\nEnvironment=DRYDOCK_MOVE_WAIT=6 PATH=/opt/standins:/usr/sbin:/usr/bin:/sbin:/bin\n' \
 		>/etc/systemd/system/drydock-move.service.d/test.conf
 
+	# On a server systemd shares its mounts, so that a service with mounts of its own lets go of
+	# /data when it is unmounted; in a container it leaves them as they are.
+	printf '[Unit]\nDefaultDependencies=no\nBefore=sysinit.target systemd-udevd.service systemd-journald.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/mount --make-rshared /\n[Install]\nWantedBy=sysinit.target\n' \
+		>/etc/systemd/system/test-shared.service
 	printf '[Unit]\nDefaultDependencies=no\nAfter=systemd-udevd.service\nBefore=sysinit.target\n[Service]\nType=oneshot\nExecStart=/bin/bash /opt/guest.sh disks\n[Install]\nWantedBy=sysinit.target\n' \
 		>/etc/systemd/system/test-disks.service
 	printf '[Service]\nExecStart=/bin/bash /opt/guest.sh tell_systemd\n[Install]\nWantedBy=sysinit.target\n[Unit]\nDefaultDependencies=no\nAfter=test-disks.service\n' \
 		>/etc/systemd/system/test-events.service
-	systemctl enable test-disks.service test-events.service >/dev/null 2>&1
+	# A service with mounts of its own that starts once /data is mounted has it among them.
+	mkdir -p /etc/systemd/system/systemd-logind.service.d
+	printf '[Unit]\nAfter=data.mount\n' >/etc/systemd/system/systemd-logind.service.d/test.conf
+	systemctl enable test-shared.service test-disks.service test-events.service >/dev/null 2>&1
 
 	# A program that writes all the time, one line after another, and says which signal ended it.
 	cat >/opt/writer <<'WRITER'
@@ -169,10 +179,12 @@ detach_all() {
 # containers leave there, and an empty disk NEW beside it.
 begin() {
 	local serial uuid
+	same "how mounts are shared" shared "$(findmnt -no PROPAGATION /)"
 	systemctl stop drydock-move "user@$uid" 2>/dev/null || true
 	for at in /run/drydock-move/* /data; do while mountpoint -q "$at"; do umount "$at"; done; done
 	rm -rf /opt/cut /opt/stuck /opt/calls /opt/instead-* /run/drydock-move /var/lib/drydock
 	chattr -i /data
+	rm -f /data/no-volume-is-mounted-here
 	empty_disk OLD "$1"
 	empty_disk NEW "$2"
 	udevadm settle
@@ -385,7 +397,7 @@ whole() {
 	same "the stage" comparing "$(field .step.stage)"
 	same "the old volume may leave" false "$(field .old_may_leave)"
 	[ "$(field .progress.of)" -gt 300000 ] || fail "no progress is told" "$(field .)"
-	same "the user manager" inactive "$(manager)"
+	is_down "during the comparison"
 	if start 2>/dev/null; then fail "the move does not hold the server's lock"; fi
 	# A deploy that logs in now.
 	mkdir -p /run/sshd /root/.ssh "/home/$app/.ssh"
@@ -396,9 +408,11 @@ whole() {
 	same "a login while the apps are stopped" "in, and /data is closed" "$(ssh -i /root/.ssh/id -o StrictHostKeyChecking=no -o LogLevel=ERROR "$app@localhost" \
 		'systemctl --user start writer 2>/dev/null; (echo x >/data/alpha/unit.log) 2>/dev/null || echo in, and /data is closed')"
 	systemctl start "user@$uid" "user@$uid"
-	same "the user manager after a login" inactive "$(manager)"
+	is_down "after a login"
 	if (echo x >/data/x) 2>/dev/null; then fail "/data is open to writing without its volume"; fi
 	touch /opt/go-on
+	wait_for "the apps' start" 60 stage_is starting
+	if start 2>/dev/null; then fail "the move lets go of the server's lock before its end"; fi
 	is_moved
 	wait_for "the container with a unit" 30 eval '[ "$(runs)" = contained ]'
 	same "what does not run again" '[{"app":"alpha","name":"byhand"}]' "$(field '.step.not_back | tojson')"
@@ -408,6 +422,9 @@ whole() {
 	if grep -qE 'podman.* (stop|start|run|restart|kill)' /opt/calls; then fail "drydock starts or stops a container" "$(cat /opt/calls)"; fi
 	same "the move again" "move: already done" "$(start)"
 	is_moved
+	# What an older drydock finds when it has unmounted the volume: a folder that is not empty.
+	systemctl stop "user@$uid" data.mount
+	same "the folder without its volume" no-volume-is-mounted-here "$(ls -A /data)"
 }
 
 in_use() {

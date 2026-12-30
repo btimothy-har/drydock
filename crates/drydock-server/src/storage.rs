@@ -23,7 +23,7 @@ use super::moving;
 use super::{Ctx, Report, require_root, say};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
-use drydock_core::paths::{APP_USER_PREFIX, DATA_DIR, DISK_BY_ID, Paths};
+use drydock_core::paths::{APP_USER_PREFIX, DATA_DIR, DISK_BY_ID, NO_VOLUME_MARK, Paths};
 use drydock_core::process::{Cmd, Output, Program, Runner};
 use drydock_core::request::{Did, RequestStorage};
 
@@ -281,7 +281,14 @@ fn look(ctx: &Ctx, storage: &RequestStorage) -> Result<Seen> {
     let data = ctx.paths.data_dir();
     let empty = match fs::symlink_metadata(&data) {
         Err(_) => true,
-        Ok(meta) => meta.is_dir() && fs::read_dir(&data).is_ok_and(|mut d| d.next().is_none()),
+        Ok(meta) => {
+            meta.is_dir()
+                && fs::read_dir(&data).is_ok_and(|entries| {
+                    entries
+                        .map(|entry| entry.map(|entry| entry.file_name()))
+                        .all(|name| name.is_ok_and(|name| name == NO_VOLUME_MARK))
+                })
+        }
     };
     if !mounted && !empty {
         return Err(Error::failure(

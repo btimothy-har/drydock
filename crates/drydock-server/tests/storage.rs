@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use common::world::{World, outcome};
 use drydock_core::error::{Error, Result};
+use drydock_core::paths::NO_VOLUME_MARK;
 use drydock_server::journal::Journal;
 use drydock_server::{PHASES, run_with_exe};
 use serde_json::json;
@@ -862,4 +863,23 @@ fn a_move_is_refused_beside_another_one_or_from_a_volume_that_is_not_at_data() {
         assert_eq!(host.changes(), Vec::<String>::new(), "{case}");
         assert_eq!(host.world.snapshot(), before, "{case}");
     }
+}
+
+#[test]
+fn a_volume_is_mounted_on_the_folder_that_a_move_marked_and_on_no_folder_with_more_in_it() {
+    let host = Host::new();
+    host.shows_ext4();
+    let data = host.world.root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join(NO_VOLUME_MARK), "").unwrap();
+    fs::write(data.join("x"), "").unwrap();
+
+    let with_more = host.run(true);
+    fs::remove_file(data.join("x")).unwrap();
+    let marked = host.run(true);
+
+    let refusal = "storage: /data on the root disk is not empty";
+    assert_eq!(with_more, outcome(&[], &[], Some(("storage", refusal))));
+    let steps = [MOUNT_CREATED, GROW_UNCHANGED].map(str::to_owned);
+    assert_eq!(marked, outcome(&steps, &[], None));
 }
