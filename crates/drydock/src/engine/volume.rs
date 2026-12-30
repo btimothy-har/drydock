@@ -1,10 +1,10 @@
-//! A volume's own work, over its own OpenTofu stack and its item in 1Password and never a
-//! server's: `storage new`, `attach`, `grow` and `destroy` (`move` is in `move_volume`). A plan reads the item and the folder
-//! and changes nothing. A run stores first what a killed run left, then reads Vultr anew (`tofu
-//! apply -refresh-only`, kept only while Vultr still lists the volume) and decides on what Vultr
-//! said, never on a record that may be stale. Each apply's plan is read first and must be exactly
-//! the change asked: no volume that holds data is replaced, and none is made again empty in its
-//! place. Every record 1Password gets is built from the state's outputs.
+//! A volume's own work, over its own OpenTofu stack and its item in 1Password and never a server's:
+//! `storage new`, `attach`, `grow` and `destroy` (`move` is in `move_volume`). A plan reads the
+//! item and the folder and changes nothing. A run stores first what a killed run left, then reads
+//! Vultr anew (`tofu apply -refresh-only`, kept only while Vultr still lists the volume) and
+//! decides on what Vultr said, never on a record that may be stale. Each apply's plan is read first
+//! and must be exactly the change asked: no volume that holds data is replaced, and none is made
+//! again empty in its place. Every record 1Password gets is built from the state's outputs.
 
 use std::collections::{BTreeMap, BTreeSet};
 

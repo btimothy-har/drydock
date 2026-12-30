@@ -7,9 +7,9 @@
 //! Environment; an action that changes the entry (an app added or removed, names saved) passes
 //! the entry as it will be after the change.
 //!
-//! A token is not an argument: the caller that has a public app's tunnel run token, or the token
-//! of an app's Environment, sets it on the returned request. The server's volume is: `on_machine` says which one
-//! is its `/data`, and every request to the server carries it.
+//! A token is not an argument: the caller that has a public app's tunnel run token, or the token of
+//! an app's Environment, sets it on the returned request. The server's volume is: `on_machine` says
+//! which one is its `/data`, and every request to the server carries it.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::request::{Request, RequestApp, RequestStorage, WireVersion};

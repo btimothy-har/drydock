@@ -2,8 +2,8 @@
 //! the process runner with its credential on standard input: the first start's read-only checks,
 //! Vultr's regions and sizes for the new-server form's pick list and the plan's refusal of an id
 //! Vultr does not sell, where a volume is and the one call that takes it off a machine
-//! (`vultr_detach` says why OpenTofu does not), and the token and device list that `tailscale` uses to remove a machine.
-//! Nothing here shows a credential: a failed call says what to check.
+//! (`vultr_detach` says why OpenTofu does not), and the token and device list that `tailscale` uses
+//! to remove a machine. Nothing here shows a credential: a failed call says what to check.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Program, Runner, Secret};

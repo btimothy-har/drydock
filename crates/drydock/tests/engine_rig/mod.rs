@@ -23,7 +23,8 @@
 //! - `curl-out.<call>`: what `curl` answers for `token`, `devices`, `regions`, `plans`, `instances`,
 //!   `services`, `zones-<page>`, `zone-<domain>` and `record-<host>`;
 //! - `zones-asked`: what `curl` writes, one line per ask of the list of zones;
-//! - the knobs of a volume's stack, in `volume`, of the server as a machine, in `system`, and of a move, in `moving`.
+//! - the knobs of a volume's stack, in `volume`, of the server as a machine, in `system`, and of a
+//!   move, in `moving`.
 #![allow(dead_code)]
 
 pub mod destroy;

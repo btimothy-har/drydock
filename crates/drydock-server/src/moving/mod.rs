@@ -94,11 +94,6 @@ impl Waits {
     }
 }
 
-// `KillMode=mixed`: at a shutdown the program ends first, so that it never takes the end of its
-// rsync for a failed copy. A SIGTERM from anywhere else counts as a clean end for systemd, and is
-// named here, for the apps may be stopped just then. At a boot it waits until the server's services
-// are up: one that is being given a mount namespace of its own while `/data` is unmounted keeps the
-// old volume in it. It does not wait for `/data`, which may be what it has to put right.
 /// What the new volume's disk shows. A refusal of it says that no move can use this volume.
 fn probe_new(
     runner: &Runner,
@@ -115,6 +110,11 @@ fn probe_new(
     })
 }
 
+// `KillMode=mixed`: at a shutdown the program ends first, so that it never takes the end of its
+// rsync for a failed copy. A SIGTERM from anywhere else counts as a clean end for systemd, and is
+// named here, for the apps may be stopped just then. At a boot it waits until the server's services
+// are up: one that is being given a mount namespace of its own while `/data` is unmounted keeps the
+// old volume in it. It does not wait for `/data`, which may be what it has to put right.
 fn unit() -> String {
     format!(
         "[Unit]\nDescription=drydock's move of {DATA_DIR} to another volume\nAfter=multi-user.target\nStartLimitIntervalSec=0\n\n[Service]\nEnvironment=LANG=C.UTF-8\nExecStart={MOVE_TOOL_LINK}/bin/drydock-server move run\nRestart=on-failure\nRestartForceExitStatus=SIGTERM\nRestartSec=10\nKillMode=mixed\nOOMScoreAdjust=-900\n\n[Install]\nWantedBy=multi-user.target\n"
