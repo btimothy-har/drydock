@@ -2,8 +2,9 @@ name: Container
 
 # Builds what a server is built from, the way a server builds it (the tree the Mac stages, with
 # Nix installed from the release pinned in recipe/server/pins.json), then runs the server program's
-# privileged steps as root in a clean Ubuntu container. A Nix install and a Rust build make it
-# take about ten minutes, so it runs only when what it proves changes.
+# privileged steps as root in a clean Ubuntu container. A Nix install, a Rust build and the moves of
+# a volume, cut at every step, make it take 25 to 30 minutes, so it runs only when what it proves
+# changes.
 on:
   push:
     branches: [main]

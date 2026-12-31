@@ -31,16 +31,30 @@ cp "$1" "$work/drydock-server"
 cp "$here/move-guest.sh" "$work/guest.sh"
 shift
 # The packages first, in a layer that a new program or script leaves as it is.
+# Without the services that set the kernel's settings, modules and binary formats: a privileged
+# container's kernel is that of the machine it runs on.
 cat >"$work/Containerfile" <<IMAGE
 FROM $ubuntu
 ENV DEBIAN_FRONTEND=noninteractive
 RUN rm -f /usr/sbin/policy-rc.d; apt-get -qq update && apt-get -qq install $packages >/dev/null 2>&1
-RUN systemctl mask systemd-resolved systemd-networkd >/dev/null 2>&1
+RUN systemctl mask systemd-resolved systemd-networkd systemd-sysctl systemd-modules-load systemd-binfmt >/dev/null 2>&1
 COPY drydock-server guest.sh /opt/
 RUN bash /opt/guest.sh image
 CMD ["/sbin/init"]
 IMAGE
 podman build -q -t "$image_name" "$work" >/dev/null
+
+# What a systemd in a privileged container could change of the machine: the settings that the
+# image's own files name, the binary formats and the AppArmor profiles.
+machine() {
+	podman run --rm --privileged "$image_name" bash -c '
+		sed -n "s/^-\{0,1\}\([a-z][a-z0-9_.]*\) *=.*/\1/p" /usr/lib/sysctl.d/*.conf | grep -v "^net" | sort -u | xargs sysctl -e
+		mount -t binfmt_misc none /mnt && ls /mnt && umount /mnt
+		mount -t securityfs none /mnt && sort /mnt/apparmor/profiles
+		true' 2>/dev/null
+}
+before=$(machine)
+[[ $before == *fs.protected_regular* ]] || { echo "FAIL: the settings of the machine were not read" >&2; exit 1; }
 
 # podman, again when it could not be reached: on a Mac it is a login to a virtual machine, which
 # refuses some of many at once. 125 is podman's own failure, not the command's.
@@ -146,5 +160,11 @@ for scenario in $(declare -F | sed -n 's/^declare -f \(case_.*\)/\1/p'); do
 done
 result=0
 for pid in "${pids[@]}"; do wait "$pid" || result=1; done
+after=$(machine)
+[ "$before" = "$after" ] || {
+	echo "FAIL: the machine is not as it was" >&2
+	diff <(echo "$before") <(echo "$after") >&2 || true
+	result=1
+}
 [ "$result" != 0 ] || echo "scenario passed"
 exit "$result"
