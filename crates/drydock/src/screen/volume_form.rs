@@ -1,4 +1,5 @@
-//! The small forms of a volume's action: a new volume, and the server a free one is attached to.
+//! The small forms of a volume's action: a new volume, the server a free one is attached to, and
+//! the volume that a server's data moves to.
 //! Each ends in the `VolumeAction` the `drydock storage` command of that name takes.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -31,6 +32,14 @@ pub enum Shape {
         volume: VolumeRow,
         gb: String,
     },
+    /// The volume is one on a server Home lists; `targets` are those its data can go to, in the
+    /// order they are offered, and `at` the one shown. None when there is none in its region.
+    Move {
+        name: VolumeName,
+        volume: VolumeRow,
+        targets: Vec<VolumeRow>,
+        at: usize,
+    },
 }
 
 pub struct VolumeForm {
@@ -54,6 +63,25 @@ impl Home {
         let held = (volume.server.as_ref())
             .is_some_and(|server| self.servers.iter().any(|row| row.name == *server));
         (!held).then_some(volume)
+    }
+
+    /// The volume row of `name`, when it is on a server Home lists.
+    pub(super) fn held(&self, name: &VolumeName) -> Option<&VolumeRow> {
+        let volume = self.volumes.iter().find(|v| v.name == name.as_str())?;
+        self.unheld(name).is_none().then_some(volume)
+    }
+
+    /// The volumes that what is on `volume` can be moved to: one that is on the same server
+    /// already, since a move that was cut, then the free ones of its region, those that were on a
+    /// server before last.
+    pub(super) fn targets_of(&self, volume: &VolumeRow) -> Vec<VolumeRow> {
+        let mut targets: Vec<VolumeRow> = (self.volumes.iter())
+            .filter(|other| other.name != volume.name && other.region == volume.region)
+            .filter(|other| other.server.is_none() || other.server == volume.server)
+            .cloned()
+            .collect();
+        targets.sort_by_key(|other| (other.server.is_none(), other.was_on.is_some()));
+        targets
     }
 
     /// The servers Home lists that hold no volume: those a volume can be attached to.
@@ -97,6 +125,15 @@ impl VolumeForm {
         })
     }
 
+    pub fn move_to(name: VolumeName, volume: VolumeRow, targets: Vec<VolumeRow>) -> VolumeForm {
+        VolumeForm::of(Shape::Move {
+            name,
+            volume,
+            targets,
+            at: 0,
+        })
+    }
+
     fn of(shape: Shape) -> VolumeForm {
         VolumeForm {
             shape,
@@ -124,15 +161,25 @@ impl VolumeForm {
                 ("Server", servers[*at].to_string()),
             ],
             Shape::Grow { volume, gb, .. } => {
-                let place = match &volume.server {
-                    Some(server) => format!("on {server}"),
-                    None => "free".to_owned(),
-                };
                 vec![
-                    ("Volume", described(volume, &place)),
+                    ("Volume", described(volume, &place(volume))),
                     ("New size", format!("{gb}_ GB")),
                 ]
             }
+            Shape::Move {
+                volume,
+                targets,
+                at,
+                ..
+            } => vec![
+                ("From", described(volume, &place(volume))),
+                (
+                    "To",
+                    targets
+                        .get(*at)
+                        .map_or("none".to_owned(), |to| described(to, &place(to))),
+                ),
+            ],
         }
     }
 
@@ -144,7 +191,7 @@ impl VolumeForm {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let fields = match self.shape {
             Shape::New { .. } => 3,
-            Shape::Attach { .. } | Shape::Grow { .. } => 1,
+            Shape::Attach { .. } | Shape::Grow { .. } | Shape::Move { .. } => 1,
         };
         let pick = matches!(
             key.code,
@@ -189,6 +236,10 @@ impl VolumeForm {
                 let step = if forward { 1 } else { servers.len() - 1 };
                 *at = (*at + step) % servers.len();
             }
+            (Shape::Move { targets, at, .. }, _) if pick && !targets.is_empty() => {
+                let step = if forward { 1 } else { targets.len() - 1 };
+                *at = (*at + step) % targets.len();
+            }
             _ => {}
         }
         Step::Stay
@@ -220,6 +271,15 @@ impl VolumeForm {
                 }),
                 _ => Err((0, "New size: a whole number of GB".to_owned())),
             },
+            // With no volume to go to, the page says so already.
+            Shape::Move {
+                name, targets, at, ..
+            } => VolumeName::try_from(targets.get(*at)?.name.clone())
+                .map(|to| VolumeAction::Move {
+                    name: name.clone(),
+                    to,
+                })
+                .map_err(|why| (0, format!("To: {why}"))),
         };
         match made {
             Ok(action) => Some(action),
@@ -229,6 +289,14 @@ impl VolumeForm {
                 None
             }
         }
+    }
+}
+
+fn place(volume: &VolumeRow) -> String {
+    match (&volume.server, &volume.was_on) {
+        (Some(server), _) => format!("on {server}"),
+        (None, Some(server)) => format!("was on {server}"),
+        (None, None) => "free".to_owned(),
     }
 }
 

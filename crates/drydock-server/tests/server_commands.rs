@@ -86,7 +86,7 @@ fn put_private_writes_one_line_of_standard_input_as_a_private_file() {
 fn a_command_with_the_wrong_arguments_is_a_usage_error_and_changes_nothing() {
     let world = retired_hearth();
     let before = world.snapshot();
-    let rows: [&[&str]; 11] = [
+    let rows: [&[&str]; 14] = [
         &["purge"],
         &["purge", "Hearth"],
         &["purge", "hearth", "not/a/serial"],
@@ -97,6 +97,9 @@ fn a_command_with_the_wrong_arguments_is_a_usage_error_and_changes_nothing() {
         &["put-private"],
         &["stop-tunnel", "now"],
         &["storage-release", "now"],
+        &["move"],
+        &["move", "start", "old", "S1", "new"],
+        &["move", "start", "old", "S1", "new", "not/a/serial"],
         &["nonsense"],
     ];
 
@@ -122,7 +125,7 @@ fn an_ordinary_user_is_refused_by_every_command_that_changes_the_machine_and_not
     world.clear_calls();
     let stage = world.stage.to_str().unwrap();
     let request = world.request_text();
-    let rows: [(&[&str], &str); 8] = [
+    let rows: [(&[&str], &str); 11] = [
         (&["purge", "hearth"], "purge must run as root"),
         (&["stop-tunnel"], "stop-tunnel must run as root"),
         (&["set-hash", HASH], "set-hash must run as root"),
@@ -134,6 +137,12 @@ fn an_ordinary_user_is_refused_by_every_command_that_changes_the_machine_and_not
         (&["system", "keep", "1.2.3"], "system keep must run as root"),
         (&["system", "run"], "system run must run as root"),
         (&["system", "check"], "system check must run as root"),
+        (
+            &["move", "start", "old", "S1", "new", "S2"],
+            "move start must run as root",
+        ),
+        (&["move", "run"], "move run must run as root"),
+        (&["move", "status"], "move status must run as root"),
     ];
 
     for (args, message) in rows {
@@ -172,6 +181,7 @@ fn an_unknown_command_is_answered_with_the_commands_there_are() {
         "stop-tunnel",
         "storage-release",
         "secrets",
+        "move",
     ] {
         assert!(message.contains(command), "{command}: {message}");
     }

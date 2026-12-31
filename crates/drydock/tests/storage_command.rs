@@ -17,7 +17,7 @@ use drydock_core::types::{VolumeKind, VolumeName};
 use engine_rig::World;
 use engine_rig::volume::{attach_data_to, new_data, with_orchard};
 
-const USAGE: &str = "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]\n       drydock storage list";
+const USAGE: &str = "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]\n       drydock storage list";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -80,6 +80,18 @@ fn a_new_volume_is_performance_unless_asked_standard() {
         volume::parse(&words("new data 40 --standard --yes")),
         Ok(Storage::Change(r)) if r.action == standard && r.yes
     ));
+}
+
+#[test]
+fn a_move_takes_the_old_volume_and_then_the_new_one() {
+    let wanted = VolumeAction::Move {
+        name: VolumeName::try_from("data".to_owned()).unwrap(),
+        to: VolumeName::try_from("bigger".to_owned()).unwrap(),
+    };
+
+    let read = volume::parse(&words("move data bigger --yes"));
+
+    assert!(matches!(read, Ok(Storage::Change(r)) if r.action == wanted && r.yes));
 }
 
 #[test]

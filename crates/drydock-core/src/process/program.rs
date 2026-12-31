@@ -40,6 +40,10 @@ pub enum Program {
     Dpkg,
     AptMark,
     AptGet,
+    Rsync,
+    Mount,
+    Umount,
+    Tune2fs,
 }
 
 impl Program {
@@ -84,6 +88,10 @@ impl Program {
             Program::Dpkg => "dpkg",
             Program::AptMark => "apt-mark",
             Program::AptGet => "apt-get",
+            Program::Rsync => "rsync",
+            Program::Mount => "mount",
+            Program::Umount => "umount",
+            Program::Tune2fs => "tune2fs",
         }
     }
 
@@ -128,6 +136,10 @@ impl Program {
             Program::Dpkg => "DRYDOCK_DPKG",
             Program::AptMark => "DRYDOCK_APT_MARK",
             Program::AptGet => "DRYDOCK_APT_GET",
+            Program::Rsync => "DRYDOCK_RSYNC",
+            Program::Mount => "DRYDOCK_MOUNT",
+            Program::Umount => "DRYDOCK_UMOUNT",
+            Program::Tune2fs => "DRYDOCK_TUNE2FS",
         }
     }
 }

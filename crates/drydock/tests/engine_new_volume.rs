@@ -224,6 +224,7 @@ fn a_run_ends_with_the_volume_on_the_machine_and_mounted_by_the_server() {
 
         assert_eq!(ran.ending, Ending::Done, "{case}: {}", said(&ran.events));
         let held = volume_row(&world, volume).record;
+        let serial = held.mount_id;
         let on = (held.instance.map(|i| i.to_string()), held.server);
         assert_eq!(
             on,
@@ -233,7 +234,7 @@ fn a_run_ends_with_the_volume_on_the_machine_and_mounted_by_the_server() {
         let sent = server_requests(&world).pop().unwrap();
         assert_eq!(
             sent["storage"],
-            json!({"volume": volume, "serial": "sgp-0123456789abcd"}),
+            json!({"volume": volume, "serial": serial}),
             "{case}"
         );
         assert_eq!(ssh_applies(&world), 1, "{case}");

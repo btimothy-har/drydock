@@ -70,6 +70,11 @@ impl<'r> Course<'r> {
         stopped
     }
 
+    /// Takes over how rows ended that told their own events.
+    pub(in crate::engine) fn ended(&mut self, ending: Ending) {
+        self.ending = ending;
+    }
+
     pub(super) fn go_on(&self) -> bool {
         self.ending == Ending::Done
     }

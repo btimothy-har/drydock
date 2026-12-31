@@ -1,8 +1,9 @@
 //! The vendor seam: each call to Vultr and Tailscale that drydock makes through `curl`, run through
 //! the process runner with its credential on standard input: the first start's read-only checks,
 //! Vultr's regions and sizes for the new-server form's pick list and the plan's refusal of an id
-//! Vultr does not sell, and the token and device list that `tailscale` uses to remove a machine.
-//! Nothing here shows a credential: a failed call says what to check.
+//! Vultr does not sell, where a volume is and the one call that takes it off a machine
+//! (`vultr_detach` says why OpenTofu does not), and the token and device list that `tailscale` uses
+//! to remove a machine. Nothing here shows a credential: a failed call says what to check.
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Program, Runner, Secret};
@@ -19,6 +20,7 @@ const FLAGS: [&str; 5] = ["--silent", "--show-error", "--fail", "--max-time", "2
 const VPCS: &str = "https://api.vultr.com/v2/vpcs?per_page=500";
 const OS: &str = "https://api.vultr.com/v2/os?per_page=500";
 const INSTANCES: &str = "https://api.vultr.com/v2/instances";
+const BLOCKS: &str = "https://api.vultr.com/v2/blocks";
 const REGIONS: &str = "https://api.vultr.com/v2/regions?per_page=500";
 // Every family: the pick list groups the ones in `KINDS`, and what a person may type is not
 // limited to what it offers. `locations` of each plan says where it is sold. One page: drydock does
@@ -115,6 +117,47 @@ impl<'a> Vendors<'a> {
             .filter(|server| server["label"].as_str() == Some(label))
             .filter_map(|server| server["id"].as_str().map(str::to_owned))
             .collect())
+    }
+
+    /// The instance that the volume with the id `id` is on, empty when it is free; `None` when
+    /// Vultr's list has no such volume.
+    pub fn vultr_volume_is_on(&self, key: &Secret, id: &VendorWord) -> Result<Option<String>> {
+        let url = format!("{BLOCKS}?per_page=500");
+        let volumes = self.vultr_list(key, &url, "blocks", "volumes")?;
+        let Some(volume) = volumes
+            .iter()
+            .find(|v| v["id"].as_str() == Some(id.as_str()))
+        else {
+            return Ok(None);
+        };
+        // ASSUMPTION: a free volume has an empty `attached_to_instance`, as Vultr's own Go client
+        // reads it. An answer without the field says nothing, and nothing is done on it.
+        let on = volume["attached_to_instance"].as_str().ok_or_else(|| {
+            Error::failure("Vultr's answer does not say what the volume is attached to")
+        })?;
+        Ok(Some(on.to_owned()))
+    }
+
+    /// Takes the volume with the id `id` off the machine it is on, while that runs.
+    ///
+    /// The one call of drydock that changes something at Vultr without OpenTofu, which cannot
+    /// do this: with the provider vultr 2.34.1 an empty `attached_to_instance` plans the same as
+    /// none (the field is Optional and Computed), and it has no resource for an attachment. The
+    /// call can only detach: it names one volume, and neither removes nor replaces it.
+    ///
+    /// ASSUMPTION: `live` leaves the machine running, as Vultr's documentation and its Go client
+    /// say. No real server has done it yet.
+    pub fn vultr_detach(&self, key: &Secret, id: &VendorWord) -> Result<()> {
+        let url = format!("{BLOCKS}/{id}/detach");
+        let own = [
+            "--header",
+            "@-",
+            "--header",
+            "Content-Type: application/json",
+            "--data",
+            r#"{"live":true}"#,
+        ];
+        self.call(&own, &url, key.header(), VULTR_REFUSED).map(drop)
     }
 
     /// Ok when Vultr's list of systems has one named `name`.

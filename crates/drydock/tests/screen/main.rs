@@ -30,6 +30,7 @@ mod views;
 mod volume_attach;
 mod volume_destroy;
 mod volume_grow;
+mod volume_move;
 mod volume_new;
 mod volumes;
 

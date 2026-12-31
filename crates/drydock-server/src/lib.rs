@@ -10,6 +10,7 @@ mod apt;
 pub mod bundle;
 mod data;
 pub mod journal;
+pub mod moving;
 pub mod platform;
 mod report;
 pub mod secrets;
@@ -131,7 +132,7 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
-const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | system status|packages|run|check|start <tailscale version>|keep <tailscale version>";
+const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app> [<serial>] | set-hash <hash> | put-private <path> | stop-tunnel | storage-release | secrets run|refresh <app> | move start <volume> <serial> <new volume> <its serial>|run|status | system status|packages|run|check|start <tailscale version>|keep <tailscale version>";
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
@@ -294,6 +295,20 @@ pub fn run_phases(
                 ["run"] => update::run(paths, runner, &update::Waits::from_env()?)?,
                 ["start", to] => update::start(exe, paths, runner, &version(to)?, out)?,
                 ["keep", running] => tailscale::keep(paths, runner, &version(running)?, out)?,
+                _ => return Err(Error::usage(USAGE)),
+            }
+            Ok(0)
+        }
+        "move" => {
+            let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+            let waits = moving::Waits::from_env()?;
+            match words[..] {
+                ["status"] => moving::status(paths, runner, out)?,
+                ["run"] => moving::run(paths, runner, &waits)?,
+                ["start", _, _, _, _] => {
+                    let volumes = moving::volumes(&words[1..])?;
+                    moving::start(exe, paths, runner, &waits, volumes, out)?
+                }
                 _ => return Err(Error::usage(USAGE)),
             }
             Ok(0)

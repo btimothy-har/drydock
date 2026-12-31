@@ -33,7 +33,7 @@ use std::time::Duration;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Step, Verb};
 use drydock::engine::{Action, Engine, Service};
-use drydock::model::{App, ServerFile, VolumeFile};
+use drydock::model::{App, SeenVolume, ServerFile, VolumeFile};
 use drydock::op::OpClient;
 use drydock::server_tree;
 use drydock::store::{StateFile, VolumeWrite, Want, Write};
@@ -137,6 +137,7 @@ case $last in
   *"drydock-server stop-tunnel"*) kind=stop ;;
   *"secrets refresh"*) kind=refresh ;;
   *"secrets.env"*) kind=names ;;
+  *"drydock-server move"*) kind=move ;;
   *"drydock-server system"*|*"systemctl reboot"*|*boot_id*) kind=system ;;
   *) kind=other ;;
 esac
@@ -193,6 +194,7 @@ stop) echo "tunnel stopped" ;;
 refresh) cat "$d/refresh-says" 2>/dev/null || echo "drydock-secrets: tally: written"
     exit "$(cat "$d/refresh-exit" 2>/dev/null || echo 0)" ;;
 names) cat "$d/secret-names" 2>/dev/null ;;
+move) exec sh "$d/ssh-move" "$last" ;;
 system) exec sh "$d/ssh-system" "$last" ;;
 lists) cp "$d/stdin.lists" "$d/server-lists" ;;
 marker)
@@ -533,6 +535,37 @@ impl Apps {
         };
         self.world.store().write_volume(write).unwrap();
         self
+    }
+
+    /// `orchard` with the volume `pgdata` at `/data`, and `bigger` on its machine beside it since a
+    /// move that stands at `stage` on the server; `held` are its apps.
+    pub fn beside_a_move(stage: &str, held: impl FnOnce(&mut ServerFile)) -> Apps {
+        let apps = Apps::on_machine(
+            |record| {
+                held(record);
+                record.volume = Some(SeenVolume {
+                    name: VolumeName::try_from("pgdata".to_owned()).unwrap(),
+                    instance: "i-1".to_owned().try_into().unwrap(),
+                });
+            },
+            Some("i-1"),
+        )
+        .with_a_volume(Some("i-1"));
+        let pgdata = VolumeName::try_from("pgdata".to_owned()).unwrap();
+        let row = apps.world.item_of(&pgdata).unwrap();
+        let write = VolumeWrite {
+            volume: VolumeName::try_from("bigger".to_owned()).unwrap(),
+            record: VolumeFile {
+                mount_id: "sgp-bigger".to_owned().try_into().unwrap(),
+                ..row.record
+            },
+            state: row.state,
+        };
+        apps.world.store().write_volume(write).unwrap();
+        let was = "pgdata sgp-0123456789abcd bigger sgp-bigger";
+        apps.world.set("move-was", was);
+        apps.world.set("move-now", stage);
+        apps
     }
 
     /// `orchard` after an add of `tally` that ended done: its entry with the key, the key item

@@ -13,10 +13,11 @@ use common::{RECORD, Standins, mac_running};
 use drydock_core::error::Error;
 use drydock_core::paths::STAGE_SCRIPT;
 use drydock_core::process::{
-    Cmd, Program, RemoteCmd, Runner, Secret, SshTarget, apply_cmd, restart_cmd, secret_names_cmd,
-    server_path, ssh, storage_release_cmd, system_keep_cmd, system_packages_cmd, system_start_cmd,
-    system_status_cmd,
+    Cmd, Program, RemoteCmd, Runner, Secret, SshTarget, apply_cmd, move_start_cmd, move_status_cmd,
+    restart_cmd, secret_names_cmd, server_path, ssh, storage_release_cmd, system_keep_cmd,
+    system_packages_cmd, system_start_cmd, system_status_cmd,
 };
+use drydock_core::request::RequestStorage;
 use drydock_core::types::{
     AdminUser, AppName, CloudflareHash, CommitSha, HostAddress, TailscaleVersion, WorkspaceLabel,
 };
@@ -135,6 +136,11 @@ fn what_changes_the_machine_takes_the_servers_lock_and_a_look_or_the_word_does_n
         )
     };
     let program = "/var/lib/drydock/stage/result/bin/drydock-server system";
+    let mover = "/var/lib/drydock/stage/result/bin/drydock-server move";
+    let volume = |name: &str, serial: &str| RequestStorage {
+        volume: name.to_owned().try_into().unwrap(),
+        serial: serial.to_owned().try_into().unwrap(),
+    };
     let rows = [
         (
             system_start_cmd(&to),
@@ -144,6 +150,11 @@ fn what_changes_the_machine_takes_the_servers_lock_and_a_look_or_the_word_does_n
         (system_keep_cmd(&to), format!("sudo {program} keep 1.106.4")),
         (system_status_cmd(), format!("sudo {program} status")),
         (system_packages_cmd(), format!("sudo {program} packages")),
+        (
+            move_start_cmd(&volume("pgdata", "sgp-1"), &volume("bigger", "sgp-2")),
+            locked(&format!("{mover} start pgdata sgp-1 bigger sgp-2")),
+        ),
+        (move_status_cmd(), format!("sudo {mover} status")),
     ];
     for (cmd, text) in rows {
         assert_eq!(cmd.as_str(), text);

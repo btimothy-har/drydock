@@ -24,6 +24,7 @@ impl Scroll {
     /// Moves the rows for Up/Down, j/k, PgUp/PgDn; false for any other key.
     pub fn key(&mut self, code: KeyCode, letter: Option<char>, total: usize) -> bool {
         let page = shown(total);
+        self.top = self.top.min(total - page);
         let up = |by: usize| self.top.saturating_sub(by);
         let top = match (code, letter) {
             (KeyCode::Up, _) | (_, Some('k')) => up(1),
@@ -38,6 +39,11 @@ impl Scroll {
         // that comes before a plan must not count as one.
         self.reached_end |= total > BODY && self.top + page == total;
         true
+    }
+
+    /// Shows the last rows, until a key moves them.
+    pub fn show_end(&mut self) {
+        self.top = usize::MAX;
     }
 
     /// Whether every row has been on screen; when not, the next draw says why `y` waited.

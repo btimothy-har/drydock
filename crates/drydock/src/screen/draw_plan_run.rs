@@ -3,9 +3,9 @@
 use std::fmt::Display;
 use std::time::Duration;
 
-use crate::engine::Action;
 use crate::engine::event::Ending;
 use crate::engine::plan::{Account, Plan, Step, Verb};
+use crate::engine::{Action, VolumeAction};
 
 use super::draw::{BAR_WIDTH, TEXT_WIDTH, broken, chars, kind_word, right_aligned, rule, wrapped};
 use super::plan_run::{Asked, HAND, Mark, Over, Review, Run, Stop, View, action, subject};
@@ -461,7 +461,7 @@ pub fn run_body(run: &Run) -> Vec<String> {
         RUN_LABEL,
         |i| run_label(run, i),
         |i| match (&run.marks[i], &run.over) {
-            (Mark::Started, None) => state_rows(run, i),
+            (Mark::Started, None) => running_rows(run, i),
             _ => Vec::new(),
         },
     );
@@ -650,6 +650,19 @@ fn output_rows(run: &Run) -> Vec<String> {
     }
     if rows.is_empty() {
         rows.push("  No step has said anything yet.".to_owned());
+    }
+    rows
+}
+
+// The state of the step that runs, and for a move, which can take hours, the last that was said of
+// how far it is.
+fn running_rows(run: &Run, step: usize) -> Vec<String> {
+    let mut rows = state_rows(run, step);
+    if let (Asked::Volume(VolumeAction::Move { .. }), Some(said)) =
+        (&run.asked, run.output[step].last())
+    {
+        let (.., width) = columns(&run.plan, run.asked.name(), RUN_LABEL);
+        rows.extend(wrapped(&broken(said, width), width));
     }
     rows
 }

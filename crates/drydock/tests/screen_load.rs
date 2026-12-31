@@ -153,7 +153,11 @@ fn home_lists_each_volume_of_the_store_with_its_server_its_instance_or_free_in_n
         .volumes
         .iter()
         .map(|v| {
-            let server = v.server.as_deref().unwrap_or("free");
+            let server = match (&v.server, &v.was_on) {
+                (Some(server), _) => server.clone(),
+                (None, Some(was)) => format!("free, was on {was}"),
+                (None, None) => "free".to_owned(),
+            };
             format!(
                 "{}|{}|{}|{:?}|{server}",
                 v.name, v.region, v.size_gb, v.kind
@@ -164,7 +168,7 @@ fn home_lists_each_volume_of_the_store_with_its_server_its_instance_or_free_in_n
         listed,
         [
             "data1|sgp|40|Performance|instance inst-1",
-            "old|sgp|40|Performance|free",
+            "old|sgp|40|Performance|free, was on gone",
             "pgdata|sgp|40|Performance|orchard",
             "scratch|ewr|100|Standard|free"
         ]

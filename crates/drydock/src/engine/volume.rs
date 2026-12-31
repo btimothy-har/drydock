@@ -1,10 +1,10 @@
-//! A volume's own work, over its own OpenTofu stack and its item in 1Password and never a
-//! server's: `storage new`, `attach`, `grow` and `destroy`. A plan reads the item and the folder
-//! and changes nothing. A run stores first what a killed run left, then reads Vultr anew (`tofu
-//! apply -refresh-only`, kept only while Vultr still lists the volume) and decides on what Vultr
-//! said, never on a record that may be stale. Each apply's plan is read first and must be exactly
-//! the change asked: no volume that holds data is replaced, and none is made again empty in its
-//! place. Every record 1Password gets is built from the state's outputs.
+//! A volume's own work, over its own OpenTofu stack and its item in 1Password and never a server's:
+//! `storage new`, `attach`, `grow` and `destroy` (`move` is in `move_volume`). A plan reads the
+//! item and the folder and changes nothing. A run stores first what a killed run left, then reads
+//! Vultr anew (`tofu apply -refresh-only`, kept only while Vultr still lists the volume) and
+//! decides on what Vultr said, never on a record that may be stale. Each apply's plan is read first
+//! and must be exactly the change asked: no volume that holds data is replaced, and none is made
+//! again empty in its place. Every record 1Password gets is built from the state's outputs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,11 +13,14 @@ use drydock_core::types::{DiskSerial, NonEmpty, ServerName, VendorWord, VolumeKi
 use serde_json::Value;
 
 use super::event::{Ending, Event};
+use super::move_volume::refuse_unfinished;
 use super::plan::{Account, Plan, Step, VOLUME, Verb};
 use super::record::{Left, settle, unreadable};
 use super::{Engine, NO_SETTINGS};
-use crate::model::VolumeFile;
-use crate::store::{ServerRow, StateFile, VolumeRow, VolumeWrite, Want};
+use crate::model::{Settings, VolumeFile};
+use crate::remote::Remote;
+use crate::server_request::on_machine;
+use crate::store::{ServerRow, Snapshot, StateFile, VolumeRow, VolumeWrite, Want};
 use crate::tofu::volume::{VOLUME_TYPE, Volume, inputs, kind_of, kind_word};
 use crate::tofu::{self, Mode, PlannedChange, Tofu};
 use crate::workdir::{ASIDE, Lock, VolumeDir};
@@ -46,6 +49,9 @@ pub enum VolumeAction {
     },
     /// Grows a volume in place, attached or free.
     Grow { name: VolumeName, size_gb: u32 },
+    /// Moves all that is on a server's volume `name` to the free, empty volume `to`, which takes
+    /// its place; `name` is taken off the server and keeps its data.
+    Move { name: VolumeName, to: VolumeName },
     /// Removes a free volume and all data on it.
     Destroy { name: VolumeName },
     /// Waits for Vultr to show the volume free after its server's machine went, and records it.
@@ -58,6 +64,7 @@ impl VolumeAction {
             VolumeAction::New { name, .. }
             | VolumeAction::Attach { name, .. }
             | VolumeAction::Grow { name, .. }
+            | VolumeAction::Move { name, .. }
             | VolumeAction::Destroy { name }
             | VolumeAction::Free { name, .. } => name,
         }
@@ -65,7 +72,7 @@ impl VolumeAction {
 }
 
 // Everything a volume's action holds from its start to its end.
-struct Held<'l> {
+pub(super) struct Held<'l> {
     // Where `storage new` makes the volume: the settings' default region.
     region: VendorWord,
     // Whether 1Password holds the volume's item.
@@ -86,9 +93,15 @@ struct Held<'l> {
     target: Option<ServerRow>,
     // Another volume 1Password records on that server's instance.
     target_holds: Option<VolumeName>,
+    // Another volume 1Password records on the machine that this one is on.
+    beside: Option<VolumeName>,
 }
 
 impl<'l> Held<'l> {
+    pub(super) fn state(&self) -> Result<Option<StateFile>> {
+        self.dir().state()
+    }
+
     fn dir(&self) -> &VolumeDir<'l> {
         self.dir.as_ref().expect(HELD)
     }
@@ -219,6 +232,9 @@ impl<'a> Engine<'a> {
     pub fn plan_volume(&self, action: &VolumeAction) -> Result<Plan> {
         tofu::require_installed(self.runner)?;
         let lock = self.workdir.lock()?;
+        if let VolumeAction::Move { name, to } = action {
+            return self.move_plan(&lock, name, to);
+        }
         self.volume_plan_under(&lock, action)
     }
 
@@ -233,6 +249,9 @@ impl<'a> Engine<'a> {
     ) -> Result<Ending> {
         emit(Event::Preparing);
         let lock = self.workdir.lock()?;
+        if let VolumeAction::Move { name, to } = action {
+            return self.run_move(&lock, name, to, shown, emit, stop);
+        }
         let (ending, _) = self.volume_steps(&lock, action, &shown.steps, 0, emit, stop)?;
         emit(Event::Finished { ending });
         Ok(ending)
@@ -240,7 +259,18 @@ impl<'a> Engine<'a> {
 
     /// `plan_volume` under a lock the caller holds, for a server's plan that has volume rows.
     pub(super) fn volume_plan_under(&self, lock: &Lock, action: &VolumeAction) -> Result<Plan> {
-        let held = self.prepare_volume(lock, action)?;
+        self.volume_plan_beside(lock, action, None)
+    }
+
+    /// The same for a volume that is attached to a server which already holds `beside`: a move's
+    /// new one.
+    pub(super) fn volume_plan_beside(
+        &self,
+        lock: &Lock,
+        action: &VolumeAction,
+        beside: Option<&VolumeName>,
+    ) -> Result<Plan> {
+        let held = self.prepare_volume(lock, action, beside)?;
         self.volume_plan(&held, action)
     }
 
@@ -258,7 +288,22 @@ impl<'a> Engine<'a> {
         emit: &mut dyn FnMut(Event),
         stop: &dyn Fn() -> bool,
     ) -> Result<(Ending, bool)> {
-        let mut held = self.prepare_volume(lock, action)?;
+        self.volume_steps_beside(lock, action, None, rows, first, emit, stop)
+    }
+
+    /// The same for the plan of `volume_plan_beside`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn volume_steps_beside(
+        &self,
+        lock: &Lock,
+        action: &VolumeAction,
+        beside: Option<&VolumeName>,
+        rows: &[Step],
+        first: usize,
+        emit: &mut dyn FnMut(Event),
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(Ending, bool)> {
+        let mut held = self.prepare_volume(lock, action, beside)?;
         let planned = self.volume_plan(&held, action)?.steps;
         // A new server mounts the volume itself, after its install.
         let (head, mounts) = planned.split_at(rows.len().min(planned.len()));
@@ -298,7 +343,12 @@ impl<'a> Engine<'a> {
 
     // Reads 1Password and the volume's folder, and settles what is in the folder, as a server's
     // `prepare` does. An attach also reads the server's row, with its state.
-    fn prepare_volume<'l>(&self, lock: &'l Lock, action: &VolumeAction) -> Result<Held<'l>> {
+    pub(super) fn prepare_volume<'l>(
+        &self,
+        lock: &'l Lock,
+        action: &VolumeAction,
+        allowed: Option<&VolumeName>,
+    ) -> Result<Held<'l>> {
         let name = action.name();
         let server = match action {
             VolumeAction::Attach { server, .. } => Some(server),
@@ -308,9 +358,11 @@ impl<'a> Engine<'a> {
             states: server.into_iter().cloned().collect(),
             volume_states: BTreeSet::from([name.clone()]),
         })?;
-        let settings = snapshot
-            .settings
-            .ok_or_else(|| Error::failure(NO_SETTINGS))?;
+        let settings = (snapshot.settings.take()).ok_or_else(|| Error::failure(NO_SETTINGS))?;
+        let beside = Self::beside(&snapshot, name);
+        if let (VolumeAction::Grow { size_gb, .. }, Some(other)) = (action, &beside) {
+            self.refuse_grow_in_a_move(&settings, &snapshot, name, *size_gb, other)?;
+        }
         let target = server.and_then(|server| snapshot.servers.remove(server));
         // Another volume on the target's instance, as its item or a killed run's leftover says.
         let row = snapshot.volumes.remove(name);
@@ -318,7 +370,10 @@ impl<'a> Engine<'a> {
             .as_ref()
             .and_then(|row| row.state.as_ref()?.output("instance_id"))
         {
-            Some(instance) => self.volumes_on(lock, &snapshot.volumes, instance)?.pop(),
+            Some(instance) => (self
+                .volumes_on(lock, &snapshot.volumes, instance)?
+                .into_iter())
+            .find(|on| Some(on) != allowed),
             None => None,
         };
         let mut dir = self.workdir.volume(lock, name, row.as_ref())?;
@@ -350,11 +405,14 @@ impl<'a> Engine<'a> {
         let record = match (&left, found) {
             (Some(_), Some(state)) => {
                 let known = dir.record().map_err(|e| unreadable(&dir, e))?;
-                Some(vultr_record(
-                    name,
-                    &state,
-                    known.as_ref().or(row_record.as_ref()),
-                )?)
+                let mut record =
+                    vultr_record(name, &state, known.as_ref().or(row_record.as_ref()))?;
+                // The folder's record names the server its run was to attach the volume to, which
+                // is no sign that the volume was ever there.
+                if record.instance.is_none() {
+                    record.server = row_record.as_ref().and_then(|row| row.server.clone());
+                }
+                Some(record)
             }
             _ => row_record,
         };
@@ -381,6 +439,7 @@ impl<'a> Engine<'a> {
             stored: row.and_then(|r| r.state),
             target,
             target_holds,
+            beside,
         })
     }
 
@@ -476,6 +535,7 @@ impl<'a> Engine<'a> {
                 ];
                 (format!("Remove volume {what}"), rows)
             }
+            VolumeAction::Move { .. } => return Err(not_one_volumes()),
             VolumeAction::Free { .. } => {
                 known()?;
                 let wait = step(Account::Vultr, Verb::Wait, format!("{name} to be free"));
@@ -489,6 +549,57 @@ impl<'a> Engine<'a> {
             .collect();
         steps.extend(rows);
         Ok(Plan { title, steps })
+    }
+
+    // Another volume that 1Password records on the machine `name` is on.
+    fn beside(snapshot: &Snapshot, name: &VolumeName) -> Option<VolumeName> {
+        let on = snapshot.volumes.get(name)?.record.instance.as_ref()?;
+        snapshot
+            .volumes
+            .iter()
+            .find(|(other, row)| *other != name && row.record.instance.as_ref() == Some(on))
+            .map(|(other, _)| other.clone())
+    }
+
+    // A grow of one of the two volumes a move is between waits for its end, and a server whose
+    // record names neither has no move. A server that does not answer is no hindrance to a grow
+    // to the size the volume has: that one changes nothing at Vultr and reads it again, and is the
+    // way to have a volume recorded that was taken off in Vultr's console.
+    fn refuse_grow_in_a_move(
+        &self,
+        settings: &Settings,
+        snapshot: &Snapshot,
+        name: &VolumeName,
+        size_gb: u32,
+        other: &VolumeName,
+    ) -> Result<()> {
+        let record = &snapshot.volumes[name].record;
+        let Some((server, row)) = record
+            .server
+            .as_ref()
+            .and_then(|server| snapshot.servers.get_key_value(server))
+        else {
+            return Ok(());
+        };
+        let volumes = snapshot
+            .volumes
+            .iter()
+            .map(|(name, row)| (name, &row.record));
+        let instance = record.instance.as_ref().map(|i| i.as_str());
+        let Ok(Some(on)) = on_machine(instance, volumes, row.record.volume.as_ref()) else {
+            return Ok(());
+        };
+        let asked = self
+            .login_to(settings, server, &row.record)
+            .and_then(|login| Remote::new(&login).move_status());
+        match asked {
+            Ok(status) => refuse_unfinished(status.as_ref(), &on.data.serial),
+            Err(_) if size_gb == record.size_gb => Ok(()),
+            Err(e) => Err(Error::failure(format!(
+                "1Password has volumes {name} and {other} both on {server}, and drydock could not ask it whether a move between them has ended: {}\nIf one of them was taken off in Vultr's console, run drydock storage grow with its name and its present size first, which only reads Vultr again",
+                e.message
+            ))),
+        }
     }
 
     // The instance of the server an attach is for, from the state 1Password holds for it.
@@ -731,10 +842,15 @@ impl<'a> Engine<'a> {
                 }
                 let state = listed(held, name, refreshed)?;
                 if let Some(instance) = state.output("attached_to") {
-                    return Err(Error::failure(format!(
-                        "volume {name} is attached to {}: destroy that server first",
-                        holder(&record, instance)
-                    )));
+                    let on = holder(&record, instance);
+                    return Err(Error::failure(match &held.beside {
+                        Some(other) => format!(
+                            "volume {name} is attached to {on}, and so is volume {other}: only a volume that is free is destroyed. A move between them that has begun takes the old one off when it is run again; one that a move refused is taken off in Vultr's console"
+                        ),
+                        None => {
+                            format!("volume {name} is attached to {on}: destroy that server first")
+                        }
+                    }));
                 }
                 tofu.plan_to_apply(Mode::Destroy)?;
                 let change = read_plan(action, tofu.planned_change(VOLUME_TYPE)?)?;
@@ -745,6 +861,7 @@ impl<'a> Engine<'a> {
                 }
                 self.apply_volume(&tofu, step, emit)
             }
+            VolumeAction::Move { .. } => Err(not_one_volumes()),
             // A give-up leaves the item as it was, attached: the next flow reads Vultr again. A
             // volume Vultr no longer lists ends the wait: the server's destroy goes on.
             VolumeAction::Free { .. } => {
@@ -844,8 +961,8 @@ impl<'a> Engine<'a> {
 }
 
 // The record of what Vultr said at the last refresh or apply, every field from the state's
-// outputs. The server's name is kept from `known` only while the instance is the one it was
-// recorded with.
+// outputs. The server's name is kept from `known` while the instance is the one it was recorded
+// with, and once the volume is free: it then says where the volume was.
 fn vultr_record(
     name: &VolumeName,
     state: &StateFile,
@@ -864,7 +981,7 @@ fn vultr_record(
         .transpose()
         .map_err(Error::failure)?;
     let server = known
-        .filter(|known| known.instance.is_some() && known.instance == instance)
+        .filter(|known| instance.is_none() || known.instance == instance)
         .and_then(|known| known.server.clone());
     Ok(VolumeFile {
         region: VendorWord::try_from(output("region")?.to_owned()).map_err(Error::failure)?,
@@ -894,6 +1011,10 @@ fn listed(held: &Held, name: &VolumeName, refreshed: Option<StateFile>) -> Resul
             id.map(|id| format!(" ({id})")).unwrap_or_default()
         ))
     })
+}
+
+fn not_one_volumes() -> Error {
+    Error::failure("a move is run over two volumes and their server")
 }
 
 fn too_little(name: &VolumeName, from: u32) -> Error {

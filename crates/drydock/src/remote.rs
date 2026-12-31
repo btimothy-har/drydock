@@ -12,15 +12,16 @@
 use std::time::Duration;
 
 use drydock_core::error::{Error, Result};
+use drydock_core::moving::MoveStatus;
 use drydock_core::paths::{EXIT_LOCK_BUSY, EXIT_SECRETS_FAILED, EXIT_WAITING};
 use drydock_core::process::{
     Output, RemoteCmd, Secret, apply_cmd, boot_id_cmd, build_cmd, fetch_cmd, gitconfig_cmd,
-    plan_cmd, probe_cmd, purge_cmd, put_gitconfig_cmd, put_toolchain_lists_cmd, refresh_cmd,
-    restart_cmd, secret_names_cmd, stage_cmd, stop_tunnel_cmd, storage_release_cmd,
-    system_keep_cmd, system_packages_cmd, system_start_cmd, system_status_cmd, toolchain_cmd,
-    toolchain_marker_cmd, toolchain_read_cmd,
+    move_start_cmd, move_status_cmd, plan_cmd, probe_cmd, purge_cmd, put_gitconfig_cmd,
+    put_toolchain_lists_cmd, refresh_cmd, restart_cmd, secret_names_cmd, stage_cmd,
+    stop_tunnel_cmd, storage_release_cmd, system_keep_cmd, system_packages_cmd, system_start_cmd,
+    system_status_cmd, toolchain_cmd, toolchain_marker_cmd, toolchain_read_cmd,
 };
-use drydock_core::request::{Outcome, Request};
+use drydock_core::request::{Outcome, Request, RequestStorage};
 use drydock_core::system::{PackageList, SystemStatus};
 use drydock_core::types::{
     AppName, CommitSha, DiskSerial, Package, Profile, ServerRelease, Sha256, TailscaleVersion,
@@ -309,6 +310,43 @@ impl<'a> Remote<'a> {
             "the server did not take the word that keeps Tailscale",
         )?;
         Ok(plain(String::from_utf8_lossy(&out.stdout).trim()))
+    }
+
+    /// Where the server's move of `/data` to another volume stands; `None` when its program is not
+    /// there or does not know the question. An error is a server that did not answer.
+    pub fn move_status(&self) -> Result<Option<MoveStatus>> {
+        let out = self.login.run_within(&move_status_cmd(), LOOK)?;
+        if out.status == SSH_FAILED {
+            return Err(self.ssh_failed(&out));
+        }
+        let status = (out.status == 0)
+            .then(|| serde_json::from_slice::<MoveStatus>(&out.stdout).ok())
+            .flatten();
+        // The server's free text reaches the person's terminal.
+        Ok(status.map(|mut status| {
+            if let Some(step) = &mut status.step {
+                let names = step
+                    .not_back
+                    .iter_mut()
+                    .map(|container| &mut container.name);
+                names
+                    .chain(&mut step.why)
+                    .for_each(|word| *word = plain(word));
+            }
+            status
+        }))
+    }
+
+    /// Has the server move `/data` from one volume to the other by itself; one that already does
+    /// goes on with that. False when the connection failed, which leaves open whether the server
+    /// heard it: it is safe to ask again.
+    pub fn start_move(&self, from: &RequestStorage, to: &RequestStorage) -> Result<bool> {
+        let out = self.login.run(&move_start_cmd(from, to))?;
+        if out.status == SSH_FAILED {
+            return Ok(false);
+        }
+        self.step(&out, "the server did not start the move")
+            .map(|()| true)
     }
 
     /// The id of the machine's running boot.

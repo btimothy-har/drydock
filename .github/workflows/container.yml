@@ -2,8 +2,9 @@ name: Container
 
 # Builds what a server is built from, the way a server builds it (the tree the Mac stages, with
 # Nix installed from the release pinned in recipe/server/pins.json), then runs the server program's
-# privileged steps as root in a clean Ubuntu container. A Nix install and a Rust build make it
-# take about ten minutes, so it runs only when what it proves changes.
+# privileged steps as root in a clean Ubuntu container. A Nix install, a Rust build and the moves of
+# a volume, cut at every step, make it take 25 to 30 minutes, so it runs only when what it proves
+# changes.
 on:
   push:
     branches: [main]
@@ -98,6 +99,9 @@ jobs:
       # container needs a cgroup of its own.
       - name: Update Ubuntu's packages and Tailscale under systemd, cut off and with nobody connected
         run: sudo crates/drydock-server/tests/container/system.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
+      # Real ext4 disks, rsync, mount, systemd and rootless podman. As root, for the loop devices.
+      - name: Move /data to another volume, cut off before every program it starts
+        run: sudo crates/drydock-server/tests/container/move.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
       # The script a server runs to fetch its program, on the real store: only `curl` is a
       # stand-in, copying the file the URL names, because a runner has no release to download.
       # The right hash leaves a `result` in the store; another hash is refused and leaves none.

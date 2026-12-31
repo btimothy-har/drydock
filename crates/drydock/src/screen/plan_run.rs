@@ -107,6 +107,7 @@ pub fn action(asked: &Asked) -> &'static str {
         Asked::Volume(VolumeAction::New { .. }) => "new volume",
         Asked::Volume(VolumeAction::Attach { .. }) => "attach volume",
         Asked::Volume(VolumeAction::Grow { .. }) => "grow volume",
+        Asked::Volume(VolumeAction::Move { .. }) => "move volume",
         Asked::Volume(VolumeAction::Destroy { .. }) => "destroy volume",
         Asked::Volume(VolumeAction::Free { .. }) => "free volume",
     }
@@ -545,6 +546,12 @@ impl Run {
     /// How the run ended, with what was read back after it (Cloud's Home, this Mac) when it could
     /// be.
     pub fn ran<T>(&mut self, result: Result<T>) -> Option<T> {
+        // A move's plan alone fills the page: how it ended, and what is left to do, is under it.
+        if matches!(self.asked, Asked::Volume(VolumeAction::Move { .. }))
+            && self.view == View::Steps
+        {
+            self.scroll.show_end();
+        }
         if result.is_ok() && matches!(self.prepare, Some(Mark::Started)) {
             self.prepare = Some(Mark::Done);
         }

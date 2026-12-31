@@ -11,7 +11,7 @@ use super::secrets::{holds_an_environment, lacks_a_token};
 use super::{Engine, NO_SETTINGS, Want};
 use crate::model::VolumeFile;
 use crate::remote::Remote;
-use crate::server_request::{request_of, storage_of};
+use crate::server_request::{on_machine, request_of};
 use crate::ssh::Login;
 
 impl Engine<'_> {
@@ -77,9 +77,9 @@ impl Engine<'_> {
             .into_iter()
             .map(|(volume, row)| (volume, row.record))
             .collect();
-        let storage = storage_of(Some(instance), &volumes).ok_or_else(|| {
-            Error::failure(format!("no volume is recorded as attached to {name}"))
-        })?;
+        let storage = on_machine(Some(instance), &volumes, record.volume.as_ref())?
+            .ok_or_else(|| Error::failure(format!("no volume is recorded as attached to {name}")))?
+            .data;
         let volume = storage.volume.clone();
         let mut request = request_of(&record, Some(storage));
         let host = format!("{name}.{}", settings.tailnet);

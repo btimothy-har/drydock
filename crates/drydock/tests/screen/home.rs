@@ -59,6 +59,7 @@ pub(super) fn volume(
         size_gb,
         kind,
         server: server.map(str::to_owned),
+        was_on: None,
     }
 }
 

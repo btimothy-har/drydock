@@ -40,6 +40,10 @@ pub const SUBGID: &str = "/etc/subgid";
 pub const TUNNEL_UNIT: &str = "/etc/systemd/user/drydock-tunnel.service";
 /// Where the volume is mounted, by the unit of that name.
 pub const DATA_DIR: &str = "/data";
+/// A file in the folder that the volume is mounted on, seen only while no volume is. A move of the
+/// data leaves it for good: a drydock that knows no moves mounts nothing on a folder that is not
+/// empty, and so never puts the old volume there again.
+pub const NO_VOLUME_MARK: &str = "no-volume-is-mounted-here";
 pub const DATA_UNIT: &str = "/etc/systemd/system/data.mount";
 /// What drydock sets for apt; its name sorts after every other file of that folder.
 pub const APT_SETTINGS: &str = "/etc/apt/apt.conf.d/zz-drydock";
@@ -59,6 +63,19 @@ pub const TAILNET_UNIT: &str = "/etc/systemd/system/drydock-tailnet.service";
 /// The link that keeps the program `SYSTEM_UNIT` runs in the Nix store, and that it runs it by: a
 /// step that is under way keeps its program whatever `TOOL_LINK` is moved to.
 pub const SYSTEM_TOOL_LINK: &str = "/nix/var/nix/gcroots/drydock-system";
+/// The move of `/data` to another volume: where it stands, the unit that does it, and the link that
+/// keeps the unit's program, as `SYSTEM_TOOL_LINK` does.
+pub const MOVE_STEP: &str = "/var/lib/drydock/move.json";
+pub const MOVE_UNIT: &str = "/etc/systemd/system/drydock-move.service";
+pub const MOVE_TOOL_LINK: &str = "/nix/var/nix/gcroots/drydock-move";
+/// Where a move mounts its two volumes, for root alone. A restart of the server clears it.
+pub const MOVE_DIR: &str = "/run/drydock-move";
+/// There while a move keeps the apps stopped: no app's user manager starts while it exists.
+pub const APPS_STOPPED: &str = "/run/drydock-move/apps-stopped";
+/// Units and their drop-ins that a restart of the server clears.
+pub const RUNTIME_UNITS: &str = "/run/systemd/system";
+/// A file per account whose user manager starts with the server.
+pub const LINGER_DIR: &str = "/var/lib/systemd/linger";
 /// Ubuntu's mark that a restart is due, and the packages that asked for it.
 pub const RESTART_REQUIRED: &str = "/run/reboot-required";
 pub const RESTART_PACKAGES: &str = "/run/reboot-required.pkgs";
@@ -404,6 +421,44 @@ impl Paths {
 
     pub fn system_tool_link(&self) -> PathBuf {
         self.under(SYSTEM_TOOL_LINK)
+    }
+
+    pub fn move_step(&self) -> PathBuf {
+        self.under(MOVE_STEP)
+    }
+
+    pub fn move_unit(&self) -> PathBuf {
+        self.under(MOVE_UNIT)
+    }
+
+    pub fn move_tool_link(&self) -> PathBuf {
+        self.under(MOVE_TOOL_LINK)
+    }
+
+    pub fn move_dir(&self) -> PathBuf {
+        self.under(MOVE_DIR)
+    }
+
+    pub fn apps_stopped(&self) -> PathBuf {
+        self.under(APPS_STOPPED)
+    }
+
+    /// The drop-in that keeps the user manager of `uid` from starting while `APPS_STOPPED` is there.
+    pub fn manager_condition(&self, uid: u32) -> PathBuf {
+        self.under(RUNTIME_UNITS)
+            .join(format!("user@{uid}.service.d/drydock-move.conf"))
+    }
+
+    pub fn linger(&self, account: &str) -> PathBuf {
+        self.under(LINGER_DIR).join(account)
+    }
+
+    pub fn proc_dir(&self) -> PathBuf {
+        self.under("/proc")
+    }
+
+    pub fn block_devices(&self) -> PathBuf {
+        self.under("/sys/class/block")
     }
 
     pub fn lock_file(&self) -> PathBuf {

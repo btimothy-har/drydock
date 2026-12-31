@@ -12,6 +12,7 @@ mod git;
 mod install;
 mod join;
 mod mac;
+mod move_volume;
 mod new_volume;
 mod record;
 mod restart;
@@ -40,7 +41,7 @@ use drydock_core::types::{
 use crate::cloudflare::{self, Credential, Zones};
 use crate::model::{App, ServerFile, ServerLists, Settings};
 use crate::op::{Item, OpClient};
-use crate::server_request::storage_of;
+use crate::server_request::on_machine;
 use crate::store::{ServerRow, Store, Want, Write};
 use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
@@ -189,6 +190,8 @@ struct Prepared<'l> {
     others: BTreeMap<ServerName, ServerFile>,
     // The volume attached to the server's machine, which an app action's requests carry.
     storage: Option<RequestStorage>,
+    // A second volume on it, which is not its `/data`.
+    beside: Option<RequestStorage>,
     // The token that runs the tunnel an add's apply made, read from OpenTofu's state before the
     // state is stored and the folder with it goes.
     run_token: Option<Secret>,
@@ -696,7 +699,7 @@ impl<'a> Engine<'a> {
         let state = dir.state().map_err(|e| unreadable(&dir, e))?;
         let volume =
             self.held_volume(lock, &snapshot.volumes, state.as_ref(), &mut record, action)?;
-        let volumes = snapshot
+        let volumes: BTreeMap<_, _> = snapshot
             .volumes
             .into_iter()
             .map(|(volume, row)| (volume, row.record))
@@ -713,13 +716,15 @@ impl<'a> Engine<'a> {
         let volume = volume.filter(|v| chosen.as_ref().is_none_or(|c| !c.is(&v.name)));
         // The volume the server holds, read before the first write ends the folder; an app
         // action and an update send it.
-        let storage = match action.is_app() || matches!(action, Action::Update { .. }) {
-            true => storage_of(
-                state.as_ref().and_then(|s| s.output("instance_id")),
-                &volumes,
-            ),
-            false => None,
+        let instance = state.as_ref().and_then(|s| s.output("instance_id"));
+        let on = || on_machine(instance, &volumes, record.volume.as_ref());
+        let on = match action {
+            // A restart sends no volume: it only has to know of a move, which names one of two.
+            Action::Restart { .. } => on().unwrap_or(None),
+            _ if action.is_app() || matches!(action, Action::Update { .. }) => on()?,
+            _ => None,
         };
+        let (storage, beside) = on.map_or((None, None), |on| (Some(on.data), on.beside));
         Ok(Prepared {
             settings,
             row,
@@ -728,6 +733,7 @@ impl<'a> Engine<'a> {
             left,
             others,
             storage,
+            beside,
             run_token: None,
             volume,
             chosen,

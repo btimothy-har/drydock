@@ -26,6 +26,7 @@ use drydock_core::request::{Outcome, WireToken};
 use drydock_core::types::{AppName, Port, ServerName};
 
 use super::destroy::{address_rows, any_public, connector_row};
+use super::move_volume::refuse_in_a_move;
 use super::plan::Plan;
 use super::{Action, Engine, Prepared, secrets};
 use crate::model::{App, ServerFile};
@@ -218,7 +219,9 @@ impl<'a> Engine<'a> {
             record.host_key.as_ref(),
             self.app_window,
         )?;
-        let planned = Remote::new(&login).plan(&request)?;
+        let remote = Remote::new(&login);
+        refuse_in_a_move(&remote, p.storage.as_ref(), p.beside.as_ref())?;
+        let planned = remote.plan(&request)?;
         // A plan the server could not finish would show less than the change does.
         if let Planned::Steps(Outcome {
             failed: Some(failed),

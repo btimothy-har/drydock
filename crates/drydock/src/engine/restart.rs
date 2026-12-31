@@ -9,6 +9,7 @@ use drydock_core::error::{Error, Result};
 
 use super::app::run::{Course, refuse_unless_shown};
 use super::event::{Ending, Event};
+use super::move_volume::refuse_in_a_move;
 use super::plan::{Account, Plan, Step, Verb};
 use super::toolchain::row;
 use super::update::{refuse_while_updating, restart_due};
@@ -19,7 +20,9 @@ impl Engine<'_> {
     pub(super) fn restart_plan(&self, p: &Prepared, action: &Action) -> Result<Plan> {
         let name = action.name();
         let login = self.admin_login(p, name)?;
-        let status = Remote::new(&login).system_status()?;
+        let remote = Remote::new(&login);
+        refuse_in_a_move(&remote, p.storage.as_ref(), p.beside.as_ref())?;
+        let status = remote.system_status()?;
         refuse_while_updating(name, status.as_ref())?;
         let asked = status.map_or(Vec::new(), |status| status.restart.packages);
         let restart = Step {

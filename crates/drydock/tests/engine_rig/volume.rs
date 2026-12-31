@@ -39,35 +39,39 @@ use super::{World, half_made, made, orchard_name};
 pub const TOFU_VOLUME: &str = r#"#!/bin/sh
 d=${0%/*}
 echo "$*" >>"$d/volume-calls"
-state= out= copy= last= destroy= refresh= attach= ask= region= kind=
+state= out= copy= last= destroy= refresh= attach= ask= region= kind= label=
 for a in "$@"; do case $a in
     -state=*) state=${a#-state=} ;; -out=*) out=${a#-out=} ;; -state-out=*) copy=${a#-state-out=} ;;
     -destroy) destroy=1 ;; -refresh-only) refresh=1 ;; -var=attached_to=*) attach=${a#-var=attached_to=} ;;
-    -var=size_gb=*) ask=${a#-var=size_gb=} ;; -var=region=*) region=${a#-var=region=} ;; -var=kind=*) kind=${a#-var=kind=} ;;
+    -var=size_gb=*) ask=${a#-var=size_gb=} ;; -var=region=*) region=${a#-var=region=} ;; -var=kind=*) kind=${a#-var=kind=} ;; -var=label=*) label=${a#-var=label=} ;;
 esac; last=$a; done
 out_of() { sed -n "s/.*\"$1\":{\"value\":\"\{0,1\}\([^\",}]*\)\"\{0,1\}}.*/\1/p" "$state" 2>/dev/null; }
 on=$(out_of attached_to); size=$(out_of size_gb)
 [ -n "$(out_of region)" ] && region=$(out_of region)
 [ -n "$(out_of kind)" ] && kind=$(out_of kind)
+id=$(out_of id); mount=$(out_of mount_id)
+# The plan file of a volume that is not made yet carries its name.
+[ "$1" = apply ] && [ -z "$refresh$id" ] && label=$(cut -d ' ' -f 8 "$last")
+[ -n "$id" ] || { [ "$label" = data ] && id=vol-1 mount=sgp-0123456789abcd || id=vol-$label mount=sgp-$label; }
 n=$(sed -n 's/.*"serial":\([0-9]*\).*/\1/p' "$state" 2>/dev/null); n=$((${n:-0}+1))
 line=$(sed -n 's/.*"lineage":"\([^"]*\)".*/\1/p' "$state" 2>/dev/null); line=${line:-volume-line}
 # write <file> <attached to, or gone> <size>
 write() {
     if [ "$2" = gone ]; then printf '{"serial":%s,"lineage":"%s","resources":[]}' "$n" "$line" >"$1"
-    else printf '{"serial":%s,"lineage":"%s","outputs":{"id":{"value":"vol-1"},"mount_id":{"value":"sgp-0123456789abcd"},"attached_to":{"value":"%s"},"size_gb":{"value":%s},"region":{"value":"%s"},"kind":{"value":"%s"}},"resources":[{"mode":"managed","type":"vultr_block_storage","name":"volume","instances":[{}]}]}' "$n" "$line" "$2" "$3" "$region" "$kind" >"$1"; fi
+    else printf '{"serial":%s,"lineage":"%s","outputs":{"id":{"value":"%s"},"mount_id":{"value":"%s"},"attached_to":{"value":"%s"},"size_gb":{"value":%s},"region":{"value":"%s"},"kind":{"value":"%s"}},"resources":[{"mode":"managed","type":"vultr_block_storage","name":"volume","instances":[{}]}]}' "$n" "$line" "$id" "$mount" "$2" "$3" "$region" "$kind" >"$1"; fi
 }
 case $1 in
 plan)
     if [ -n "$destroy" ]; then act=delete; elif grep -q vultr_block_storage "$state" 2>/dev/null; then act=update; else act=create; fi
     [ -e "$d/plan-action" ] && act=$(cat "$d/plan-action")
     # `show` is given no state: the plan file carries what it held.
-    echo "$act ${ask:-0} $region $kind ${size:-0} ${on:--} ${attach:--}" >"$out"
+    echo "$act ${ask:-0} $region $kind ${size:-0} ${on:--} ${attach:--} $label" >"$out"
     # `plan -json` spells it `noop`; only `show -json` says `no-op`.
     [ "$act" = no-op ] && said=noop || said=$act
     echo "{\"type\":\"planned_change\",\"change\":{\"resource\":{\"addr\":\"vultr_block_storage.volume\"},\"action\":\"$said\"}}"
     echo '{"type":"change_summary","changes":{"add":0,"change":1,"remove":0}}' ;;
 show)
-    read -r act ask region kind size on to <"$last"
+    read -r act ask region kind size on to _ <"$last"
     [ "$on" = - ] && on=; [ "$to" = - ] && to=
     [ -e "$d/attached-since-refresh" ] && on=$(cat "$d/attached-since-refresh")
     [ -e "$d/size-since-refresh" ] && size=$(cat "$d/size-since-refresh")
@@ -83,6 +87,7 @@ apply)
             echo '{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Vultr did not answer"}}'
             exit 1
         fi
+        [ -e "$d/at-vultr.$id" ] && on=$(cat "$d/at-vultr.$id")
         [ -e "$d/attached-at-vultr" ] && on=$(cat "$d/attached-at-vultr")
         [ -e "$d/size-at-vultr" ] && size=$(cat "$d/size-at-vultr")
         # A refresh reads back only what the state holds, as OpenTofu's does.
@@ -93,10 +98,11 @@ apply)
             echo '{"type":"diagnostic","diagnostic":{"severity":"error","summary":"Vultr refused the change"}}'
             exit 1
         fi
-        read -r act ask region kind _ _ to <"$last"
+        read -r act ask region kind _ _ to _ <"$last"
         [ "$to" = - ] && to=
         [ -e "$d/vultr-makes-size" ] && ask=$(cat "$d/vultr-makes-size")
         [ -s "$state" ] && cp "$state" "$state.backup"
+        rm -f "$d/at-vultr.$id"; echo "${to:-$on}" >"$d/vultr.$id"; [ "$act" = delete ] && rm "$d/vultr.$id"
         if [ "$act" = delete ]; then write "$state" gone; touch "$d/vultr-lost-it"
         else write "$state" "${to:-$on}" "$ask"; rm -f "$d/vultr-lost-it"; fi
     fi

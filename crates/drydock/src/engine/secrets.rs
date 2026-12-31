@@ -15,6 +15,7 @@ use drydock_core::types::{AppName, EnvironmentId, ServerName};
 
 use super::app::run::{Course, refuse_unless_shown};
 use super::event::{Ending, Event};
+use super::move_volume::refuse_in_a_move;
 use super::plan::{Account, Plan, Verb};
 use super::toolchain::row;
 use super::{Action, Engine, Prepared};
@@ -209,7 +210,9 @@ impl<'a> Engine<'a> {
         let mut request = request_of(adopted.as_ref().unwrap_or(&p.record), p.storage.clone());
         add_tokens(&mut request, &kept)?;
         let login = self.admin_login(p, server)?;
-        let changes = match Remote::new(&login).plan(&request)? {
+        let remote = Remote::new(&login);
+        refuse_in_a_move(&remote, p.storage.as_ref(), p.beside.as_ref())?;
+        let changes = match remote.plan(&request)? {
             Planned::NotInstalled => true,
             Planned::Steps(outcome) => {
                 if let Some(failed) = outcome.failed {
