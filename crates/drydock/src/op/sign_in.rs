@@ -2,11 +2,15 @@
 //! at the same time. The proof of a sign-in is the refused call, made again: `op signin` can end
 //! with 0 while nobody is signed in.
 //!
-//! ASSUMPTION, from the help page of `op` 2.43.0, 1Password's pages and what other projects saw
-//! (a real account must confirm): with the app's integration on, `op signin` asks in a window of
-//! the app, and one approval covers the calls after it; what it asks in the terminal, such as
-//! which account, it asks on standard error or on the terminal itself, never on standard output,
-//! which is for `eval`; and `op` refuses a call for want of a sign-in before it does anything.
+//! Read in the program of `op` 2.43.0: when it sees the app's integration, `op signin` asks the
+//! app, whatever its standard output is. When it does not, which is also so when macOS keeps the
+//! terminal from the app's data, it stops with a sentence if its standard output is a terminal
+//! (without `-f` or `--raw` it prints no token there), and else signs in without the app, for a
+//! token that drydock does not keep. So it gets the terminal, as by hand.
+//!
+//! ASSUMPTION, from 1Password's pages and what other projects saw (a real account must confirm):
+//! one approval covers the calls after it, and `op` refuses a call for want of a sign-in before
+//! it does anything.
 
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,25 +19,39 @@ use std::time::Duration;
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Program, Runner};
 
+use super::first_line;
+
 // What `op` says when it refuses a call because nobody is signed in. These are `op`'s words and
 // may change: any other text is not taken for this.
 const SIGNED_OUT: [&str; 2] = ["not currently signed in", "account is not signed in"];
 
-const FAILED: &str = "could not sign in to 1Password: open and unlock the 1Password app, \
-turn on Integrate with 1Password CLI in its developer settings, and with several accounts set \
-OP_ACCOUNT in your shell; then try again";
+// The remedies of 1Password's own page on the app's integration.
+const REMEDIES: &str = "In the 1Password app, turn on Integrate with 1Password CLI, then restart \
+the app. On macOS 27, also turn on \"Data shared by 1Password\" for your terminal in System \
+Settings > Privacy & Security > Files & Folders, and reopen the terminal. To tell whether it is \
+drydock, run op signin in a new terminal window";
 
 pub(super) fn signed_out(stderr: &[u8]) -> bool {
     let stderr = String::from_utf8_lossy(stderr);
     SIGNED_OUT.iter().any(|text| stderr.contains(text))
 }
 
-/// The error of a sign-in that did not do it, with what `op` said when drydock saw it.
-pub(super) fn failed(said: Option<&str>) -> Error {
-    Error::failure(match said {
-        Some(line) => format!("{FAILED} (op signin: {line})"),
-        None => FAILED.to_owned(),
-    })
+// `op signin` itself failed; `said` is what it said, when drydock saw it.
+fn failed(said: Option<&str>) -> Error {
+    let said = said.map(|line| format!(" ({line})")).unwrap_or_default();
+    Error::failure(format!(
+        "could not sign in to 1Password: op signin failed{said}. {REMEDIES}"
+    ))
+}
+
+/// The error when `op signin` ended well and the call was refused again with `stderr`.
+pub(super) fn still_signed_out(stderr: &[u8]) -> Error {
+    let stderr = String::from_utf8_lossy(stderr);
+    let said = first_line(&stderr).unwrap_or_default();
+    Error::failure(format!(
+        "could not sign in to 1Password: op signin ended well, but op still refuses ({said}). \
+         {REMEDIES}"
+    ))
 }
 
 #[derive(Default)]
@@ -128,7 +146,5 @@ fn unattended(runner: &Runner, window: Duration) -> Result<()> {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
-    Err(failed(
-        stderr.lines().map(str::trim).find(|l| !l.is_empty()),
-    ))
+    Err(failed(first_line(&stderr)))
 }
