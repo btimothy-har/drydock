@@ -1,5 +1,5 @@
 #!/bin/bash
-# The compose file and its systemd user unit from docs/apps.md, as they are written there, under
+# The compose file and its systemd user unit from docs/apps/run.md, as they are written there, under
 # a real systemd with the podman and podman-compose that the apps of a server get. Two services, of
 # which one needs 30 seconds to end.
 #
@@ -202,12 +202,12 @@ trap 'podman rm -f -v -t 0 "$box" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 # The first block of a kind in the guide's section.
 from_guide() {
 	awk -v start="^\`\`\`$1\$" '/^## A compose file$/ { here = 1 } here && $0 ~ start { on = 1; next } on && /^```$/ { exit } on' \
-		"$here/../../../../docs/apps.md"
+		"$here/../../../../docs/apps/run.md"
 }
 from_guide ini >"$work/web.service"
 from_guide yaml >"$work/compose.yaml"
 if ! grep -q '^ExecStart=.*podman-compose' "$work/web.service" || ! grep -q '^services:' "$work/compose.yaml"; then
-	echo "$0: docs/apps.md has another compose example" >&2
+	echo "$0: docs/apps/run.md has another compose example" >&2
 	exit 1
 fi
 cp "$here/compose.sh" "$work/"

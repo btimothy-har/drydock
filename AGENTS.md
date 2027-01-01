@@ -10,7 +10,8 @@ drydock deploys virtual machines and the apps on them as a personal cloud: priva
 - `recipe/`: OpenTofu for a server (`recipe/server/`, with its cloud-init template) and for a volume (`recipe/volume/`), each with its own tests
 - `server/`: what a server is built from: a Nix flake (`flake.nix`), `home/`, `units/` and `setup.sh`. `server/drydock-core/` and `server/drydock-server/` link to the crates
 - `toolchain/`: the Nix tree drydock puts on a machine for its account's tools: `flake.nix`, the profiles under `profiles/`, what two profiles share and the script a Mac runs each week to clean its Nix store under `shared/`, a server's weekly clean-up under `server/`, `machine/values.json` (what a machine is given) and `toolchain.sh`, which switches to it and removes old generations
-- `dev/`: the repository's own checks and their tests, and `dev/build-server.sh`
+- `docs/`: the reference manual, plain Markdown, built into a site by `dev/docs` with `book.toml` and `dev/docs.css` (see The docs)
+- `dev/`: the repository's own checks and their tests, `dev/build-server.sh` and `dev/docs`
 - `install.sh`: installs the released Mac program, with its test in `dev/tests/install/run.sh`
 - `.github/workflows/`: CI, and the release build (`release.yml`)
 
@@ -26,6 +27,10 @@ cargo build --release --manifest-path crates/drydock-server/Cargo.toml
 ```
 
 `drydock-core` is a library; it builds as part of the other two.
+
+## The docs
+
+`dev/docs serve` shows the site on your machine, and `dev/docs build` makes it in `site/`, which any static server can serve. A page goes where its topic is, not where the feature that brought it was built, and has a line in `docs/SUMMARY.md`, which is the site's hierarchy. Write plain Markdown that GitHub shows well: relative links between the pages, no mdBook-only syntax, and a link to a file outside `docs/` as its full `https://github.com/btimothy-har/drydock/blob/main/` address. Every page's title carries the version in `crates/drydock/Cargo.toml`: "drydock after 0.10.0, unreleased", or "drydock 0.10.0" when the build is given `--release`. `--at <path>` names the path the site is served under, which only the 404 page needs. mdBook and lychee are pinned in `dev/docs-tools.json`, each at least 5 days old.
 
 ## Checks
 
@@ -47,6 +52,8 @@ dev/scan <base>                                # what a public repository must n
 dev/tests/crate-age/run.sh
 dev/tests/test-groups/run.sh
 dev/tests/install/run.sh                      # install.sh against a fake release, no network
+dev/tests/docs/run.sh                         # tests for the check below
+dev/docs check                                # builds the docs site: dead links and anchors, pages outside the tree
 dev/tests/check-flake-age/run.sh
 dev/tests/check-pin-update/run.sh
 dev/tests/update-flake-lock/run.sh
@@ -58,22 +65,22 @@ dev/tests/toolchain/store-clean-up.sh         # the weekly clean-up of a Mac's N
 dev/tests/toolchain/server-store-clean-up.sh  # the same for a server's
 dev/check-crate-age.sh crates/<crate>/Cargo.lock
 dev/check-flake-age.sh                        # a Nix input under 3 days old (1 for nixpkgs-agents), or server/ and toolchain/ locks that differ
-shellcheck -x -P SCRIPTDIR <each script: install.sh, and those under dev/, recipe/, server/, toolchain/ and crates/drydock-server/tests/container/>
+shellcheck -x -P SCRIPTDIR <each script: install.sh, dev/docs, and those under dev/, recipe/, server/, toolchain/ and crates/drydock-server/tests/container/>
 ```
 
-`dev/check-crate-age.sh` needs jq and network access to crates.io. `dev/check-flake-age.sh` needs jq.
+`dev/check-crate-age.sh` needs jq and network access to crates.io. `dev/check-flake-age.sh` needs jq. `dev/docs` needs jq, and network access the first time, to download mdBook and lychee. `.github/workflows/docs.yml` runs the docs' two lines on every push and pull request, and on `main` keeps the site as a download of the run.
 
 Three checks run on changes to what they cover:
 
 - `.github/workflows/recipe.yml` runs `recipe/check.sh`, which validates and tests the OpenTofu recipes with mocked providers and checks the cloud-init template. It runs when `recipe/` changes. To run it yourself it needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry.
-- `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). Then `crates/drydock-server/tests/container/system.sh` updates Ubuntu's packages, moves Tailscale to another version and back, and looks at the tailnet after the daily upgrade, under a real systemd (podman, with network), and `move.sh` beside it moves `/data` between two ext4 disks with rootless containers running, cut off before every program the move starts. `compose.sh` beside them runs the compose file and unit of `docs/apps.md` under systemd, with the apps' podman-compose. It runs when `crates/`, `server/`, `recipe/server/pins.json` or `docs/apps.md` change.
+- `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). Then `crates/drydock-server/tests/container/system.sh` updates Ubuntu's packages, moves Tailscale to another version and back, and looks at the tailnet after the daily upgrade, under a real systemd (podman, with network), and `move.sh` beside it moves `/data` between two ext4 disks with rootless containers running, cut off before every program the move starts. `compose.sh` beside them runs the compose file and unit of `docs/apps/run.md` under systemd, with the apps' podman-compose. It runs when `crates/`, `server/`, `recipe/server/pins.json` or `docs/apps/run.md` change.
 - `.github/workflows/toolchain.yml` runs `dev/tests/toolchain/values.sh` (needs nix, jq, git and network) and builds `toolchain@x86_64-linux` with base alone and with every profile. Then `dev/tests/toolchain/server-store.sh` switches a real `admin` account and runs the weekly clean-up under systemd; it changes the machine it runs on, so it refuses to run outside CI. It runs when `toolchain/`, `dev/tests/toolchain/` or `recipe/server/pins.json` change, and the daily lock updater starts it on its branch.
 
 ## Conventions
 
 - **No real accounts in tests.** Tests run stand-in programs instead. On the Mac, every program drydock starts can be replaced through a `DRYDOCK_<PROGRAM>` variable (`DRYDOCK_OP`, `DRYDOCK_TOFU`, `DRYDOCK_SSH`, `DRYDOCK_CURL` and so on; the list is `Program::env_var` in `crates/drydock-core/src/process/program.rs`), and the tests point them at stand-ins (`crates/drydock/tests/common/`). On the server, `DRYDOCK_ROOT` moves the root every path sits under, so tests run in a temporary folder. `DRYDOCK_SERVICES_DRAIN_WAIT` sets, in whole seconds, how long the server waits for services to drain (30 if unset); `DRYDOCK_TAILSCALE_CHECK_WAIT` and `DRYDOCK_TAILSCALE_WORD_WAIT` set how long an updated Tailscale has to be back on the tailnet (180), and drydock to log in again (600). `DRYDOCK_MOVE_WAIT` sets how long a move of `/data` waits for a disk or a container (120), and for what still uses the old volume (20).
 - **One place starts programs.** `crates/drydock-core/src/process.rs` is the only code that uses `std::process::Command`. A secret is a `Secret`, which can't be printed or put in an argument.
-- **An app's secrets never reach the Mac.** They live in the app's 1Password Environment, which only the server reads, with the app's own service account token. The Mac program keeps that token in the vault and knows the secrets by name only: it never runs `op environment secret`. What the code takes for granted about `op` without having seen it on a real account is marked `ASSUMPTION`. The whole path is in `docs/secrets.md`; keep it, the app's page (`crates/drydock/src/screen/app_page.rs`) and the names 1password.com shows in step.
+- **An app's secrets never reach the Mac.** They live in the app's 1Password Environment, which only the server reads, with the app's own service account token. The Mac program keeps that token in the vault and knows the secrets by name only: it never runs `op environment secret`. What the code takes for granted about `op` without having seen it on a real account is marked `ASSUMPTION`. The whole path is in `docs/secrets.md` and the pages under `docs/secrets/`; keep them, the app's page (`crates/drydock/src/screen/app_page.rs`) and the names 1password.com shows in step.
 - **Exact versions, and nothing brand new.** Dependencies in `Cargo.toml` are exact (`=1.0.228`) and CI builds with `--locked`. A crate that `drydock-core` pins is asked for as `"1"` in the crates that build on it, so drydock-core's pin decides its version for all three. A crate released less than 5 days ago, or yanked, fails `dev/check-crate-age.sh`. The OpenTofu providers are exact in `versions.tf` and the lock beside it, which Dependabot updates with a 5-day cooldown; no check catches a provider under 5 days old that is bumped by hand. The Nix installer and the Tailscale package are listed with their release date in `recipe/server/pins.json`, and `recipe/check-pins.sh` fails a version under 5 days old. The Nix inputs in the flake locks follow a 3-day rule instead, except `nixpkgs-agents`, the faster channel the coding agents come from, which follows a 1-day rule: `dev/check-flake-age.sh` fails an input younger than its rule. What npm, pnpm, bun and uv install on a machine stays at 5 days, set in `toolchain/shared/runtime-tools.nix`.
 - **Lints.** Each crate sets `clippy::all = "deny"`. CI uses the runner's stable Rust; `crates/drydock` needs 1.89 or newer.
 - **Nothing personal or machine-specific.** The repository is public. `dev/scan` fails on an email, a path into a user's home folder, a key, an IP address, a tailnet name or a ticket reference, in files and in the messages and added lines of a pull request's commits. Use example names (`test1`, `web.example.com`) and reserved addresses. An allowed exception is a line in `dev/scan-allow`.

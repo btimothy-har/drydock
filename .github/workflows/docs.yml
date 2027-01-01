@@ -1,0 +1,30 @@
+name: Docs
+
+# Builds the docs site and fails on a link or an anchor that leads nowhere, and on a page that
+# isn't in docs/SUMMARY.md. It takes seconds, so it runs on every push and pull request. It
+# publishes nothing: on main, the built site is kept as a download of the run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # mdBook and lychee come from dev/docs-tools.json, checked against its hashes.
+      - run: dev/tests/docs/run.sh
+      # Builds site/ as the download holds it: marked as unreleased, served at any folder.
+      - run: dev/docs check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: drydock-docs
+          path: site/
+          if-no-files-found: error

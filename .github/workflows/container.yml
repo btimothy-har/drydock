@@ -12,14 +12,14 @@ on:
       - crates/**
       - server/**
       - recipe/server/pins.json
-      - docs/apps.md
+      - docs/apps/run.md
       - .github/workflows/container.yml
   pull_request:
     paths:
       - crates/**
       - server/**
       - recipe/server/pins.json
-      - docs/apps.md
+      - docs/apps/run.md
       - .github/workflows/container.yml
   workflow_dispatch:
 

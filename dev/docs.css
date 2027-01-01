@@ -1,0 +1,10 @@
+/* A phone's header is too narrow for the title in one line, and its end says what version the
+   page is for. So let it wrap there, in smaller letters. */
+@media (max-width: 620px) {
+    .menu-title {
+        font-size: 1.4rem;
+        line-height: 1.25;
+        white-space: normal;
+        align-self: center;
+    }
+}
