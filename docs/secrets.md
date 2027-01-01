@@ -67,6 +67,8 @@ To take all secrets away, delete them all in the Environment and read again. If 
 
 ## How the app reads them
 
+What else drydock expects of an app is in [apps](apps.md).
+
 The file holds one `NAME=value` line per secret:
 
 ```
@@ -138,55 +140,7 @@ WantedBy=default.target
 
 ### A compose file
 
-One user unit runs the whole compose file. This app `web` has two services, in `~/web/compose.yaml`:
-
-```yaml
-services:
-  web:
-    image: ghcr.io/example/web
-    restart: on-failure
-  db:
-    image: ghcr.io/example/db
-    restart: on-failure
-    volumes:
-      - /data/web/db:/var/lib/db
-```
-
-The unit is `~/.config/systemd/user/web.service`:
-
-```ini
-[Unit]
-Description=web
-StartLimitIntervalSec=0
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-WorkingDirectory=%h/web
-ExecStartPre=/usr/bin/test -f /run/drydock/secrets/app-web/secrets.env
-ExecStart=/usr/bin/env podman-compose "--podman-run-args=--stop-timeout 120 --env-file /run/drydock/secrets/app-web/secrets.env" up -d --force-recreate --timeout 120
-ExecStop=/usr/bin/env podman-compose stop --timeout 120
-Restart=on-failure
-RestartSec=10
-TimeoutStopSec=150
-
-[Install]
-WantedBy=default.target
-```
-
-Make the folder of each volume first, here with `mkdir -p /data/web/db`. `/data/web` is there on a server with a [volume](commands.md#storage); without one, use a folder in the app's home. Then, logged in as `app-web`:
-
-```sh
-systemctl --user daemon-reload
-systemctl --user enable web.service
-systemctl --user start web.service
-```
-
-**Secrets.** The unit has podman read the file, so **every service gets every secret**, as it is in 1Password. Don't name `secrets.env` under `env_file:` in the compose file, and don't put a secret into `environment:` as `${NAME}`: podman-compose changes some values as it reads them (it expands `${HOME}`, takes quotes off and cuts at ` #`), and passes them on podman's command line, which other accounts of the server can read. After a [change of a secret](#change-a-secret-or-take-one-away), `systemctl --user restart web` makes the containers again with the new values.
-
-**Time to end.** The three `120` give every service two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [5 minutes](#how-long-the-app-has-to-end).
-
-**A container that ends with an error** is started again because its service says `restart: on-failure`. Without that line it stays down, and the unit still shows `active`: it only starts and stops the containers, and doesn't watch them.
+One unit runs the whole file, and the unit hands over the secrets, not the compose file: see [a compose file](apps.md#a-compose-file).
 
 ### How long the app has to end
 
@@ -207,7 +161,7 @@ Your app may start before its file is there. Then:
 
 - a systemd unit with `EnvironmentFile=` fails to start
 - `podman run --env-file` fails
-- the `ExecStartPre=` of the compose unit fails
+- the `ExecStartPre=` of the [compose unit](apps.md#a-compose-file) fails
 
 systemd gives up after five quick tries, and the app would stay down. The lines `Restart=on-failure`, `RestartSec=10` and `StartLimitIntervalSec=0` in the examples of units prevent that: the app is tried every 10 seconds until its file is there. An app that reads the file itself has to wait for it too.
 

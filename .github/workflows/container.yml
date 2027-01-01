@@ -12,14 +12,14 @@ on:
       - crates/**
       - server/**
       - recipe/server/pins.json
-      - docs/secrets.md
+      - docs/apps.md
       - .github/workflows/container.yml
   pull_request:
     paths:
       - crates/**
       - server/**
       - recipe/server/pins.json
-      - docs/secrets.md
+      - docs/apps.md
       - .github/workflows/container.yml
   workflow_dispatch:
 
@@ -58,7 +58,7 @@ jobs:
         run: |
           nix build --no-update-lock-file --out-link /tmp/drydock-app "path:$PWD#drydock-app"
           nix build --no-update-lock-file --out-link /tmp/drydock-containers "path:$PWD#drydock-containers"
-      # The compose file and unit of docs/secrets.md, with the apps' own podman and podman-compose.
+      # The compose file and unit of docs/apps.md, with the apps' own podman and podman-compose.
       # The runner's AppArmor keeps an account from making a user namespace; a server's has
       # drydock's profile for podman.
       - name: Run the compose unit of the guide under systemd

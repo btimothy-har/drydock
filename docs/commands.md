@@ -132,6 +132,8 @@ drydock app add test1 web --private
 drydock app add test1 blog --public example.com
 ```
 
+What the app has to do to run there is in [apps](apps.md).
+
 Give `--private`, `--public` or both. `--private` makes the address `<app>.<your tailnet>`, served over https and reachable only on your tailnet. `--public example.com` makes `<app>.example.com` through a Cloudflare Tunnel. The domain must be one your Cloudflare token can see. Without `--port`, drydock picks a free port on the server, from 10000 to 19999.
 
 It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. You then log in to it with `ssh app-<app>@<server>`: see [logging in to an app](#logging-in-to-an-app).
@@ -144,16 +146,6 @@ It stops without changing anything if:
 - a Service or DNS record with that name already exists in your accounts and drydock didn't make it
 - OpenTofu's plan would change more than the addresses: `drydock server update <server>` shows that change and, when it is in place, makes it
 - you gave `--public` and Cloudflare isn't set up, doesn't answer or refuses the token, or the host isn't `<app>.<one of your token's domains>`
-
-## What drydock expects of an app
-
-drydock makes the app's account and addresses, and puts nothing in the account to run. What runs there is yours:
-
-- **Enabled systemd user units of the app's account,** with any names. The account's systemd manager runs from the server's start, without a login, and starts them. `podman` and `podman-compose` are on their `PATH`.
-- **drydock never calls a unit or a container.** It stops the account's manager, and starts it again, when it restarts the server or moves its data, and stops it when it removes the app or destroys the server. The app then has [up to 5 minutes to end](secrets.md#how-long-the-app-has-to-end).
-- **Secrets,** if the app has any, are in `/run/drydock/secrets/app-<app>/secrets.env`. The unit that fetches them, `drydock-secrets.service`, belongs to drydock's own account, so a unit of the app can't order itself after it. It [waits for the file](secrets.md#after-a-restart-of-the-server) instead.
-
-[Secrets](secrets.md#how-the-app-reads-them) shows a unit for a program, for one container and for a [compose file](secrets.md#a-compose-file).
 
 ## Logging in to an app
 
