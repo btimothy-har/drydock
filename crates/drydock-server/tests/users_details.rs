@@ -44,7 +44,7 @@ fn the_files_drydock_writes_are_readable_by_all_and_the_key_folder_is_open_to_ss
         ("etc/ssh/sshd_config.d/10-drydock.conf", 0o644),
         ("etc/containers/registries.conf", 0o644),
         ("etc/containers/policy.json", 0o644),
-        ("etc/environment.d/10-drydock.conf", 0o644),
+        ("etc/environment.d/99-zz-drydock.conf", 0o644),
         ("etc/ssh/drydock-keys", 0o755),
     ] {
         let found = fs::metadata(world.root.join(path)).unwrap().mode() & 0o777;

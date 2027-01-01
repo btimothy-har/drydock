@@ -41,6 +41,9 @@ fn go(world: &World, apps: &[&str]) -> Vec<String> {
     plan
 }
 
+/// What a first apply's reload of the user managers leaves in the journal.
+const ENVIRONMENT_RELOADED: &str = "starting environment-reload\ndone environment-reload\n";
+
 type Damage = Box<dyn Fn(&World)>;
 
 fn journal(world: &World) -> Option<String> {
@@ -252,7 +255,7 @@ fn a_first_apply_writes_the_sshd_drop_in_the_tmpfiles_file_and_the_tools_files()
         world.standins.dir.join("store/app")
     );
     assert_eq!(
-        read(&world, "etc/environment.d/10-drydock.conf"),
+        read(&world, "etc/environment.d/99-zz-drydock.conf"),
         "PATH=/nix/var/nix/profiles/drydock-app/bin:$PATH\n"
     );
     assert!(world.calls().contains(&format!(
@@ -432,15 +435,16 @@ fn a_failed_sshd_reload_is_a_note_the_run_goes_on_and_sshd_stays_due_until_a_rel
         outcome(&first_apply()[..6], &["could not reload sshd"], None)
     );
     let own = "starting app-manager-reload\ndone app-manager-reload\n";
+    let before = ENVIRONMENT_RELOADED;
     assert_eq!(
         journal_after_failure,
-        Some(format!("starting sshd-reload\n{own}"))
+        Some(format!("{before}starting sshd-reload\n{own}"))
     );
     assert_eq!(next_plan, [sshd_step()]);
     assert_eq!(calls_of(&world, "systemctl"), ["systemctl [reload] [ssh]"]);
     assert_eq!(
         journal(&world).as_deref(),
-        Some(format!("starting sshd-reload\n{own}done sshd-reload\n").as_str())
+        Some(format!("{before}starting sshd-reload\n{own}done sshd-reload\n").as_str())
     );
     assert!(world.plan("users").unwrap().is_empty());
 }
@@ -453,7 +457,7 @@ fn the_reload_finds_the_journal_open_and_the_drop_in_already_written() {
     world.standins.script(
         "systemctl",
         &format!(
-            "#!/bin/sh\n[ \"$1\" = daemon-reload ] || cat {} {} >{}\n",
+            "#!/bin/sh\n[ \"$1\" != reload ] || cat {} {} >{}\n",
             world.paths.journal().display(),
             world.paths.sshd_dropin().display(),
             saw.display()
@@ -465,7 +469,7 @@ fn the_reload_finds_the_journal_open_and_the_drop_in_already_written() {
     let wanted = fs::read_to_string(world.paths.sshd_dropin()).unwrap();
     assert_eq!(
         fs::read_to_string(saw).unwrap(),
-        format!("starting sshd-reload\n{wanted}")
+        format!("{ENVIRONMENT_RELOADED}starting sshd-reload\n{wanted}")
     );
 }
 
@@ -486,7 +490,8 @@ fn a_drop_in_folder_that_refuses_the_write_fails_the_phase_with_the_reload_still
         document.contains(r#""failed":{"step":"users""#),
         "{document}"
     );
-    assert_eq!(journal(&world).as_deref(), Some("starting sshd-reload\n"));
+    let open = format!("{ENVIRONMENT_RELOADED}starting sshd-reload\n");
+    assert_eq!(journal(&world), Some(open));
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -1085,4 +1090,79 @@ fn a_removed_app_that_could_not_be_stopped_keeps_its_limit() {
 
     assert!(document.contains("could not stop user@"), "{document}");
     assert!(world.root.join(dropin_file("hearth")).exists());
+}
+
+/// What `systemctl list-units` prints of two user managers that run.
+const MANAGERS: &str = "user@1000.service loaded active running User Manager for UID 1000
+user@20001.service loaded active running User Manager for UID 20001
+";
+
+const LIST: &str =
+    "systemctl [list-units] [--plain] [--no-legend] [--state=active,reloading] [user@*.service]";
+const RELOAD: &str = "systemctl [reload] [user@1000.service] [user@20001.service]";
+
+/// An applied server with the environment file as drydock 0.9.0 left it, and two managers.
+fn with_the_old_environment_file() -> World {
+    let world = applied(&["alpha"]);
+    fs::rename(world.paths.environment_d(), world.paths.old_environment_d()).unwrap();
+    fs::write(world.standins.dir.join("managers"), MANAGERS).unwrap();
+    world.clear_calls();
+    world
+}
+
+#[test]
+fn the_environment_file_comes_after_the_one_that_stands_for_etc_environment() {
+    let world = applied(&["alpha"]);
+
+    let name = world.paths.environment_d();
+
+    assert!(name.file_name().unwrap() > "99-environment.conf");
+}
+
+#[test]
+fn a_server_with_the_old_environment_file_gets_the_new_one_and_its_managers_reload() {
+    let world = with_the_old_environment_file();
+
+    let plan = world.plan("users").unwrap();
+    let steps = world.apply("users").unwrap();
+
+    assert_eq!(plan, [tools_step()]);
+    assert_eq!(steps, [tools_step()]);
+    assert!(world.paths.environment_d().exists());
+    assert!(!world.paths.old_environment_d().exists());
+    assert_eq!(calls_of(&world, "systemctl"), [LIST, RELOAD]);
+    assert!(world.plan("users").unwrap().is_empty());
+}
+
+#[test]
+fn a_reload_that_failed_is_made_up_for_by_the_next_apply() {
+    for command in ["list-units", "reload"] {
+        let world = with_the_old_environment_file();
+        world.fail(&format!("systemctl-{command}"));
+
+        let first = world.apply("users").unwrap();
+        let next_plan = world.plan("users").unwrap();
+        let fail = format!("fail-systemctl-{command}");
+        fs::remove_file(world.standins.dir.join(fail)).unwrap();
+        world.clear_calls();
+        world.apply("users").unwrap();
+
+        let note = "could not reload the systemd of the users".to_owned();
+        assert_eq!(first, [tools_step(), note], "{command}");
+        assert_eq!(next_plan, [tools_step()], "{command}");
+        assert_eq!(calls_of(&world, "systemctl"), [LIST, RELOAD], "{command}");
+        assert!(world.plan("users").unwrap().is_empty(), "{command}");
+    }
+}
+
+#[test]
+fn a_new_commit_with_the_same_environment_file_reloads_no_manager() {
+    let world = applied(&["alpha"]);
+    fs::write(world.standins.dir.join("managers"), MANAGERS).unwrap();
+    world.commit(&"2".repeat(40));
+    world.clear_calls();
+
+    world.apply("users").unwrap();
+
+    assert_eq!(calls_of(&world, "systemctl"), [""; 0]);
 }

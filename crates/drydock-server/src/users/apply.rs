@@ -220,7 +220,7 @@ fn make(ctx: &Ctx, report: &mut Report) -> Result<()> {
     });
     for change in &list {
         match change {
-            Change::Tools => tools::install(ctx)?,
+            Change::Tools => tools::install(ctx, report)?,
             Change::Sshd => {
                 let journal = Journal::new(paths.journal());
                 journal.start("sshd-reload")?;

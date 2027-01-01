@@ -82,7 +82,10 @@ if [ "$1" = terminate-user ]; then
 fi
 "#;
 
-const SYSTEMCTL: &str = "[ -e \"$d/fail-systemctl-$1\" ] && exit 1\nexit 0\n";
+// `managers` beside the script holds what `list-units` prints: the user managers that run.
+const SYSTEMCTL: &str = "[ -e \"$d/fail-systemctl-$1\" ] && exit 1
+[ \"$1\" != list-units ] || [ ! -e \"$d/managers\" ] || cat \"$d/managers\"
+exit 0\n";
 
 // Whose the process is: root, unless a file `euid` beside the script says another id.
 const ID: &str = "[ -e \"$d/euid\" ] && cat \"$d/euid\" || echo 0\n";

@@ -706,6 +706,73 @@ case_stop_of_a_removed_app() {
 	alive "$beta" || fail "the other app's program was stopped"
 }
 
+# The account's PATH, as its user manager gives it to what it starts.
+user_path() {
+	# shellcheck disable=SC2016 # The variables are the inner shell's.
+	inside sh -c 'exec runuser -u "$1" -- env XDG_RUNTIME_DIR=/run/user/$(id -u "$1") systemctl --user show-environment' sh "$1" |
+		sed -n 's/^PATH=//p'
+}
+web_status() { as_app web systemctl --user show -p ExecMainStatus --value web.service; }
+web_status_is() { [ "$(web_status)" = "$1" ]; }
+podman_ran() { as_app web grep '^run ' "/run/user/$(inside id -u app-web)/podman-calls"; }
+plan_of() { pod exec -i "$box" "$tool" plan --stage /var/lib/drydock/stage <<<"{\"version\":1,\"apps\":$1,\"tunnel_token\":null,\"storage\":null}" | jq -c '[.steps[].step]'; }
+
+# The tools of drydock's profile on the PATH of a user unit, on a server that drydock 0.9.0 left.
+# The profile here holds a stand-in for podman, and Ubuntu has none.
+case_path() {
+	local account accounts="app-web admin drydock" apps profile=/nix/var/nix/profiles/drydock-app/bin
+	local manager_pid other_pid
+	local -A before
+	same "systemd's link to Ubuntu's own environment file" /etc/environment \
+		"$(inside readlink -f /usr/lib/environment.d/99-environment.conf)"
+	same "Ubuntu's file sets a whole PATH" 1 "$(inside grep -c '^PATH=.*/usr/bin' /etc/environment)"
+	inside mkdir -p /opt/tools/bin
+	pod exec -i "$box" tee /opt/tools/bin/podman >/dev/null <<'STANDIN'
+#!/bin/sh
+echo "$*" >>"$XDG_RUNTIME_DIR/podman-calls"
+[ "$1" != run ] || exec sleep infinity
+STANDIN
+	inside chmod 0755 /opt/tools/bin/podman
+	# Else an apply cannot reload it, and lists that again.
+	inside systemctl start ssh
+	apps="{$(entry web 18080)}"
+	apply "$apps"
+	inside systemctl start "user@$(inside id -u admin).service"
+	wait_for "the app's own systemd" 60 as_app web systemctl --user is-active default.target
+	# As 0.9.0 leaves it: the file under its old name, and managers that have read only that.
+	inside mv /etc/environment.d/99-zz-drydock.conf /etc/environment.d/10-drydock.conf
+	for account in $accounts; do
+		inside systemctl reload "user@$(inside id -u "$account").service"
+		before[$account]=$(user_path "$account")
+		[[ ${before[$account]} == *:/usr/bin:* && ${before[$account]} != *"$profile"* ]] ||
+			fail "the PATH of $account before the update" "${before[$account]}"
+	done
+
+	# The container's unit of docs/secrets.md, as it is written there.
+	awk '/^### A container$/ { here = 1 } here && /^```ini$/ { on = 1; next } on && /^```$/ { exit } on' \
+		"$here/../../../../docs/secrets.md" | pod exec -i "$box" tee /etc/systemd/user/web.service >/dev/null
+	inside grep -q '^ExecStart=/usr/bin/env podman run ' /etc/systemd/user/web.service || fail "the docs have another example"
+	printf '[Service]\nExecStart=/usr/bin/sleep infinity\n' | pod exec -i "$box" tee /etc/systemd/user/other.service >/dev/null
+	as_app web systemctl --user daemon-reload
+	as_app web systemctl --user start web.service other.service
+	wait_for "the unit that finds no podman" 30 web_status_is 127
+	manager_pid=$(inside systemctl show -p MainPID --value "$(manager web)")
+	other_pid=$(as_app web systemctl --user show -p MainPID --value other.service)
+
+	same "what the plan would change" '["tools"]' "$(plan_of "$apps")"
+	apply "$apps"
+	inside test ! -e /etc/environment.d/10-drydock.conf || fail "the old file is still there"
+	for account in $accounts; do
+		same "the PATH of $account" "$profile:${before[$account]}" "$(user_path "$account")"
+	done
+	# Nothing was started by hand: the unit's own next try finds it.
+	wait_for "podman from the unit" 60 podman_ran
+	same "the unit" active "$(as_app web systemctl --user is-active web.service)"
+	same "the app's user manager ran all along" "$manager_pid" "$(inside systemctl show -p MainPID --value "$(manager web)")"
+	same "what it ran goes on" "$other_pid" "$(as_app web systemctl --user show -p MainPID --value other.service)"
+	same "a second plan is empty" '[]' "$(plan_of "$apps")"
+}
+
 one() {
 	name=${1#case_}
 	box=$prefix-$name
