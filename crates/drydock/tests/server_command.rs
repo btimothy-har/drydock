@@ -21,7 +21,11 @@ use engine_rig::outputs::CREATING;
 use engine_rig::volume::holding_data;
 use engine_rig::{World, orchard, orchard_in, orchard_name, story};
 
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock update\n       drydock --version";
+const NEW: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]";
+const UPDATE: &str = "usage: drydock server update <name> [--dry-run] [--yes] [--json]";
+const RESTART: &str = "usage: drydock server restart <name> [--dry-run] [--yes] [--json]";
+const DESTROY: &str = "usage: drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]";
+const EVERY: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]";
 
 const PLAN: &str = "New server orchard (sgp, vc2-1c-2gb)\n\
     1. Vultr create server: orchard (add 2, change 0, destroy 0)\n\
@@ -109,15 +113,15 @@ fn a_plan_names_each_distinct_undo_sentence_once_in_the_order_its_rows_give_them
 #[test]
 fn a_mistake_in_the_command_line_is_a_usage_error() {
     let rows = [
-        ("", USAGE),
-        ("destroy", USAGE),
-        ("destroy orchard --region sgp", USAGE),
-        ("new", USAGE),
-        ("new orchard extra", USAGE),
-        ("new orchard --purge", USAGE),
-        ("new orchard --standard", USAGE),
-        ("destroy orchard --storage 40", USAGE),
-        ("destroy orchard --standard", USAGE),
+        ("", EVERY),
+        ("destroy", DESTROY),
+        ("destroy orchard --region sgp", DESTROY),
+        ("new", NEW),
+        ("new orchard extra", NEW),
+        ("new orchard --purge", NEW),
+        ("new orchard --standard", NEW),
+        ("destroy orchard --storage 40", DESTROY),
+        ("destroy orchard --standard", DESTROY),
         (
             "new orchard --storage pgdata --standard",
             "--standard is the kind of a new volume: give --storage its size in GB",
@@ -135,16 +139,16 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
             "vendor word \"SGP\" must be lowercase letters, digits and dashes",
         ),
         ("new orchard --base main", "unknown option --base"),
-        ("destroy orchard --profile desk", USAGE),
-        ("new orchard --region --profile desk", USAGE),
-        ("update", USAGE),
-        ("update orchard --purge", USAGE),
-        ("update orchard --size vc2-2c-4gb", USAGE),
-        ("update orchard --standard", USAGE),
-        ("update orchard --package jq", USAGE),
-        ("restart", USAGE),
-        ("restart orchard --purge", USAGE),
-        ("restart orchard --size vc2-2c-4gb", USAGE),
+        ("destroy orchard --profile desk", DESTROY),
+        ("new orchard --region --profile desk", NEW),
+        ("update", UPDATE),
+        ("update orchard --purge", UPDATE),
+        ("update orchard --size vc2-2c-4gb", UPDATE),
+        ("update orchard --standard", UPDATE),
+        ("update orchard --package jq", UPDATE),
+        ("restart", RESTART),
+        ("restart orchard --purge", RESTART),
+        ("restart orchard --size vc2-2c-4gb", RESTART),
     ];
     for (line, message) in rows {
         assert_eq!(

@@ -32,6 +32,16 @@ cargo build --release --manifest-path crates/drydock-server/Cargo.toml
 
 `dev/docs serve` shows the site on your machine, and `dev/docs build` makes it in `site/`, which any static server can serve. A page goes where its topic is, not where the feature that brought it was built, and has a line in `docs/SUMMARY.md`, which is the site's hierarchy. Write plain Markdown that GitHub shows well: relative links between the pages, no mdBook-only syntax, and a link to a file outside `docs/` as its full `https://github.com/btimothy-har/drydock/blob/main/` address. Every page's title carries the version in `crates/drydock/Cargo.toml`: "drydock after 0.11.0, unreleased", or "drydock 0.11.0" when the build is given `--release`. `--at <path>` names the path the site is served under, which only the 404 page needs. Each toolchain profile has a page, `docs/toolchain/profiles/<name>.md`, whose tables headed `Package` name what the profile brings, by its name in nixpkgs. `dev/check-profile-docs.sh` holds them to the profiles. mdBook and lychee are pinned in `dev/docs-tools.json`, each at least 5 days old.
 
+## The commands
+
+`COMMANDS` in `crates/drydock/src/commands/describe.rs` describes every command once: its name, what it does, usage, flags, an example, its page in the manual and the function that runs it. Help, the usage in an error, the nearest command to a mistyped one and the flags a parser takes come from there, so a new command starts with an entry. Help starts nothing and needs no first start, 1Password or network; keep `--help` looked for before a command gets its words.
+
+The flags and the commands in `docs/commands.md` are written from it too. A test fails when they differ; write the page with this, from `crates/drydock`:
+
+```sh
+DRYDOCK_WRITE_DOCS=1 cargo test --locked --test help
+```
+
 ## Checks
 
 CI runs the first three for each of `crates/drydock`, `crates/drydock-core` and `crates/drydock-server`. Run them from the crate's folder:

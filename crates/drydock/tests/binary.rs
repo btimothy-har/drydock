@@ -50,6 +50,18 @@ d=${0%/*}
 exec "$d/tofu-real" "$@"
 "#;
 
+// The variable that names each program, and its stand-in in the rig.
+const PROGRAMS: [(&str, &str); 8] = [
+    ("DRYDOCK_OP", "op"),
+    ("DRYDOCK_TOFU", "tofu"),
+    ("DRYDOCK_SSH", "ssh"),
+    ("DRYDOCK_SSH_AGENT", "ssh-agent"),
+    ("DRYDOCK_SSH_ADD", "ssh-add"),
+    ("DRYDOCK_CURL", "curl"),
+    ("DRYDOCK_NIX", "nix"),
+    ("DRYDOCK_ID", "id"),
+];
+
 const FIRST_CTRL_C: &str =
     "drydock: Ctrl-C: stopping after this step; drydock never cuts a step halfway\n";
 const SECOND_CTRL_C: &str =
@@ -110,16 +122,7 @@ impl Rig {
             .env_remove("XDG_CONFIG_HOME")
             .env("HOME", &self.dir)
             .env("XDG_STATE_HOME", self.dir.join("state"));
-        for (var, file) in [
-            ("DRYDOCK_OP", "op"),
-            ("DRYDOCK_TOFU", "tofu"),
-            ("DRYDOCK_SSH", "ssh"),
-            ("DRYDOCK_SSH_AGENT", "ssh-agent"),
-            ("DRYDOCK_SSH_ADD", "ssh-add"),
-            ("DRYDOCK_CURL", "curl"),
-            ("DRYDOCK_NIX", "nix"),
-            ("DRYDOCK_ID", "id"),
-        ] {
+        for (var, file) in PROGRAMS {
             command.env(var, self.dir.join(file));
         }
         let child = command
@@ -175,6 +178,50 @@ fn a_mistake_in_the_command_line_exits_2_before_1password_is_asked_anything() {
         assert_eq!((out.as_str(), code), ("", Some(2)), "{line}");
         assert!(err.starts_with(said), "{line}: {err}");
     }
+}
+
+#[test]
+fn help_is_printed_wherever_it_is_asked_for_and_nothing_is_started() {
+    // What standard output starts with.
+    let list = "drydock: your own cloud, private by default\n\nUsage:\n";
+    let destroy = "drydock server destroy: Remove a server\n\nUsage:\n";
+    let rows = [
+        ("help", list),
+        ("--help", list),
+        ("-h", list),
+        ("help server", "Commands of drydock server:\n"),
+        ("server -h", "Commands of drydock server:\n"),
+        ("help server destroy", destroy),
+        ("server destroy test1 --yes --help", destroy),
+        ("--help server destroy test1 --yes", destroy),
+        ("server --help destroy test1 --yes", destroy),
+        ("server destroy test1 --yes -- --help", destroy),
+        (
+            "server new test1 --yes --region --help",
+            "drydock server new: ",
+        ),
+        ("toolchain --local --yes -h", "drydock toolchain: "),
+        ("storage list --help", "drydock storage list: "),
+        ("update --help", "drydock update: "),
+        ("upgrade --help", "drydock update: "),
+        ("--version --help", "drydock --version: "),
+        ("help help", "drydock help: "),
+    ];
+    let rig = Rig::new();
+    // No first start, and any program that is started leaves a file behind.
+    fs::remove_file(rig.dir.join("item.operator")).unwrap();
+    for name in PROGRAMS.map(|(_, file)| file) {
+        rig.script(name, "#!/bin/sh\ntouch \"${0%/*}/started\"\nexit 1\n");
+    }
+
+    for (line, said) in rows {
+        let (out, err, code) = rig.drydock(line);
+
+        assert_eq!((err.as_str(), code), ("", Some(0)), "{line}");
+        assert!(out.starts_with(said), "{line}: {out}");
+        assert!(!rig.dir.join("started").exists(), "{line}");
+    }
+    assert!(!rig.dir.join("state").exists());
 }
 
 #[test]

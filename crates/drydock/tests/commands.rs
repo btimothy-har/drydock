@@ -1,54 +1,96 @@
-//! A command line either calls the screen or runs one plain command. A command and the screen
-//! answer with the error that names them and what they were given, so the result says who ran.
+//! A command line calls the screen, prints help or runs one command. The screen answers with an
+//! error that names it, and each line here ends before its command reads or starts anything.
 
-use drydock::commands::{Command, dispatch};
+use drydock::commands::dispatch;
 use drydock_core::error::{Error, Result};
-
-const TABLE: &[Command] = &[Command {
-    name: "server",
-    run: |args| Err(Error::failure(format!("server {}", args.join(" ")))),
-}];
 
 fn dispatched(line: &str) -> Result<()> {
     let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
-    dispatch(&words, TABLE, || Err(Error::failure("screen")))
+    dispatch(&words, || Err(Error::failure("screen")))
 }
 
 #[test]
-fn no_words_call_the_screen_and_no_command() {
+fn no_words_call_the_screen() {
     assert_eq!(dispatched(""), Err(Error::failure("screen")));
 }
 
 #[test]
-fn a_known_word_runs_its_command_with_the_rest_and_not_the_screen() {
-    for (line, ran) in [
-        ("server new orchard", "server new orchard"),
-        ("server", "server "),
-    ] {
-        assert_eq!(dispatched(line), Err(Error::failure(ran)), "{line}");
+fn an_unknown_command_names_the_nearest_one_and_where_the_commands_are_listed() {
+    let all = "drydock help lists every command.";
+    let server = "drydock help server lists its commands.";
+    let app = "drydock help app lists its commands.";
+    // (line, the words that name no command, the nearest, where to read on)
+    let rows = [
+        ("sever", "sever", Some("server"), server),
+        ("serve new orchard", "serve", Some("server"), server),
+        ("esrver", "esrver", Some("server"), server),
+        ("upgrde", "upgrde", Some("update"), all),
+        ("--versoin", "--versoin", Some("--version"), all),
+        ("frobnicate", "frobnicate", None, all),
+        ("--base", "--base", None, all),
+        ("app ad", "app ad", Some("app add"), app),
+        (
+            "app --port 80 adress orchard web",
+            "app adress",
+            Some("app address"),
+            app,
+        ),
+        ("app restart orchard", "app restart", None, app),
+        // What is near in another group is no command of this one.
+        ("app grow", "app grow", None, app),
+        ("help sever", "sever", Some("server"), server),
+        (
+            "server destory orchard --help",
+            "server destory",
+            Some("server destroy"),
+            server,
+        ),
+        ("\u{1b}[31mx", "?[31mx", None, all),
+    ];
+    for (line, named, near, more) in rows {
+        let hint = near.map_or(String::new(), |near| format!(". Did you mean \"{near}\"?"));
+        let said = format!("unknown command \"{named}\"{hint}\n{more}");
+
+        assert_eq!(dispatched(line), Err(Error::usage(said)), "{line:?}");
     }
 }
 
 #[test]
-fn an_unknown_word_is_a_usage_error_that_runs_nothing() {
-    for word in ["frobnicate", "serve", "servers", "--base"] {
-        let said = format!("unknown command \"{word}\"");
-
-        assert_eq!(dispatched(word), Err(Error::usage(said)));
-    }
-}
-
-#[test]
-fn an_error_reaches_the_caller_with_its_control_characters_replaced() {
-    // (line, the error it ends in): a command's own, and the usage error that names the word.
+fn a_mistake_in_a_command_keeps_its_words_and_names_the_help_of_that_command() {
     let rows = [
         (
-            "server new \u{1b}[31mor",
-            Error::failure("server new ?[31mor"),
+            "app address orchard web --nope",
+            "unknown option --nope\ndrydock app address --help says more.",
         ),
-        ("\u{1b}[31mx", Error::usage("unknown command \"?[31mx\"")),
+        (
+            "server restart",
+            "usage: drydock server restart <name> [--dry-run] [--yes] [--json]\n\
+             drydock server restart --help says more.",
+        ),
+        // What follows an unknown flag may be its value, so it is not taken for a command.
+        (
+            "storage --region sgp new data 50",
+            "unknown option --region\ndrydock storage new --help says more.",
+        ),
+        (
+            "server --domain example.com",
+            "unknown option --domain\ndrydock help server lists its commands.",
+        ),
+        (
+            "storage --nope",
+            "unknown option --nope\ndrydock help storage lists its commands.",
+        ),
+        (
+            "upgrade --nope",
+            "usage: drydock update\ndrydock update --help says more.",
+        ),
+        (
+            "update orchard",
+            "drydock update updates drydock on this Mac and takes no name. To update a server: drydock server update orchard\n\
+             drydock update --help says more.",
+        ),
     ];
     for (line, said) in rows {
-        assert_eq!(dispatched(line), Err(said), "{line:?}");
+        assert_eq!(dispatched(line), Err(Error::usage(said)), "{line}");
     }
 }

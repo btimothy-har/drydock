@@ -3,6 +3,8 @@
 
 pub mod app;
 pub mod ask;
+pub mod describe;
+pub mod help;
 pub mod interrupt;
 pub mod server;
 pub mod toolchain;
@@ -10,11 +12,12 @@ pub mod update;
 pub mod volume;
 
 use std::fmt::Display;
-use std::io::{IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner};
 
+use self::help::Named;
 use crate::engine::Engine;
 use crate::op::{Item, OpClient};
 use crate::operator;
@@ -22,49 +25,11 @@ use crate::remote::plain;
 use crate::store::OnePasswordStore;
 use crate::workdir::Workdir;
 
-pub struct Command {
-    pub name: &'static str,
-    pub run: fn(&[String]) -> Result<()>,
-}
-
 /// Writes a line to standard error. A standard error that cannot be written to loses the line:
 /// `eprintln!` would panic, and a panic in the signal thread must not end a run.
 pub fn say(line: impl Display) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
-
-/// The plain commands, by the word that names them.
-pub const COMMANDS: &[Command] = &[
-    Command {
-        name: "server",
-        run: server_command,
-    },
-    Command {
-        name: "app",
-        run: app_command,
-    },
-    Command {
-        name: "storage",
-        run: storage_command,
-    },
-    Command {
-        name: "toolchain",
-        run: toolchain_command,
-    },
-    Command {
-        name: "update",
-        run: update_command,
-    },
-    // The other word for it, which the docs and the help leave out.
-    Command {
-        name: "upgrade",
-        run: update_command,
-    },
-    Command {
-        name: "--version",
-        run: version,
-    },
-];
 
 fn version(_: &[String]) -> Result<()> {
     println!("drydock {}", env!("CARGO_PKG_VERSION"));
@@ -148,22 +113,46 @@ fn plan_and_run<A: server::Order>(
     )
 }
 
-/// No words call `screen`; the first word names a command, which gets the rest. A message that
-/// reaches a person is printed with its control characters replaced, whatever it came from.
-pub fn dispatch(
-    args: &[String],
-    commands: &[Command],
-    screen: impl FnOnce() -> Result<()>,
-) -> Result<()> {
+fn help_command(args: &[String]) -> Result<()> {
+    print_help(args)
+}
+
+// To standard output. A reader that has enough and closes it, such as `head`, is no failure.
+fn print_help(args: &[String]) -> Result<()> {
+    match writeln!(std::io::stdout(), "{}", help::text(args)?) {
+        Err(e) if e.kind() != ErrorKind::BrokenPipe => {
+            Err(Error::failure(format!("cannot write the output: {e}")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// No words call `screen`; a line that asks for help anywhere gets it, and nothing else of it is
+/// done; else its first words name a command of `COMMANDS`. A message that reaches a person is
+/// printed with its control characters replaced, whatever it came from.
+pub fn dispatch(args: &[String], screen: impl FnOnce() -> Result<()>) -> Result<()> {
     let result = match args.split_first() {
         None => screen(),
-        Some((word, rest)) => match commands.iter().find(|c| c.name == word) {
-            Some(command) => (command.run)(rest),
-            None => Err(Error::usage(format!("unknown command \"{word}\""))),
+        Some(_) if help::is_asked(args) => print_help(args),
+        Some((word, rest)) => match help::named(word, rest) {
+            Named::Unknown(words, group) => Err(help::unknown(&words, group)),
+            named @ (Named::Command(command) | Named::Group(command)) => {
+                (command.run)(rest).map_err(|e| told_where_to_read(e, &named))
+            }
         },
     };
     result.map_err(|e| Error {
         message: plain(&e.message),
         ..e
     })
+}
+
+// A mistake in the command line names the help of its command.
+fn told_where_to_read(error: Error, named: &Named) -> Error {
+    // `help` says itself where to read more.
+    let of_help = matches!(named, Named::Command(command) if command.name == "help");
+    if of_help || error.code != Error::usage("").code {
+        return error;
+    }
+    Error::usage(format!("{}\n{}", error.message, help::pointer(named)))
 }

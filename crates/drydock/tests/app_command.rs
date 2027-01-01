@@ -19,8 +19,6 @@ use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
 use drydock_core::error::Error;
 use engine_rig::orchard_name;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--service <service> [--port <port>]] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> --service <service> --remove [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
-
 const NO_ADDRESS: &str = "service ui needs an address: give --private, --public <domain> or both, or take the service away with --remove";
 
 fn words(line: &str) -> Vec<String> {
@@ -44,42 +42,96 @@ fn run(apps: &Apps, line: &str) -> (String, Result<(), Error>) {
 #[test]
 fn a_mistake_in_the_command_line_is_a_usage_error() {
     let rows = [
-        ("", USAGE),
-        ("list orchard tally", USAGE),
-        ("add orchard", USAGE),
-        ("add orchard tally extra", USAGE),
-        ("remove orchard tally --port 18080", USAGE),
-        ("remove orchard tally --private", USAGE),
-        ("remove orchard tally --public example.test", USAGE),
-        ("add orchard tally --purge", USAGE),
-        ("address orchard tally", USAGE),
-        ("address orchard tally --private --port 18080", USAGE),
-        ("address orchard tally --private --purge", USAGE),
-        ("address orchard web --remove", USAGE),
-        ("address orchard web --service ui --remove --private", USAGE),
+        ("", "usage: drydock app add <server> <app>"),
+        (
+            "list orchard tally",
+            "usage: drydock app add <server> <app>",
+        ),
+        ("add orchard", "usage: drydock app add <server> <app>"),
+        (
+            "add orchard tally extra",
+            "usage: drydock app add <server> <app>",
+        ),
+        (
+            "remove orchard tally --port 18080",
+            "usage: drydock app remove <server> <app>",
+        ),
+        (
+            "remove orchard tally --private",
+            "usage: drydock app remove <server> <app>",
+        ),
+        (
+            "remove orchard tally --public example.test",
+            "usage: drydock app remove <server> <app>",
+        ),
+        (
+            "add orchard tally --purge",
+            "usage: drydock app add <server> <app>",
+        ),
+        (
+            "address orchard tally",
+            "usage: drydock app address <server> <app>",
+        ),
+        (
+            "address orchard tally --private --port 18080",
+            "usage: drydock app address <server> <app>",
+        ),
+        (
+            "address orchard tally --private --purge",
+            "usage: drydock app address <server> <app>",
+        ),
+        (
+            "address orchard web --remove",
+            "usage: drydock app address <server> <app>",
+        ),
+        (
+            "address orchard web --service ui --remove --private",
+            "usage: drydock app address <server> <app>",
+        ),
         (
             "address orchard web --service ui --remove --port 18081",
-            USAGE,
+            "usage: drydock app address <server> <app>",
         ),
-        ("add orchard web --service ui --private", USAGE),
-        ("remove orchard web --service ui", USAGE),
-        ("remove orchard web --remove", USAGE),
+        (
+            "add orchard web --service ui --private",
+            "usage: drydock app add <server> <app>",
+        ),
+        (
+            "remove orchard web --service ui",
+            "usage: drydock app remove <server> <app>",
+        ),
+        (
+            "remove orchard web --remove",
+            "usage: drydock app remove <server> <app>",
+        ),
         ("address orchard web --service ui --port 18081", NO_ADDRESS),
         ("address orchard web --service ui", NO_ADDRESS),
         (
             "address orchard web --service Ui --private",
             "service \"Ui\" must match",
         ),
-        ("secrets orchard", USAGE),
-        ("secrets orchard tally --purge", USAGE),
-        ("secrets orchard tally --port 18080", USAGE),
+        (
+            "secrets orchard",
+            "usage: drydock app secrets <server> <app>",
+        ),
+        (
+            "secrets orchard tally --purge",
+            "usage: drydock app secrets <server> <app>",
+        ),
+        (
+            "secrets orchard tally --port 18080",
+            "usage: drydock app secrets <server> <app>",
+        ),
         ("secrets orchard tally --token x", "unknown option --token"),
         ("add orchard tally --port 0", "port 0 must be"),
         ("add orchard tally --port 70000", "port 70000 must be"),
         ("add orchard tally --port x", "--port must be a number"),
         ("add Orchard tally", "server name \"Orchard\" must match"),
         ("add orchard Tally", "app name \"Tally\" must match"),
-        ("add orchard tally --private tally", USAGE),
+        (
+            "add orchard tally --private tally",
+            "usage: drydock app add <server> <app>",
+        ),
         (
             "add orchard tally --public Example",
             "hostname \"tally.Example\" must be",
