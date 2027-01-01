@@ -12,12 +12,14 @@ on:
       - crates/**
       - server/**
       - recipe/server/pins.json
+      - docs/secrets.md
       - .github/workflows/container.yml
   pull_request:
     paths:
       - crates/**
       - server/**
       - recipe/server/pins.json
+      - docs/secrets.md
       - .github/workflows/container.yml
   workflow_dispatch:
 
@@ -102,6 +104,13 @@ jobs:
       # Real ext4 disks, rsync, mount, systemd and rootless podman. As root, for the loop devices.
       - name: Move /data to another volume, cut off before every program it starts
         run: sudo crates/drydock-server/tests/container/move.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
+      # The compose file and unit of docs/secrets.md, with the apps' own podman and podman-compose.
+      # The runner's AppArmor keeps an account from making a user namespace; a server's has
+      # drydock's profile for podman.
+      - name: Run the compose unit of the guide under systemd
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo crates/drydock-server/tests/container/compose.sh /tmp/drydock-app /tmp/drydock-containers
       # The script a server runs to fetch its program, on the real store: only `curl` is a
       # stand-in, copying the file the URL names, because a runner has no release to download.
       # The right hash leaves a `result` in the store; another hash is refused and leaves none.
