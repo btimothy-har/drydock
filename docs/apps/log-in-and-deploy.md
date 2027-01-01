@@ -7,6 +7,7 @@ ssh app-web@test1
 This opens the account of the app `web` on the server `test1`. Put your program or compose file there, and [set it up to run](run.md). To copy files:
 
 ```sh
+ssh app-web@test1 mkdir -p web
 scp compose.yaml app-web@test1:web/
 ```
 
