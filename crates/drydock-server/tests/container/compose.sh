@@ -78,7 +78,7 @@ account() {
 # given seconds for its end, and ends with an error when it is told to.
 images() {
 	local name seconds
-	mkdir -p /tmp/root/bin
+	mkdir -p /tmp/root/bin /tmp/root/tmp
 	cp /bin/busybox /tmp/root/bin/
 	for name in sh sleep date rm touch mkdir; do ln -sf busybox "/tmp/root/bin/$name"; done
 	cat >/tmp/root/bin/app <<'APP'
