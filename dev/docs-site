@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# The manual for every version as one site, which .github/workflows/deploy-docs.yml delivers.
+#
+#   dev/docs-site <folder>    the folder is made, and must not be there yet
+#
+#   /<version>/   each published release whose tag holds dev/docs, built by its tag's own dev/docs
+#   /latest/      the newest of them
+#   /next/        the commit that is checked out
+#   /versions/    the list of them, which every page links to in its header
+#
+# What `/` leads to is for the web server (dev/docs-server/nginx.conf). Everything is made from the
+# repository each time. Needs the repository's tags, and gh for the list of releases: the tag of a
+# draft is there before its release is.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+die() {
+	echo "dev/docs-site: $*" >&2
+	exit 1
+}
+
+[ $# -eq 1 ] || die "usage: dev/docs-site <folder>"
+[ ! -e "$1" ] || die "$1 is there already"
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$root"
+
+# add <folder of the site> <commit> [--release]: builds the commit's manual for that folder.
+add() {
+	local name=$1 commit=$2 tree=$work/$1 page
+	shift 2
+	echo "building /$name/"
+	mkdir "$tree"
+	git archive "$commit" | tar -x -C "$tree"
+	"$tree/dev/docs" build "$@" --at "/$name/" >"$work/log" 2>&1 || {
+		cat "$work/log" >&2
+		die "/$name/ could not be built"
+	}
+	mv "$tree/site" "$out/$name"
+	# A released tag can't change and knows no later version, so the link is put into the finished
+	# pages. toc.html is only the sidebar, which the pages show in themselves.
+	while IFS= read -r page; do
+		perl -pi -e 's|<div class="right-buttons">|$&<a href="/versions/" title="Other versions of this manual">Versions</a>|' "$page"
+		grep -qF 'href="/versions/"' "$page" || die "/$name/${page#"$out/$name/"} has no header for the link to the versions"
+	done < <(find "$out/$name" -name '*.html' ! -name toc.html)
+}
+
+releases=$(gh api --paginate 'repos/{owner}/{repo}/releases' \
+	--jq '.[] | select((.draft or .prerelease) | not) | .tag_name') || die "could not read the releases"
+versions=()
+while IFS= read -r tag; do
+	[ -n "$tag" ] || continue
+	git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null || die "the tag $tag is not in this clone"
+	# The releases before the docs site have no dev/docs.
+	git cat-file -e "refs/tags/$tag:dev/docs" 2>/dev/null || continue
+	versions+=("${tag#v}")
+done < <(sort -rV <<<"$releases")
+[ ${#versions[@]} -gt 0 ] || die "no published release has a manual"
+
+# A list that came back short must not take a version off the site. Only a release newer than all
+# the published ones can still be a draft.
+while IFS= read -r tag; do
+	version=${tag#v}
+	[[ " ${versions[*]} " != *" $version "* ]] || continue
+	git cat-file -e "refs/tags/$tag:dev/docs" 2>/dev/null || continue
+	[ "$(printf '%s\n' "$version" "${versions[0]}" | sort -V | tail -n 1)" = "$version" ] ||
+		die "$tag has a manual but is not among the published releases, and newer ones are"
+	echo "leaving out $tag: it is not published"
+done < <(git tag --list 'v[0-9]*')
+
+add next HEAD
+add latest "refs/tags/v${versions[0]}" --release
+for version in "${versions[@]}"; do add "$version" "refs/tags/v$version" --release; done
+
+mkdir "$out/versions"
+{
+	cat <<-'HTML'
+		<!DOCTYPE html>
+		<html lang="en">
+		<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>drydock: versions of the manual</title>
+		<style>:root { color-scheme: light dark } body { font: 1rem/1.6 sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem }</style>
+		</head>
+		<body>
+		<h1>Versions of the manual</h1>
+		<ul>
+	HTML
+	echo "<li><a href=\"/latest/\">latest</a>: the newest release, ${versions[0]}</li>"
+	echo "<li><a href=\"/next/\">next</a>: not released yet</li>"
+	for version in "${versions[@]}"; do echo "<li><a href=\"/$version/\">$version</a></li>"; done
+	printf '</ul>\n</body>\n</html>\n'
+} >"$out/versions/index.html"

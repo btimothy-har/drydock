@@ -1,0 +1,15 @@
+# The unit dev/docs-server/apply.sh installs, with the app's port in place of @PORT@.
+[Unit]
+Description=drydock's manual
+StartLimitIntervalSec=0
+
+[Service]
+# nginx 1.30-alpine, pushed 2026-12-14. Take a version that is at least 5 days old.
+ExecStart=/usr/bin/env podman run --rm --replace --name manual --read-only --tmpfs /var/cache/nginx -p 127.0.0.1:@PORT@:8080 -v %h/manual:/srv/manual:ro docker.io/library/nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce nginx -c /srv/manual/nginx.conf
+ExecStop=/usr/bin/env podman stop manual
+Restart=on-failure
+RestartSec=10
+KillMode=process
+
+[Install]
+WantedBy=default.target

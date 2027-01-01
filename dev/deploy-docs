@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Delivers the manual to the app that serves it, from a GitHub runner. .github/workflows/
+# deploy-docs.yml runs it.
+#
+#   dev/deploy-docs <folder>    the site, as dev/docs-site makes it
+#
+# It joins the tailnet, copies the site and dev/docs-server/ beside what is there, and has the
+# server switch to it (dev/docs-server/apply.sh). Cut off anywhere, the server keeps what it has or
+# the next run mends it. It takes these from the environment:
+#
+#   SSH_HOST, SSH_USER    the server, and the app's account on it
+#   SSH_PRIVATE_KEY       the app's login key
+#   DOCS_SITE_PORT        the port drydock gave the app
+#   TS_OAUTH_SECRET       of a Tailscale OAuth client that may make keys for TS_TAG
+#   TS_TAG                the tag the runner gets in the tailnet
+#
+# The log of a public repository is public, and GitHub hides a secret only where it is written just
+# as it is stored. So nothing that ssh, Tailscale or the server prints is shown: this script says in
+# its own words what failed.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+
+die() {
+	echo "dev/deploy-docs: $*" >&2
+	exit 1
+}
+
+[ $# -eq 1 ] || die "usage: dev/deploy-docs <folder>"
+site=$1
+for page in latest/index.html latest/404.html next/index.html versions/index.html; do
+	[ -f "$site/$page" ] || die "the site has no $page"
+done
+
+missing=
+for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY DOCS_SITE_PORT TS_OAUTH_SECRET TS_TAG; do
+	# No program started from here is given them.
+	export -n "${name?}"
+	[ -n "${!name:-}" ] || missing="$missing $name"
+done
+[ -z "$missing" ] || die "the environment has no value for:$missing"
+
+# matches <name> <pattern>: takes line ends and spaces off the value's ends, and looks at its form.
+matches() {
+	local value=${!1//$'\r'/}
+	value=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<<"$value")
+	[[ $value =~ $2 ]] || die "the value of $1 does not look like one"
+	printf -v "$1" %s "$value"
+}
+matches SSH_HOST '^[A-Za-z0-9]([A-Za-z0-9.:-]*[A-Za-z0-9])?$'
+matches SSH_USER '^[a-z_][a-z0-9_-]*$'
+matches DOCS_SITE_PORT '^[1-9][0-9]{3,4}$'
+[ "$DOCS_SITE_PORT" -ge 1024 ] && [ "$DOCS_SITE_PORT" -le 65535 ] || die "DOCS_SITE_PORT is not from 1024 to 65535"
+matches TS_OAUTH_SECRET '^[A-Za-z0-9_-]+$'
+matches TS_TAG '^tag:[A-Za-z0-9-]+$'
+
+work=$(mktemp -d)
+# What the programs print. Nothing of it is ever shown.
+log=$work/log
+joining=
+finish() {
+	local status=$?
+	[ -z "${SSH_AGENT_PID:-}" ] || ssh-agent -k >/dev/null 2>&1 || true
+	if [ -n "$joining" ]; then
+		# shellcheck disable=SC2024 # The log is this account's own.
+		sudo tailscale logout >>"$log" 2>&1 ||
+			echo "the runner could not log out of the tailnet: Tailscale removes it by itself, as an ephemeral machine" >&2
+	fi
+	rm -rf "$work"
+	exit "$status"
+}
+trap finish EXIT
+
+# From Tailscale's apt repository, which is signed, as a server gets it.
+install_tailscale() {
+	local version codename repository=https://pkgs.tailscale.com/stable/ubuntu
+	version=$(jq -er '.[] | select(.name == "tailscale_package") | .version' "$here/../recipe/server/pins.json") || return
+	# shellcheck source=/dev/null
+	codename=$(. /etc/os-release && echo "${VERSION_CODENAME:-}") || return
+	curl -fsSL -o "$work/keyring" "$repository/$codename.noarmor.gpg" &&
+		curl -fsSL -o "$work/list" "$repository/$codename.tailscale-keyring.list" &&
+		sudo install -D -m 0644 "$work/keyring" /usr/share/keyrings/tailscale-archive-keyring.gpg &&
+		sudo install -D -m 0644 "$work/list" /etc/apt/sources.list.d/tailscale.list &&
+		sudo apt-get -o DPkg::Lock::Timeout=120 update &&
+		sudo apt-get -o DPkg::Lock::Timeout=120 install -y "tailscale=$version"
+}
+
+# ASSUMPTION, from Tailscale's documentation and not seen on a real tailnet: `tailscale up` takes an
+# OAuth client's secret as its key, with these two parameters, when it is given a tag of the client.
+# The client's id isn't needed. If this is wrong, the run stops with the message below.
+join() {
+	(umask 077 && printf '%s?ephemeral=true&preauthorized=true' "$TS_OAUTH_SECRET" >"$work/key")
+	joining=yes
+	sudo tailscale up --auth-key="file:$work/key" --advertise-tags="$TS_TAG" --hostname=deploy-docs --timeout=120s || return
+	rm -f "$work/key"
+}
+
+# find_server: the address of SSH_HOST in the tailnet. `tailscale ip` takes a name or an address, and
+# fails for one that no machine of the tailnet has.
+#
+# ASSUMPTION, from Tailscale's source and not seen on a real tailnet: it finds the server when the
+# policy lets the runner's tag reach it. If this is wrong, the run stops with "no machine of the
+# tailnet".
+# shellcheck disable=SC2024 # Both files are this account's own.
+find_server() { sudo tailscale ip -1 "$SSH_HOST" >"$work/address" 2>>"$log"; }
+
+# ssh_to <command> [<file for its input>]: ends as ssh does, with what it printed in $said.
+said=$work/said
+ssh_to() {
+	local status=0
+	ssh -F "$work/config" server "$1" <"${2:-/dev/null}" >"$said" 2>&1 || status=$?
+	cat "$said" >>"$log"
+	return "$status"
+}
+
+# ssh_failed <status of ssh> <what it was for>
+ssh_failed() {
+	# ssh itself ends with 255, and a command on the server with its own status.
+	if [ "$1" != 255 ]; then
+		die "$2 failed on the server"
+	elif grep -q 'Permission denied' "$said"; then
+		die "$2 failed: the server refused SSH_USER with SSH_PRIVATE_KEY"
+	else
+		die "$2 failed: no connection to SSH_HOST, or it was lost. Does the tailnet's policy let $TS_TAG reach its port 22?"
+	fi
+}
+
+# The files of this deploy, packed before anything is asked of the server. gzip notices a copy that
+# was cut short, which tar alone may not.
+mkdir -m 755 "$work/deploy"
+cp -R "$site" "$work/deploy/site"
+cp "$here"/docs-server/* "$work/deploy/"
+tar -czf "$work/deploy.tgz" -C "$work/deploy" .
+
+eval "$(ssh-agent -s)" >/dev/null
+# ssh wants a line end after the key, and no CR.
+printf '%s\n' "${SSH_PRIVATE_KEY//$'\r'/}" | ssh-add - >>"$log" 2>&1 ||
+	die "SSH_PRIVATE_KEY is not a private key without a passphrase"
+# No host key is checked, unlike what docs/apps/log-in-and-deploy.md tells others. The connection
+# goes to a machine of the tailnet and nowhere else, and Tailscale vouches for which one that is.
+# Another machine could reuse nothing of a login with a key, and what is sent is public.
+#
+# `tailscale nc` alone isn't enough: it also connects to an address outside the tailnet, when the
+# name leads to one. So it gets the address that find_server took from the tailnet.
+cat >"$work/config" <<CONFIG
+Host server
+	User $SSH_USER
+	ProxyCommand sudo tailscale nc \$(cat $work/address) 22
+	StrictHostKeyChecking no
+	UserKnownHostsFile /dev/null
+	GlobalKnownHostsFile /dev/null
+	BatchMode yes
+	ClearAllForwardings yes
+	ConnectTimeout 10
+	ServerAliveInterval 10
+	ServerAliveCountMax 3
+CONFIG
+
+echo "joining the tailnet"
+install_tailscale >>"$log" 2>&1 || die "Tailscale could not be installed"
+join >>"$log" 2>&1 || die "Tailscale did not join: is TS_OAUTH_SECRET right, may its client make auth keys, and is $TS_TAG one of its tags?"
+
+# The way to the server may take a moment after the runner joined.
+until=$((SECONDS + ${DEPLOY_DOCS_WAIT:-60}))
+until find_server; do
+	[ "$SECONDS" -lt "$until" ] || die "SSH_HOST is no machine of the tailnet that $TS_TAG can see"
+	sleep 2
+done
+while :; do
+	status=0
+	ssh_to true || status=$?
+	[ "$status" != 0 ] || break
+	if [ "$status" != 255 ] || [ "$SECONDS" -ge "$until" ] ||
+		grep -q 'Permission denied' "$said"; then
+		ssh_failed "$status" "logging in"
+	fi
+	sleep 2
+done
+
+name=$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+echo "copying the site"
+ssh_to "umask 022 && mkdir -p manual/deploys && mkdir manual/deploys/$name && tar -xzf - -C manual/deploys/$name" "$work/deploy.tgz" ||
+	ssh_failed $? "copying the site"
+
+echo "switching to it"
+status=0
+ssh_to "bash manual/deploys/$name/apply.sh $DOCS_SITE_PORT" || status=$?
+case $status in
+0) echo "the new site is served" ;;
+20) die "nginx refuses dev/docs-server/nginx.conf, or its image could not be fetched: the old site stays. The app's ~/manual/deploy.log says more" ;;
+21) die "the web server's unit could not be started. The app's ~/manual/deploy.log says more" ;;
+22) die "the new site is in place, but nothing answers with it at DOCS_SITE_PORT. On the server, see the app's ~/manual/deploy.log and: journalctl --user -u manual" ;;
+*) ssh_failed "$status" "switching to the new site" ;;
+esac
