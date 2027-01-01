@@ -2,7 +2,7 @@
 
 ## 1Password
 
-1. Install the app and its command-line client, and sign in. To give apps [secrets](../secrets.md), the client must be 2.43.0 or newer.
+1. Install the app and its command-line client, and sign in. To give apps secrets, the client must be [new enough](../secrets.md#what-you-need).
 2. Make the vault. Name it `drydock`, or set `DRYDOCK_VAULT` to another name.
 
 You don't need to run `op signin` yourself. When `op` says that nobody is signed in, drydock runs it and then goes on where it was, on the screen and in a command:

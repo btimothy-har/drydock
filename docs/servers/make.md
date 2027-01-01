@@ -24,7 +24,7 @@ drydock server new test1 --storage 50 --standard # the same, of the standard kin
 drydock server new test1 --storage data          # the free volume called data
 ```
 
-A new volume is made in your default region (the one in your `settings` item), so the server has to be in that region too. drydock attaches the volume once the server is installed, and the server mounts it at `/data`. It stops without changing anything if no volume has that name, if the volume is in another region than the server, or if you ask for a size and kind that don't match a volume that already exists. More in [storage](../storage/volumes.md).
+drydock attaches the volume once the server is installed. It stops without changing anything if no volume has that name, if the volume is in another region than the server, or if you ask for a size and kind that don't match a volume that already exists. More in [storage](../storage/volumes.md).
 
 ## The server program
 

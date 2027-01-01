@@ -3,10 +3,10 @@
 drydock makes an app's account and addresses, and puts nothing in the account to run. This is what it expects of what you run there.
 
 1. **The app starts itself,** from an enabled systemd user unit of its own account, with any name. Without one it stays down after the server restarts or its data [moves to another volume](storage/move.md). `podman` and `podman-compose` are on the unit's `PATH`.
-2. **drydock never calls that unit,** or a container. It stops the account's systemd manager, and starts it again, and the units go with it. It also stops it when it removes the app or destroys the server.
-3. **The app has [up to 5 minutes to stop](#how-long-the-app-has-to-end).**
-4. **Secrets,** if the app has any, are in `/run/drydock/secrets/app-<app>/secrets.env`. The file can appear after the app first tries to start, so the unit keeps trying until it is there. It can't order itself after `drydock-secrets.service`, which writes the file: that unit belongs to another account.
-5. **When secrets change,** drydock [updates the file](secrets/change.md) and restarts nothing.
+2. **drydock never calls that unit,** or a container. It stops the account's systemd manager, and starts it again, and the units go with it.
+3. **The app has [a limited time to stop](#how-long-the-app-has-to-end).**
+4. **Secrets,** if the app has any, are in [a file of its own](secrets.md). The file can appear after the app first tries to start, so the unit keeps trying until it is there. It can't order itself after `drydock-secrets.service`, which writes the file: that unit belongs to another account.
+5. **When secrets change,** the app [has to be restarted](secrets/change.md).
 6. **Data that has to last goes in `/data/<app>`,** on a server with a [volume](storage/volumes.md). It moves with the volume.
 
 ## How long the app has to end

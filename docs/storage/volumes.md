@@ -6,7 +6,7 @@ To give a server a volume as you make it, use [`server new --storage`](../server
 - **`attach`** puts the volume on a server and mounts it at `/data`. If the disk is empty, drydock formats it first. If it holds data, drydock mounts it as it is, and never formats over data.
 - **`grow`** makes the volume bigger. If it's attached, the server's filesystem grows in the same run.
 - **`move`** moves everything on a server's volume to another one, which takes its place. See [moving a server's data](move.md).
-- **`destroy`** deletes the volume and its data. It asks you to type the volume's name, and `--yes` doesn't answer that. It stops if the volume is still on a server.
+- **`destroy`** deletes the volume and its data. It asks you to type the volume's name, and `--yes` doesn't answer that, so it needs a terminal. It stops if the volume is still on a server.
 - **`list`** shows each volume and the server it's on, read from 1Password only. It takes no flags:
 
   ```
@@ -17,5 +17,5 @@ To give a server a volume as you make it, use [`server new --storage`](../server
 Limits:
 
 - A volume is on one server at a time, and a server holds one volume.
-- A volume and its server must be in the same region. A new volume is made in your default region.
+- A volume and its server must be in the same region. A new volume is made in your default region (the one in your `settings` item), so the server has to be in that region too.
 - A volume only grows, by at least 5 GB at a time, and its kind can't change. For a smaller one or another kind, make a new volume and move the data to it.

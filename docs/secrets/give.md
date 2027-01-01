@@ -9,7 +9,7 @@ You do this once per app. The app must be on the server already ([`drydock app a
 5. Back on the app's page, press `t`, paste the token and press Enter. drydock shows dots and a count of characters, never the token.
 6. drydock shows its plan. Press `y`. The server gets the token and reads the secrets, and the page lists their names.
 
-The token can only be given on this page. No command takes it. drydock keeps it in its vault, in the item `service account <server> <app>`.
+The token can only be given on this page. No command takes it. drydock keeps it [in its vault](../reference/data.md).
 
 If you stop halfway, open the page again. It shows what is still missing.
 

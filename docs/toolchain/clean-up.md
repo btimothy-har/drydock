@@ -10,7 +10,7 @@ Each time drydock installs or changes a toolchain, it keeps the current version,
 
 On your Mac, `base` cleans the Nix store every Sunday at 04:30, or when the Mac next wakes if it was asleep then. A Mac that was shut down waits for the next Sunday.
 
-It first applies the 30-day rule above to your own Nix profile as well as to Home Manager's versions: each switch adds a version to both, and each keeps nearly all the other's files. The current version always stays, and so does the one before it for 30 days from the switch. If you installed something with `nix profile` yourself, its old versions follow the same rule; what is installed now stays. The system's own profile is never touched.
+It first applies the 30-day rule above to your own Nix profile as well as to Home Manager's versions: each switch adds a version to both, and each keeps nearly all the other's files. If you installed something with `nix profile` yourself, its old versions follow the same rule; what is installed now stays. The system's own profile is never touched.
 
 Then it runs Nix's `nix-collect-garbage`, which deletes what nothing uses: what `nix build`, `nix run` and `nix develop` fetched or built, and the build recipes Nix writes each time it works out a toolchain. What a `result` link points to stays, and so does what a running build uses, what a program has open, and the tools of an open `nix develop`.
 
