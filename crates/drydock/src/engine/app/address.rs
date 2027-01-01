@@ -49,8 +49,8 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
     Ok(())
 }
 
-// The record still names the host of another app whose switch to private was cut short, or whose
-// add was, and a plan over all apps would make it. Whether that host goes on the Internet is for
+// The record still names the host of another app whose switch to private or remove was cut short,
+// or whose add was, and a plan over all apps would make it. Whether that host goes on the Internet is for
 // the action on its own app, so the plan is made again without it: of what it is to change, all
 // but the records of those hosts, and but a new tunnel when it would serve no other. A tunnel
 // that is there may go on routing them, which reaches nobody without the record (see the
@@ -68,7 +68,7 @@ fn leave_others_down(
         .filter_map(|(app, held)| Some((app, held.public.as_ref()?)))
         .filter(|(_, host)| made.contains(&host.as_str()))
         .map(|(app, host)| {
-            let said = format!("{host} of app {app} is down and stays so: if a change of {app}'s addresses was cut off, run that change again; to have the host, run the add of {app} again.");
+            let said = format!("{host} of app {app} is down and stays so: if a change of {app}'s addresses or its remove was cut off, run that again; to have the host, run the add of {app} again.");
             (said, record_addr(host))
         })
         .unzip();

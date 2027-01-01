@@ -216,7 +216,7 @@ fn no_action_on_another_app_puts_a_host_back_that_a_cut_switch_took_down() {
             let serves = !apps.hosts_up().is_empty();
             assert_eq!(apps.has_a_tunnel(), serves, "{case}: a tunnel for nobody");
             let note = went.plan.steps.last().unwrap().footnote.as_deref().unwrap();
-            let said = "web.example.test of app web is down and stays so: if a change of web's addresses was cut off, run that change again; to have the host, run the add of web again.";
+            let said = "web.example.test of app web is down and stays so: if a change of web's addresses or its remove was cut off, run that again; to have the host, run the add of web again.";
             assert!(note.ends_with(said), "{case}: {note}");
             assert_eq!(
                 apps.add(&switch_web(PRIVATE)).ending(),

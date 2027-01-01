@@ -26,14 +26,16 @@ pub(super) struct Built {
     pub(super) plan: Plan,
     // Whether the first row makes the login key pair.
     pub(super) makes_key: bool,
-    // The row of a switch's host that goes down before the connector stops, when that has a row.
+    // The DNS records that an apply of their own deletes first of all (see switch.rs).
+    pub(super) goes_first: Vec<String>,
+    // The row of that apply, when the connector's stop comes between it and the rest.
     pub(super) host_down: Option<usize>,
-    // The row that stops the tunnel connector, which a remove of the last public app takes first.
+    // The row that stops the tunnel connector, once the last public app's host is down.
     pub(super) connector: Option<usize>,
     // The plan's row of the server's call, which stands for all of the server's own steps (they
     // are told when it is done); empty when the server has nothing to do.
     pub(super) server_rows: Range<usize>,
-    // The rows OpenTofu's one apply does.
+    // The rows OpenTofu's apply does; the DNS records too when `host_down` is no row.
     pub(super) apply: Range<usize>,
     // The row that waits for the Service to answer, for a private name.
     pub(super) wait: Option<usize>,
@@ -199,8 +201,9 @@ fn server_row(job: &Job, held: bool, planned: &Planned, tunnel_to_come: bool) ->
     Some(step(Account::Server, verb, format!("app: {}", job.app)))
 }
 
-// The plan's rows, in the order the run takes them: the key pair, the tunnel connector's stop, the
-// addresses OpenTofu's apply changes, the server's, the wait for the Service,
+// The plan's rows, in the order the run takes them: the key pair, the host that goes down
+// alone and the tunnel connector's stop, the addresses OpenTofu's apply changes, the server's, the
+// wait for the Service,
 // the purge's, the key item's removal, the record's. A purge writes the record before it deletes
 // the two items and tells the record's row last (see remove.rs).
 pub(super) fn app_plan(
@@ -282,6 +285,7 @@ pub(super) fn app_plan(
             steps,
         },
         makes_key,
+        goes_first: Vec::new(),
         host_down,
         connector,
         server_rows,
