@@ -1,6 +1,10 @@
 # A server
 
-A new server gets its toolchain as you [make it](../servers/make.md), where you can give it more profiles and packages.
+Every new server gets a toolchain with `base` and `private`. Give it more profiles when you make it:
+
+```sh
+drydock server new test1 --profile development --profile desk --package sqlite
+```
 
 Change them with `p` on the server's page of the screen, or with the command below. Without a list, it brings the server's toolchain to the newest pinned versions and leaves the rest of the server alone. To bring the whole server up to date, its toolchain too, use [`drydock server update`](../servers/update.md).
 

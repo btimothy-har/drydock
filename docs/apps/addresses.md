@@ -15,7 +15,7 @@ Give `--private`, `--public` or both. `--private` makes the address `<app>.<your
 
 It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. You then log in to it with `ssh app-<app>@<server>`: see [logging in to an app](log-in-and-deploy.md).
 
-The wait fails until your [tailnet's policy](../setup/accounts.md#tailscale) lets the name answer, and drydock then tells you the likely cause.
+If your tailnet's policy doesn't approve the host automatically, approve it in Tailscale. The plan says so, and the wait fails until you do. Then run the same command again. If the name still doesn't answer after five minutes, drydock tells you the likely cause: the host isn't approved, or your policy has no grant from your Mac to the apps' tag.
 
 It stops without changing anything if:
 

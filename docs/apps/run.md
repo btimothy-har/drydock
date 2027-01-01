@@ -1,5 +1,7 @@
 # Run an app
 
+The app must be on the server first: see [add an app](addresses.md#add-an-app).
+
 ## The units
 
 A unit goes in `~/.config/systemd/user/` of the app's account, here `web.service`. Log in as `app-web`, then:
@@ -108,7 +110,7 @@ Make the folder of each volume first, here with `mkdir -p /data/web/db`. `/data/
 
 **Secrets.** The unit has podman read the file, so **every service gets every secret**, as it is in 1Password. Don't name `secrets.env` under `env_file:` in the compose file, and don't put a secret into `environment:` as `${NAME}`: podman-compose changes some values as it reads them (it expands `${HOME}`, takes quotes off and cuts at ` #`), and passes them on podman's command line, which other accounts of the server can read. After a [change of a secret](../secrets/change.md), `systemctl --user restart web` makes the containers again with the new values.
 
-**Time to end.** The three `120` give every service two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [the app's limit](../apps.md#how-long-the-app-has-to-end). `KillMode=process` is there for the same reason as with [one container](#a-container).
+**Time to end.** The three `120` give every service two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [5 minutes](../apps.md#how-long-the-app-has-to-end). `KillMode=process` is there for the same reason as with [one container](#a-container).
 
 **A container that ends with an error** is started again because its service says `restart: on-failure`. Without that line it stays down, and the unit still shows `active`: it only starts and stops the containers, and doesn't watch them.
 

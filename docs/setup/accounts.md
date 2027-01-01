@@ -2,7 +2,7 @@
 
 ## 1Password
 
-1. Install the app and its command-line client, and sign in. To give apps secrets, the client must be [new enough](../secrets.md#what-you-need).
+1. Install the app and its command-line client, and sign in. To give apps [secrets](../secrets.md), the client must be 2.43.0 or newer.
 2. Make the vault. Name it `drydock`, or set `DRYDOCK_VAULT` to another name.
 
 You don't need to run `op signin` yourself. When `op` says that nobody is signed in, drydock runs it and then goes on where it was, on the screen and in a command:
@@ -66,4 +66,4 @@ drydock asks Cloudflare for the domains when it needs them, and uses every domai
 - Until the item exists, you can't make an app public.
 - Reading the domains needs only Zone Read, so a token without the other two permissions passes the first start's check and fails at your first public add.
 - To change the token, delete the item in 1Password, then press Enter on the Cloudflare row.
-- A private add through the command doesn't ask Cloudflare. The screen's add form does ask for the domains as it opens, but a private add is never held up by it.
+- An add with `--public`, a remove of a public app and a destroy of a server with a public app all stop, with nothing changed, when Cloudflare doesn't answer or refuses the token. A private add through the command doesn't ask Cloudflare. The screen's add form does ask for the domains as it opens, but a private add is never held up by it.

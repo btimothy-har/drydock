@@ -24,7 +24,7 @@ cd drydock
 cargo build --release --manifest-path crates/drydock/Cargo.toml
 ```
 
-Any Mac can build it: put `crates/drydock/target/release/drydock` on your `PATH`, and servers then [build their own program](../servers/make.md#the-server-program).
+Any Mac can build it: put `crates/drydock/target/release/drydock` on your `PATH`, and servers then build their own program, which takes several minutes.
 
 ## Update
 

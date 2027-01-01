@@ -5,7 +5,7 @@
 3. Press Ctrl-s. drydock checks the values against Vultr and Tailscale (and Cloudflare, if you gave a token), read-only. It writes nothing unless every check passes.
 4. It then writes to the vault, in this order: the settings, an SSH Key item `admin key` (an ed25519 key that 1Password makes; one that is already there is kept), the `cloudflare` item if you gave a token, and last the `operator` item, which holds the credentials.
 
-The settings item holds your defaults: region `sgp` and size `vc2-1c-2gb`. Change them in 1Password.
+The settings item holds your defaults: region `sgp` and size `vc2-1c-2gb`. Change them in 1Password. New volumes are made in the default region.
 
 If the first start stops before the last write, run `drydock` again to finish it.
 

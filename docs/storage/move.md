@@ -21,7 +21,7 @@ The server does steps 3 and 4 by itself, so it doesn't matter if your connection
 
 **How long the apps are down.** From the stop to the end of step 4. For the comparison, all the data on both volumes is read, because a file can change without a new time or size. So the more data, the longer, however little had changed.
 
-**How the apps end and which come back.** Each app has [its time to end](../apps.md#how-long-the-app-has-to-end). What starts with the server runs again. A container that no unit starts, for example one from `podman-compose up -d`, gets its own stop signal and stop time too, but stays stopped. The end of the run names each one, also when the move gave up after it had stopped the apps.
+**How the apps end and which come back.** drydock stops each app's systemd user manager and starts it again, and starts or stops no container itself. Each app has up to 5 minutes [to end](../apps.md#how-long-the-app-has-to-end). What starts with the server runs again. A container that no unit starts, for example one from `podman-compose up -d`, gets its own stop signal and stop time too, but stays stopped. The end of the run names each one, also when the move gave up after it had stopped the apps.
 
 While the apps are stopped, a login to an app works, but `systemctl --user` doesn't, and `/data` can't be written to. A deploy that runs then fails. Run it again after the move.
 

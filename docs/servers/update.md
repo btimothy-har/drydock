@@ -29,6 +29,6 @@ The plan names each package with its version now and its next one, and shows a p
 - the server itself, when it doesn't answer and something differs at Vultr: only that is changed. When nothing differs there, the command stops
 - an app's address that differs. If a change of the app's addresses was cut off, run that change again: an add would turn on again what it turned off. Else run the app's add or remove again
 
-A server never restarts for Ubuntu's packages or Tailscale. If one is needed, the run says so at its end: see [server restart](restart.md).
+A server never restarts for Ubuntu's packages or Tailscale. If one is needed, the run says so at its end: see [server restart](restart.md). When a machine setting at Vultr changes, Vultr may restart the machine, and the plan says so.
 
 It stops without changing anything if 1Password holds no server of that name (`server new` makes it) or one that isn't finished (run the same `server new` again).
