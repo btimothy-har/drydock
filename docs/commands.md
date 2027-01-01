@@ -132,6 +132,8 @@ drydock app add test1 web --private
 drydock app add test1 blog --public example.com
 ```
 
+What the app has to do to run there is in [apps](apps.md).
+
 Give `--private`, `--public` or both. `--private` makes the address `<app>.<your tailnet>`, served over https and reachable only on your tailnet. `--public example.com` makes `<app>.example.com` through a Cloudflare Tunnel. The domain must be one your Cloudflare token can see. Without `--port`, drydock picks a free port on the server, from 10000 to 19999.
 
 It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. You then log in to it with `ssh app-<app>@<server>`: see [logging in to an app](#logging-in-to-an-app).
@@ -223,6 +225,8 @@ drydock app remove <server> <app> [--purge]
 It removes the app's Service, Cloudflare route and DNS record, and the tunnel if this was the last public app, then takes the app off the server, which waits up to 5 minutes for the app [to end](secrets.md#how-long-the-app-has-to-end). The app's account, home and login key stay, and so does the token for its [secrets](secrets.md), so adding the app again brings it back. For its secrets, then run [`drydock app secrets`](#app-secrets).
 
 `--purge` deletes the account, the home, the login key and the kept token too. It leaves the app's 1Password Environment and service account, and its plan says so: [how to delete them](secrets.md#when-an-app-or-a-server-goes). On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
+
+If the remove is cut off or fails, run it again, or press `r` on the screen: it finishes what is left. The app's public address goes down first of all. Once it is down, an add or a change of another app doesn't bring it back: its plan names that address and says what to run.
 
 It stops without changing anything if OpenTofu's plan would also change the machine (`drydock server update <server>` shows that change), if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (if a change of that app's addresses was cut off, run that change again first, else its add or remove).
 

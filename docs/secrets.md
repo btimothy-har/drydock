@@ -67,6 +67,8 @@ To take all secrets away, delete them all in the Environment and read again. If 
 
 ## How the app reads them
 
+What else drydock expects of an app is in [apps](apps.md).
+
 The file holds one `NAME=value` line per secret:
 
 ```
@@ -131,10 +133,17 @@ ExecStop=/usr/bin/env podman stop web
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=150
+KillMode=process
 
 [Install]
 WantedBy=default.target
 ```
+
+With `KillMode=process` the unit is done when `ExecStop=` is. Without the line, a helper that podman starts as the account stops holds the unit up for all of `TimeoutStopSec=`, at every restart of the server.
+
+### A compose file
+
+One unit runs the whole file, and the unit hands over the secrets, not the compose file: see [a compose file](apps.md#a-compose-file).
 
 ### How long the app has to end
 
@@ -155,8 +164,9 @@ Your app may start before its file is there. Then:
 
 - a systemd unit with `EnvironmentFile=` fails to start
 - `podman run --env-file` fails
+- the `ExecStartPre=` of the [compose unit](apps.md#a-compose-file) fails
 
-systemd gives up after five quick tries, and the app would stay down. The lines `Restart=on-failure`, `RestartSec=10` and `StartLimitIntervalSec=0` in both examples prevent that: the app is tried every 10 seconds until its file is there. An app that reads the file itself has to wait for it too.
+systemd gives up after five quick tries, and the app would stay down. The lines `Restart=on-failure`, `RestartSec=10` and `StartLimitIntervalSec=0` in the examples of units prevent that: the app is tried every 10 seconds until its file is there. An app that reads the file itself has to wait for it too.
 
 If 1Password can't be reached, or the daily requests are used up, the server tries again every 10 minutes, within the limits below.
 

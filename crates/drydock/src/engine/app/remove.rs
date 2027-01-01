@@ -1,5 +1,6 @@
 //! What is particular to taking an app away: the plan and run of what 1Password still holds of an
-//! app the record no longer holds, and the order of a remove.
+//! app the record no longer holds, and the order of a remove once its addresses are down
+//! (`switch.rs`).
 
 use drydock_core::error::{Error, Result};
 
@@ -9,9 +10,8 @@ use super::rows::{Built, key_removal, token_removal};
 use super::run::Course;
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, SSH_KEY, Step};
-use crate::engine::{Action, Engine, Prepared};
+use crate::engine::{Engine, Prepared};
 use crate::remote::Remote;
-use crate::tofu::Tofu;
 
 impl Engine<'_> {
     // The purge of an app the record no longer holds, planned from what 1Password holds: neither
@@ -56,39 +56,6 @@ impl Engine<'_> {
         let mut c = Course::new(emit, stop);
         self.delete_items(job, &left.steps, 0, &mut c);
         Ok(c.finish())
-    }
-
-    // The connector's stop (a row only when the last public app goes), then OpenTofu's one apply
-    // that takes the addresses down with its state stored, each only when it has rows and the
-    // step before it was done, and each followed by the ask. The connector never runs without its
-    // tunnel, and no Service or tunnel is left that no entry names. Whether the run goes on.
-    pub(super) fn take_down_addresses(
-        &self,
-        held: &mut Prepared,
-        tofu: &Tofu,
-        action: &Action,
-        remote: &Remote,
-        built: &Built,
-        c: &mut Course,
-    ) -> bool {
-        self.stop_the_connector_first(remote, built, c)
-            && (built.apply.is_empty()
-                || (self.apply_address(held, tofu, action, built, c) && c.asked()))
-    }
-
-    // The connector's stop, when the plan has it. Whether the run goes on.
-    pub(super) fn stop_the_connector_first(
-        &self,
-        remote: &Remote,
-        built: &Built,
-        c: &mut Course,
-    ) -> bool {
-        built.connector.is_none_or(|at| {
-            c.step(at, || {
-                remote.stop_tunnel_held(self.connector_window).map(drop)
-            });
-            c.asked()
-        })
     }
 
     // The server, then (purging) the purge, the entry out of the record, and (purging) the key

@@ -67,6 +67,7 @@ More in [docs/setup.md](docs/setup.md).
 
 - [Setup](docs/setup.md): what each account needs, and the first start
 - [Commands](docs/commands.md): every command and flag, including storage
+- [Apps](docs/apps.md): what drydock expects of an app, and the units that run it
 - [Secrets](docs/secrets.md): giving an app its secrets from 1Password
 - [Toolchain](docs/toolchain.md): the tools drydock puts on your servers and your Mac
 
