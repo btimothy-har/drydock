@@ -34,8 +34,10 @@ wait_for() {
 		sleep 0.5
 	done
 }
+# With the open files that systemd gives what it starts: podman exec sets a container's limit again,
+# which an account can't raise.
 as_app() {
-	runuser -u app-web -- env -C /home/app-web HOME=/home/app-web XDG_RUNTIME_DIR="/run/user/$uid" \
+	prlimit --nofile=524288:524288 runuser -u app-web -- env -C /home/app-web HOME=/home/app-web XDG_RUNTIME_DIR="/run/user/$uid" \
 		DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/nix/var/nix/profiles/drydock-app/bin:/usr/bin:/bin "$@"
 }
 user_unit() { as_app systemctl --user "$@"; }
