@@ -16,6 +16,6 @@ To give a server a volume as you make it, use [`server new --storage`](../server
 
 Limits:
 
-- A volume is on one server at a time, and a server holds one volume. Destroying the server frees its volume, and so does a [move](move.md) of its data to another one.
+- A volume is on one server at a time, and a server holds one volume.
 - A volume and its server must be in the same region. A new volume is made in your default region.
 - A volume only grows, by at least 5 GB at a time, and its kind can't change. For a smaller one or another kind, make a new volume and move the data to it.

@@ -18,7 +18,7 @@ If a run stops or fails, run the same command again. It carries on where it left
 drydock update
 ```
 
-Replaces drydock on your Mac with the newest release. See [update](setup/install.md#update).
+See [update](setup/install.md#update).
 
 ## server new
 
@@ -26,7 +26,7 @@ Replaces drydock on your Mac with the newest release. See [update](setup/install
 drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]...
 ```
 
-Makes a server. See [make a server](servers/make.md).
+See [make a server](servers/make.md).
 
 ## server update
 
@@ -34,7 +34,7 @@ Makes a server. See [make a server](servers/make.md).
 drydock server update <name> [--dry-run] [--yes] [--json]
 ```
 
-Brings a whole server up to date. See [update a server](servers/update.md).
+See [update a server](servers/update.md).
 
 ## server restart
 
@@ -42,7 +42,7 @@ Brings a whole server up to date. See [update a server](servers/update.md).
 drydock server restart <name> [--dry-run] [--yes] [--json]
 ```
 
-Restarts a server. See [restart a server](servers/restart.md).
+See [restart a server](servers/restart.md).
 
 ## server destroy
 
@@ -50,7 +50,7 @@ Restarts a server. See [restart a server](servers/restart.md).
 drydock server destroy <name> [--purge]
 ```
 
-Removes a server. See [destroy a server](servers/destroy.md).
+See [destroy a server](servers/destroy.md).
 
 ## app add
 
@@ -58,7 +58,7 @@ Removes a server. See [destroy a server](servers/destroy.md).
 drydock app add <server> <app> [--port <port>] [--private] [--public <domain>]
 ```
 
-Adds an app to a server. See [add an app](apps/addresses.md#add-an-app).
+See [add an app](apps/addresses.md#add-an-app).
 
 ### Deploying from GitHub Actions
 
@@ -70,7 +70,7 @@ See [deploying from GitHub Actions](apps/log-in-and-deploy.md#deploying-from-git
 drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]
 ```
 
-Changes the addresses of an app. See [change an app's addresses](apps/addresses.md#change-an-apps-addresses).
+See [change an app's addresses](apps/addresses.md#change-an-apps-addresses).
 
 ## app remove
 
@@ -78,7 +78,7 @@ Changes the addresses of an app. See [change an app's addresses](apps/addresses.
 drydock app remove <server> <app> [--purge]
 ```
 
-Takes an app down. See [remove an app](apps/remove.md).
+See [remove an app](apps/remove.md).
 
 ## app secrets
 
@@ -86,7 +86,7 @@ Takes an app down. See [remove an app](apps/remove.md).
 drydock app secrets <server> <app> [--dry-run] [--yes] [--json]
 ```
 
-Has the server read an app's secrets again. See [change a secret](secrets/change.md#read-them-again).
+See [change a secret](secrets/change.md).
 
 ## storage
 
@@ -112,4 +112,4 @@ drydock toolchain <server> [--profile <profile>]... [--package <name>]...
 drydock toolchain --local [--profile <profile>]... [--package <name>]...
 ```
 
-Gives a server's `admin` account, or your own account on your Mac, its tools. See [toolchain](toolchain.md).
+See [toolchain](toolchain.md).

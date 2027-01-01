@@ -9,8 +9,4 @@
 | `storage move` | the old one stays, free | moves to the new volume; a copy stays on the old one |
 | `storage destroy` | deleted | deleted with it |
 
-A destroyed server's volume stays in your account, free. Put it on another server with `storage attach`, or `server new --storage <name>`.
-
-`server destroy --purge` and `storage destroy` ask you to type the volume's name. `--yes` doesn't answer that, so they need a terminal.
-
-`app remove --purge` deletes `/data/<app>` only if `/data` is mounted from that volume's disk. If it isn't, the purge fails and says so. Fix that and run the purge again.
+More in [remove an app](../apps/remove.md), [destroy a server](../servers/destroy.md), [move a server to another volume](move.md) and [volumes](volumes.md).
