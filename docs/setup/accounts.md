@@ -25,7 +25,7 @@ Your servers and volumes run here, and Vultr bills you for them.
 
 You reach your servers and private apps over your tailnet.
 
-1. Install Tailscale on your Mac and sign in.
+1. Install Tailscale on your Mac and sign in. Private apps are served over https, so [enable HTTPS](https://tailscale.com/kb/1153/enabling-https) in the admin console too.
 2. Add this to the tailnet's policy. With `autoApprovers`, you don't have to approve each private address by hand:
 
    ```json
