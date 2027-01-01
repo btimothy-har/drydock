@@ -236,8 +236,8 @@ impl<'a> Engine<'a> {
                 Ok(())
             }
             Change::Switch(wanted) => {
-                if self.switch_addresses(
-                    &lock, &mut held, &job, wanted, tofu, action, &remote, &built, &mut c,
+                if self.move_addresses(
+                    &lock, &mut held, &job, tofu, action, &remote, &built, &mut c,
                 ) {
                     self.call_server(&mut held, &job, &remote, &built, &mut c);
                 }
@@ -248,7 +248,9 @@ impl<'a> Engine<'a> {
                 written
             }
             Change::Remove { .. } => {
-                if self.take_down_addresses(&mut held, &tofu, action, &remote, &built, &mut c) {
+                if self.move_addresses(
+                    &lock, &mut held, &job, tofu, action, &remote, &built, &mut c,
+                ) {
                     self.remove(&mut held, &job, &remote, &built, &mut c)
                 } else {
                     Ok(())

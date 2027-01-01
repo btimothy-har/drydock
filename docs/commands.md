@@ -224,6 +224,8 @@ It removes the app's Service, Cloudflare route and DNS record, and the tunnel if
 
 `--purge` deletes the account, the home, the login key and the kept token too. It leaves the app's 1Password Environment and service account, and its plan says so: [how to delete them](secrets.md#when-an-app-or-a-server-goes). On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
 
+If the remove is cut off or fails, run it again, or press `r` on the screen: it finishes what is left. The app's public address goes down first of all. Once it is down, an add or a change of another app doesn't bring it back: its plan names that address and says what to run.
+
 It stops without changing anything if OpenTofu's plan would also change the machine (`drydock server update <server>` shows that change), if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (if a change of that app's addresses was cut off, run that change again first, else its add or remove).
 
 ## app secrets

@@ -8,22 +8,28 @@ mod common;
 mod engine_rig;
 mod support;
 
+use std::thread;
+
+use app_rig::switching::{At, BOTH, PUBLIC, SHOP, WEB, web_is};
 use app_rig::{
-    Apps, Fault, KEY_TITLE, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, app, held_app,
-    public_app, remove_app, remove_tally, stop_from, story, tally,
+    Apps, Fault, KEY_TITLE, LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, app, held_app, public_app,
+    remove_app, remove_tally, stop_from, story, tally,
 };
 use drydock::engine::Action;
 use drydock::engine::event::Ending;
 use drydock::engine::plan::Plan;
+use engine_rig::{World, what_failed};
 
+const HOST: &str = "Cloudflare remove address: web.example.test (add 0, change 0, destroy 1)";
 const CONNECTOR: &str = "Server remove tunnel: connector";
-const CLOUDFLARE: &str =
-    "Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)";
-const SERVER_LANTERN: &str = "Server remove app: lantern";
-const RECORD_OF_LANTERN: &str = "OnePassword record app: lantern";
+const TUNNEL_ROW: &str = "Cloudflare remove tunnel: orchard (add 0, change 0, destroy 2)";
+const SERVER_WEB: &str = "Server remove app: web";
+const RECORD_OF_WEB: &str = "OnePassword record app: web";
 const SERVER_TALLY: &str = "Server remove app: tally";
 const RECORD_OF_TALLY: &str = "OnePassword record app: tally";
 const LEFT: &str = "OnePassword record server: orchard (left by an earlier run)";
+
+const KILLED_RUN: &str = "the_remove_that_the_kill_tests_start";
 
 // The server's plan and apply list both of the app's steps as removed.
 const BOTH_REMOVED: &str = r#"{"version":1,"steps":[{"step":"user","app":"tally","did":"removed"},{"step":"login","app":"tally","did":"removed"}],"notes":[],"failed":null}"#;
@@ -34,22 +40,28 @@ fn rows(plan: &Plan) -> Vec<String> {
     plan.steps.iter().map(shown).collect()
 }
 
-fn lantern_leaves() -> Apps {
-    Apps::holding_public(&[("lantern", LANTERN)])
+// `web`, the last public app.
+fn web_leaves() -> Apps {
+    web_is(PUBLIC, false)
 }
 
-fn tally_with_both_steps() -> Apps {
+fn tally_leaves() -> Apps {
     let apps = Apps::added();
+    apps.finds(&[(SERVICE_TALLY, "delete")]);
+    apps
+}
+
+fn tally_leaves_with_both_steps() -> Apps {
+    let apps = tally_leaves();
     apps.server_says(BOTH_REMOVED);
     apps
 }
 
-// A remove cut at a point: what is given, what is done to cut it, the story of that run, and what
+// A remove cut at a point: its world, what is done to cut it, the story of that run, and what
 // finishing it takes. `knob` is set before the first run and unset before the second.
 struct Cut {
     case: &'static str,
     world: fn() -> Apps,
-    found: Vec<(&'static str, &'static str)>,
     action: Action,
     knob: Option<(&'static str, &'static str)>,
     fault: Option<Fault>,
@@ -62,115 +74,123 @@ struct Cut {
     applies: usize,
 }
 
-fn all_three() -> Vec<(&'static str, &'static str)> {
-    vec![
-        (TUNNEL, "delete"),
-        (ROUTE, "delete"),
-        (RECORD_LANTERN, "delete"),
-    ]
-}
-
 #[test]
 fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
-    let whole = vec![CONNECTOR, CLOUDFLARE, SERVER_LANTERN, RECORD_OF_LANTERN];
-    let server_and_record = vec![SERVER_LANTERN, RECORD_OF_LANTERN];
-    let purge = remove_tally(true);
+    let whole = vec![HOST, CONNECTOR, TUNNEL_ROW, SERVER_WEB, RECORD_OF_WEB];
+    let host_down = vec![CONNECTOR, TUNNEL_ROW, SERVER_WEB, RECORD_OF_WEB];
+    let server_and_record = vec![SERVER_WEB, RECORD_OF_WEB];
     let cuts = [
         Cut {
             case: "a stop heard before the first step",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
+            world: web_leaves,
+            action: remove_app("web", false),
             knob: None,
             fault: None,
             stop_from: 0,
             first: "prepare, Stopped",
             rerun: whole.clone(),
             stops: 1,
-            applies: 1,
+            applies: 2,
         },
         Cut {
-            case: "a stop heard after the connector's stop",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
+            case: "a stop heard after the host is down",
+            world: web_leaves,
+            action: remove_app("web", false),
             knob: None,
             fault: None,
             stop_from: 1,
-            first: "prepare, start 0, done 0, start 3, done 3, Stopped",
-            rerun: whole.clone(),
-            stops: 2,
-            applies: 1,
+            first: "prepare, start 0, done 0, start 4, done 4, Stopped",
+            rerun: host_down.clone(),
+            stops: 1,
+            applies: 2,
         },
         Cut {
-            case: "a stop heard after the tunnel is destroyed",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
+            case: "a stop heard after the connector's stop",
+            world: web_leaves,
+            action: remove_app("web", false),
             knob: None,
             fault: None,
             stop_from: 2,
-            first: "prepare, start 0, done 0, start 1, done 1, start 3, done 3, Stopped",
-            rerun: server_and_record.clone(),
-            stops: 1,
-            applies: 1,
-        },
-        Cut {
-            case: "the connector cannot be stopped",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
-            knob: Some(("fail-stop", "1")),
-            fault: None,
-            stop_from: 9,
-            first: "prepare, start 0, failed 0, start 3, done 3, Failed",
-            rerun: whole.clone(),
-            stops: 2,
-            applies: 1,
-        },
-        Cut {
-            case: "Cloudflare still sees the connector and refuses to delete the tunnel",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
-            knob: Some(("apply-fails", "tunnel still connected (code 1022)")),
-            fault: None,
-            stop_from: 9,
-            first: "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed",
-            rerun: whole.clone(),
+            first: "prepare, start 0, done 0, start 1, done 1, start 4, done 4, Stopped",
+            rerun: host_down.clone(),
             stops: 2,
             applies: 2,
         },
         Cut {
-            case: "the run is cut once the tunnel is destroyed, before its state is stored",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
+            case: "a stop heard after the tunnel is destroyed",
+            world: web_leaves,
+            action: remove_app("web", false),
+            knob: None,
+            fault: None,
+            stop_from: 3,
+            first: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 4, done 4, Stopped",
+            rerun: server_and_record.clone(),
+            stops: 1,
+            applies: 2,
+        },
+        Cut {
+            case: "the connector cannot be stopped",
+            world: web_leaves,
+            action: remove_app("web", false),
+            knob: Some(("fail-stop", "1")),
+            fault: None,
+            stop_from: 9,
+            first: "prepare, start 0, done 0, start 1, failed 1, start 4, done 4, Failed",
+            rerun: host_down.clone(),
+            stops: 2,
+            applies: 2,
+        },
+        Cut {
+            case: "Cloudflare still sees the connector and refuses to delete the tunnel",
+            world: web_leaves,
+            action: remove_app("web", false),
+            knob: Some(("stays-connected", "yes")),
+            fault: None,
+            stop_from: 9,
+            first: "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 4, done 4, Failed",
+            rerun: host_down.clone(),
+            stops: 2,
+            applies: 3,
+        },
+        Cut {
+            case: "the run is cut once the host is down, before its state is stored",
+            world: web_leaves,
+            action: remove_app("web", false),
             knob: None,
             fault: Some(Fault::EntryWrite),
             stop_from: 9,
-            first: "prepare, start 0, done 0, start 1, failed 1, start 3, done 3, Failed",
-            rerun: vec![LEFT, SERVER_LANTERN, RECORD_OF_LANTERN],
+            first: "prepare, start 0, failed 0, start 4, done 4, Failed",
+            rerun: vec![LEFT, CONNECTOR, TUNNEL_ROW, SERVER_WEB, RECORD_OF_WEB],
             stops: 1,
-            applies: 1,
+            applies: 2,
+        },
+        Cut {
+            case: "the run is cut once the tunnel is destroyed, before its state is stored",
+            world: web_leaves,
+            action: remove_app("web", false),
+            knob: None,
+            fault: Some(Fault::KeyWrite),
+            stop_from: 9,
+            first: "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 4, done 4, Failed",
+            rerun: vec![LEFT, SERVER_WEB, RECORD_OF_WEB],
+            stops: 1,
+            applies: 2,
         },
         Cut {
             case: "the server's call fails after the addresses are down",
-            world: lantern_leaves,
-            found: all_three(),
-            action: remove_app("lantern", false),
+            world: web_leaves,
+            action: remove_app("web", false),
             knob: Some(("server-fails", "user")),
             fault: None,
             stop_from: 9,
-            first: "prepare, start 0, done 0, start 1, done 1, start 2, failed 2, start 3, done 3, Failed",
+            first: "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, failed 3, start 4, done 4, Failed",
             rerun: server_and_record,
             stops: 1,
-            applies: 1,
+            applies: 2,
         },
         Cut {
             case: "a stop heard after a Service is destroyed",
-            world: Apps::added,
-            found: vec![(SERVICE_TALLY, "delete")],
+            world: tally_leaves,
             action: remove_tally(false),
             knob: None,
             fault: None,
@@ -182,9 +202,8 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
         },
         Cut {
             case: "a purge stopped after the Service is destroyed",
-            world: tally_with_both_steps,
-            found: vec![(SERVICE_TALLY, "delete")],
-            action: purge,
+            world: tally_leaves_with_both_steps,
+            action: remove_tally(true),
             knob: None,
             fault: None,
             stop_from: 1,
@@ -202,7 +221,6 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
     for cut in cuts {
         let case = cut.case;
         let apps = (cut.world)();
-        apps.finds(&cut.found);
         cut.knob.iter().for_each(|(k, v)| apps.world.set(k, v));
         cut.fault.iter().for_each(|fault| apps.fails(*fault));
         let name = match &cut.action {
@@ -242,16 +260,127 @@ fn a_remove_cut_at_each_step_is_finished_by_running_it_again() {
 
 #[test]
 fn a_stop_heard_after_the_last_ask_of_a_remove_never_stops_it() {
-    let apps = lantern_leaves();
-    apps.finds(&all_three());
+    let apps = web_leaves();
 
-    let went = apps.go(&remove_app("lantern", false), &stop_from(3));
+    let went = apps.go(&remove_app("web", false), &stop_from(4));
 
     assert_eq!(
         story(&went.events),
-        "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done"
+        "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done"
     );
-    assert!(!apps.record().apps.contains_key(&app("lantern")));
+    apps.is_without_web("no ask is left");
+}
+
+// The remove of `web` killed before each change it makes, in a world of its own each time, and
+// then `check`. The worlds: where `web` is, and whether `shop`, another public app, is beside it.
+fn for_each_kill(worlds: &[(At, bool)], check: impl Fn(&Apps, &str) + Sync) {
+    thread::scope(|scope| {
+        for &(from, shop) in worlds {
+            let check = &check;
+            scope.spawn(move || {
+                for n in 1.. {
+                    let apps = web_is(from, shop);
+                    if !(apps.world).kill_a_volume_run_at_its_change(KILLED_RUN, "", n) {
+                        apps.is_without_web("a remove that was not killed");
+                        // Two applies with their states, the server's call and the record.
+                        assert!(n > 6, "the run made {} changes", n - 1);
+                        break;
+                    }
+                    check(&apps, &format!("{from:?}, shop {shop}, killed at {n}"));
+                }
+            });
+        }
+    });
+}
+
+fn is_finished_by_the_same_command(apps: &Apps, case: &str) {
+    let again = apps.add(&remove_app("web", false));
+    let why = || format!("{case}: {}", what_failed(&again.events));
+    assert_eq!(again.ending(), Ending::Done, "{}", why());
+    apps.is_without_web(case);
+}
+
+#[test]
+fn a_remove_killed_before_any_change_it_makes_claims_what_is_up_and_is_finished() {
+    let worlds = [(PUBLIC, false), (PUBLIC, true), (BOTH, false)];
+    for_each_kill(&worlds, |apps, case| {
+        apps.claims_all_that_is_up(case);
+        is_finished_by_the_same_command(apps, case);
+    });
+}
+
+// A host that the cut remove took down stays down and the add says so; one it had not got to
+// answers as before.
+fn an_add_brings_nothing_back(new: &Action) {
+    for_each_kill(&[(PUBLIC, false), (PUBLIC, true)], |apps, case| {
+        let answered = apps.answers(WEB);
+        let was_up = apps.hosts_up().contains(WEB);
+        assert_eq!(was_up, answered, "{case}: a host that is down and looks up");
+
+        let added = apps.add(new);
+
+        let why = || format!("{case}: {}", what_failed(&added.events));
+        assert_eq!(added.ending(), Ending::Done, "{}", why());
+        assert_eq!(apps.hosts_up().contains(WEB), answered, "{case}");
+        assert_eq!(apps.answers(WEB), answered, "{case}");
+        let note = added.plan.steps.last().unwrap().footnote.as_deref();
+        let told = note.is_some_and(|note| {
+            note.contains("web.example.test of app web is down and stays so")
+                && note.contains("its remove was cut off, run that again")
+        });
+        assert_eq!(told, !answered, "{case}: {note:?}");
+        is_finished_by_the_same_command(apps, case);
+        assert!(apps.record().apps.contains_key(&app("new")), "{case}");
+    });
+}
+
+#[test]
+fn a_private_add_after_a_killed_remove_brings_no_host_back() {
+    an_add_brings_nothing_back(&add("new", Some(18099), Some("new"), None));
+}
+
+#[test]
+fn a_public_add_after_a_killed_remove_brings_no_host_back() {
+    an_add_brings_nothing_back(&add("new", Some(18099), None, Some("new.example.test")));
+}
+
+// drydock 0.10.0 stopped the connector first and took all addresses down in one apply, which could
+// fail with a part of them done.
+#[test]
+fn a_remove_that_drydock_0_10_0_cut_off_is_finished() {
+    let record = |host| format!("cloudflare_dns_record.public[\"{host}\"]\t\n");
+    let tunnel = |hosts: &str| format!("{TUNNEL}\t\n{ROUTE}\t{hosts}\n");
+    let cases = [
+        ("the connector stopped", false, tunnel(WEB) + &record(WEB)),
+        ("the DNS record deleted", false, tunnel(WEB)),
+        ("the route deleted too", false, format!("{TUNNEL}\t\n")),
+        ("all of it deleted", false, String::new()),
+        (
+            "the route changed and the DNS record there",
+            true,
+            tunnel(SHOP) + &record(WEB) + &record(SHOP),
+        ),
+        (
+            "the DNS record deleted and the route not changed",
+            true,
+            tunnel(&format!("{SHOP},{WEB}")) + &record(SHOP),
+        ),
+    ];
+    for (case, shop, net) in cases {
+        let apps = web_is(PUBLIC, shop);
+        apps.world.set("net", &net);
+        if !shop {
+            apps.world.unset("connected");
+        }
+
+        is_finished_by_the_same_command(&apps, case);
+    }
+}
+
+#[test]
+#[ignore = "started, and killed, by the tests above"]
+fn the_remove_that_the_kill_tests_start() {
+    World::run_app_for_the_test_that_kills_it(|_| remove_app("web", false));
 }
 
 #[test]

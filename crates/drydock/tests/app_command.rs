@@ -9,10 +9,8 @@ mod support;
 use std::io::Cursor;
 use std::time::Duration;
 
-use app_rig::switching::{BOTH, PRIVATE, switch_web};
-use app_rig::{
-    Apps, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, only_reads, remove_tally,
-};
+use app_rig::switching::{BOTH, PRIVATE, PUBLIC, switch_web, web_is};
+use app_rig::{Apps, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, only_reads, remove_tally};
 use common::runner_of;
 use drydock::commands::app;
 use drydock::commands::server::{self, Request};
@@ -187,33 +185,31 @@ fn a_purge_takes_out_the_app_an_add_made_and_a_remove_of_an_app_that_is_not_ther
     assert_eq!(absent, Err(Error::failure("tally is not on orchard")));
 }
 
-const LAST_PUBLIC_REMOVED: &str = "Remove app lantern from orchard\n\
-    1. orchard remove tunnel: connector\n\
-    2. Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
-    3. orchard remove app: lantern\n\
-    4. 1Password record app: lantern\n\
+const LAST_PUBLIC_REMOVED: &str = "Remove app web from orchard\n\
+    1. Cloudflare remove address: web.example.test (add 0, change 0, destroy 1)\n\
+    2. orchard remove tunnel: connector\n\
+    3. Cloudflare remove tunnel: orchard (add 0, change 0, destroy 2)\n\
+    4. orchard remove app: web\n\
+    5. 1Password record app: web\n\
     prepare\n\
-    1/4 orchard remove tunnel: connector\n\
-    1/4 done\n\
-    2/4 Cloudflare remove address: lantern.example.test (add 0, change 0, destroy 3)\n\
-    2/4 done\n\
-    3/4 orchard remove app: lantern\n\
+    1/5 Cloudflare remove address: web.example.test (add 0, change 0, destroy 1)\n\
+    1/5 done\n\
+    2/5 orchard remove tunnel: connector\n\
+    2/5 done\n\
+    3/5 Cloudflare remove tunnel: orchard (add 0, change 0, destroy 2)\n\
+    3/5 done\n\
+    4/5 orchard remove app: web\n\
     note: orchard ran 1 step\n\
-    3/4 done\n\
-    4/4 1Password record app: lantern\n\
-    4/4 done\n\
+    4/5 done\n\
+    5/5 1Password record app: web\n\
+    5/5 done\n\
     finished: done\n";
 
 #[test]
-fn a_remove_of_the_last_public_app_prints_the_connectors_stop_first_and_runs_it_first() {
-    let apps = Apps::holding_public(&[("lantern", LANTERN)]);
-    apps.finds(&[
-        (TUNNEL, "delete"),
-        (ROUTE, "delete"),
-        (RECORD_LANTERN, "delete"),
-    ]);
+fn a_remove_of_the_last_public_app_prints_and_takes_its_host_first_then_the_connector() {
+    let apps = web_is(PUBLIC, false);
 
-    let (out, done) = run(&apps, "remove orchard lantern --yes");
+    let (out, done) = run(&apps, "remove orchard web --yes");
 
     assert_eq!(out, LAST_PUBLIC_REMOVED);
     assert_eq!(done, Ok(()));
