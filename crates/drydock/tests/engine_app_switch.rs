@@ -87,7 +87,7 @@ fn the_last_tunnel_goes_after_the_connector_and_a_public_app_beside_it_keeps_bot
     let connector = "Server remove tunnel: connector";
     let server = "Server change app: web";
     let record = "OnePassword record app: web";
-    let wait = "Tailscale wait response from service";
+    let wait = "Tailscale wait answer from private address: web";
     let down = "Cloudflare remove address: web.example.test (add 0, change 0, destroy 1)";
     let tunnel = "Cloudflare remove tunnel: orchard (add 0, change 0, destroy 2)";
     assert_eq!(
@@ -99,7 +99,7 @@ fn the_last_tunnel_goes_after_the_connector_and_a_public_app_beside_it_keeps_bot
     let moved =
         "Cloudflare change address: web.example.test, web.other.test (add 1, change 1, destroy 1)";
     assert_eq!(rows(&web_is(PUBLIC, false), ELSEWHERE), [moved, record]);
-    let gone = "Tailscale remove service: web (add 0, change 0, destroy 1)";
+    let gone = "Tailscale remove private address: web (add 0, change 0, destroy 1)";
     assert_eq!(rows(&web_is(BOTH, true), PUBLIC), [gone, server, record]);
 }
 

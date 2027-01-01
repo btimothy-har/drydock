@@ -285,8 +285,8 @@ apply drains then clears an owned name that is no longer desired|apply|-|old-adm
 apply drains and clears a retired app's live Service|apply|no-apps|retired:old-admin:18020|old-admin:18020|-|{"step":"service","app":"alpha","did":"removed"}|-|serve status --json;serve drain svc:old-admin;wait 0;serve clear svc:old-admin|-
 plan orders a removal before an add by name|plan|zulu-admin:18011|old-admin:18020|old-admin:18020|-|{"step":"service","app":"alpha","did":"removed"};{"step":"service","app":"zulu-admin","did":"created"}|-|serve status --json|=
 apply runs the removal, then the add|apply|zulu-admin:18011|old-admin:18020|old-admin:18020|-|{"step":"service","app":"alpha","did":"removed"};{"step":"service","app":"zulu-admin","did":"created"}|-|serve status --json;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|zulu-admin/zulu-admin:18011
-apply reports a failed add and fails|apply|hearth:18003 zulu-admin:18011|hearth:18002|hearth:18002|zulu-admin|{"step":"service","app":"hearth","did":"changed"}|Services not set: zulu-admin (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|hearth/hearth:18003
-apply does not clear after a failed drain|apply|-|old-admin:18020|old-admin:18020|drain|-|Services not set: old-admin (drain)|serve status --json;serve drain svc:old-admin|=
+apply reports a failed add and fails|apply|hearth:18003 zulu-admin:18011|hearth:18002|hearth:18002|zulu-admin|{"step":"service","app":"hearth","did":"changed"}|Tailscale Services not set: zulu-admin (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|hearth/hearth:18003
+apply does not clear after a failed drain|apply|-|old-admin:18020|old-admin:18020|drain|-|Tailscale Services not set: old-admin (drain)|serve status --json;serve drain svc:old-admin|=
 plan does nothing when the host has converged|plan|hearth:18002|hearth:18002|hearth:18002|-|-|-|serve status --json|=
 apply does nothing when the host has converged|apply|hearth:18002|hearth:18002|hearth:18002|-|-|-|serve status --json|=
 apply does nothing for a wanted name live at its port, whoever set it|apply|hearth:18002|-|hearth:18002|-|-|-|serve status --json|=
@@ -294,27 +294,27 @@ plan says it forgets an owned name that is neither desired nor live|plan|-|old-a
 apply forgets an owned name that is neither desired nor live, with no call|apply|-|old-admin:18020|-|-|{"step":"service","app":"alpha","did":"removed"}|-|serve status --json|-
 plan takes the live port from the first handler by path|plan|hearth:18002|hearth:18002|raw:{"Services":{"svc:hearth":{"Web":{"h:443":{"Handlers":{"/api":{"Proxy":"http://127.0.0.1:18003"},"/":{"Proxy":"http://127.0.0.1:18002"}}}}}}}|-|-|-|serve status --json|=
 plan treats a live port with a trailing slash as the same port|plan|hearth:18002|hearth:18002|hearth:18002/|-|-|-|serve status --json|=
-plan leaves a live name that is neither owned nor desired alone|plan|-|-|manual:18030|-|service manual set by hand, left alone|-|serve status --json|=
-apply leaves a live name that is neither owned nor desired alone|apply|-|-|manual:18030|-|service manual set by hand, left alone|-|serve status --json|=
-apply leaves a removed name alone once the state no longer records it|apply|-|-|old-admin:18020|-|service old-admin set by hand, left alone|-|serve status --json|=
-plan leaves a desired name set by hand alone when its port differs|plan|hearth:18003|-|hearth:18002|-|service hearth set by hand at :18002, left alone: the request wants it but the state file does not record it|-|serve status --json|=
-apply leaves a desired name set by hand alone when its port differs|apply|hearth:18003|-|hearth:18002|-|service hearth set by hand at :18002, left alone: the request wants it but the state file does not record it|-|serve status --json|=
+plan leaves a live name that is neither owned nor desired alone|plan|-|-|manual:18030|-|Tailscale Service manual set by hand, left alone|-|serve status --json|=
+apply leaves a live name that is neither owned nor desired alone|apply|-|-|manual:18030|-|Tailscale Service manual set by hand, left alone|-|serve status --json|=
+apply leaves a removed name alone once the state no longer records it|apply|-|-|old-admin:18020|-|Tailscale Service old-admin set by hand, left alone|-|serve status --json|=
+plan leaves a desired name set by hand alone when its port differs|plan|hearth:18003|-|hearth:18002|-|Tailscale Service hearth set by hand at :18002, left alone: the request wants it but the state file does not record it|-|serve status --json|=
+apply leaves a desired name set by hand alone when its port differs|apply|hearth:18003|-|hearth:18002|-|Tailscale Service hearth set by hand at :18002, left alone: the request wants it but the state file does not record it|-|serve status --json|=
 plan adds a name when there is no state file|plan|hearth:18002|absent|-|-|{"step":"service","app":"hearth","did":"created"}|-|serve status --json|=
 plan reads a status with no services as no live names|plan|zulu-admin:18011|-|raw:{}|-|{"step":"service","app":"zulu-admin","did":"created"}|-|serve status --json|=
 plan ignores a status key that is not a service|plan|-|-|raw:{"Services":{"other":{"Web":{}}}}|-|-|-|serve status --json|=
-plan leaves an unowned live service with no proxy alone and named|plan|-|-|raw:{"Services":{"svc:x":{"Web":{}}}}|-|service x set by hand, left alone|-|serve status --json|=
+plan leaves an unowned live service with no proxy alone and named|plan|-|-|raw:{"Services":{"svc:x":{"Web":{}}}}|-|Tailscale Service x set by hand, left alone|-|serve status --json|=
 apply removes an owned service whose live port cannot be read|apply|-|x:18020|raw:{"Services":{"svc:x":{"Web":{}}}}|-|{"step":"service","app":"alpha","did":"removed"}|-|serve status --json;serve drain svc:x;wait 0;serve clear svc:x|-
 apply changes an owned name whose live port cannot be read|apply|x:18020|x:18020|raw:{"Services":{"svc:x":{"Web":{}}}}|-|{"step":"service","app":"x","did":"changed"}|-|serve status --json;serve --service=svc:x --https=443 http://127.0.0.1:18020|=
-apply leaves an unowned wanted name with no readable port alone and named|apply|x:18020|-|raw:{"Services":{"svc:x":{"Web":{}}}}|-|service x set by hand at :?, left alone: the request wants it but the state file does not record it|-|serve status --json|=
+apply leaves an unowned wanted name with no readable port alone and named|apply|x:18020|-|raw:{"Services":{"svc:x":{"Web":{}}}}|-|Tailscale Service x set by hand at :?, left alone: the request wants it but the state file does not record it|-|serve status --json|=
 plan stops when the status output is empty|plan|zulu-admin:18011|-|empty|-|-|cannot read tailscale serve status|serve status --json|=
 plan stops when the status call fails|plan|zulu-admin:18011|hearth:18002|-|status|-|cannot read tailscale serve status|serve status --json|=
 apply stops when the status call fails|apply|zulu-admin:18011|hearth:18002|-|status|-|cannot read tailscale serve status|serve status --json|=
 apply stops at the status call before any change|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|status|-|cannot read tailscale serve status|serve status --json|=
-apply carries on past a failed change of hearth|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|svc:hearth|{"step":"service","app":"alpha","did":"removed"};{"step":"service","app":"zulu-admin","did":"created"};service manual set by hand, left alone|Services not set: hearth (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|hearth/hearth:18002 zulu-admin/zulu-admin:18011
-apply carries on past a failed drain of old-admin|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|drain|{"step":"service","app":"hearth","did":"changed"};{"step":"service","app":"zulu-admin","did":"created"};service manual set by hand, left alone|Services not set: old-admin (drain)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|alpha/old-admin:18020 hearth/hearth:18003 zulu-admin/zulu-admin:18011
-apply carries on past a failed clear of old-admin|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|clear|{"step":"service","app":"hearth","did":"changed"};{"step":"service","app":"zulu-admin","did":"created"};service manual set by hand, left alone|Services not set: old-admin (clear)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|alpha/old-admin:18020 hearth/hearth:18003 zulu-admin/zulu-admin:18011
-apply carries on past a failed add of zulu-admin|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|zulu-admin|{"step":"service","app":"hearth","did":"changed"};{"step":"service","app":"alpha","did":"removed"};service manual set by hand, left alone|Services not set: zulu-admin (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|hearth/hearth:18003
-apply names every Service it could not set|apply|zulu-admin:18011 hearth:18003|hearth:18002|hearth:18002|serve --service|-|Services not set: hearth (serve), zulu-admin (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|=
+apply carries on past a failed change of hearth|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|svc:hearth|{"step":"service","app":"alpha","did":"removed"};{"step":"service","app":"zulu-admin","did":"created"};Tailscale Service manual set by hand, left alone|Tailscale Services not set: hearth (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|hearth/hearth:18002 zulu-admin/zulu-admin:18011
+apply carries on past a failed drain of old-admin|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|drain|{"step":"service","app":"hearth","did":"changed"};{"step":"service","app":"zulu-admin","did":"created"};Tailscale Service manual set by hand, left alone|Tailscale Services not set: old-admin (drain)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|alpha/old-admin:18020 hearth/hearth:18003 zulu-admin/zulu-admin:18011
+apply carries on past a failed clear of old-admin|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|clear|{"step":"service","app":"hearth","did":"changed"};{"step":"service","app":"zulu-admin","did":"created"};Tailscale Service manual set by hand, left alone|Tailscale Services not set: old-admin (clear)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|alpha/old-admin:18020 hearth/hearth:18003 zulu-admin/zulu-admin:18011
+apply carries on past a failed add of zulu-admin|apply|zulu-admin:18011 hearth:18003|old-admin:18020 hearth:18002|old-admin:18020 hearth:18002 manual:18030|zulu-admin|{"step":"service","app":"hearth","did":"changed"};{"step":"service","app":"alpha","did":"removed"};Tailscale Service manual set by hand, left alone|Tailscale Services not set: zulu-admin (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve drain svc:old-admin;wait 0;serve clear svc:old-admin;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|hearth/hearth:18003
+apply names every Service it could not set|apply|zulu-admin:18011 hearth:18003|hearth:18002|hearth:18002|serve --service|-|Tailscale Services not set: hearth (serve), zulu-admin (serve)|serve status --json;serve --service=svc:hearth --https=443 http://127.0.0.1:18003;serve --service=svc:zulu-admin --https=443 http://127.0.0.1:18011|=
 "#;
 
 #[test]
@@ -412,7 +412,7 @@ fn a_service_that_could_not_be_set_fails_the_phase_while_the_other_is_reported_a
 
     assert_eq!(
         applied,
-        "{\"version\":1,\"steps\":[{\"step\":\"service\",\"app\":\"orchard\",\"did\":\"created\"}],\"notes\":[],\"failed\":{\"step\":\"services\",\"message\":\"Services not set: hearth (serve)\"}}\n"
+        "{\"version\":1,\"steps\":[{\"step\":\"service\",\"app\":\"orchard\",\"did\":\"created\"}],\"notes\":[],\"failed\":{\"step\":\"services\",\"message\":\"Tailscale Services not set: hearth (serve)\"}}\n"
     );
     assert_eq!(
         planned,
@@ -527,7 +527,7 @@ fn a_second_apply_reports_nothing_and_changes_no_byte() {
 fn a_service_set_by_hand_at_another_port_is_never_recorded_so_it_is_left_alone_run_after_run() {
     let host = Host::new();
     host.prepare("hearth:18003", "-", "hearth:18002", "-");
-    let note = "service hearth set by hand at :18002, left alone: the request wants it but the state file does not record it";
+    let note = "Tailscale Service hearth set by hand at :18002, left alone: the request wants it but the state file does not record it";
 
     host.world.apply_in_one_run(&["services", "users"]).unwrap();
     assert_eq!(host.state_routes(), Vec::<String>::new());
@@ -739,7 +739,7 @@ fn a_name_the_state_forgot_is_left_alone_when_a_hand_made_service_takes_it_later
     let plan = host.plan();
     let applied = host.apply(Duration::ZERO);
 
-    let left_alone = ["service old-admin set by hand, left alone"];
+    let left_alone = ["Tailscale Service old-admin set by hand, left alone"];
     assert_eq!(shown(&first_plan), [ALPHA_REMOVED]);
     assert_eq!(shown(&plan), left_alone);
     assert_eq!(shown(&applied), left_alone);
@@ -772,7 +772,7 @@ fn a_service_is_started_in_the_journal_before_it_is_set_and_closed_once_its_app_
             "absent",
             "--service",
             SET_HEARTH,
-            Some("Services not set: hearth (serve)"),
+            Some("Tailscale Services not set: hearth (serve)"),
         ),
         (
             "app in the state, set works",
@@ -786,7 +786,7 @@ fn a_service_is_started_in_the_journal_before_it_is_set_and_closed_once_its_app_
             "-",
             "--service",
             SET_HEARTH,
-            Some("Services not set: hearth (serve)"),
+            Some("Tailscale Services not set: hearth (serve)"),
         ),
     ];
     let host = Host::new();

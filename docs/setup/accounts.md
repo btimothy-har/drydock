@@ -28,7 +28,7 @@ If you have several 1Password accounts, set `OP_ACCOUNT` in your shell. drydock 
 
    - Devices Core: read the tailnet, and remove a machine when you destroy a server
    - Auth Keys: make the one-time key a new server joins with
-   - Services: make an app's private name
+   - Services: make an app's private addresses
 
 2. Make sure the tailnet has at least one machine on it, because the first start reads the tailnet's name from a device name.
 3. Put your Mac on the tailnet and sign in to Tailscale. Every login goes to `admin@<server>.<tailnet>`, and a new server has no public address.
@@ -44,10 +44,10 @@ If you have several 1Password accounts, set `OP_ACCOUNT` in your shell. drydock 
    }
    ```
 
-A new server joins with the tag `tag:drydock-server`, and a private app's Service carries `tag:drydock-app`. The first start writes both tags into the settings item. About the policy:
+A new server joins with the tag `tag:drydock-server`, and the Tailscale Service of a private address carries `tag:drydock-app`. The first start writes both tags into the settings item. About the policy:
 
-- Without the server tag as an owner of the app tag, Tailscale won't make a Service: "requested tags ... are invalid or not permitted (400)".
-- drydock doesn't read your policy, so an add's plan always says to approve the Service in Tailscale if required. Without `autoApprovers` you do have to, and the add's wait for the name fails until you do. Approve it, then run the same command again.
+- Without the server tag as an owner of the app tag, Tailscale refuses to make the Tailscale Service: "requested tags ... are invalid or not permitted (400)".
+- drydock doesn't read your policy, so an add's plan always says to approve the private address in Tailscale if required. Without `autoApprovers` you do have to, and the add's wait for the name fails until you do. Approve it, then run the same command again.
 - The policy must let your Mac reach `tag:drydock-app` on port 443. If it doesn't, the wait fails and says that usually the policy has no grant from your Mac to the apps' tag.
 - The first request to a new private name waits for its certificate, for tens of seconds.
 

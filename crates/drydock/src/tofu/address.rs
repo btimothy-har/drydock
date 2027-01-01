@@ -315,7 +315,7 @@ pub fn define_service(plan: &Summary, apps: &BTreeMap<AppName, App>) -> Vec<Step
         steps.push(step(
             Account::Tailscale,
             own.verb(),
-            format!("service: {} ({})", names.join(", "), own.counts()),
+            format!("private address: {} ({})", names.join(", "), own.counts()),
         ));
     }
     steps.extend(approve.into_iter().map(|name| {

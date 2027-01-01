@@ -67,10 +67,13 @@ See [deploying from GitHub Actions](apps/log-in-and-deploy.md#deploying-from-git
 ## app address
 
 ```sh
-drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]
+drydock app address <server> <app> [--service <service> [--port <port>]] [--private] [--public <domain>] [--dry-run] [--yes] [--json]
+drydock app address <server> <app> --service <service> --remove [--dry-run] [--yes] [--json]
 ```
 
 Changes the addresses of an app. See [change an app's addresses](apps/addresses.md#change-an-apps-addresses).
+
+With `--service` it adds, changes or removes one [service of the app](apps/addresses.md#services-of-an-app), and leaves the app's other addresses alone. Without `--port`, a new service gets a free one.
 
 ## app remove
 

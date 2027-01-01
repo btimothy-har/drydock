@@ -6,7 +6,7 @@ Removes a server.
 drydock server destroy <name>
 ```
 
-It takes down the server's apps (their Services and Cloudflare entries), removes the machine from Vultr and Tailscale, and deletes the apps' login keys and the server's item in 1Password. You type the server's name to confirm.
+It takes down the server's apps (their private and public addresses), removes the machine from Vultr and Tailscale, and deletes the apps' login keys and the server's item in 1Password. You type the server's name to confirm.
 
 If its apps have [secrets](../secrets.md), their Environments, their service accounts and the tokens drydock keeps all stay, so that a server made again can have the secrets back. The plan and the end of the run say so. If the server doesn't come back, [clean them up](../secrets/cleanup.md) yourself.
 

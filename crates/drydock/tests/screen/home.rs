@@ -31,6 +31,7 @@ pub(super) fn app(name: &str, address: &str, port: u32) -> AppRow {
         private: None,
         public: None,
         environment: None,
+        services: Vec::new(),
         token_for: None,
         old_key: false,
     }

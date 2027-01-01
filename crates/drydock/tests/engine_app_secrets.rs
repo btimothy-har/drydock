@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 const TOKEN: &str = "ops_made-up-token-1";
 const NEXT_TOKEN: &str = "ops_made-up-token-2";
 const TOKEN_TITLE: &str = "service account orchard tally";
-const LEFT_BY_A_PURGE: &str = "Kept: the 1Password Environment of tally and its service account. If nothing else uses them, delete the service account on 1password.com, then the Environment in 1Password";
+const LEFT_BY_A_PURGE: &str = "Kept: the 1Password Environment of tally and its 1Password service account. If nothing else uses them, delete the service account on 1password.com, then the Environment in 1Password";
 const LEFT_BY_A_DESTROY: &str = "Kept in 1Password for tally: the Environments, the service accounts and the tokens drydock keeps of them, so that a server orchard made again can have the secrets back. If it does not come back, delete the service accounts on 1password.com, then the Environments and the items \"service account orchard <app>\" in vault drydock";
 const PAGE: &str =
     "run drydock, press Enter on the app's row of the Cloud tab, and set its secrets up there";
