@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod ask;
+pub mod completion;
 pub mod describe;
 pub mod help;
 pub mod interrupt;
@@ -123,9 +124,17 @@ fn help_command(args: &[String]) -> Result<()> {
     print_help(args)
 }
 
-// To standard output. A reader that has enough and closes it, such as `head`, is no failure.
+fn completion_command(args: &[String]) -> Result<()> {
+    print(&completion::script(args)?)
+}
+
 fn print_help(args: &[String]) -> Result<()> {
-    match writeln!(std::io::stdout(), "{}", help::text(args)?) {
+    print(&help::text(args)?)
+}
+
+// To standard output. A reader that has enough and closes it, such as `head`, is no failure.
+fn print(text: &str) -> Result<()> {
+    match writeln!(std::io::stdout(), "{text}") {
         Err(e) if e.kind() != ErrorKind::BrokenPipe => {
             Err(Error::failure(format!("cannot write the output: {e}")))
         }

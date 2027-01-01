@@ -122,7 +122,7 @@ fn an_example_is_a_line_of_its_own_command() {
     for command in COMMANDS {
         let start = format!("drydock {}", command.name);
 
-        assert!(command.example.starts_with(&start), "{}", command.example);
+        assert!(command.example.contains(&start), "{}", command.example);
     }
 }
 

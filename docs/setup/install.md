@@ -24,6 +24,15 @@ drydock update
 
 This puts the newest release in place of the drydock on your Mac. Your servers stay as they are until you [update them](../servers/update.md). If you use several Macs, update drydock on all of them.
 
+## Completion with Tab
+
+To complete drydock's commands and flags with Tab, add a line to your shell's file. A Mac with a [toolchain](../toolchain.md) has it already.
+
+```sh
+eval "$(drydock completion zsh)"    # in ~/.zshrc
+eval "$(drydock completion bash)"   # in ~/.bashrc
+```
+
 ## From source
 
 On any Mac, with Rust 1.89 or newer:

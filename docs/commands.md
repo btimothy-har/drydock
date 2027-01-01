@@ -12,7 +12,7 @@ Every command that changes something, but for [`update`](setup/install.md#update
 
 <!-- end of flags -->
 
-You need to have done the [first start](setup/first-start.md). Until then these commands stop with "the first start has not been done". `drydock help`, `drydock --version`, `drydock update`, `drydock list`, `drydock storage list` and `drydock toolchain --local` work without it.
+You need to have done the [first start](setup/first-start.md). Until then these commands stop with "the first start has not been done". `drydock help`, `drydock --version`, `drydock completion`, `drydock update`, `drydock list`, `drydock storage list` and `drydock toolchain --local` work without it.
 
 A command ends with `finished: done`, `failed` or `stopped`. After the last two, give it again: it carries on where it left off.
 
@@ -234,6 +234,16 @@ drydock update
 ```
 
 It asks nothing and needs no first start. To update a server: `drydock server update`.
+
+## completion
+
+Print the script that completes drydock with Tab. See [completion with tab](setup/install.md#completion-with-tab).
+
+```sh
+drydock completion (zsh | bash)
+```
+
+On a Mac with a toolchain, your shells read it by themselves.
 
 ## `--version`
 

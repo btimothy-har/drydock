@@ -36,6 +36,7 @@ What every machine with a toolchain has.
 - The first `git push` of a branch needs no `--set-upstream`, and a new repository starts on `main`.
 - zsh shares its history between open shells, and leaves out a line that starts with a space.
 - After `op plugin init gh`, the GitHub client takes its token from 1Password.
+- On a Mac, Tab completes drydock's commands and flags.
 - On a Mac, the toolchain's programs come before macOS's and Homebrew's of the same name.
 
 ## Your own shell lines

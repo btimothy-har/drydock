@@ -5,8 +5,8 @@ use drydock_core::cli::Spec;
 use drydock_core::error::Result;
 
 use super::{
-    app_command, help_command, list_command, server_command, storage_command, toolchain_command,
-    update_command, version,
+    app_command, completion_command, help_command, list_command, server_command, storage_command,
+    toolchain_command, update_command, version,
 };
 
 pub struct Command {
@@ -388,6 +388,21 @@ pub const COMMANDS: &[Command] = &[
         example: "drydock update",
         page: page("Update", "setup/install.md#update"),
         run: update_command,
+    },
+    Command {
+        name: "completion",
+        also: None,
+        line: "Print the script that completes drydock with Tab",
+        usage: &["(zsh | bash)"],
+        more: "On a Mac with a toolchain, your shells read it by themselves.",
+        flags: &[],
+        asks: Asks::Nothing,
+        example: "eval \"$(drydock completion zsh)\"",
+        page: page(
+            "Completion with Tab",
+            "setup/install.md#completion-with-tab",
+        ),
+        run: completion_command,
     },
     Command {
         name: "--version",

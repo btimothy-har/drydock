@@ -85,6 +85,10 @@ fn a_mistake_in_a_command_keeps_its_words_and_names_the_help_of_that_command() {
             "usage: drydock list [--json]\ndrydock list --help says more.",
         ),
         (
+            "completion fish",
+            "usage: drydock completion (zsh | bash)\ndrydock completion --help says more.",
+        ),
+        (
             "upgrade --nope",
             "usage: drydock update\ndrydock update --help says more.",
         ),
