@@ -48,7 +48,7 @@ pub(super) fn any_public(apps: &BTreeMap<AppName, App>) -> bool {
     apps.values().any(|app| app.public.is_some())
 }
 
-/// The row that stops the tunnel connector, first in a destroy or a remove whose plan deletes the
+/// The row that stops the tunnel connector, in a destroy, a remove or a switch whose plan deletes the
 /// tunnel: Cloudflare refuses to delete a tunnel it still sees connected, and OpenTofu's one apply
 /// deletes it. A rerun after the apply has no tunnel left, and so no row.
 pub(super) fn connector_row(changes: &Summary) -> Option<Step> {

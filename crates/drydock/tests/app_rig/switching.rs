@@ -4,7 +4,9 @@
 //! server takes its routes from the request. So a test can ask who reaches an app at any moment.
 //!
 //! Files beside the stand-ins: `net`, the objects, a line each (an address, a tab, a route's
-//! hosts); `served`, the private names; `connected`, while the connector runs; `half-applied`, for
+//! hosts); `served`, the private names; `has-web`, while the server has the user of `web`;
+//! `connected`, while the connector runs; `stays-connected`, for which Cloudflare still sees it
+//! after its stop; `half-applied`, for
 //! which an apply fails having done only its `creates` (with the updates), what is `new` (without
 //! them) or its `deletes`; `changed`, what the applies of a run changed in `net`, which has to be
 //! in the plan that was shown.
@@ -97,7 +99,7 @@ for a; do last=$a; done
 case $last in
 *"drydock-server plan"*) kind=plan ;;
 *"drydock-server apply"*) kind=apply ;;
-*"drydock-server stop-tunnel"*) rm -f "$d/connected"; exec sh "$d/ssh-rig" "$@" ;;
+*"drydock-server stop-tunnel"*) [ -e "$d/stays-connected" ] || [ -e "$d/fail-stop" ] || rm -f "$d/connected"; exec sh "$d/ssh-rig" "$@" ;;
 *) exec sh "$d/ssh-rig" "$@" ;;
 esac
 echo "ssh $kind" >>"$d/calls"
@@ -112,6 +114,10 @@ cmp -s "$d/wanted" "$d/served" || steps='{"step":"service","app":"web","did":"ch
 if grep -q '"tunnel_token":"' "$d/stdin.$kind" && [ ! -e "$d/connected" ]; then
     steps="$steps${steps:+,}{\"step\":\"tunnel-token\",\"did\":\"created\"}"
     [ "$kind" = plan ] || echo yes >"$d/connected"
+fi
+if [ -e "$d/has-web" ] && ! grep -q '"web":{' "$d/stdin.$kind"; then
+    steps="$steps${steps:+,}{\"step\":\"user\",\"app\":\"web\",\"did\":\"removed\"}"
+    [ "$kind" = plan ] || rm "$d/has-web"
 fi
 [ "$kind" = plan ] || mv "$d/wanted" "$d/served"
 printf '{"version":1,"steps":[%s],"notes":[],"failed":null}\n' "$steps"
@@ -186,6 +192,7 @@ pub fn web_is(at: At, shop: bool) -> Apps {
         apps.world.set("run-token", "the-run-token");
     }
     apps.world.set("net", &net);
+    apps.world.set("has-web", "yes");
     for (own, rig, body) in [("tofu", "tofu-rig", TOFU), ("ssh", "ssh-rig", SSH)] {
         apps.world.set(rig, &apps.world.recorded(own));
         apps.world.set(own, body);
@@ -295,6 +302,27 @@ impl Apps {
         assert_eq!(routed, self.hosts_up(), "{case}: the tunnel's routes");
         let connected = !self.world.recorded("connected").is_empty();
         assert_eq!(connected, !routed.is_empty(), "{case}: the connector");
+    }
+
+    /// That nothing of `web` is left in the record, at the vendors or on the server, and that the
+    /// tunnel serves the hosts that stay.
+    pub fn is_without_web(&self, case: &str) {
+        assert!(
+            !self.record().apps.contains_key(&app("web")),
+            "{case}: the record"
+        );
+        let mut up = self.hosts_up();
+        up.extend(self.names_up());
+        assert!(!up.iter().any(|n| n.starts_with("web")), "{case}: {up:?}");
+        let routed: BTreeSet<String> = self.routes().into_iter().collect();
+        assert_eq!(routed, self.hosts_up(), "{case}: the tunnel's routes");
+        assert_eq!(self.has_a_tunnel(), !routed.is_empty(), "{case}: a tunnel");
+        let connected = !self.world.recorded("connected").is_empty();
+        assert_eq!(connected, !routed.is_empty(), "{case}: the connector");
+        assert!(
+            self.world.recorded("has-web").is_empty(),
+            "{case}: its user"
+        );
     }
 
     /// That the record names every address of `web` that answers.
