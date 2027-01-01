@@ -148,7 +148,9 @@ inside() {
 	# A container beside the compose file's, on a network of its own, which the unit must leave
 	# alone.
 	as_app podman network create beside >/dev/null
-	as_app podman run -d --name other --network beside ghcr.io/example/web >/dev/null
+	# From a shell, as from a login: podman keeps the watcher of a container in the service that
+	# starts it, and it would end with that.
+	shell podman run -d --name other --network beside ghcr.io/example/web >/dev/null
 	local other
 	other=$(pid_of other)
 	set_secret "$second"
