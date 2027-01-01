@@ -49,5 +49,5 @@ The app's other addresses stay as they are. See [a compose file](run.md#a-compos
 
 ## When it goes wrong
 
-- **The address doesn't answer:** mostly it isn't approved in Tailscale, or your tailnet's policy doesn't let your Mac reach `tag:drydock-app` on port 443.
+- **The address doesn't answer:** mostly it isn't approved in Tailscale, or your tailnet's policy doesn't let your Mac reach `tag:drydock-app` on port 443. Also look whether MagicDNS and HTTPS certificates are on, under DNS in Tailscale's admin console.
 - **The run stopped or failed:** run the same command again, or press `r` on the screen.

@@ -25,7 +25,7 @@ Your servers and volumes run here, and Vultr bills you for them.
 
 You reach your servers and private apps over your tailnet.
 
-1. Install Tailscale on your Mac and sign in. In Tailscale's admin console, under DNS, turn on MagicDNS and HTTPS certificates.
+1. Install Tailscale on your Mac and sign in.
 2. Add this to the tailnet's policy. With `autoApprovers`, you don't have to approve each private address by hand:
 
    ```json
