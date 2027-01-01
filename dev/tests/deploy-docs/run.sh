@@ -133,7 +133,7 @@ sshd_down() {
 	while [ -e "$work/sshd.pid" ]; do sleep 0.1; done
 }
 sshd_up
-as_app() { runuser -u "$account" -- env -C "$home" HOME="$home" XDG_RUNTIME_DIR="/run/user/$(id -u "$account")" "$@"; }
+as_app() { runuser -u "$account" -- env -i -C "$home" PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="/run/user/$(id -u "$account")" "$@"; }
 
 # The runner's programs: ssh can be cut, and the others are stand-ins that note how they are called.
 mkdir "$work/bin"
