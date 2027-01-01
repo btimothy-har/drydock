@@ -39,7 +39,7 @@ More in [get started](docs/setup.md).
 
 ## Documentation
 
-The manual is in [docs/](docs/SUMMARY.md):
+Read the manual at [drydock.playground.tools](https://drydock.playground.tools), for the newest release and each one since 0.11.0. Its source is in [docs/](docs/SUMMARY.md):
 
 - [Get started](docs/setup.md): install drydock, what each account needs, and the first start
 - [Servers](docs/servers.md): make, update, restart and destroy one
