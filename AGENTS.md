@@ -76,7 +76,7 @@ shellcheck -x -P SCRIPTDIR <each script: install.sh, dev/docs, and those under d
 Four checks run on changes to what they cover:
 
 - `.github/workflows/recipe.yml` runs `recipe/check.sh`, which validates and tests the OpenTofu recipes with mocked providers and checks the cloud-init template. It runs when `recipe/` changes. To run it yourself it needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry.
-- `.github/workflows/profile-docs.yml` runs `dev/tests/profile-docs/run.sh` and `dev/check-profile-docs.sh` when `toolchain/`, `docs/` or the check changes. It evaluates the flake and builds nothing.
+- `.github/workflows/profile-docs.yml` runs `dev/tests/profile-docs/run.sh` and `dev/check-profile-docs.sh` when `toolchain/`, `docs/` or the check changes, and the daily lock updater starts it on its branch. It evaluates the flake and builds nothing.
 - `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). Then `crates/drydock-server/tests/container/system.sh` updates Ubuntu's packages, moves Tailscale to another version and back, and looks at the tailnet after the daily upgrade, under a real systemd (podman, with network), and `move.sh` beside it moves `/data` between two ext4 disks with rootless containers running, cut off before every program the move starts. `compose.sh` beside them runs the compose file and unit of `docs/apps/run.md` under systemd, with the apps' podman-compose. It runs when `crates/`, `server/`, `recipe/server/pins.json` or `docs/apps/run.md` change. It takes 6 to 7 minutes, in jobs side by side: one builds the static program that the others take, one does what needs Nix, one runs `system.sh`, and four run a part of `move.sh` each (`--part`). The job `container` passes only when all the others did.
 - `.github/workflows/toolchain.yml` runs `dev/tests/toolchain/values.sh` (needs nix, jq, git and network) and builds `toolchain@x86_64-linux` with base alone and with every profile. Then `dev/tests/toolchain/server-store.sh` switches a real `admin` account and runs the weekly clean-up under systemd; it changes the machine it runs on, so it refuses to run outside CI. It runs when `toolchain/`, `dev/tests/toolchain/` or `recipe/server/pins.json` change, and the daily lock updater starts it on its branch.
 
@@ -98,7 +98,7 @@ For each, the run first moves the files and checks the change with a read-only t
 
 | | Branch | Checks |
 |---|---|---|
-| Nix packages | `automation/update-flake-lock` | CI, container, toolchain |
+| Nix packages | `automation/update-flake-lock` | CI, container, toolchain, profile docs |
 | Tailscale | `automation/update-tailscale-pin` | CI, recipe, container, toolchain |
 
 ## Pinned Nix packages

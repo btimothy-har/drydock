@@ -85,7 +85,7 @@ jobs:
       branch: automation/update-flake-lock
       title: Move the pinned Nix packages to newer revisions
       body: The daily move of the pinned Nix packages. dev/check-pin-update.sh and the workflows that cover the locks passed on this commit.
-      checks: ci.yml container.yml toolchain.yml
+      checks: ci.yml container.yml toolchain.yml profile-docs.yml
 
   # Reads Tailscale's apt index and releases with a read-only token. It starts once the Nix
   # packages are done with, however that ended.
