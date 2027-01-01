@@ -1,28 +1,28 @@
 # Apps
 
-drydock makes an app's account and addresses, and puts nothing in the account to run. This is what it expects of what you run there.
+An app is one thing you run on a server: a program, a container, or a compose file with several containers. drydock gives it an account of its own, a login key, and an address for each part that people open. What runs in the account is up to you.
 
-1. **The app starts itself,** from an enabled systemd user unit of its own account, with any name. Without one it stays down after the server restarts or its data [moves to another volume](storage/move.md). `podman` and `podman-compose` are on the unit's `PATH`.
-2. **drydock never calls that unit,** or a container. It stops the account's systemd manager, and starts it again, and the units go with it. It also stops it when it removes the app or destroys the server.
-3. **The app has up to 5 minutes to stop.** Its units and containers say [how long they need](#how-long-the-app-has-to-end). After that, what is left is killed.
-4. **Secrets,** if the app has any, are in `/run/drydock/secrets/app-<app>/secrets.env`. The file can appear after the app first tries to start, so the unit keeps trying until it is there. It can't order itself after `drydock-secrets.service`, which writes the file: that unit belongs to another account.
-5. **When secrets change,** drydock [updates the file](secrets/change.md) and restarts nothing.
-6. **Data that has to last goes in `/data/<app>`,** on a server with a [volume](storage/volumes.md). It moves with the volume.
+1. [Add the app](apps/addresses.md#add-an-app) and choose who can reach it.
+2. [Give it its secrets](secrets/give.md), if it has any.
+3. [Log in](apps/log-in-and-deploy.md) with `ssh app-web@test1`, and [set it up to run](apps/run.md).
+
+To take it down, see [remove an app](apps/remove.md).
+
+## What the app has to do
+
+- **Listen on its port,** on `127.0.0.1`. `drydock list` shows the port.
+- **Start by itself,** from a systemd user unit that you enable: [examples](apps/run.md). Without one it stays down after the server restarts or its data moves to another volume.
+- **Keep its data in `/data/<app>`,** on a server with a [volume](storage.md). Anything else, its home folder too, is lost when the server is destroyed.
+- **Read its secrets from `/run/drydock/secrets/app-<app>/secrets.env`.** After a restart of the server the file can appear later than the app, so the app has to keep trying. The examples do.
+- **Stop in time.**
 
 ## How long the app has to end
 
-The server stops an app's systemd user manager when it restarts or shuts down, when you remove the app, when `server destroy` unmounts the server's volume, and when `storage move` moves its data to another one. The app's units and containers say how long they get, **up to 5 minutes**. Then everything still running in the app's account is killed. An app that ends sooner holds nothing up. A volume's `/data` stays mounted until the app has ended, so it can still write there.
+When the server restarts, when its data moves, or when you remove the app, the app is told to stop. It gets as long as it asks for, **up to 5 minutes**, and is then killed. A database often needs more than it gets without asking:
 
 | What runs | How it asks for its time | Without asking |
 |---|---|---|
 | a systemd unit | `TimeoutStopSec=` in `[Service]` | 90 seconds |
-| a container | `--stop-timeout` on `podman run`, or `StopTimeout=` in `[Container]` of a Quadlet file | 10 seconds |
+| a container | `--stop-timeout` on `podman run`, or `StopTimeout=` in a Quadlet file | 10 seconds |
 
-Both are in seconds. A container run by a unit needs both: the container's time, and a `TimeoutStopSec=` in the unit that is a bit longer, so that podman can finish. A database that writes its data out as it ends is the usual reason to ask for more.
-
-## Pages
-
-- [Run an app](apps/run.md)
-- [Add an app and its addresses](apps/addresses.md)
-- [Log in and deploy](apps/log-in-and-deploy.md)
-- [Remove an app](apps/remove.md)
+Both are in seconds. A container that a unit runs needs both, with a bit more for the unit.
