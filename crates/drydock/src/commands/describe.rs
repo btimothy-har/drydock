@@ -5,8 +5,8 @@ use drydock_core::cli::Spec;
 use drydock_core::error::Result;
 
 use super::{
-    app_command, help_command, server_command, storage_command, toolchain_command, update_command,
-    version,
+    app_command, help_command, list_command, server_command, storage_command, toolchain_command,
+    update_command, version,
 };
 
 pub struct Command {
@@ -108,6 +108,21 @@ const fn page(title: &'static str, path: &'static str) -> Page {
 
 /// Every command, in the order that help lists them. The commands of a group stand together.
 pub const COMMANDS: &[Command] = &[
+    Command {
+        name: "list",
+        also: None,
+        line: "List the servers and apps, with each app's port and addresses",
+        usage: &["[--json]"],
+        more: "It asks 1Password only, so it doesn't say whether a server is online. An app's service has a row of its own.",
+        flags: &[flag(
+            "json",
+            "Print one JSON document instead, with the same in fields that stay as they are",
+        )],
+        asks: Asks::Nothing,
+        example: "drydock list --json",
+        page: page("List servers and apps", "reference/list.md"),
+        run: list_command,
+    },
     Command {
         name: "server new",
         also: None,

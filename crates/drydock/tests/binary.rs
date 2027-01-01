@@ -5,13 +5,18 @@ mod common;
 mod engine_rig;
 mod support;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use drydock::model::{App, AppService, ServerFile};
+use drydock::store::{StateFile, Write};
+use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceLabel, ServiceName};
 use engine_rig::World;
+use serde_json::{Value, json};
 
 // `op item get <title>` answers from the file `item.<title>`, and says as `op` does when there is
 // none; any other call is the vault stand-in's.
@@ -234,6 +239,155 @@ fn the_version_flag_prints_the_crate_version_and_asks_1password_nothing() {
     let said = format!("drydock {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!((out, err.as_str(), code), (said, "", Some(0)));
     assert_eq!(rig.world.op_calls(), before);
+}
+
+// Three servers: one with two apps, the first with a service, one with none, and one whose making
+// was cut off.
+fn rig_with_servers() -> Rig {
+    let rig = Rig::new();
+    let port = |port: u32| Port::try_from(port).unwrap();
+    let mut web = App {
+        port: port(10000),
+        private: Some(ServiceName::try_from("web".to_owned()).unwrap()),
+        public: Some(Hostname::try_from("web.example.com".to_owned()).unwrap()),
+        services: Default::default(),
+        secrets: Default::default(),
+        environment: None,
+        login_key: None,
+    };
+    let blog = App {
+        port: port(10001),
+        private: None,
+        public: Some(Hostname::try_from("blog.example.com".to_owned()).unwrap()),
+        ..web.clone()
+    };
+    web.services.insert(
+        ServiceLabel::try_from("admin".to_owned()).unwrap(),
+        AppService {
+            port: port(10002),
+            private: Some(ServiceName::try_from("web-admin".to_owned()).unwrap()),
+            public: None,
+        },
+    );
+    let app = |name: &str| AppName::try_from(name.to_owned()).unwrap();
+    let apps = BTreeMap::from([(app("web"), web), (app("blog"), blog)]);
+    for (name, making, apps) in [
+        ("test1", false, apps),
+        ("test2", false, BTreeMap::new()),
+        ("test3", true, BTreeMap::new()),
+    ] {
+        let state = engine_rig::state_text(1, name, "");
+        (rig.world.store())
+            .write(Write {
+                server: ServerName::try_from(name.to_owned()).unwrap(),
+                record: ServerFile {
+                    making,
+                    apps,
+                    ..support::server()
+                },
+                state: Some(StateFile::parse(state.into_bytes()).unwrap()),
+            })
+            .unwrap();
+    }
+    rig
+}
+
+#[test]
+fn the_list_has_a_row_for_each_server_app_and_service() {
+    let rig = rig_with_servers();
+    let net = support::settings().tailnet;
+    let (web, admin) = (format!("web.{net}"), format!("web-admin.{net}"));
+    let rows = [
+        ["SERVER", "APP", "PORT", "PRIVATE", "PUBLIC"],
+        ["test1", "blog", "10001", "-", "blog.example.com"],
+        ["test1", "web", "10000", &web, "web.example.com"],
+        ["test1", "web-admin", "10002", &admin, "-"],
+        ["test2", "-", "-", "-", "-"],
+        ["test3 (not finished)", "-", "-", "-", "-"],
+    ];
+
+    let (out, err, code) = rig.drydock("list");
+
+    assert_eq!((err.as_str(), code), ("", Some(0)));
+    let private = admin.len();
+    let said: String = (rows.iter())
+        .map(|[a, b, c, d, e]| format!("{a:<20}  {b:<9}  {c:<5}  {d:<private$}  {e}\n"))
+        .collect();
+    assert_eq!(out, said);
+}
+
+#[test]
+fn the_list_as_json_has_the_fields_that_the_manual_lists() {
+    let rig = rig_with_servers();
+
+    let (out, err, code) = rig.drydock("list --json");
+
+    assert_eq!((err.as_str(), code), ("", Some(0)));
+    let list: Value = serde_json::from_str(&out).unwrap();
+    let mut fields = BTreeSet::new();
+    fields_of(&list, "", &mut fields);
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/list.md");
+    let page = fs::read_to_string(page).unwrap();
+    let listed: BTreeSet<String> = (page.lines())
+        .filter_map(|line| line.strip_prefix("| `")?.split_once('`'))
+        .map(|(field, _)| field.to_owned())
+        .collect();
+    assert_eq!(fields, listed);
+    // What there is none of, and which server is not finished.
+    let servers = &list["servers"];
+    let finished = [0, 1, 2].map(|at| servers[at]["finished"].as_bool());
+    assert_eq!(finished, [Some(true), Some(true), Some(false)]);
+    assert_eq!(servers[1]["apps"], json!([]));
+    let (blog, web) = (&servers[0]["apps"][0], &servers[0]["apps"][1]);
+    assert_eq!(
+        (&blog["private"], &blog["services"]),
+        (&Value::Null, &json!([]))
+    );
+    assert_eq!(web["services"][0]["name"], "web-admin");
+}
+
+// The path of every field in `value`, with `[]` for the elements of an array.
+fn fields_of(value: &Value, at: &str, into: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                let at = format!("{at}{name}");
+                fields_of(value, &at, into);
+                into.insert(at);
+            }
+        }
+        Value::Array(all) => (all.iter()).for_each(|one| fields_of(one, &format!("{at}[]."), into)),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_list_of_nothing_says_so_in_both_forms() {
+    let rig = Rig::new();
+
+    assert_eq!(rig.drydock("list").0, "no servers\n");
+    let json: Value = serde_json::from_str(&rig.drydock("list --json").0).unwrap();
+    assert_eq!(json, json!({"servers": []}));
+}
+
+#[test]
+fn the_list_reads_the_vault_in_two_calls_and_starts_nothing_else() {
+    let rig = rig_with_servers();
+    fs::remove_file(rig.dir.join("item.operator")).unwrap();
+    for name in PROGRAMS
+        .map(|(_, file)| file)
+        .iter()
+        .filter(|file| **file != "op")
+    {
+        rig.script(name, "#!/bin/sh\ntouch \"${0%/*}/started\"\nexit 1\n");
+    }
+    let before = rig.world.op_calls();
+
+    let (_, err, code) = rig.drydock("list");
+
+    assert_eq!((err.as_str(), code), ("", Some(0)));
+    assert_eq!(rig.world.op_calls() - before, 2);
+    assert!(!rig.dir.join("started").exists());
 }
 
 #[test]

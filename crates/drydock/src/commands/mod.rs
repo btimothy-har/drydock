@@ -6,6 +6,7 @@ pub mod ask;
 pub mod describe;
 pub mod help;
 pub mod interrupt;
+pub mod list;
 pub mod server;
 pub mod toolchain;
 pub mod update;
@@ -66,12 +67,17 @@ fn toolchain_command(args: &[String]) -> Result<()> {
 fn storage_command(args: &[String]) -> Result<()> {
     match volume::parse(args)? {
         volume::Storage::Change(request) => run_plain(request),
-        volume::Storage::List => {
-            let runner = Runner::mac();
-            let store = OnePasswordStore::new(OpClient::from_environment().shielded_with(&runner));
-            volume::list(&store, &mut std::io::stdout().lock())
-        }
+        volume::Storage::List => volume::list(&store_to_read(), &mut std::io::stdout().lock()),
     }
+}
+
+fn list_command(args: &[String]) -> Result<()> {
+    let json = list::parse(args)?;
+    list::list(&store_to_read(), json, &mut std::io::stdout().lock())
+}
+
+fn store_to_read() -> OnePasswordStore {
+    OnePasswordStore::new(OpClient::from_environment().shielded_with(&Runner::mac()))
 }
 
 fn run_plain<A: server::Order>(request: server::Request<A>) -> Result<()> {
