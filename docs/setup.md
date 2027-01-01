@@ -14,6 +14,13 @@ Do these once, in this order:
 1. Install the app and its command-line client, and sign in. To give apps [secrets](secrets.md), the client must be 2.43.0 or newer.
 2. Make the vault. Name it `drydock`, or set `DRYDOCK_VAULT` to another name.
 
+You don't need to run `op signin` yourself. When `op` says that nobody is signed in, drydock runs it and then goes on where it was, on the screen and in a command:
+
+- With the app's command-line integration on (Settings › Developer in the 1Password app), the approval is the app's own: Touch ID or its question.
+- What `op signin` asks in the terminal, such as which account, you answer there. The screen steps aside for it and comes back.
+- A command without a terminal can't be asked anything. drydock gives up after a minute instead of waiting.
+- If the sign-in doesn't work, drydock tries it only once and says what to check. Press `r` on the screen, or run the command again.
+
 If you have several 1Password accounts, set `OP_ACCOUNT` in your shell. drydock waits while 1Password approves your Mac.
 
 ## Vultr

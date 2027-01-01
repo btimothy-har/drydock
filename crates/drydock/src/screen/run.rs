@@ -8,24 +8,32 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
+use crossterm::cursor::Show;
 use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::execute;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cancel, Runner, Secret};
+use ratatui::DefaultTerminal;
+use signal_hook::consts::SIGINT;
+use signal_hook::flag;
 
 use crate::cloudflare::Zones;
 use crate::commands::server::Order;
 use crate::engine::plan::Plan;
 use crate::engine::{Engine, Mac, ThisMac, read_mac};
-use crate::op::{Item, OpClient};
+use crate::op::{Item, OpClient, sign_in};
 use crate::operator::{FirstStart, read_item};
 use crate::store::{OnePasswordStore, Store};
 use crate::toolchain_pin::MainPin;
 use crate::workdir::Workdir;
 
 use super::{
-    AppRead, HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers, check_server_action,
-    choose_environment_action, create_worker, engine_worker, keep_action, keep_token_action,
-    list_action, open_link_action, plan_action, plan_server, read_app_action,
+    AppRead, Door, HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers,
+    check_server_action, choose_environment_action, create_worker, engine_worker, keep_action,
+    keep_token_action, list_action, open_link_action, plan_action, plan_server, read_app_action,
     read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
 };
 
@@ -49,9 +57,9 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 // `OpClient` is not `Send`, so every worker makes its own, as many as it needs, and a quit stops
-// those that carry `cancel`.
-fn client(cancel: Option<&Cancel>) -> OpClient {
-    let op = OpClient::from_environment();
+// those that carry `cancel`. Each signs in through `door`, never on the terminal itself.
+fn client(door: &Door, cancel: Option<&Cancel>) -> OpClient {
+    let op = OpClient::from_environment().with_sign_in(door.sign_in());
     match cancel {
         Some(cancel) => op.with_cancel(cancel),
         None => op,
@@ -60,9 +68,10 @@ fn client(cancel: Option<&Cancel>) -> OpClient {
 
 // The item it reads is kept for the engine: the screen reads the operator item once.
 fn start_unlock(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem) {
+    let door = workers.door();
     workers.spawn(move |cancel| {
-        let op = client(Some(&cancel));
-        let store = OnePasswordStore::new(client(Some(&cancel)));
+        let op = client(&door, Some(&cancel));
+        let store = OnePasswordStore::new(client(&door, Some(&cancel)));
         let home = home_dir();
         unlock_action(&op, &store, &held, home.as_deref(), &mut |msg| {
             let _ = tx.send(msg);
@@ -75,6 +84,7 @@ fn start_unlock(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem) {
 // quit until it is over. Its public addresses share what Cloudflare said lately in `zones`,
 // and a plan and its run share one read of main's pin in `main_pin`.
 fn with_engine(
+    door: &Door,
     cancel: &Cancel,
     zones: &Zones,
     main_pin: &MainPin,
@@ -83,8 +93,8 @@ fn with_engine(
     work: impl FnOnce(&Engine, &dyn Store, &str),
 ) -> Result<()> {
     let cancelled = cut_by_quit.then_some(cancel);
-    let op = client(cancelled);
-    let store = OnePasswordStore::new(client(cancelled));
+    let op = client(door, cancelled);
+    let store = OnePasswordStore::new(client(door, cancelled));
     let runner = match cancelled {
         Some(cancel) => Runner::mac().with_cancel(cancel),
         None => Runner::mac(),
@@ -107,15 +117,24 @@ fn start_plan<A: Order + Send + 'static>(
 ) {
     let zones = workers.zones();
     let main_pin = workers.plan_main_pin();
+    let door = workers.door();
     workers.spawn(move |cancel| {
-        let op = client(Some(&cancel));
+        let op = client(&door, Some(&cancel));
         let mut send = |msg| {
             let _ = tx.send(msg);
         };
         plan_server(&held, &op, &mut send, |item, send| {
-            with_engine(&cancel, &zones, &main_pin, true, item, |engine, _, _| {
-                plan_action(engine, &action, send);
-            })
+            with_engine(
+                &door,
+                &cancel,
+                &zones,
+                &main_pin,
+                true,
+                item,
+                |engine, _, _| {
+                    plan_action(engine, &action, send);
+                },
+            )
         });
     });
 }
@@ -131,24 +150,34 @@ fn start_on_app(
 ) {
     let zones = workers.zones();
     let main_pin = workers.plan_main_pin();
+    let door = workers.door();
     workers.spawn(move |cancel| {
-        let op = client(Some(&cancel));
+        let op = client(&door, Some(&cancel));
         let mut send = |msg| {
             let _ = tx.send(msg);
         };
         engine_worker(&held, &op, refused, &mut send, |item, send| {
-            with_engine(&cancel, &zones, &main_pin, true, item, |engine, _, _| {
-                work(engine, send);
-            })
+            with_engine(
+                &door,
+                &cancel,
+                &zones,
+                &main_pin,
+                true,
+                item,
+                |engine, _, _| {
+                    work(engine, send);
+                },
+            )
         });
     });
 }
 
 // A quit stops it.
 fn start_read_app(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, read: AppRead) {
+    let door = workers.door();
     workers.spawn(move |cancel| {
         let runner = Runner::mac().with_cancel(&cancel);
-        let op = client(Some(&cancel));
+        let op = client(&door, Some(&cancel));
         let item = || held.get(|| read_item(&op));
         read_app_action(&runner, &op, item, &read, &mut |msg| {
             let _ = tx.send(msg);
@@ -166,13 +195,15 @@ fn start_run<A: Order + Send + 'static>(
 ) {
     let zones = workers.zones();
     let main_pin = workers.main_pin();
+    let door = workers.door();
     workers.spawn(move |cancel| {
-        let op = client(Some(&cancel));
+        let op = client(&door, Some(&cancel));
         let mut send = |msg| {
             let _ = tx.send(msg);
         };
         run_server(&held, &op, &mut send, |item, send| {
             with_engine(
+                &door,
                 &cancel,
                 &zones,
                 &main_pin,
@@ -254,10 +285,11 @@ fn start_run_mac(
 // any point leaves a vault the first start can repeat. A failed check is only reported: the
 // screen returns to the form on hearing it.
 fn start_create(workers: &mut Workers, tx: Sender<Msg>, first: FirstStart) {
+    let door = workers.door();
     workers.spawn(move |cancel| {
         let runner = Runner::mac().with_cancel(&cancel);
-        let op = client(Some(&cancel));
-        let store = OnePasswordStore::new(client(Some(&cancel)));
+        let op = client(&door, Some(&cancel));
+        let store = OnePasswordStore::new(client(&door, Some(&cancel)));
         let home = home_dir();
         create_worker(&runner, &op, &store, &first, home.as_deref(), &mut |msg| {
             let _ = tx.send(msg);
@@ -268,9 +300,10 @@ fn start_create(workers: &mut Workers, tx: Sender<Msg>, first: FirstStart) {
 // The read of a pick list is made off the screen's thread, as the checks are: curl takes its time.
 // A quit stops it.
 fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wanted) {
+    let door = workers.door();
     workers.spawn(move |cancel| {
         let listed = held
-            .get(|| read_item(&client(Some(&cancel))))
+            .get(|| read_item(&client(&door, Some(&cancel))))
             .and_then(|item| list_action(&Runner::mac().with_cancel(&cancel), &item, &wanted));
         let _ = tx.send(Msg::Listed(wanted, listed));
     });
@@ -279,8 +312,9 @@ fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wa
 // The read of a server's toolchain is made off the screen's thread: the login and ssh take their
 // time. A quit stops it.
 fn start_read_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, login: ServerLogin) {
+    let door = workers.door();
     workers.spawn(move |cancel| {
-        let msg = match held.get(|| read_item(&client(Some(&cancel)))) {
+        let msg = match held.get(|| read_item(&client(&door, Some(&cancel)))) {
             Ok(item) => read_server_action(&Runner::mac().with_cancel(&cancel), &item, &login),
             Err(error) => Msg::ServerRead(login.read, Err(error)),
         };
@@ -291,8 +325,9 @@ fn start_read_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, log
 // The check of a server is made off the screen's thread, as its read is: the login and ssh take
 // their time. A quit stops it. Any failure, the operator item's too, is an offline server.
 fn start_check_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, login: ServerLogin) {
+    let door = workers.door();
     workers.spawn(move |cancel| {
-        let msg = match held.get(|| read_item(&client(Some(&cancel)))) {
+        let msg = match held.get(|| read_item(&client(&door, Some(&cancel)))) {
             Ok(item) => check_server_action(&Runner::mac().with_cancel(&cancel), &item, &login),
             Err(error) => Msg::ServerChecked(login.read, login.server, Err(error)),
         };
@@ -304,9 +339,10 @@ fn start_check_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, lo
 // 1Password take their time. A quit stops it.
 fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
     let zones = workers.zones();
+    let door = workers.door();
     workers.spawn(move |cancel| {
         let runner = Runner::mac().with_cancel(&cancel);
-        let op = client(Some(&cancel));
+        let op = client(&door, Some(&cancel));
         keep_action(&runner, &op, &zones, token, &mut |msg| {
             let _ = tx.send(msg);
         });
@@ -317,13 +353,31 @@ fn start_cloudflare(workers: &mut Workers, tx: Sender<Msg>, token: Secret) {
 // item comes from 1Password and the domains from curl, which take their time. A quit stops it.
 fn start_read_cloudflare(workers: &mut Workers, tx: Sender<Msg>, fresh: bool) {
     let zones = workers.zones();
+    let door = workers.door();
     workers.spawn(move |cancel| {
         let runner = Runner::mac().with_cancel(&cancel);
-        let op = client(Some(&cancel));
+        let op = client(&door, Some(&cancel));
         read_cloudflare_action(&runner, &op, &zones, fresh, &mut |msg| {
             let _ = tx.send(msg);
         });
     });
+}
+
+// `op signin` with the terminal as a command has it: the screen is left, and come back to with
+// what was typed meanwhile thrown away, so no key meant for `op` is taken for one of the
+// screen's.
+fn sign_in_on_the_terminal(terminal: &mut DefaultTerminal) -> Result<()> {
+    disable_raw_mode().map_err(terminal_failed)?;
+    execute!(io::stdout(), LeaveAlternateScreen, Show).map_err(terminal_failed)?;
+    eprintln!("drydock: signing in to 1Password: approve it in the 1Password app, or answer here");
+    let signed_in = sign_in::attended(&Runner::mac());
+    enable_raw_mode().map_err(terminal_failed)?;
+    execute!(io::stdout(), EnterAlternateScreen).map_err(terminal_failed)?;
+    terminal.clear().map_err(terminal_failed)?;
+    while event::poll(Duration::ZERO).map_err(terminal_failed)? {
+        event::read().map_err(terminal_failed)?;
+    }
+    signed_in
 }
 
 /// Runs the screen until the owner quits.
@@ -337,6 +391,13 @@ pub fn run() -> Result<()> {
     // Dropped before the terminal is restored: leaving the screen kills what the workers run and
     // waits for them.
     let mut workers = Workers::new();
+    // Declared after the workers, so dropped before them: a worker that waits for a sign-in is
+    // refused, not waited for forever.
+    let sign_ins = workers.sign_ins();
+    // Ctrl-C ends drydock as ever, but while `op signin` has the terminal it ends only that.
+    let interruptible = Arc::new(AtomicBool::new(true));
+    flag::register_conditional_default(SIGINT, interruptible.clone())
+        .map_err(|e| Error::failure(format!("cannot watch for Ctrl-C: {e}")))?;
     let (tx, rx) = mpsc::channel();
     let held = HeldItem::default();
     // Set by a stop at the person's word; the run in progress reads it between its steps.
@@ -360,6 +421,14 @@ pub fn run() -> Result<()> {
         }
         if let Some(read) = screen.take_app_read() {
             start_read_app(&mut workers, tx.clone(), held.clone(), read);
+        }
+        if let Some(requests) = &sign_ins {
+            while let Ok(request) = requests.try_recv() {
+                interruptible.store(false, Ordering::SeqCst);
+                let signed_in = sign_in_on_the_terminal(&mut terminal);
+                interruptible.store(true, Ordering::SeqCst);
+                request.answer(signed_in);
+            }
         }
         terminal
             .draw(|frame| screen.draw(frame))
