@@ -191,6 +191,8 @@ site() {
 		echo "$1 $folder" >"$work/site/$folder/index.html"
 		[ "$folder" = versions ] || echo "$1 missing in $folder" >"$work/site/$folder/404.html"
 	done
+	# A folder without a page, as the real site has.
+	mkdir "$work/site/latest/css"
 	# More than a cut copy gets through.
 	head -c 400000 /dev/urandom >"$work/site/latest/big.bin"
 }
@@ -233,6 +235,8 @@ serves() {
 		is "a missing page in /$folder/" "$1 missing in $folder" "$(answer "/$folder/a/gone.html")"
 		grep -q '^HTTP/1.1 404' "$work/head" || fail "a missing page in /$folder/ has another status"
 	done
+	is "a folder without a page" "$1 missing in latest" "$(answer /latest/css/)"
+	grep -q '^HTTP/1.1 404' "$work/head" || fail "a folder without a page has another status"
 	is "a missing folder" "$1 missing in latest" "$(answer /gone/x.html)"
 }
 started() { as_app systemctl --user show -p MainPID --value manual.service; }
@@ -245,12 +249,14 @@ pushed=$(sed -n 's/^# nginx .*, pushed \([0-9-]*\)\..*/\1/p' "$unit_file")
 site one
 deploy || fail "the first deploy"
 serves one
+# What `serves` asked for, missing pages too, is in no log of the web server.
+if [ "$mode" = --here ]; then as_app podman logs manual >"$work/web-log" 2>&1; else cp "$home/nginx.log" "$work/web-log"; fi
+is "the web server's log of requests" "" "$(grep -F -e 'GET /' -e client: "$work/web-log" || true)"
 if [ "$mode" = --here ]; then
 	is "where the web server listens" "127.0.0.1:$port" "$(ss -Hltn "sport = :$port" | awk '{ print $4 }')"
 	# By the account's systemd: podman exec sets a container's limits again, which this shell may not.
 	as_app systemd-run --user --quiet --pipe --wait --collect podman exec manual touch /srv/manual/x >"$work/touch" 2>&1 || true
 	grep -q 'Read-only file system' "$work/touch" || fail "the web server can write to the site, or this can't be tried: $(cat "$work/touch")"
-	is "the web server's log of requests" "" "$(as_app podman logs manual 2>&1 | grep -F 'GET /' || true)"
 	is "after a restart of the server" enabled "$(as_app systemctl --user is-enabled manual.service)"
 fi
 version=$(jq -r '.[] | select(.name == "tailscale_package") | .version' "$dev/../recipe/server/pins.json")
