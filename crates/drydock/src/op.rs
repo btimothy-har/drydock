@@ -7,6 +7,7 @@
 pub mod environments;
 pub mod items;
 pub mod server;
+pub mod sign_in;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -19,6 +20,7 @@ use drydock_core::process::{Cancel, Cmd, Output, Program, Runner, Secret};
 use serde_json::{Value, json};
 
 use self::items::is_tagged;
+use self::sign_in::SignIn;
 
 const TIMEOUT: &str = "authorization timeout";
 
@@ -163,6 +165,7 @@ pub struct OpClient {
     vault: String,
     wait: Wait,
     now: Box<dyn Fn() -> Instant>,
+    sign_in: SignIn,
 }
 
 // `args` start with the noun and verb (or the verb alone), which name the call in an error.
@@ -205,6 +208,7 @@ impl OpClient {
         OpClient::new(Runner::mac(), Wait::default(), |name| {
             std::env::var_os(name)
         })
+        .with_sign_in(SignIn::from_environment())
     }
 
     /// The vault is fixed here: `DRYDOCK_VAULT` when it is set and not empty, else `DEFAULT_VAULT`.
@@ -222,6 +226,7 @@ impl OpClient {
             vault,
             wait,
             now: Box::new(Instant::now),
+            sign_in: SignIn::unattended(),
         }
     }
 
@@ -233,6 +238,12 @@ impl OpClient {
     /// Reads the time from `now` instead of the system clock, so a test steps the wait itself.
     pub fn with_clock(mut self, now: impl Fn() -> Instant + 'static) -> OpClient {
         self.now = Box::new(now);
+        self
+    }
+
+    /// The client that signs in as `sign_in` does; else unattended.
+    pub fn with_sign_in(mut self, sign_in: SignIn) -> OpClient {
+        self.sign_in = sign_in;
         self
     }
 
@@ -253,15 +264,30 @@ impl OpClient {
     }
 
     // A prompt nobody has answered makes `op` fail with "authorization timeout" after about
-    // ten seconds; the call is made again until `wait.window` has passed.
+    // ten seconds; the call is made again until `wait.window` has passed. A call refused
+    // because nobody is signed in, which `op` then did not carry out, is made once more after a
+    // sign-in.
     fn call_with(
         &self,
         cmd: &dyn Fn() -> Result<Cmd>,
         waiting: &mut dyn FnMut(Duration),
     ) -> Result<Output> {
-        let started = (self.now)();
+        let mut started = (self.now)();
+        let mut signed_in = false;
         loop {
+            let seen = self.sign_in.seen();
             let out = self.runner.run(cmd()?)?;
+            if out.status != 0 && sign_in::signed_out(&out.stderr) {
+                if signed_in {
+                    return Err(sign_in::failed(None));
+                }
+                self.sign_in
+                    .after_refusal(seen, &self.runner, self.wait.window)?;
+                signed_in = true;
+                // The time the person took to sign in is none of the wait for an approval.
+                started = (self.now)();
+                continue;
+            }
             if out.status == 0 || !String::from_utf8_lossy(&out.stderr).contains(TIMEOUT) {
                 return Ok(out);
             }
