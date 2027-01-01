@@ -32,7 +32,8 @@ jobs:
 
   # What .github/workflows/deploy-docs.yml does with the site, without a key: this runner is the
   # server too, with a real sshd, systemd and podman, and Tailscale is a stand-in.
-  deploy:
+  deploy-test:
+    name: deploy test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

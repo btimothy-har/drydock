@@ -52,16 +52,20 @@ if [ "$restart" = yes ]; then
 	} || exit 21
 fi
 
-# Long enough for one more try of systemd's.
+# Nothing below counts as done before the new site has answered. The first tries may come before the
+# web server is up, so only the last one's error is kept. Long enough for one more try of systemd's.
 until=$((SECONDS + 30))
-until curl -fsS --max-time 5 "http://127.0.0.1:$port/latest/" | cmp - current/site/latest/index.html; do
+until curl -fsS --max-time 5 "http://127.0.0.1:$port/latest/" 2>answer | cmp - current/site/latest/index.html 2>>answer; do
 	if [ "$SECONDS" -ge "$until" ]; then
+		echo "no answer with the new site at the port. The last try:"
+		cat answer
 		# So that the next deploy starts it anew.
 		rm -f running
 		exit 22
 	fi
 	sleep 0.2
 done
+rm -f answer
 echo "$wanted" >running
 
 # The site before stays. Older ones go, and what a cut deploy left.
