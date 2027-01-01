@@ -6,6 +6,7 @@ mod support;
 #[path = "common/vault.rs"]
 mod vault;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -251,6 +252,69 @@ fn an_edit_without_a_state_touches_no_file_and_deletes_the_fields_of_a_removed_a
     assert!(!argv.iter().any(|a| a.starts_with("state[file]")));
     assert!(!argv.iter().any(|a| a.starts_with("machine.state")));
     assert_eq!(rig.file(edited), None);
+}
+
+// `tally` with the service `ui`, private and public.
+fn with_a_service() -> drydock::model::ServerFile {
+    let mut record = server();
+    let service = serde_json::json!({
+        "port": 18099, "private": "tally-ui", "public": "tally-ui.example.test"
+    });
+    let tally = record.apps.get_mut("tally").unwrap();
+    let label = "ui".to_owned().try_into().unwrap();
+    (tally.services).insert(label, serde_json::from_value(service).unwrap());
+    record
+}
+
+// An app's section without `secrets` is what drydock 0.10.0 and older refuse the item for.
+#[test]
+fn a_service_is_a_section_beside_its_apps_that_an_older_drydock_refuses_and_reads_back() {
+    let rig = rig();
+    let plain = rig.calls() + 1;
+    write(&rig, server(), Some(state(STATE)));
+    let edited = rig.calls() + 1;
+
+    write(&rig, with_a_service(), None);
+
+    let fields = |call| -> Vec<String> {
+        let mut argv = rig.argv(call);
+        argv.retain(|a| a.contains("[text]=") && !a.starts_with("machine."));
+        argv
+    };
+    let new: Vec<String> = (fields(edited).into_iter())
+        .filter(|field| !fields(plain).contains(field))
+        .collect();
+    assert_eq!(
+        BTreeSet::from_iter(new.iter().map(String::as_str)),
+        BTreeSet::from([
+            "app tally-ui.port[text]=18099",
+            "app tally-ui.private[text]=tally-ui",
+            "app tally-ui.public[text]=tally-ui.example.test",
+            "app tally-ui.service of[text]=tally",
+        ])
+    );
+    let loaded = rig.store.load(&Want::default()).unwrap();
+    assert_eq!(loaded.servers[&orchard()].record, with_a_service());
+}
+
+#[test]
+fn an_edit_deletes_the_section_of_a_removed_service() {
+    let rig = rig();
+    write(&rig, with_a_service(), Some(state(STATE)));
+    let edited = rig.calls() + 1;
+
+    write(&rig, server(), None);
+
+    let mut deleted = rig.argv(edited);
+    deleted.retain(|a| a.ends_with("[delete]"));
+    deleted.sort();
+    assert_eq!(
+        deleted,
+        ["port", "private", "public", "service of"]
+            .map(|field| format!("app tally-ui.{field}[delete]"))
+    );
+    let loaded = rig.store.load(&Want::default()).unwrap();
+    assert_eq!(loaded.servers[&orchard()].record, server());
 }
 
 #[test]
@@ -541,6 +605,10 @@ fn an_item_changed_by_hand_into_one_that_cannot_be_read_is_refused_by_name() {
             "its state serial is not a number",
         ),
         ("machine.state lineage[delete]", "it has no state lineage"),
+        (
+            "app tally.service of[text]=lantern",
+            "the field service of of app tally is not valid",
+        ),
     ] {
         let rig = rig();
         write(&rig, server(), Some(state(STATE)));

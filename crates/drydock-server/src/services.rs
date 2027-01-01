@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::journal::Journal;
-use super::{Ctx, Report, require_root, wanted_route};
+use super::{Ctx, Report, require_root, wanted_routes};
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Program};
 use drydock_core::request::Did;
@@ -116,7 +116,7 @@ fn observe(ctx: &Ctx) -> Result<Seen> {
         .request
         .apps
         .iter()
-        .filter_map(|(app, wanted)| wanted_route(wanted).map(|route| (app.clone(), route)))
+        .flat_map(|(app, wanted)| wanted_routes(wanted).map(|route| (app.clone(), route)))
         .collect();
     let state = State::load(&ctx.paths.state_file())?;
     Ok(Seen {

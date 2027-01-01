@@ -84,6 +84,17 @@ const APP_ROWS: [Row; 6] = [
 
 const APP_SECTION: &str = "app ";
 
+// A service of an app is a section beside its app's, `app <app>-<service>`. It has no `secrets`,
+// which drydock 0.10.0 and older ask of every app: they take the section for an app and refuse the
+// item. A new field in the app's own section they would not see, and take the service down.
+const SERVICE_ROWS: [Row; 3] = [
+    ("port", &["port"], Kind::Json),
+    ("private", &["private"], Kind::Text),
+    ("public", &["public"], Kind::Text),
+];
+// The field of a service's section that names its app.
+const SERVICE_OF: &str = "service of";
+
 /// A text field of an item: `(section, label)` and its value.
 type Fields = BTreeMap<(String, String), String>;
 
@@ -266,6 +277,9 @@ fn owned(title: &str, section: &str, label: &str) -> bool {
         }
         &MACHINE_ROWS
     } else if title.starts_with(SERVER_PREFIX) && section.starts_with(APP_SECTION) {
+        if label == SERVICE_OF {
+            return true;
+        }
         &APP_ROWS
     } else {
         &[]
@@ -326,6 +340,11 @@ fn server_fields(record: &ServerFile) -> Fields {
             &APP_ROWS,
             &mut fields,
         );
+        for (service, value) in app_value["services"].as_object().into_iter().flatten() {
+            let section = format!("{APP_SECTION}{app}-{service}");
+            flatten(&section, value, &SERVICE_ROWS, &mut fields);
+            fields.insert((section, SERVICE_OF.to_owned()), app.clone());
+        }
     }
     fields
 }
@@ -420,12 +439,21 @@ fn record_of(item: &Item) -> Result<ServerFile> {
         .filter_map(|(section, _)| section.strip_prefix(APP_SECTION))
         .collect();
     for app in apps {
-        inflate(
-            &item.fields,
-            &format!("{APP_SECTION}{app}"),
-            &APP_ROWS,
-            &mut value["apps"][app],
-        )?;
+        let section = format!("{APP_SECTION}{app}");
+        let of = item.fields.get(&(section.clone(), SERVICE_OF.to_owned()));
+        let (rows, into): (&[Row], _) = match of {
+            None => (&APP_ROWS, &mut value["apps"][app]),
+            Some(of) => {
+                let service = app.strip_prefix(&format!("{of}-")).ok_or_else(|| {
+                    unreadable(
+                        &item.title,
+                        format!("the field {SERVICE_OF} of {section} is not valid"),
+                    )
+                })?;
+                (&SERVICE_ROWS, &mut value["apps"][of]["services"][service])
+            }
+        };
+        inflate(&item.fields, &section, rows, into)?;
     }
     read_item(item, "a server record", value)
 }

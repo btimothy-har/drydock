@@ -35,7 +35,7 @@ use drydock_core::error::{Error, Result};
 use drydock_core::process::{Runner, Secret};
 use drydock_core::request::RequestStorage;
 use drydock_core::types::{
-    AppName, Hostname, Package, Port, Profile, ServerName, ServiceName, VendorWord,
+    AppName, Hostname, Package, Port, Profile, ServerName, ServiceLabel, ServiceName, VendorWord,
 };
 
 use crate::cloudflare::{self, Credential, Zones};
@@ -87,13 +87,14 @@ pub enum Action {
         private: Option<ServiceName>,
         public: Option<Hostname>,
     },
-    /// Gives an app that stays on its server these addresses, and no other: `private` its name on
-    /// the tailnet, `public` the host a person gave. Nothing else of the app changes.
+    /// Gives an app that stays on its server other addresses: `own` is the app's own when that one
+    /// is to change, and `services` has each service that is to be made, changed or, with `None`,
+    /// removed. What it does not name stays, and nothing else of the app changes.
     SwitchApp {
         server: ServerName,
         app: AppName,
-        private: bool,
-        public: Option<Hostname>,
+        own: Option<At>,
+        services: BTreeMap<ServiceLabel, Option<ServiceAt>>,
     },
     /// Takes an app off a server: its addresses first (its Service, its public route and DNS
     /// record, and the tunnel with its connector when it was the last public app), then the
@@ -152,6 +153,20 @@ impl Action {
                 | Action::Secrets { .. }
         )
     }
+}
+
+/// Where people reach an address: on the tailnet under its name, and at the host a person gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct At {
+    pub private: bool,
+    pub public: Option<Hostname>,
+}
+
+/// What a person wants of a service. With no port it keeps the one it has, or takes a free one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceAt {
+    pub port: Option<Port>,
+    pub at: At,
 }
 
 pub struct Engine<'a> {

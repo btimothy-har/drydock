@@ -230,8 +230,81 @@ fn a_value_breaking_the_rule_of_its_type_is_refused_at_parse() {
 }
 
 #[test]
+fn an_app_and_its_services_may_share_a_port_and_a_record_without_services_names_none() {
+    let plain = ServerFile::parse(SERVER).unwrap();
+    assert!(!plain.to_json().contains("services"));
+    let with = edited(SERVER, |v| {
+        v["apps"]["tally"]["services"] = json!({
+            "docs": {"port": v["apps"]["tally"]["port"], "public": "tally-docs.example.test"},
+            "ui": {"port": 18099, "private": "tally-ui"},
+        });
+    });
+
+    let record = ServerFile::parse(&with).unwrap();
+
+    record.check().unwrap();
+    assert_eq!(ServerFile::parse(&record.to_json()).unwrap(), record);
+    let shown: Vec<_> = (record.apps["tally"].addresses())
+        .map(|a| (a.service.map(|s| s.as_str()), a.private.map(|p| p.as_str())))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (None, Some("tally")),
+            (Some("docs"), None),
+            (Some("ui"), Some("tally-ui"))
+        ]
+    );
+}
+
+#[test]
 fn a_record_breaking_a_save_time_check_is_refused_and_named() {
-    let rows: [(&str, Edit, &str); 4] = [
+    let rows: [(&str, Edit, &str); 10] = [
+        (
+            "a port of a service that another app has",
+            |v| {
+                v["apps"]["tally"]["services"] =
+                    json!({"ui": {"port": 18081, "private": "tally-ui"}})
+            },
+            "port 18081 is used by apps lantern and tally",
+        ),
+        (
+            "a service with no address",
+            |v| v["apps"]["tally"]["services"] = json!({"ui": {"port": 18099}}),
+            "service tally-ui has neither a private nor a public name",
+        ),
+        (
+            "a service whose name is longer than a private name may be",
+            |v| {
+                v["apps"]["tally"]["services"] =
+                    json!({"abcdefghijklmnopqrstuvwxyz": {"port": 18099, "private": "tally-ui"}})
+            },
+            "the name tally-abcdefghijklmnopqrstuvwxyz has 32 characters, and a name has at most 31",
+        ),
+        (
+            "a private name that is not the service's",
+            |v| v["apps"]["tally"]["services"] = json!({"ui": {"port": 18099, "private": "other"}}),
+            "service ui of app tally is called other, which is not its name",
+        ),
+        (
+            "a public host that is not the service's",
+            |v| {
+                v["apps"]["tally"]["services"] =
+                    json!({"ui": {"port": 18099, "public": "other.example.test"}})
+            },
+            "service ui of app tally is called other, which is not its name",
+        ),
+        (
+            "a service called as another app is",
+            |v| {
+                v["apps"]["lantern-ui"] = v["apps"]["lantern"].clone();
+                v["apps"]["lantern-ui"]["port"] = json!(18099);
+                v["apps"]["lantern-ui"]["public"] = json!("lantern-ui.example.test");
+                v["apps"]["lantern"]["services"] =
+                    json!({"ui": {"port": 18081, "private": "lantern-ui"}});
+            },
+            "service ui of app lantern and app lantern-ui are both called lantern-ui",
+        ),
         (
             "a port used twice",
             |v| v["apps"]["tally"]["port"] = json!(18081),

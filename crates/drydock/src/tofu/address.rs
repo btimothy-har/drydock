@@ -57,9 +57,12 @@ impl Addresses {
         apps: &BTreeMap<AppName, App>,
         cloudflare: Option<Credential>,
     ) -> Result<Addresses> {
-        let mut wanted: BTreeMap<&AppName, Wanted> = BTreeMap::new();
-        for (name, app) in apps {
-            let zone = match (&app.public, &cloudflare) {
+        // Each address is an entry of its own, a service's under its whole name.
+        let mut wanted: BTreeMap<String, Wanted> = BTreeMap::new();
+        for (name, address) in (apps.iter())
+            .flat_map(|(name, app)| app.addresses().map(move |address| (name, address)))
+        {
+            let zone = match (address.public, &cloudflare) {
                 (None, _) => None,
                 (Some(host), None) => {
                     return Err(Error::failure(format!(
@@ -76,12 +79,12 @@ impl Addresses {
                 }
             };
             let app = Wanted {
-                port: app.port,
-                private: app.private.as_ref(),
-                public: app.public.as_ref(),
+                port: address.port,
+                private: address.private,
+                public: address.public,
                 zone,
             };
-            wanted.insert(name, app);
+            wanted.insert(address.name(name), app);
         }
         let json = serde_json::to_string(&wanted).expect("these types serialise");
         Ok(Addresses {
@@ -300,7 +303,8 @@ pub fn define_service(plan: &Summary, apps: &BTreeMap<AppName, App>) -> Vec<Step
     if plan.machine_made {
         approve.extend(
             apps.values()
-                .filter_map(|app| app.private.as_ref())
+                .flat_map(App::addresses)
+                .filter_map(|address| address.private)
                 .map(ServiceName::as_str),
         );
     }

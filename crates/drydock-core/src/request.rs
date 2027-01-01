@@ -98,6 +98,9 @@ pub struct RequestApp {
     /// The private name `tailscale serve` is given for the port.
     #[serde(deserialize_with = "required")]
     pub private: Option<ServiceName>,
+    /// The services of the app, each with an address of its own beside the app's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub services: BTreeMap<ServiceLabel, RequestService>,
     /// The 1Password Environment the app's secrets are in.
     #[serde(deserialize_with = "required")]
     pub environment: Option<EnvironmentId>,
@@ -106,25 +109,45 @@ pub struct RequestApp {
     pub environment_token: Option<WireToken>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestService {
+    pub port: Port,
+    /// As an app's.
+    #[serde(deserialize_with = "required")]
+    pub private: Option<ServiceName>,
+}
+
+impl RequestApp {
+    /// The port and the private name of each address of the app, its own first.
+    pub fn addresses(&self) -> impl Iterator<Item = (Port, Option<&ServiceName>)> {
+        let services = self.services.values();
+        std::iter::once((self.port, self.private.as_ref()))
+            .chain(services.map(|service| (service.port, service.private.as_ref())))
+    }
+}
+
 impl Request {
-    /// Reads a request; two apps that share a port or a private name are refused naming both.
+    /// Reads a request; two apps that share a port or a private name are refused naming both. The
+    /// addresses of one app may share a port.
     pub fn parse(json: &str) -> Result<Self> {
         let request: Request = serde_json::from_str(json)?;
         let mut ports = BTreeMap::new();
         let mut names = BTreeMap::new();
         for (app, wanted) in &request.apps {
-            if let Some(first) = ports.insert(wanted.port, app) {
-                return Err(Error::failure(format!(
-                    "apps {first} and {app} both use port {}",
-                    wanted.port
-                )));
-            }
-            if let Some(name) = &wanted.private
-                && let Some(first) = names.insert(name, app)
-            {
-                return Err(Error::failure(format!(
-                    "apps {first} and {app} both use the private name {name}"
-                )));
+            for (port, private) in wanted.addresses() {
+                if let Some(first) = ports.insert(port, app).filter(|first| *first != app) {
+                    return Err(Error::failure(format!(
+                        "apps {first} and {app} both use port {port}"
+                    )));
+                }
+                if let Some(name) = private
+                    && let Some(first) = names.insert(name, app)
+                {
+                    return Err(Error::failure(format!(
+                        "apps {first} and {app} both use the private name {name}"
+                    )));
+                }
             }
         }
         Ok(request)

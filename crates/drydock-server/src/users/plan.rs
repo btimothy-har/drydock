@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::accounts::{Accounts, SubIds, app_uid, sub_range};
 use super::super::journal::Journal;
 use super::super::tools;
-use super::super::{Ctx, Report, wanted_route};
+use super::super::{Ctx, Report, wanted_routes};
 use super::{MANAGER_RELOAD, key_text, manager_text, sshd_text, tmpfiles_line, tries_text, user};
 use drydock_core::error::{Error, Result};
 use drydock_core::files;
@@ -171,7 +171,7 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
     })
 }
 
-/// The private routes of an app as the state keeps it: the wanted one if it was not set by
+/// The private routes of an app as the state keeps it: the wanted ones that were not set by
 /// hand, then any the state has that the request lacks. Only the services phase removes a
 /// route, after its Service is gone, so this phase never forgets one.
 fn private_for(
@@ -179,8 +179,7 @@ fn private_for(
     recorded: Option<&StateApp>,
     held_back: &BTreeSet<ServiceName>,
 ) -> Vec<PrivateRoute> {
-    let mut routes: Vec<PrivateRoute> = wanted_route(wanted)
-        .into_iter()
+    let mut routes: Vec<PrivateRoute> = wanted_routes(wanted)
         .filter(|route| !held_back.contains(&route.name))
         .collect();
     for route in recorded.map_or(&[][..], |r| &r.private[..]) {
@@ -298,7 +297,9 @@ pub(super) fn changes(seen: &Observed) -> Result<Vec<Change>> {
             (Some(_), None) => Some(Verb::Adopt),
             (Some(_), Some(r)) if r.retired => Some(Verb::Restore),
             (Some(_), Some(r)) => {
-                let same = r.environment == entry.environment && r.private == entry.private;
+                let same = r.environment == entry.environment
+                    && r.private.len() == entry.private.len()
+                    && r.private.iter().all(|route| entry.private.contains(route));
                 (!same || ranges_due).then_some(Verb::Update)
             }
         };

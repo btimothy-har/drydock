@@ -19,19 +19,19 @@ pub(super) mod rows;
 pub(super) mod run;
 mod switch;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
 use drydock_core::request::{Outcome, WireToken};
-use drydock_core::types::{AppName, Port, ServerName, ServiceName};
+use drydock_core::types::{AppName, Port, ServerName, ServiceLabel, ServiceName, name_of_service};
 
 use self::switch::records_that_go;
 use super::destroy::{address_rows, any_public, connector_row};
 use super::move_volume::refuse_in_a_move;
 use super::plan::Plan;
-use super::{Action, Engine, Prepared, secrets};
-use crate::model::{App, ServerFile};
+use super::{Action, Engine, Prepared, ServiceAt, secrets};
+use crate::model::{App, AppService, ServerFile};
 use crate::op::OpClient;
 use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
@@ -48,6 +48,9 @@ struct Job<'a> {
     server: &'a ServerName,
     app: &'a AppName,
     change: Change,
+    // The addresses the action is about: `None` the app's own, and the services by their names. It
+    // leaves every other as it finds it.
+    named: BTreeSet<Option<ServiceLabel>>,
 }
 
 enum Change {
@@ -64,6 +67,17 @@ impl<'a> Job<'a> {
             Change::Add(wanted) | Change::Switch(wanted) => Some(wanted),
             Change::Remove { .. } => None,
         }
+    }
+
+    fn names(&self, service: Option<&ServiceLabel>) -> bool {
+        self.named.contains(&service.cloned())
+    }
+
+    // Whether an address the action is about is public, which takes a tunnel. Another public one of
+    // the app may be down and stay so (`leave_others_down`), with no tunnel there.
+    fn needs_the_tunnel(&self) -> bool {
+        (self.wanted().into_iter().flat_map(App::addresses))
+            .any(|it| it.public.is_some() && self.names(it.service))
     }
 
     fn purge(&self) -> bool {
@@ -84,10 +98,9 @@ impl<'a> Job<'a> {
                 let port = match (port, record.apps.get(app)) {
                     (Some(port), _) => *port,
                     (None, Some(held)) => held.port,
-                    (None, None) => free_port(server, record.apps.values().map(|a| a.port))
-                        .ok_or_else(|| {
-                            Error::failure(format!("{server} has no free port for {app}"))
-                        })?,
+                    (None, None) => free_port(server, ports_of(&record.apps)).ok_or_else(|| {
+                        Error::failure(format!("{server} has no free port for {app}"))
+                    })?,
                 };
                 Ok(Job {
                     server,
@@ -96,39 +109,59 @@ impl<'a> Job<'a> {
                         port,
                         private: private.clone(),
                         public: public.clone(),
+                        // An add names none, and leaves those that are there.
+                        services: (record.apps.get(app))
+                            .map(|held| held.services.clone())
+                            .unwrap_or_default(),
                         secrets: BTreeSet::new(),
                         environment: None,
                         login_key: None,
                     }),
+                    named: BTreeSet::from([None]),
                 })
             }
             Action::SwitchApp {
                 server,
                 app,
-                private,
-                public,
+                own,
+                services,
             } => {
                 let held = (record.apps.get(app)).ok_or_else(|| not_there(server, app))?;
-                let name = match &held.private {
-                    Some(name) => name.clone(),
-                    None => {
-                        ServiceName::try_from(app.as_str().to_owned()).map_err(Error::failure)?
-                    }
-                };
+                let mut wanted = held.clone();
+                if let Some(own) = own {
+                    let name = match &held.private {
+                        Some(name) => name.clone(),
+                        None => ServiceName::try_from(app.as_str().to_owned())
+                            .map_err(Error::failure)?,
+                    };
+                    wanted.private = own.private.then_some(name);
+                    wanted.public.clone_from(&own.public);
+                }
+                // A removal of a service that is not there is refused, unless the action is about
+                // more: the run that took it away can have been cut after that.
+                if own.is_none()
+                    && let Some((label, None)) = services.first_key_value()
+                    && services.len() == 1
+                    && !held.services.contains_key(label)
+                {
+                    return Err(Error::failure(format!(
+                        "{app} has no service {label} on {server}"
+                    )));
+                }
+                wanted.services = services_after(server, app, record, held, services)?;
+                let named = services.keys().cloned().map(Some);
                 Ok(Job {
                     server,
                     app,
-                    change: Change::Switch(App {
-                        private: private.then_some(name),
-                        public: public.clone(),
-                        ..held.clone()
-                    }),
+                    change: Change::Switch(wanted),
+                    named: named.chain(own.iter().map(|_| None)).collect(),
                 })
             }
             Action::RemoveApp { server, app, purge } => Ok(Job {
                 server,
                 app,
                 change: Change::Remove { purge: *purge },
+                named: BTreeSet::new(),
             }),
             Action::New { .. }
             | Action::Destroy { .. }
@@ -140,6 +173,58 @@ impl<'a> Job<'a> {
             }
         }
     }
+}
+
+fn ports_of(apps: &BTreeMap<AppName, App>) -> impl Iterator<Item = Port> {
+    (apps.values().flat_map(App::addresses)).map(|it| it.port)
+}
+
+// The services of `app` with what a person wants of some of them.
+fn services_after(
+    server: &ServerName,
+    app: &AppName,
+    record: &ServerFile,
+    held: &App,
+    changes: &BTreeMap<ServiceLabel, Option<ServiceAt>>,
+) -> Result<BTreeMap<ServiceLabel, AppService>> {
+    let mut services = held.services.clone();
+    let mut taken: BTreeSet<Port> = ports_of(&record.apps).collect();
+    taken.extend((changes.values().flatten()).filter_map(|change| change.port));
+    for (label, change) in changes {
+        let Some(change) = change else {
+            services.remove(label);
+            continue;
+        };
+        let name = name_of_service(app, label).map_err(Error::failure)?;
+        if !change.at.private && change.at.public.is_none() {
+            return Err(Error::failure(format!(
+                "service {label} of {app} needs an address: leave private or public on, or remove the service"
+            )));
+        }
+        let port = match (held.services.get(label), change.port) {
+            (Some(held), Some(port)) if held.port != port => {
+                return Err(Error::failure(format!(
+                    "service {label} of {app} has port {}: its port changes only when you remove it first",
+                    held.port
+                )));
+            }
+            (Some(held), _) => held.port,
+            (None, Some(port)) => port,
+            (None, None) => free_port(server, taken.iter().copied()).ok_or_else(|| {
+                Error::failure(format!(
+                    "{server} has no free port for service {label} of {app}"
+                ))
+            })?,
+        };
+        taken.insert(port);
+        let service = AppService {
+            port,
+            private: change.at.private.then_some(name),
+            public: change.at.public.clone(),
+        };
+        services.insert(label.clone(), service);
+    }
+    Ok(services)
 }
 
 fn not_there(server: &ServerName, app: &AppName) -> Error {
@@ -340,7 +425,13 @@ impl<'a> Engine<'a> {
         built.needs_tokens = needs_tokens;
         add_the_secrets(&mut built, job, record, p.kept_tokens.contains(job.app));
         note_the_data_folder(&mut built, job, storage.as_ref());
-        note_who_can_reach_it(&mut built, job, record, p.settings.tailnet.as_str());
+        let has_one = |record: &ServerFile| record.apps.values().any(|a| !a.services.is_empty());
+        let first_service = job
+            .wanted()
+            .is_some_and(|wanted| !wanted.services.is_empty())
+            && !(p.others.values().chain([record])).any(has_one);
+        let tailnet = p.settings.tailnet.as_str();
+        note_who_can_reach_it(&mut built, job, record, tailnet, first_service);
         note_what_stays_down(&mut built, left_down);
         built.changes = changes;
         Ok((login, tofu, built))
