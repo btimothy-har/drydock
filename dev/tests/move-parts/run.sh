@@ -24,7 +24,8 @@ echo "ok: the parts hold every case once"
 
 cp "$(dirname "$move")"/*.sh "$work/"
 awk '{ print } /^case_whole\(\)/ { print "case_added_later() { true; }" }' "$move" >"$work/move.sh"
-"$work/move.sh" --cases | grep -qx added_later || fail "a case added to the script is not listed"
+"$work/move.sh" --cases >"$work/cases"
+grep -qx added_later "$work/cases" || fail "a case added to the script is not listed"
 parts_hold_all "$work/move.sh" 4
 echo "ok: a case added later is in one of them"
 
