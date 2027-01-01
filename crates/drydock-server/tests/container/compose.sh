@@ -34,13 +34,14 @@ wait_for() {
 		sleep 0.5
 	done
 }
-# With the open files that systemd gives what it starts: podman exec sets a container's limit again,
-# which an account can't raise.
-as_app() {
-	prlimit --nofile=524288:524288 runuser -u app-web -- env -C /home/app-web HOME=/home/app-web XDG_RUNTIME_DIR="/run/user/$uid" \
+shell() {
+	runuser -u app-web -- env -C /home/app-web HOME=/home/app-web XDG_RUNTIME_DIR="/run/user/$uid" \
 		DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/nix/var/nix/profiles/drydock-app/bin:/usr/bin:/bin "$@"
 }
-user_unit() { as_app systemctl --user "$@"; }
+# Run by the app's systemd, as the unit is: podman exec sets a container's limits again, which a
+# shell with lower ones than systemd's may not.
+as_app() { shell systemd-run --user --quiet --pipe --wait --collect --working-directory=/home/app-web -- "$@"; }
+user_unit() { shell systemctl --user "$@"; }
 runs() { as_app podman ps --format '{{.Names}}' | sort | xargs; }
 both_run() { [ "$(runs)" = "web_db_1 web_web_1" ] && user_unit is-active web.service; }
 secret_in() { as_app podman exec "$1" printenv SECRET; }
@@ -67,7 +68,7 @@ account() {
 	install -o app-web -g app-web -m 0644 /opt/web.service "$unit"
 	install -o app-web -g app-web -m 0644 /opt/compose.yaml "$compose"
 	# As the guide says.
-	as_app mkdir -p /data/web/db
+	shell mkdir -p /data/web/db
 	systemctl daemon-reload
 	systemctl start "user@$uid"
 	wait_for "the app's systemd" 60 user_unit is-active default.target
@@ -122,6 +123,7 @@ inside() {
 	same "the containers without the secrets" "" "$(runs)"
 	set_secret "$first"
 	wait_for "the containers, once the secrets are there" 90 both_run
+	echo "LIMITS shell $(shell sh -c 'ulimit -Sn; ulimit -Hn' | xargs) unit $(as_app sh -c 'ulimit -Sn; ulimit -Hn' | xargs)"
 	same "the secret in web" "$first" "$(secret_in web_web_1)"
 	same "the secret in db" "$first" "$(secret_in web_db_1)"
 	echo "ok: the unit waits for the secrets"
