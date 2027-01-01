@@ -44,8 +44,6 @@ The flags and the commands in `docs/commands.md` are written from it too. A test
 DRYDOCK_WRITE_DOCS=1 cargo test --locked --test help
 ```
 
-||||||| d97baf4
-
 ## Checks
 
 CI runs the first three for each of `crates/drydock`, `crates/drydock-core` and `crates/drydock-server`. Run them from the crate's folder:
