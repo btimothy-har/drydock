@@ -134,6 +134,9 @@ inside() {
 	local began=$SECONDS
 	systemctl stop "user@$uid"
 	echo "the app's systemd stopped after $((SECONDS - began)) seconds"
+	journalctl "_UID=$uid" --no-pager -o short-precise --since "-$((SECONDS - began + 2)) seconds" | grep -v "health_status" | sed -E "s/\(image=[^)]*\)//; s/([0-9a-f]{8})[0-9a-f]{56}/\1/g; s/^.{11}//" | cut -c1-220 | sed "s/^/STOP /" # TRIAL
+	echo "STOP log: $(cat "$log" | xargs)" # TRIAL
+	exit 9 # TRIAL
 	same "how the app's systemd ended" success "$(systemctl show -p Result --value "user@$uid")"
 	same "the slow service" "START TERM ENDED" "$(db_did)"
 	systemctl start "user@$uid"
