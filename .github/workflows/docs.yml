@@ -29,3 +29,12 @@ jobs:
           name: drydock-docs
           path: site/
           if-no-files-found: error
+
+  # What .github/workflows/deploy-docs.yml does with the site, without a key: this runner is the
+  # server too, with a real sshd, systemd and podman, and Tailscale is a stand-in.
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo --preserve-env=CI dev/tests/deploy-docs/run.sh --here
