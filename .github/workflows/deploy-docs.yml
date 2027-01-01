@@ -1,0 +1,84 @@
+name: Deploy docs
+
+# Builds the manual of every release and of main, and delivers it to the app that serves it. It
+# does nothing until the repository variable DEPLOY_DOCS is `true`. Whatever starts it, it builds
+# from the newest main and the published releases, so a run that a newer one replaces while it
+# waits loses nothing. No pull request starts it: docs.yml tests the scripts there, without a key.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - book.toml
+      - dev/docs*
+      - dev/docs-server/**
+      - dev/deploy-docs
+      # The version in the title of /next/.
+      - crates/drydock/Cargo.toml
+      - .github/workflows/deploy-docs.yml
+  # A draft doesn't count, until it is published.
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time. The newest waits, in place of one that waited already.
+concurrency:
+  group: deploy-docs
+  cancel-in-progress: false
+
+jobs:
+  switched-off:
+    if: vars.DEPLOY_DOCS != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "::notice::Nothing was deployed. The repository variable DEPLOY_DOCS is not 'true'."
+
+  # Apart from the keys: it runs mdBook and the scripts of old releases.
+  build:
+    if: vars.DEPLOY_DOCS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          # The tags too.
+          fetch-depth: 0
+          persist-credentials: false
+      - run: dev/docs-site site-of-all
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: site-of-all/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The environment gives its secrets to main and to the tags of releases only.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site-of-all
+      - run: dev/deploy-docs site-of-all
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          DOCS_SITE_PORT: ${{ secrets.DOCS_SITE_PORT }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          TS_TAG: tag:github-actions
