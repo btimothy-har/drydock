@@ -1,0 +1,47 @@
+name: Profile docs
+
+# Each toolchain profile's page in the manual names the packages the profile brings. It runs only
+# when the profiles, the pages or the check change.
+on:
+  push:
+    branches: [main]
+    paths:
+      - toolchain/**
+      - docs/**
+      - dev/check-profile-docs.sh
+      - dev/profile-packages.nix
+      - dev/tests/profile-docs/**
+      - recipe/server/pins.json
+      - .github/workflows/profile-docs.yml
+  pull_request:
+    paths:
+      - toolchain/**
+      - docs/**
+      - dev/check-profile-docs.sh
+      - dev/profile-packages.nix
+      - dev/tests/profile-docs/**
+      - recipe/server/pins.json
+      - .github/workflows/profile-docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  profile-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Nix from its release, checked against the hash pinned beside the one cloud-init uses.
+      - name: Install Nix
+        run: |
+          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/server/pins.json)
+          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/server/pins.json)
+          curl -fsSL -o /tmp/nix-install "https://releases.nixos.org/nix/nix-$version/install"
+          echo "$sha256  /tmp/nix-install" | sha256sum -c -
+          sh /tmp/nix-install --daemon --yes
+          echo "experimental-features = nix-command flakes" | sudo tee -a /etc/nix/nix.conf
+          echo /nix/var/nix/profiles/default/bin >>"$GITHUB_PATH"
+      - run: dev/tests/profile-docs/run.sh
+      - run: dev/check-profile-docs.sh
