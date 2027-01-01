@@ -91,8 +91,8 @@ if [ "$mode" = --here ]; then
 	echo "127.0.0.1 $host $elsewhere" >>/etc/hosts
 	# A runner's AppArmor keeps an account from making a user namespace, as a server's does not.
 	sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
-	# The runner's image gives every login the folder of its own account.
-	sed -i '/^XDG_RUNTIME_DIR=/d' /etc/environment
+	# The runner's image gives every login the folders of its own account.
+	sed -i '/^XDG_/d' /etc/environment
 	loginctl enable-linger "$account"
 else
 	chown "$account" /srv /var/cache/nginx
