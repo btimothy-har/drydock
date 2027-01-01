@@ -133,7 +133,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
                     ),
                     &cloudflare("loom.example.test", 3),
                 ],
-                &[wait],
+                &["Tailscale wait answer from private address: loom"],
             ),
         ),
     ];
