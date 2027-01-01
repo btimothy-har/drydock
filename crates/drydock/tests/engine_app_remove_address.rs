@@ -6,6 +6,7 @@ mod common;
 mod engine_rig;
 mod support;
 
+use app_rig::switching::{PUBLIC, web_is};
 use app_rig::{
     Apps, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, app, only_reads, remove_app,
     remove_tally, story,
@@ -24,14 +25,21 @@ type Case<'a> = (
     Vec<String>,
 );
 
+fn tally_leaves() -> Apps {
+    let apps = Apps::added();
+    apps.finds(&[(SERVICE_TALLY, "delete")]);
+    apps
+}
+
 #[test]
 fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
     let cloudflare = |what: &str, counts: &str| format!("Cloudflare {what} ({counts})");
     let service = "Tailscale remove service: tally (add 0, change 0, destroy 1)";
-    let last_out = cloudflare(
+    let host = cloudflare(
         &format!("remove address: {LANTERN}"),
-        "add 0, change 0, destroy 3",
+        "add 0, change 0, destroy 1",
     );
+    let tunnel = cloudflare("remove tunnel: orchard", "add 0, change 0, destroy 2");
     let one_of_two = cloudflare(
         &format!("change address: {LANTERN}"),
         "add 0, change 1, destroy 1",
@@ -52,13 +60,14 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
             vec![service.to_owned(), server("tally"), record("tally")],
         ),
         (
-            "the last public app: its connector is stopped first",
+            "the last public app: its host goes before the connector, and the tunnel after",
             || Apps::holding_public(&[("lantern", LANTERN)]),
             all_three.to_vec(),
             remove_app("lantern", false),
             vec![
+                host,
                 "Server remove tunnel: connector".to_owned(),
-                last_out,
+                tunnel,
                 server("lantern"),
                 record("lantern"),
             ],
@@ -109,47 +118,41 @@ fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
 
 #[test]
 fn a_remove_takes_the_addresses_down_before_the_server_is_asked_and_the_entry_goes_last() {
-    let all_three = [
-        (TUNNEL, "delete"),
-        (ROUTE, "delete"),
-        (RECORD_LANTERN, "delete"),
-    ];
-    // Each case: its world, what OpenTofu finds, the app removed, the effects in the order they
+    // Each case: its world, the app removed, the effects in the order they
     // happened, and the story of the steps.
-    type Run<'a> = (
-        &'a str,
-        fn() -> Apps,
-        Vec<(&'a str, &'a str)>,
-        &'a str,
-        Vec<&'a str>,
-        &'a str,
-    );
+    type Run<'a> = (&'a str, fn() -> Apps, &'a str, Vec<&'a str>, &'a str);
     let cases: [Run; 2] = [
         (
             "a private name",
-            Apps::added,
-            vec![(SERVICE_TALLY, "delete")],
+            tally_leaves,
             "tally",
             vec!["tofu apply", "op edit", "ssh apply", "op edit"],
             "prepare, start 0, done 0, start 1, done 1, start 2, done 2, Done",
         ),
         (
             "the last public app",
-            || Apps::holding_public(&[("lantern", LANTERN)]),
-            all_three.to_vec(),
-            "lantern",
-            vec!["ssh stop", "tofu apply", "op edit", "ssh apply", "op edit"],
-            "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, Done",
+            || web_is(PUBLIC, false),
+            "web",
+            vec![
+                "tofu apply",
+                "op edit",
+                "ssh stop",
+                "tofu apply",
+                "op edit",
+                "ssh apply",
+                "op edit",
+            ],
+            "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done",
         ),
     ];
-    for (case, world, found, name, effects, told) in cases {
+    for (case, world, name, effects, told) in cases {
         let apps = world();
-        apps.finds(&found);
+        let serial = apps.outside_apps().1;
         let action = remove_app(name, false);
 
         let went = apps.add(&action);
 
-        // The state the apply wrote is stored once, right after it; the entry goes last.
+        // The state an apply wrote is stored right after it; the entry goes last.
         let effects_seen: Vec<&str> = went
             .calls
             .iter()
@@ -159,19 +162,19 @@ fn a_remove_takes_the_addresses_down_before_the_server_is_asked_and_the_entry_go
         assert_eq!(effects_seen, effects, "{case}");
         assert_eq!(story(&went.events), told, "{case}");
         assert!(!apps.record().apps.contains_key(&app(name)), "{case}");
-        assert_eq!(apps.outside_apps().1, 2, "{case}");
+        let applies = effects.iter().filter(|e| **e == "tofu apply").count() as u64;
+        assert_eq!(apps.outside_apps().1, serial + applies, "{case}");
     }
 }
 
 #[test]
 fn a_remove_whose_step_fails_halts_there_and_keeps_the_entry() {
-    // Each case: its world, how it is made to fail, what OpenTofu finds, the app removed, the
-    // story, what the failure begins with, and the state's serial the row holds afterwards.
+    // Each case: its world, how it is made to fail, the app removed, the story, what the failure
+    // begins with, and how many states the row was given.
     type Fails<'a> = (
         &'a str,
         fn() -> Apps,
         fn(&Apps),
-        Vec<(&'a str, &'a str)>,
         &'a str,
         &'a str,
         &'a str,
@@ -180,35 +183,29 @@ fn a_remove_whose_step_fails_halts_there_and_keeps_the_entry() {
     let cases: [Fails; 2] = [
         (
             "the vendor refuses to destroy the Service",
-            Apps::added,
+            tally_leaves,
             |apps| {
                 apps.world
                     .set("apply-fails", "Tailscale refuses to delete the Service")
             },
-            vec![(SERVICE_TALLY, "delete")],
             "tally",
             "prepare, start 0, failed 0, start 2, done 2, Failed",
             "tofu apply failed:",
-            2,
+            1,
         ),
         (
             "the connector cannot be stopped",
-            || Apps::holding_public(&[("lantern", LANTERN)]),
+            || web_is(PUBLIC, false),
             |apps| apps.ssh_call_fails("stop", 1, "sudo: a password is required"),
-            vec![
-                (TUNNEL, "delete"),
-                (ROUTE, "delete"),
-                (RECORD_LANTERN, "delete"),
-            ],
-            "lantern",
-            "prepare, start 0, failed 0, start 3, done 3, Failed",
+            "web",
+            "prepare, start 0, done 0, start 1, failed 1, start 4, done 4, Failed",
             "the tunnel could not be stopped on the server",
             1,
         ),
     ];
-    for (case, world, breaks, found, name, told, begins, serial) in cases {
+    for (case, world, breaks, name, told, begins, states) in cases {
         let apps = world();
-        apps.finds(&found);
+        let serial = apps.outside_apps().1;
         breaks(&apps);
 
         let went = apps.add(&remove_app(name, false));
@@ -217,7 +214,7 @@ fn a_remove_whose_step_fails_halts_there_and_keeps_the_entry() {
         assert!(what_failed(&went.events).starts_with(begins), "{case}");
         assert!(!went.calls.contains(&"ssh apply".to_owned()), "{case}");
         assert!(apps.record().apps.contains_key(&app(name)), "{case}");
-        assert_eq!(apps.outside_apps().1, serial, "{case}");
+        assert_eq!(apps.outside_apps().1, serial + states, "{case}");
     }
 }
 
@@ -244,14 +241,9 @@ fn a_plan_shown_with_a_service_to_take_down_is_refused_once_opentofu_finds_none(
 #[test]
 fn the_last_public_apps_remove_gives_opentofu_the_cloudflare_account_and_token_and_the_server_none()
 {
-    let apps = Apps::holding_public(&[("lantern", LANTERN)]);
-    apps.finds(&[
-        (TUNNEL, "delete"),
-        (ROUTE, "delete"),
-        (RECORD_LANTERN, "delete"),
-    ]);
+    let apps = web_is(PUBLIC, false);
 
-    let went = apps.add(&remove_app("lantern", false));
+    let went = apps.add(&remove_app("web", false));
 
     assert_eq!(went.ending(), Ending::Done);
     let tofu = apps.world.recorded("tofu-args");
@@ -280,10 +272,9 @@ fn the_last_public_apps_remove_gives_opentofu_the_cloudflare_account_and_token_a
 
 #[test]
 fn a_remove_beside_another_public_app_asks_the_server_with_the_token_the_state_holds() {
-    let apps = Apps::holding_public(&[("lantern", LANTERN), ("loom", "loom.example.test")]);
-    apps.finds(&[(ROUTE, "update"), (RECORD_LANTERN, "delete")]);
+    let apps = web_is(PUBLIC, true);
 
-    let went = apps.add(&remove_app("lantern", false));
+    let went = apps.add(&remove_app("web", false));
 
     assert_eq!(went.ending(), Ending::Done);
     let carries = r#""tunnel_token":"the-run-token""#;
@@ -292,7 +283,7 @@ fn a_remove_beside_another_public_app_asks_the_server_with_the_token_the_state_h
     assert!(!went.calls.contains(&"ssh stop".to_owned()));
     let env = apps.world.recorded("tofu-env");
     assert!(
-        env.contains(r#""loom""#) && !env.contains("lantern"),
+        env.contains(r#""shop""#) && !env.contains(r#""web""#),
         "{env}"
     );
 }

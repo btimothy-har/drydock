@@ -3,6 +3,7 @@
 mod common;
 mod screen_rig;
 mod support;
+mod terminal;
 
 use std::fs;
 use std::os::unix::process::CommandExt;
@@ -20,19 +21,27 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use screen_rig::memory_store;
 use support::mac_with;
+use terminal::Terminal as Window;
 
 // Signed in while `session` is there. `how` says what `signin` does: `ok` signs in, `refused`
-// fails, `nothing` ends with 0 and signs nobody in, `hang` never ends. Any other call fails with
+// fails, `nothing` ends with 0 and signs nobody in, `hang` never ends, and `unseen` is `op` 2.43.0
+// when it does not see the app's integration: on a terminal it stops with a sentence, else it
+// prints a token. Any other call fails with
 // the words in `words` while signed out, and is answered by `answer` once signed in. With
 // `together`, a refused call waits for a second one before it answers.
 const OP: &str = r#"#!/bin/sh
 d=${0%/*}
 printf '%s\n' "$1 $2" >>"$d/log"
 if [ "$1" = signin ]; then
+  if [ "$(cat "$d/how")" = unseen ]; then
+    [ -t 1 ] || { echo 'export OP_SESSION_x="the-token"'; exit 0; }
+    echo "[ERROR] Output of 'op signin' is meant to be executed by your terminal." >&2
+    exit 1
+  fi
   cat >"$d/signin-stdin"
   case $(cat "$d/how") in
     ok) : >"$d/session"; echo 'export OP_SESSION_x="the-token"'; echo 'Which account?' >&2 ;;
-    refused) echo '[ERROR] authorization prompt dismissed' >&2; exit 1 ;;
+    refused) echo '[ERROR] authorization prompt dismissed, please try again' >&2; exit 1 ;;
     hang) exec sleep 30 ;;
   esac
   exit 0
@@ -111,17 +120,22 @@ fn an_approval_that_ends_while_drydock_is_open_is_signed_in_for_again() {
 }
 
 #[test]
-fn a_sign_in_that_does_not_do_it_ends_in_one_sentence_after_one_attempt() {
-    // (how signin behaves, how often the call is made)
-    for (how, calls) in [("refused", 1), ("nothing", 2)] {
+fn a_sign_in_that_does_not_do_it_says_which_failure_it_was_and_what_op_said_after_one_attempt() {
+    let refused = "op signin failed ([ERROR] authorization prompt dismissed, please try again).";
+    let nothing = "op signin ended well, but op still refuses ([ERROR] You are not currently \
+                   signed in. Please run `op signin --help` for instructions).";
+    // (how signin behaves, how often the call is made, what the error says of it)
+    for (how, calls, said) in [("refused", 1, refused), ("nothing", 2, nothing)] {
         let op = Op::new(how, NOT_CURRENTLY);
 
         let error = op.0.child().items("drydock").unwrap_err();
 
         for part in [
-            "1Password app",
+            said,
             "Integrate with 1Password CLI",
-            "OP_ACCOUNT",
+            "restart the app",
+            "Data shared by 1Password",
+            "run op signin in a new terminal window",
         ] {
             assert!(error.message.contains(part), "{how}: {}", error.message);
         }
@@ -201,9 +215,7 @@ fn a_sign_in_refused_on_the_terminal_ends_in_the_sentence() {
     let out = sign_in_child(&op);
 
     let said = String::from_utf8_lossy(&out.stdout);
-    for part in ["failed: could not sign in to 1Password", "OP_ACCOUNT"] {
-        assert!(said.contains(part), "{said}");
-    }
+    assert!(said.contains("op signin failed."), "{said}");
 }
 
 #[test]
@@ -339,13 +351,36 @@ fn the_unlock_page_ends_in_home_after_a_sign_in_and_in_the_sentence_with_r_after
         assert!(page.contains("[Cloud]"), "{page}");
         assert!(page.contains("q quit"), "{page}");
         for part in [
-            "could not sign in to 1Password",
-            "OP_ACCOUNT",
+            "op signin ended well, but op still refuses",
+            "run op signin in a new terminal window",
             "r try again",
         ] {
             assert_eq!(page.contains(part), !works, "{part}: {page}");
         }
         let retried = screen.key(crossterm::event::KeyCode::Char('r').into());
         assert_eq!(matches!(retried, Step::Retry), !works);
+    }
+}
+
+// The program itself: `op` stops there only because its standard output is the terminal.
+#[test]
+fn what_op_said_stays_on_the_terminal_until_enter_or_ctrl_c_and_then_the_page_says_it_failed() {
+    for key in ["\r", "\u{3}"] {
+        let op = Op::new("unseen", NOT_CURRENTLY);
+        let program = op.0.path();
+        let home = program.parent().unwrap();
+        let mut window = Window::start(home, &[("DRYDOCK_OP", program.clone())]);
+
+        window.wait_for_plain("press Enter to go back");
+        let said = String::from_utf8_lossy(&window.said).into_owned();
+        assert!(said.contains("is meant to be executed by your terminal"));
+        assert!(!said.contains("op signin failed."), "{said}");
+
+        window.type_in(key);
+        window.wait_for("op signin failed.");
+        window.wait_for("r try again");
+        window.type_in("q");
+        assert!(window.child.wait().unwrap().success());
+        assert_eq!(op.signins(), 1);
     }
 }

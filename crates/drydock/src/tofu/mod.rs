@@ -470,10 +470,14 @@ impl<'a> Tofu<'a> {
         }
     }
 
-    /// The plan that deletes the object at `target`, kept for `apply`. A plan of an apply limited
-    /// to it would take in what it depends on, and delete a tunnel that is to go as well.
-    pub fn plan_to_delete(&self, target: &str) -> Result<Summary> {
-        self.keep_plan(Mode::Destroy, &[target])
+    /// The plan that deletes the objects at `targets`, kept for `apply`. A plan of an apply limited
+    /// to them would take in what they depend on, and delete a tunnel that is to go as well.
+    pub fn plan_to_delete(&self, targets: &[&str]) -> Result<Summary> {
+        // OpenTofu would take no target for the whole server.
+        if targets.is_empty() {
+            return Err(Error::failure("no object to delete was named"));
+        }
+        self.keep_plan(Mode::Destroy, targets)
     }
 
     // The plan kept is always the one whose summary is returned: an earlier one goes first, and one
