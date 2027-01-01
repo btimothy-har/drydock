@@ -20,39 +20,13 @@ drydock is a Rust tool for running a personal cloud: it deploys new virtual mach
 | Nix | replicable server configuration, and the tools on each machine |
 | Podman | containerisation |
 
-## Requirements
-
-- OpenTofu 1.8 or newer
-- the 1Password app and its command-line client
-- ssh (with ssh-agent and ssh-add) and curl
-- Rust 1.89 or newer, only to build from source
-- Nix, only to give your Mac a toolchain
-
 ## Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/btimothy-har/drydock/main/install.sh | sh
 ```
 
-On a Mac with Apple silicon, this checks the download and installs `drydock` to `~/.local/bin/drydock`.
-
-### Update
-
-```sh
-drydock update
-```
-
-This replaces your `drydock` with the newest release, if there is a newer one. Your servers then get what is new with `u` on the screen, or `drydock server update <name>`.
-
-### From source
-
-```sh
-git clone https://github.com/btimothy-har/drydock
-cd drydock
-cargo build --release --manifest-path crates/drydock/Cargo.toml
-```
-
-Any Mac can build it: put `crates/drydock/target/release/drydock` on your `PATH`, and servers then build their own program, which takes several minutes.
+On a Mac with Apple silicon, this checks the download and installs `drydock` to `~/.local/bin/drydock`. What you need, how to update and how to build from source are in [install and update](docs/setup/install.md).
 
 ## Quick start
 
@@ -61,14 +35,19 @@ Any Mac can build it: put `crates/drydock/target/release/drydock` on your `PATH`
 - Make servers and add apps from its screen. Its keys are shown at the bottom.
 - Everything can also be scripted from the command line.
 
-More in [docs/setup.md](docs/setup.md).
+More in [get started](docs/setup.md).
 
 ## Documentation
 
-- [Setup](docs/setup.md): what each account needs, and the first start
-- [Commands](docs/commands.md): every command and flag, including storage
+The manual is in [docs/](docs/SUMMARY.md):
+
+- [Get started](docs/setup.md): install drydock, what each account needs, and the first start
+- [Servers](docs/servers.md): make, update, restart and destroy one
+- [Storage](docs/storage.md): volumes, and moving a server's data
+- [Apps](docs/apps.md): what drydock expects of an app, and how to run one
 - [Secrets](docs/secrets.md): giving an app its secrets from 1Password
 - [Toolchain](docs/toolchain.md): the tools drydock puts on your servers and your Mac
+- [Reference](docs/reference.md): every command and flag, environment variables, where data lives
 
 ## Licence
 

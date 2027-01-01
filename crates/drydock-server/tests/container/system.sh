@@ -748,9 +748,9 @@ STANDIN
 			fail "the PATH of $account before the update" "${before[$account]}"
 	done
 
-	# The container's unit of docs/secrets.md, as it is written there.
-	awk '/^### A container$/ { here = 1 } here && /^```ini$/ { on = 1; next } on && /^```$/ { exit } on' \
-		"$here/../../../../docs/secrets.md" | pod exec -i "$box" tee /etc/systemd/user/web.service >/dev/null
+	# The container's unit of docs/apps/run.md, as it is written there.
+	awk '/^## A container$/ { here = 1 } here && /^```ini$/ { on = 1; next } on && /^```$/ { exit } on' \
+		"$here/../../../../docs/apps/run.md" | pod exec -i "$box" tee /etc/systemd/user/web.service >/dev/null
 	inside grep -q '^ExecStart=/usr/bin/env podman run ' /etc/systemd/user/web.service || fail "the docs have another example"
 	printf '[Service]\nExecStart=/usr/bin/sleep infinity\n' | pod exec -i "$box" tee /etc/systemd/user/other.service >/dev/null
 	as_app web systemctl --user daemon-reload
