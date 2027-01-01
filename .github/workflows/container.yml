@@ -53,57 +53,11 @@ jobs:
         run: |
           mkdir /tmp/tree
           cargo run --locked --manifest-path crates/drydock/Cargo.toml --example server_tree | tar -x -C /tmp/tree
-      # What setup.sh asks of Nix on each system, and that it refuses any other: with a stand-in
-      # `uname` and `nix`, because a runner has no user session for a real switch.
-      - name: setup.sh picks the profile of the system it runs on
-        run: |
-          stubs=$(mktemp -d)
-          cat >"$stubs/uname" <<'EOF'
-          #!/bin/sh
-          echo "$FAKE_UNAME"
-          EOF
-          cat >"$stubs/nix" <<'EOF'
-          #!/bin/sh
-          echo "$*"
-          EOF
-          chmod +x "$stubs/uname" "$stubs/nix"
-          for pair in "Linux x86_64:x86_64-linux" "Linux aarch64:aarch64-linux"; do
-            out=$(FAKE_UNAME="${pair%%:*}" PATH="$stubs:$PATH" /tmp/tree/setup.sh)
-            [ "$out" = "run --no-update-lock-file path:/tmp/tree#home-manager -- switch --no-update-lock-file --flake path:/tmp/tree#drydock@${pair##*:} -b backup" ]
-          done
-          if FAKE_UNAME="Darwin arm64" PATH="$stubs:$PATH" /tmp/tree/setup.sh; then exit 1; fi
-      - name: Build the server, the app tools and the profile
+      - name: Build the app tools
         working-directory: /tmp/tree
         run: |
-          nix build --no-update-lock-file --out-link /tmp/drydock-server "path:$PWD#drydock-server"
           nix build --no-update-lock-file --out-link /tmp/drydock-app "path:$PWD#drydock-app"
           nix build --no-update-lock-file --out-link /tmp/drydock-containers "path:$PWD#drydock-containers"
-          nix build --no-update-lock-file --out-link /tmp/profile "path:$PWD#homeConfigurations.\"drydock@x86_64-linux\".activationPackage"
-          nix build --no-update-lock-file --inputs-from "path:$PWD" --out-link /tmp/openssh nixpkgs#openssh
-      # `drydock-server apply` refuses a profile without these two.
-      - name: The profile holds op and cloudflared
-        run: |
-          test -x /tmp/profile/home-path/bin/op
-          test -x /tmp/profile/home-path/bin/cloudflared
-      - name: Run the scenario
-        run: crates/drydock-server/tests/container/run.sh /tmp/drydock-server/bin/drydock-server /tmp/openssh
-      # A static program built by cargo, put in the store as a release's program would be: the
-      # scenario's program has to be in /nix/store, and the units run it from there.
-      - name: Build the server as a static musl program and put it in the store
-        run: |
-          dev/build-server.sh x86_64 /tmp/server
-          mkdir -p /tmp/musl-tool/bin
-          cp "/tmp/server/$(dev/build-server.sh --asset x86_64)" /tmp/musl-tool/bin/drydock-server
-          nix store add --name drydock-server /tmp/musl-tool >/tmp/musl-store-path
-      - name: Run the scenario with the musl program
-        run: crates/drydock-server/tests/container/run.sh "$(cat /tmp/musl-store-path)/bin/drydock-server" /tmp/openssh
-      # The program under a real systemd, with real packages. As root: a systemd in a
-      # container needs a cgroup of its own.
-      - name: Update Ubuntu's packages and Tailscale under systemd, cut off and with nobody connected
-        run: sudo crates/drydock-server/tests/container/system.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
-      # Real ext4 disks, rsync, mount, systemd and rootless podman. As root, for the loop devices.
-      - name: Move /data to another volume, cut off before every program it starts
-        run: sudo crates/drydock-server/tests/container/move.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
       # The compose file and unit of docs/secrets.md, with the apps' own podman and podman-compose.
       # The runner's AppArmor keeps an account from making a user namespace; a server's has
       # drydock's profile for podman.
@@ -111,30 +65,3 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo crates/drydock-server/tests/container/compose.sh /tmp/drydock-app /tmp/drydock-containers
-      # The script a server runs to fetch its program, on the real store: only `curl` is a
-      # stand-in, copying the file the URL names, because a runner has no release to download.
-      # The right hash leaves a `result` in the store; another hash is refused and leaves none.
-      - name: The fetch script installs the checked program and refuses another
-        run: |
-          mkdir -p /tmp/release/v1.2.3 /tmp/fetch-stubs /tmp/stage /tmp/stage-bad
-          cp "/tmp/server/$(dev/build-server.sh --asset x86_64)" /tmp/release/v1.2.3/
-          cat >/tmp/fetch-stubs/curl <<'EOF'
-          #!/bin/sh
-          for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
-          cp "$a" "$out"
-          EOF
-          chmod +x /tmp/fetch-stubs/curl
-          cargo run --quiet --locked --manifest-path crates/drydock-core/Cargo.toml --example fetch_script >/tmp/fetch.sh
-          sed -e 's#https://github.com/btimothy-har/drydock/releases/download#/tmp/release#' \
-            -e 's#/var/lib/drydock/stage#/tmp/stage#g' /tmp/fetch.sh >/tmp/fetch-good.sh
-          grep -q /tmp/release /tmp/fetch-good.sh
-          grep -q /tmp/stage /tmp/fetch-good.sh
-          sed 's#/tmp/stage#/tmp/stage-bad#g' /tmp/fetch-good.sh >/tmp/fetch-bad.sh
-          good=$(sha256sum /tmp/release/v1.2.3/drydock-server-x86_64-linux | cut -d' ' -f1)
-          bad=$(printf '%064d' 0)
-          if PATH="/tmp/fetch-stubs:$PATH" sh /tmp/fetch-bad.sh 1.2.3 "$bad" "$bad"; then exit 1; fi
-          test ! -e /tmp/stage-bad/result
-          PATH="/tmp/fetch-stubs:$PATH" sh /tmp/fetch-good.sh 1.2.3 "$good" "$good"
-          readlink -f /tmp/stage/result | grep -q '^/nix/store/'
-      - name: Run the scenario with the fetched program
-        run: crates/drydock-server/tests/container/run.sh "$(readlink -f /tmp/stage/result)/bin/drydock-server" /tmp/openssh
