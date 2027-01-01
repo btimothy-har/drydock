@@ -36,6 +36,7 @@ jobs:
       - run: shellcheck -x -P SCRIPTDIR recipe/check.sh recipe/check-pins.sh
       - run: shellcheck -x -P SCRIPTDIR server/setup.sh crates/drydock-server/tests/container/run.sh crates/drydock-server/tests/container/scenario.sh crates/drydock-server/tests/container/system.sh crates/drydock-server/tests/container/system-setup.sh crates/drydock-server/tests/container/move.sh crates/drydock-server/tests/container/move-guest.sh
       - run: shellcheck -x -P SCRIPTDIR install.sh dev/tests/install/run.sh
+      - run: shellcheck -x -P SCRIPTDIR dev/docs dev/tests/docs/run.sh
       - run: shellcheck -x -P SCRIPTDIR toolchain/toolchain.sh toolchain/shared/store-clean-up.sh toolchain/server/store-clean-up.sh dev/tests/toolchain/run.sh dev/tests/toolchain/server-store.sh dev/tests/toolchain/server-store-clean-up.sh dev/tests/toolchain/store-clean-up.sh dev/tests/toolchain/values.sh
       - run: dev/tests/crate-age/run.sh
       - run: dev/tests/install/run.sh

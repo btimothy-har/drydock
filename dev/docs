@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# The docs site, built from docs/ with mdBook.
+#
+#   dev/docs build [--release] [--at <path>]   builds it into site/
+#   dev/docs check                             builds it and fails on what is wrong with it
+#   dev/docs serve                             shows it on this machine and rebuilds on a change
+#
+# --release: this is the release of the version in crates/drydock/Cargo.toml. Without it every
+# page says that it is unreleased.
+# --at: the path the site is served under, such as /docs/; / without it. Only the 404 page
+# depends on it: every other page works in any folder.
+#
+# mdBook and lychee are the releases in dev/docs-tools.json, downloaded once and checked against
+# their hashes. DRYDOCK_MDBOOK and DRYDOCK_LYCHEE name other programs. DRYDOCK_DOCS_ROOT is
+# the tree that is built, this repository without it (the tests use it).
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "${DRYDOCK_DOCS_ROOT:-$here/..}" && pwd)
+site=$root/site
+repository=https://github.com/btimothy-har/drydock
+
+die() {
+	echo "dev/docs: $*" >&2
+	exit 1
+}
+
+# tool <name>: the path of the pinned program.
+tool() {
+	local name=$1 override pin version file sha256 url dir
+	override=DRYDOCK_$(echo "$name" | tr '[:lower:]' '[:upper:]')
+	if [ -n "${!override:-}" ]; then
+		echo "${!override}"
+		return
+	fi
+	pin=$(jq -c --arg name "$name" '.[] | select(.name == $name)' "$here/docs-tools.json")
+	version=$(jq -r .version <<<"$pin")
+	dir=${XDG_CACHE_HOME:-$HOME/.cache}/drydock-docs/$name-$version
+	if [ ! -x "$dir/$name" ]; then
+		file=$(jq -r --arg on "$(uname -s)-$(uname -m)" '.builds[$on].file // empty' <<<"$pin")
+		[ -n "$file" ] || die "no $name is pinned for $(uname -s) on $(uname -m): set $override to one of version $version"
+		sha256=$(jq -r --arg on "$(uname -s)-$(uname -m)" '.builds[$on].sha256' <<<"$pin")
+		url=$(jq -r .url <<<"$pin")$file
+		mkdir -p "$dir"
+		curl -fsSL -o "$dir/download" "$url" || die "could not download $url"
+		echo "$sha256  $dir/download" | shasum -a 256 -c - >/dev/null 2>&1 ||
+			die "$url is not the file dev/docs-tools.json pins"
+		mkdir -p "$dir/unpacked"
+		tar -xzf "$dir/download" -C "$dir/unpacked"
+		# Last, so that a run cut short starts over.
+		mv "$(find "$dir/unpacked" -type f -name "$name" | head -n 1)" "$dir/$name"
+		rm -rf "$dir/download" "$dir/unpacked"
+	fi
+	echo "$dir/$name"
+}
+
+# The title of every page: the name and the version the pages are for.
+title() {
+	local version
+	version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$root/crates/drydock/Cargo.toml" | head -n 1)
+	[ -n "$version" ] || die "no version in crates/drydock/Cargo.toml"
+	if [ "$1" = release ]; then
+		echo "drydock $version"
+	else
+		echo "drydock $version, unreleased"
+	fi
+}
+
+build() {
+	local kind=unreleased at=/ mdbook log
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--release) kind=release ;;
+		--at)
+			[ $# -gt 1 ] || die "--at needs a path"
+			at=/${2#/}
+			at=${at%/}/
+			shift
+			;;
+		*) die "unknown option: $1" ;;
+		esac
+		shift
+	done
+	mdbook=$(tool mdbook)
+	log=$(mktemp)
+	MDBOOK_BOOK__TITLE=$(title "$kind") MDBOOK_OUTPUT__HTML__SITE_URL=$at \
+		"$mdbook" build "$root" >"$log" 2>&1 || {
+		cat "$log" >&2
+		rm -f "$log"
+		die "the build failed"
+	}
+	cat "$log" >&2
+	# A warning is something a page loses, such as a <name> outside backticks, read as HTML.
+	if grep -q '^ *WARN' "$log"; then
+		rm -f "$log"
+		die "mdBook warned"
+	fi
+	rm -f "$log"
+}
+
+check() {
+	local lychee page failed=0 listed
+	build
+	lychee=$(tool lychee)
+	# Links to files of the repository outside docs/ are written as their address on GitHub, and
+	# read here from the tree.
+	set -- --offline --include-fragments --no-progress \
+		--remap "$repository/blob/main/ file://$root/"
+
+	# As GitHub shows them: the Markdown.
+	local sources=()
+	while IFS= read -r page; do sources+=("$page"); done < <(find "$root/docs" -name '*.md' | sort)
+	for page in README.md AGENTS.md dev/docs-links-from-outside.md; do
+		[ ! -f "$root/$page" ] || sources+=("$root/$page")
+	done
+	"$lychee" "$@" "${sources[@]}" || failed=1
+
+	# As the site shows them: mdBook names some headings otherwise than GitHub does.
+	"$lychee" "$@" --root-dir "$site" "$site/**/*.html" || failed=1
+
+	listed=$(grep -o '](\(\./\)\{0,1\}[^)#]*\.md' "$root/docs/SUMMARY.md" | sed 's/^](//; s|^\./||')
+	while IFS= read -r page; do
+		page=${page#"$root/docs/"}
+		[ "$page" = SUMMARY.md ] || grep -qxF "$page" <<<"$listed" || {
+			echo "docs/$page is not in docs/SUMMARY.md" >&2
+			failed=1
+		}
+	done < <(find "$root/docs" -name '*.md' | sort)
+
+	# Nothing is loaded from another host. A link a reader follows is fine.
+	if grep -rnE "<(script|img|iframe|source|video|audio|embed)[^>]* src=[\"'](https?:)?//|<link[^>]* href=[\"'](https?:)?//|(url\(|@import )[\"']?(https?:)?//" \
+		--include='*.html' --include='*.css' "$site" >&2; then
+		echo "the site loads the above from another host" >&2
+		failed=1
+	fi
+
+	[ "$failed" = 0 ] || die "the docs have the problems above"
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case $command in
+build) build "$@" ;;
+check)
+	[ $# -eq 0 ] || die "check takes no options"
+	check
+	;;
+serve)
+	mdbook=$(tool mdbook)
+	MDBOOK_BOOK__TITLE=$(title unreleased) exec "$mdbook" serve "$root" "$@"
+	;;
+*) die "usage: dev/docs build [--release] [--at <path>] | check | serve" ;;
+esac

@@ -208,4 +208,4 @@ drydock never deletes an Environment or a service account. The plan of a purge a
 
 ## A Mac with an older drydock
 
-A drydock from before this feature can't change the apps or the volume of a server whose apps have secrets. The server refuses it with a message about an unknown field, and none of the server's apps change. It also doesn't say what a purge or a destroy leaves behind, and a purge leaves the kept token. [Update it](../README.md#install), then run the same command again.
+A drydock from before this feature can't change the apps or the volume of a server whose apps have secrets. The server refuses it with a message about an unknown field, and none of the server's apps change. It also doesn't say what a purge or a destroy leaves behind, and a purge leaves the kept token. [Update it](https://github.com/btimothy-har/drydock/blob/main/README.md#install), then run the same command again.

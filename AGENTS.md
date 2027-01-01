@@ -10,7 +10,8 @@ drydock deploys virtual machines and the apps on them as a personal cloud: priva
 - `recipe/`: OpenTofu for a server (`recipe/server/`, with its cloud-init template) and for a volume (`recipe/volume/`), each with its own tests
 - `server/`: what a server is built from: a Nix flake (`flake.nix`), `home/`, `units/` and `setup.sh`. `server/drydock-core/` and `server/drydock-server/` link to the crates
 - `toolchain/`: the Nix tree drydock puts on a machine for its account's tools: `flake.nix`, the profiles under `profiles/`, what two profiles share and the script a Mac runs each week to clean its Nix store under `shared/`, a server's weekly clean-up under `server/`, `machine/values.json` (what a machine is given) and `toolchain.sh`, which switches to it and removes old generations
-- `dev/`: the repository's own checks and their tests, and `dev/build-server.sh`
+- `docs/`: the reference manual, plain Markdown, built into a site by `dev/docs` with `book.toml` and `dev/docs.css` (see The docs)
+- `dev/`: the repository's own checks and their tests, `dev/build-server.sh` and `dev/docs`
 - `install.sh`: installs the released Mac program, with its test in `dev/tests/install/run.sh`
 - `.github/workflows/`: CI, and the release build (`release.yml`)
 
@@ -26,6 +27,10 @@ cargo build --release --manifest-path crates/drydock-server/Cargo.toml
 ```
 
 `drydock-core` is a library; it builds as part of the other two.
+
+## The docs
+
+`dev/docs serve` shows the site on your machine, and `dev/docs build` makes it in `site/`, which any static server can serve. A page goes where its topic is, not where the feature that brought it was built, and has a line in `docs/SUMMARY.md`, which is the site's hierarchy. Write plain Markdown that GitHub shows well: relative links between the pages, no mdBook-only syntax, and a link to a file outside `docs/` as its full `https://github.com/btimothy-har/drydock/blob/main/` address. Every page's title carries the version in `crates/drydock/Cargo.toml`, marked unreleased unless the build was given `--release`. `--at <path>` names the path the site is served under, which only the 404 page needs. mdBook and lychee are pinned in `dev/docs-tools.json`, each at least 5 days old.
 
 ## Checks
 
@@ -47,6 +52,8 @@ dev/scan <base>                                # what a public repository must n
 dev/tests/crate-age/run.sh
 dev/tests/test-groups/run.sh
 dev/tests/install/run.sh                      # install.sh against a fake release, no network
+dev/tests/docs/run.sh                         # tests for the check below
+dev/docs check                                # builds the docs site: dead links and anchors, pages outside the tree
 dev/tests/check-flake-age/run.sh
 dev/tests/check-pin-update/run.sh
 dev/tests/update-flake-lock/run.sh
@@ -58,10 +65,10 @@ dev/tests/toolchain/store-clean-up.sh         # the weekly clean-up of a Mac's N
 dev/tests/toolchain/server-store-clean-up.sh  # the same for a server's
 dev/check-crate-age.sh crates/<crate>/Cargo.lock
 dev/check-flake-age.sh                        # a Nix input under 3 days old (1 for nixpkgs-agents), or server/ and toolchain/ locks that differ
-shellcheck -x -P SCRIPTDIR <each script: install.sh, and those under dev/, recipe/, server/, toolchain/ and crates/drydock-server/tests/container/>
+shellcheck -x -P SCRIPTDIR <each script: install.sh, dev/docs, and those under dev/, recipe/, server/, toolchain/ and crates/drydock-server/tests/container/>
 ```
 
-`dev/check-crate-age.sh` needs jq and network access to crates.io. `dev/check-flake-age.sh` needs jq.
+`dev/check-crate-age.sh` needs jq and network access to crates.io. `dev/check-flake-age.sh` needs jq. `dev/docs` needs jq, and network access the first time, to download mdBook and lychee. `.github/workflows/docs.yml` runs the docs' two lines on every push and pull request, and on `main` keeps the site as a download of the run.
 
 Three checks run on changes to what they cover:
 

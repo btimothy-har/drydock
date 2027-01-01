@@ -100,7 +100,7 @@ Each server runs a small program, `drydock-server`. drydock installs it on a new
 - If you installed a release, as in the README, the server downloads the program for its CPU from `https://github.com/btimothy-har/drydock/releases/download/v<version>/`, checks it against a hash built into drydock, and keeps it. There is no build.
 - If you built drydock from a clone, the server builds the program. It takes several minutes on a small server. The build needs at least 700 MB of free memory and 4 GB free in `/nix`, and stops with a message if the server has less.
 
-How the release is made is in [AGENTS.md](../AGENTS.md#release-builds).
+How the release is made is in [AGENTS.md](https://github.com/btimothy-har/drydock/blob/main/AGENTS.md#release-builds).
 
 ## The SSH agent file
 

@@ -1,1 +1,4 @@
 .DS_Store
+
+# The docs site, as dev/docs builds it.
+/site/

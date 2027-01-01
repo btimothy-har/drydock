@@ -1,0 +1,13 @@
+# The docs site: `dev/docs build` makes it, into site/. The title, with the version, is set there.
+[book]
+title = "drydock"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "site"
+# A page SUMMARY.md names and that isn't there fails the build instead of being made.
+create-missing = false
+
+[output.html]
+additional-css = ["dev/docs.css"]
