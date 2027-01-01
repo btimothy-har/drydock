@@ -168,6 +168,14 @@ pub(in crate::engine) fn refuse_unless_shown(
     ))
 }
 
+// Every address row is done: by the one apply, or because nothing was left for it.
+pub(super) fn end_the_address_rows(built: &Built, c: &mut Course) {
+    for step in built.apply.clone() {
+        c.start(step);
+        c.emit(Event::StepDone { step });
+    }
+}
+
 impl<'a> Engine<'a> {
     pub(in crate::engine) fn run_app(
         &self,
@@ -406,10 +414,7 @@ impl<'a> Engine<'a> {
         let rows = built.apply.clone();
         c.start(rows.start);
         match self.apply(held, tofu, action, false, rows.start, &mut *c.out) {
-            Ok(()) => rows.for_each(|step| {
-                c.start(step);
-                c.emit(Event::StepDone { step });
-            }),
+            Ok(()) => end_the_address_rows(built, c),
             Err(e) => c.fail(rows.start, e.message),
         }
         c.go_on()

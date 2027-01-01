@@ -5,12 +5,15 @@
 //!
 //! Files beside the stand-ins: `net`, the objects, a line each (an address, a tab, a route's
 //! hosts); `served`, the private names; `connected`, while the connector runs; `half-applied`, for
-//! which an apply does only its `creates` or its `deletes` and fails.
+//! which an apply fails having done only its `creates` (with the updates), what is `new` (without
+//! them) or its `deletes`; `changed`, what the applies of a run changed in `net`, which has to be in
+//! the plan that was shown.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use drydock::engine::Action;
+use drydock::engine::plan::{Account, Plan};
 use drydock::model::{App, ServerFile};
 use drydock_core::types::{EnvironmentId, Hostname, ServiceName};
 
@@ -65,15 +68,20 @@ fi
 if [ "$1" = apply ]; then
     echo "tofu apply" >>"$d/calls"
     half=$(cat "$d/half-applied" 2>/dev/null)
+    sort "$d/net" >"$d/net.before"
     if grep -q 'tunnel_cloudflared\.' "$d/net" && ! grep -q 'tunnel_cloudflared\.' "$d/planned" && [ -e "$d/connected" ]; then
         echo "tunnel still connected (code 1022)" >"$d/apply-fails"
     elif [ "$half" = creates ]; then
         { cat "$d/planned"; awk -F'\t' 'FILENAME == ARGV[1] { p[$1]; next } !($1 in p)' "$d/planned" "$d/net"; } >"$d/net.new"
         mv "$d/net.new" "$d/net"; echo refused >"$d/apply-fails"
+    elif [ "$half" = new ]; then
+        awk -F'\t' 'FILENAME == ARGV[1] { n[$1]; print; next } !($1 in n)' "$d/net" "$d/planned" >"$d/net.new"
+        mv "$d/net.new" "$d/net"; echo refused >"$d/apply-fails"
     elif [ "$half" = deletes ]; then
         awk -F'\t' 'FILENAME == ARGV[1] { p[$1]; next } $1 in p' "$d/planned" "$d/net" >"$d/net.new"
         mv "$d/net.new" "$d/net"; echo refused >"$d/apply-fails"
     else mv "$d/planned" "$d/net"; fi
+    sort "$d/net" | comm -3 "$d/net.before" - | sed 's/^\t//' | cut -f1 >>"$d/changed"
     if grep -q 'tunnel_cloudflared\.' "$d/net"; then echo the-run-token >"$d/run-token"; else rm -f "$d/run-token"; fi
 fi
 sh "$d/tofu-rig" "$@"; ended=$?
@@ -201,6 +209,26 @@ fn hold(record: &mut ServerFile, at: At, shop: bool) {
     record.apps.insert(app("web"), web_at(at));
     if shop {
         record.apps.insert(app("shop"), public_app(SHOP, true));
+    }
+}
+
+/// That every address the applies of a run changed is one that `plan` names.
+pub fn changed_no_more_than(plan: &Plan, changed: &str) {
+    for addr in changed.lines() {
+        let name = addr.split('"').nth(1).unwrap();
+        let row = match addr.split('.').next().unwrap() {
+            "tailscale_service" => Account::Tailscale,
+            _ => Account::Cloudflare,
+        };
+        let its_own = addr.starts_with("cloudflare_dns_record") || row == Account::Tailscale;
+        let shown = plan.steps.iter().any(|step| {
+            let words = step.target.split([' ', ',', '(']);
+            step.account == row && (!its_own || words.into_iter().any(|word| word == name))
+        });
+        assert!(
+            shown,
+            "an apply changed {addr}, which was not shown: {plan:?}"
+        );
     }
 }
 

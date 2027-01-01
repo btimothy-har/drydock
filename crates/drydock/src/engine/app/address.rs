@@ -81,12 +81,7 @@ fn leave_others_down(
         .map(|resource| resource.addr.as_str())
         .filter(|addr| !records.iter().any(|record| record == addr))
         .collect();
-    // No target at all would be the whole plan.
-    let part = match rest.is_empty() {
-        true => Summary::default(),
-        false => tofu.plan_part(&rest, save)?,
-    };
-    Ok((part, said))
+    Ok((tofu.plan_part(&rest, save)?, said))
 }
 
 impl<'a> Engine<'a> {

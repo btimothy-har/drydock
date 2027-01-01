@@ -21,7 +21,7 @@ use drydock_core::error::{Error, Result};
 
 use super::Job;
 use super::rows::{Built, with_addresses};
-use super::run::Course;
+use super::run::{Course, end_the_address_rows};
 use crate::engine::event::Event;
 use crate::engine::{Action, Engine, Prepared};
 use crate::model::App;
@@ -99,10 +99,14 @@ impl Engine<'_> {
         };
         let rest = recorded.and_then(|()| match up {
             true => self.plan_the_rest(lock, held, job, wanted, action, built),
-            false => Ok(tofu),
+            false => Ok(Some(tofu)),
         });
         match rest {
-            Ok(rest) => self.apply_address(held, &rest, action, built, c) && c.asked(),
+            Ok(Some(rest)) => self.apply_address(held, &rest, action, built, c) && c.asked(),
+            Ok(None) => {
+                end_the_address_rows(built, c);
+                c.asked()
+            }
             Err(e) => {
                 c.fail(at, e.message);
                 false
@@ -137,7 +141,7 @@ impl Engine<'_> {
     }
 
     // The first apply ended the folder and moved the state on, so both are read again, and what is
-    // left is planned and checked as the whole was.
+    // left is planned and checked as the whole was. `None` when nothing is left.
     fn plan_the_rest<'l>(
         &self,
         lock: &'l Lock,
@@ -146,7 +150,7 @@ impl Engine<'_> {
         wanted: &App,
         action: &Action,
         built: &Built,
-    ) -> Result<Tofu<'_>> {
+    ) -> Result<Option<Tofu<'_>>> {
         if let Some(dir) = held.dir.take() {
             dir.release()?;
         }
@@ -157,7 +161,7 @@ impl Engine<'_> {
         if held.left.is_some() || !is_within(&left, &built.changes) {
             return Err(not_as_shown());
         }
-        Ok(tofu)
+        Ok((!left.is_empty()).then_some(tofu))
     }
 
     // What the switch turned off leaves the record, once every step before was done.

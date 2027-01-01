@@ -12,7 +12,7 @@ use app_rig::switching::{
 };
 use app_rig::{Apps, add, app, only_reads, public_app, stop_from, story};
 use drydock::engine::Action;
-use drydock::engine::event::Ending;
+use drydock::engine::event::{Ending, Event};
 use engine_rig::what_failed;
 use serde_json::{Value, json};
 
@@ -262,6 +262,48 @@ fn a_host_that_a_switch_cut_anywhere_took_down_stays_down_through_an_add() {
                 note.is_some_and(|note| note.contains("web.example.test of app web is down"));
             assert_eq!(told, named && !answered, "{case}: {note:?}");
         }
+    }
+}
+
+// `shop` was added with both addresses, its DNS record made and the tunnel's route not; then the switch of `web` was cut
+// once its host was down. Once the record of `shop` goes too, all that OpenTofu still wants is the
+// host of `web`.
+#[test]
+fn a_switch_with_nothing_left_to_apply_brings_no_other_host_back() {
+    let add_shop = add("shop", Some(18098), Some("shop"), Some(SHOP));
+    let to = [(true, None), (false, Some("shop.other.test"))];
+    for (web_to, shop_to) in [PRIVATE, ELSEWHERE]
+        .into_iter()
+        .flat_map(|w| to.map(|s| (w, s)))
+    {
+        let case = format!("web to {web_to:?}, shop to {shop_to:?}");
+        let apps = web_is(PUBLIC, false);
+        for (half, action) in [("new", &add_shop), ("deletes", &switch_web(web_to))] {
+            apps.world.set("half-applied", half);
+            assert_eq!(apps.add(action).ending(), Ending::Failed, "{case}");
+            apps.world.unset("half-applied");
+        }
+        let up = |apps: &Apps| apps.hosts_up().into_iter().collect::<Vec<_>>();
+        assert_eq!(up(&apps), [SHOP], "{case}");
+
+        let went = apps.add(&switch("shop", shop_to));
+
+        assert_eq!(
+            went.ending(),
+            Ending::Done,
+            "{case}: {}",
+            what_failed(&went.events)
+        );
+        assert_eq!(up(&apps), Vec::from_iter(shop_to.1), "{case}");
+        let done = (went.events.iter())
+            .filter(|e| matches!(e, Event::StepDone { .. }))
+            .count();
+        assert_eq!(
+            done,
+            went.plan.steps.len(),
+            "{case}: {}",
+            story(&went.events)
+        );
     }
 }
 

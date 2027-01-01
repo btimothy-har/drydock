@@ -89,6 +89,7 @@ fn every_command_that_reads_the_description_gets_the_apps_and_the_token_in_its_e
 
     tofu.plan(Mode::Apply).unwrap();
     tofu.plan_to_apply(Mode::Apply).unwrap();
+    fs::write(world.state.with_extension("tfplan"), "plan").unwrap();
     tofu.apply(&mut Vec::new()).unwrap();
     tofu.import("tailscale_service.private[\"tally\"]", "svc:tally")
         .unwrap();

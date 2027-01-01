@@ -24,6 +24,7 @@ n=$(cat "$d/count" 2>/dev/null || echo 0)
 n=$((n+1))
 echo $n >"$d/count"
 for a in "$@"; do printf '%s\n' "$a"; done >"$d/argv.$n"
+for a in "$@"; do case $a in -out=*) echo plan >"${a#-out=}" ;; esac; done
 env >"$d/env.$n"
 pwd >"$d/cwd.$n"
 umask >"$d/umask.$n"
@@ -88,6 +89,11 @@ fn world() -> World {
 }
 
 impl World {
+    // An earlier run's plan, for a test of the apply alone.
+    fn keep_a_plan(&self) {
+        fs::write(self.state.with_extension("tfplan"), "plan").unwrap();
+    }
+
     fn reply(&self, n: &str, out: &str, err: &str, status: i32) {
         fs::write(self.standins.dir.join(format!("out.{n}")), out).unwrap();
         fs::write(self.standins.dir.join(format!("err.{n}")), err).unwrap();
@@ -229,7 +235,10 @@ fn each_command_runs_in_the_recipe_folder_on_the_servers_own_state_file() {
 
         match verb {
             "plan" => tofu.plan(Mode::Apply).map(drop),
-            _ => tofu.apply(&mut Vec::new()).map(drop),
+            _ => {
+                world.keep_a_plan();
+                tofu.apply(&mut Vec::new()).map(drop)
+            }
         }
         .unwrap();
 
@@ -262,6 +271,45 @@ fn an_apply_runs_the_plan_file_the_plan_kept_and_nothing_else() {
     let applied = world.argv(2);
     assert_eq!(applied.last().unwrap(), kept);
     assert!(!applied.iter().any(|a| a.starts_with("-var=")));
+}
+
+// An apply never falls back on a plan that was made before, or on one of its own.
+#[test]
+fn a_plan_that_changes_nothing_or_fails_leaves_none_to_apply() {
+    let nothing = r#"{"type":"change_summary","changes":{"add":0,"change":0,"remove":0}}"#;
+    for (case, answer, status) in [("nothing to change", nothing, 0), ("it failed", "", 1)] {
+        let world = world();
+        world.keep_a_plan();
+        world.reply("last", answer, "", status);
+        let tofu = world.tofu();
+
+        let planned = tofu.plan_to_apply(Mode::Apply);
+        let refused = tofu.apply(&mut Vec::new()).unwrap_err();
+
+        assert_eq!(planned.is_ok(), status == 0, "{case}");
+        assert!(
+            refused.message.starts_with("no plan"),
+            "{case}: {}",
+            refused.message
+        );
+        assert_eq!(
+            world.recorded("count").trim(),
+            "1",
+            "{case}: tofu ran again"
+        );
+    }
+}
+
+#[test]
+fn a_plan_of_no_target_is_not_the_whole_plan_and_leaves_none_to_apply() {
+    let world = world();
+    world.keep_a_plan();
+    world.reply("last", SUMMARY_LINE, "", 0);
+    let tofu = world.tofu();
+
+    assert_eq!(tofu.plan_part(&[], true).unwrap(), Summary::default());
+
+    assert!(tofu.apply(&mut Vec::new()).is_err());
 }
 
 #[test]
@@ -511,6 +559,7 @@ fn a_failed_command_says_what_a_person_can_act_on_and_never_repeats_a_credential
         let world = world();
         world.reply("last", &stdout, stderr, 1);
 
+        world.keep_a_plan();
         let error = world.tofu().apply(&mut Vec::new()).unwrap_err();
 
         assert_eq!(error.message, expected, "{case}");
@@ -549,6 +598,7 @@ fn an_apply_leaves_no_file_of_its_output_and_a_failed_one_none_either() {
         let world = world();
         world.reply("last", SUMMARY_LINE, "", status);
 
+        world.keep_a_plan();
         let _ = world.tofu().apply(&mut Vec::new());
 
         assert!(!world.state.with_extension("tfout").exists(), "{case}");

@@ -846,8 +846,10 @@ impl Apps {
         let mark = self.calls().len();
         let counted = self.world.op_calls();
         let mut events = Vec::new();
+        let _ = fs::remove_file(self.dir.join("changed"));
         let ended = engine.run(action, &plan, &mut |event| events.push(event), stop);
         self.disarm();
+        switching::changed_no_more_than(&plan, &self.world.recorded("changed"));
         Went {
             plan,
             events,

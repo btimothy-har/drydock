@@ -450,8 +450,12 @@ impl<'a> Tofu<'a> {
     /// The part of a plan that changes the objects at `targets`, kept for `apply` when `save`. The
     /// token that runs the tunnel is read with one of Cloudflare's: OpenTofu leaves an output as it
     /// was when what it is made from is no target. With none of them it is no target, for it would
-    /// have the tunnel made.
+    /// have the tunnel made. No target is no part, where OpenTofu would take it for the whole.
     pub fn plan_part(&self, targets: &[&str], save: bool) -> Result<Summary> {
+        if targets.is_empty() {
+            self.drop_plan()?;
+            return Ok(Summary::default());
+        }
         let mut targets = targets.to_vec();
         if targets
             .iter()
@@ -472,6 +476,8 @@ impl<'a> Tofu<'a> {
         self.keep_plan(Mode::Destroy, &[target])
     }
 
+    // The plan kept is always the one whose summary is returned: an earlier one goes first, and one
+    // that failed or changes nothing is not kept.
     fn keep_plan(&self, mode: Mode, targets: &[&str]) -> Result<Summary> {
         if let Some(dir) = self.state.parent() {
             DirBuilder::new()
@@ -480,8 +486,23 @@ impl<'a> Tofu<'a> {
                 .create(dir)
                 .map_err(|e| Error::failure(format!("{}: {e}", dir.display())))?;
         }
+        self.drop_plan()?;
         let out = format!("-out={}", self.plan_file().display());
-        self.run_json("plan", self.plan_cmd(mode, targets, &[&out])?)
+        let planned = self.run_json("plan", self.plan_cmd(mode, targets, &[&out])?);
+        if !planned.as_ref().is_ok_and(|summary| !summary.is_empty()) {
+            self.drop_plan()?;
+        }
+        planned
+    }
+
+    fn drop_plan(&self) -> Result<()> {
+        let plan = self.plan_file();
+        match std::fs::remove_file(&plan) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(Error::failure(format!("{}: {e}", plan.display())))
+            }
+            _ => Ok(()),
+        }
     }
 
     // In the server's folder, beside the state, and removed with the folder.
@@ -489,11 +510,17 @@ impl<'a> Tofu<'a> {
         self.state.with_extension("tfplan")
     }
 
-    /// Applies the plan `plan_to_apply` kept, and nothing else; the file is removed once the
-    /// apply has run, since the state it was made from has moved on. What `tofu` said, as `said`
-    /// takes it, is added to `lines` whether the apply succeeded or not, once `tofu` has ended.
+    /// Applies the plan that was kept, and nothing else: with none kept it fails. The file is
+    /// removed once the apply has run, since the state it was made from has moved on. What `tofu`
+    /// said, as `said` takes it, is added to `lines` whether the apply succeeded or not, once
+    /// `tofu` has ended.
     pub fn apply(&self, lines: &mut Vec<String>) -> Result<Summary> {
         let plan = self.plan_file();
+        if !plan.exists() {
+            return Err(Error::failure(
+                "no plan of OpenTofu is kept, so nothing was applied: run the same again",
+            ));
+        }
         let args = ["apply", "-json", "-input=false", "-no-color"];
         let cmd = self.stated(&args, false, &[&plan.display().to_string()])?;
         let applied = self.runner.run(self.detached(cmd)).and_then(|out| {
@@ -506,10 +533,14 @@ impl<'a> Tofu<'a> {
 
     /// What the plan `plan_to_apply` kept does to the one object of type `kind`, as `tofu show`
     /// reads the plan file: its actions and its attributes before and after. `None` when the
-    /// plan leaves no such object as it is. Called for a volume's stack only, whose attributes
+    /// plan changes no such object, or changed nothing and was not kept. Called for a volume's stack only, whose attributes
     /// hold no secret.
     pub fn planned_change(&self, kind: &str) -> Result<Option<PlannedChange>> {
-        let plan = self.plan_file().display().to_string();
+        let plan = self.plan_file();
+        if !plan.exists() {
+            return Ok(None);
+        }
+        let plan = plan.display().to_string();
         let out = self
             .runner
             .run(self.base(&["show", "-json", "-no-color", &plan])?)?;
