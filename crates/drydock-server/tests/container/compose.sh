@@ -112,7 +112,7 @@ tried_again() { [ "$(user_unit show -p NRestarts --value web.service)" -ge 2 ]; 
 
 inside() {
 	# shellcheck disable=SC2016 # Nothing here is for a shell to expand.
-	local first='pa$$w${HOME} "quoted" #not a comment a\b' second="changed 'too'"
+	local first='pa$$w${HOME} "quoted" #not a comment a\b' second='changed$$ ${USER} "again" #no comment c\d'
 	account "$1"
 	images
 	as_app podman-compose --version 2>/dev/null
@@ -153,10 +153,13 @@ inside() {
 	shell podman run -d --name other --network beside ghcr.io/example/web >/dev/null
 	local other
 	other=$(pid_of other)
-	set_secret "$second"
 	user_unit stop web.service
 	same "the other container, after the unit's stop" "other $other" "$(runs) $(pid_of other)"
 	user_unit start web.service
+	wait_for "both services and the other one" 90 eval '[ "$(runs)" = "other web_db_1 web_web_1" ]'
+	# The file changes while the containers run: only the restart brings it to them.
+	set_secret "$second"
+	same "the secret in web, before the restart" "$first" "$(secret_in web_web_1)"
 	user_unit restart web.service
 	same "the other container, after the unit's restart" "$other" "$(pid_of other)"
 	as_app podman exec other sh -c true || fail "podman exec in the other container fails"
