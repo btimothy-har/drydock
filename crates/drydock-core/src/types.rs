@@ -168,6 +168,21 @@ string_type!(
     |s: &str| slug(s, 31)
 );
 string_type!(
+    ServiceLabel,
+    "service",
+    "must match [a-z][a-z0-9-]{0,28} and not end with a dash",
+    |s: &str| slug(s, 29) && !s.ends_with('-')
+);
+
+/// The name of an app's service, private and public alike: `<app>-<service>`.
+pub fn name_of_service(app: &AppName, service: &ServiceLabel) -> Result<ServiceName, String> {
+    let name = format!("{app}-{service}");
+    let length = name.len();
+    ServiceName::try_from(name.clone())
+        .map_err(|_| format!("the name {name} has {length} characters, and a name has at most 31"))
+}
+
+string_type!(
     RouteLabel,
     "route label",
     "must match [a-z][a-z0-9-]* and not be secrets",

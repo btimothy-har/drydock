@@ -191,12 +191,99 @@ pub struct App {
     pub private: Option<ServiceName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public: Option<Hostname>,
+    /// The app's services, each with an address of its own beside the app's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub services: BTreeMap<ServiceLabel, AppService>,
     pub secrets: BTreeSet<SecretName>,
     /// The 1Password Environment the server reads the app's secrets from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_key: Option<DeployKey>,
+}
+
+/// A part of an app that people open at an address of its own, `<app>-<service>` both private and
+/// public. All else it shares with its app, which may give several addresses one port.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppService {
+    pub port: Port,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private: Option<ServiceName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<Hostname>,
+}
+
+/// One address of an app, its own or a service's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Address<'a> {
+    /// `None` for the app's own.
+    pub service: Option<&'a ServiceLabel>,
+    pub port: Port,
+    pub private: Option<&'a ServiceName>,
+    pub public: Option<&'a Hostname>,
+}
+
+impl App {
+    /// The app's own address, then its services' by their names.
+    pub fn addresses(&self) -> impl Iterator<Item = Address<'_>> {
+        let own = Address {
+            service: None,
+            port: self.port,
+            private: self.private.as_ref(),
+            public: self.public.as_ref(),
+        };
+        std::iter::once(own).chain(self.services.iter().map(|(label, service)| Address {
+            service: Some(label),
+            port: service.port,
+            private: service.private.as_ref(),
+            public: service.public.as_ref(),
+        }))
+    }
+
+    /// The public hosts of the app and its services.
+    pub fn hosts(&self) -> impl Iterator<Item = &Hostname> {
+        self.addresses().filter_map(|address| address.public)
+    }
+}
+
+/// How a person knows the address of `app` that is its own, or `service`'s.
+pub fn owner_words(app: &AppName, service: Option<&ServiceLabel>) -> String {
+    match service {
+        None => format!("app {app}"),
+        Some(service) => format!("service {service} of app {app}"),
+    }
+}
+
+/// The first name that an app or a service of `app` shares with one of `others`, when one of the
+/// two is a service's, with the words of both. A service's name is taken whether it is private or
+/// public; two apps of one name on two servers are told apart by their addresses.
+pub(crate) fn shared_name(
+    (name, app): (&AppName, &App),
+    others: &BTreeMap<AppName, App>,
+) -> Option<(String, String, String)> {
+    let names = |name: &AppName, app: &App| -> Vec<(String, bool, String)> {
+        let of = |service: Option<&ServiceLabel>| {
+            let full = match service {
+                None => name.to_string(),
+                Some(service) => format!("{name}-{service}"),
+            };
+            (full, service.is_some(), owner_words(name, service))
+        };
+        std::iter::once(of(None))
+            .chain(app.services.keys().map(|service| of(Some(service))))
+            .collect()
+    };
+    let own = names(name, app);
+    others.iter().find_map(|(other, held)| {
+        names(other, held)
+            .into_iter()
+            .find_map(|(theirs, service, words)| {
+                let (_, _, ours) = (own.iter())
+                    .find(|(ours, ours_is, _)| *ours == theirs && (service || *ours_is))?;
+                Some((theirs, ours.clone(), words))
+            })
+    })
 }
 
 // serde's map reading keeps the last of a repeated key and says nothing; a repeat here is an
@@ -264,7 +351,7 @@ pub(crate) fn pretty(value: &impl Serialize) -> String {
     json
 }
 
-// Records `value` for `owner`; two owners of one value are an error naming both.
+// Records `value` for `owner`; two apps that own one value are an error naming both.
 fn claim<'a, T: Ord + Display>(
     seen: &mut BTreeMap<T, &'a AppName>,
     what: &str,
@@ -272,10 +359,10 @@ fn claim<'a, T: Ord + Display>(
     owner: &'a AppName,
 ) -> Result<()> {
     match seen.get(&value) {
-        Some(first) => Err(Error::failure(format!(
+        Some(first) if *first != owner => Err(Error::failure(format!(
             "{what} {value} is used by apps {first} and {owner}"
         ))),
-        None => {
+        _ => {
             seen.insert(value, owner);
             Ok(())
         }
@@ -296,13 +383,44 @@ impl ServerFile {
                     "app {name} has neither a private nor a public name"
                 )));
             }
-            if let Some(host) = &app.public {
-                claim(&mut public, "public name", host.as_str(), name)?;
+            for address in app.addresses() {
+                let full = match address.service {
+                    Some(service) => Some(name_of_service(name, service).map_err(Error::failure)?),
+                    None => None,
+                };
+                if let (Some(full), None, None) = (&full, address.private, address.public) {
+                    return Err(Error::failure(format!(
+                        "service {full} has neither a private nor a public name"
+                    )));
+                }
+                // Within an app the names alone keep the addresses apart.
+                let named = |it: &str| full.as_ref().is_none_or(|full| it == full.as_str());
+                let host = address.public.map(|host| host.as_str());
+                let label = host.map(|host| host.split('.').next().unwrap_or_default());
+                if let Some(wrong) = (address.private.map(ServiceName::as_str).into_iter())
+                    .chain(label)
+                    .find(|it| !named(it))
+                {
+                    return Err(Error::failure(format!(
+                        "{} is called {wrong}, which is not its name",
+                        owner_words(name, address.service)
+                    )));
+                }
+                if let Some(host) = host {
+                    claim(&mut public, "public name", host, name)?;
+                }
+                if let Some(service) = address.private {
+                    claim(&mut private, "private name", service.as_str(), name)?;
+                }
+                claim(&mut ports, "port", u32::from(address.port), name)?;
             }
-            if let Some(service) = &app.private {
-                claim(&mut private, "private name", service.as_str(), name)?;
+            let mut others = self.apps.clone();
+            others.remove(name);
+            if let Some((shared, one, other)) = shared_name((name, app), &others) {
+                return Err(Error::failure(format!(
+                    "{one} and {other} are both called {shared}"
+                )));
             }
-            claim(&mut ports, "port", u32::from(app.port), name)?;
         }
         Ok(())
     }

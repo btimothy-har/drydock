@@ -620,6 +620,72 @@ fn the_users_phase_takes_a_new_apps_service_over_and_a_second_apply_changes_noth
     );
 }
 
+// An app's own route and those of its services are each a Service of its own.
+#[test]
+fn a_service_of_an_app_is_added_moved_and_removed_while_the_apps_other_routes_stay() {
+    let host = Host::new();
+    host.prepare("web:18002", "absent", "-", "-");
+    // `docs` is public only, so this server has no route for it. The names come in another order
+    // than the services do once `web` has more than one.
+    let steps = [
+        ("the app alone", json!({}), "web:18002"),
+        (
+            "two services",
+            json!({"ui": {"port": 18003, "private": "web-ui"}, "air": {"port": 18002, "private": "web-air"}, "docs": {"port": 18005, "private": null}}),
+            "web:18002 web-air:18002 web-ui:18003",
+        ),
+        (
+            "one on another port",
+            json!({"ui": {"port": 18004, "private": "web-ui"}, "air": {"port": 18002, "private": "web-air"}}),
+            "web:18002 web-air:18002 web-ui:18004",
+        ),
+        (
+            "one removed",
+            json!({"air": {"port": 18002, "private": "web-air"}}),
+            "web:18002 web-air:18002",
+        ),
+    ];
+    let mut live: Vec<&str> = Vec::new();
+    for (case, services, routes) in steps {
+        let mut request = request_value("web:18002");
+        request["apps"]["web"]["services"] = services;
+        host.world.set_request(&request);
+        let _ = fs::remove_file(host.world.standins.dir.join("calls"));
+        let wanted: Vec<&str> = routes.split(' ').collect();
+
+        host.world.apply_in_one_run(&["services", "users"]).unwrap();
+
+        let set: BTreeSet<String> = (host.calls().iter())
+            .filter_map(|call| {
+                let set = call.strip_prefix("serve --service=svc:")?;
+                let (name, port) = set.split_once(" --https=443 http://127.0.0.1:")?;
+                Some(format!("{name}:{port}"))
+            })
+            .collect();
+        let new = (wanted.iter()).filter(|route| !live.contains(route));
+        assert_eq!(set, new.map(|r| (*r).to_owned()).collect(), "{case}");
+        let cleared: Vec<String> = (host.calls().into_iter())
+            .filter(|call| call.starts_with("serve clear"))
+            .collect();
+        let gone = (live.iter())
+            .map(|route| route.split(':').next().unwrap())
+            .filter(|name| !wanted.iter().any(|w| w.split(':').next() == Some(name)))
+            .map(|name| format!("serve clear svc:{name}"));
+        assert_eq!(cleared, gone.collect::<Vec<_>>(), "{case}");
+        let mut held: Vec<String> = wanted.iter().map(|r| format!("web/{r}")).collect();
+        held.sort();
+        assert_eq!(host.state_routes(), held, "{case}");
+        fs::write(
+            host.world.standins.dir.join("status.json"),
+            status_json(routes),
+        )
+        .unwrap();
+        let plan = host.world.plan_in_one_run(&["services", "users"]).unwrap();
+        assert_eq!(plan, Vec::<String>::new(), "{case}: a second run");
+        live = wanted;
+    }
+}
+
 #[test]
 fn the_users_phase_closes_only_the_service_starts_its_apps_record() {
     let host = Host::new();

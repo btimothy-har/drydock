@@ -19,7 +19,7 @@ pub(super) mod rows;
 pub(super) mod run;
 mod switch;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
@@ -96,6 +96,7 @@ impl<'a> Job<'a> {
                         port,
                         private: private.clone(),
                         public: public.clone(),
+                        services: BTreeMap::new(),
                         secrets: BTreeSet::new(),
                         environment: None,
                         login_key: None,

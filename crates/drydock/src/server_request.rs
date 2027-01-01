@@ -3,8 +3,8 @@
 //!
 //! The server takes a request as the whole truth: an app missing from it is retired, an app
 //! without its Environment loses its secrets, and a `private` name that differs is an update.
-//! So every request lists every app that has a login key, with its port, its private name and its
-//! Environment; an action that changes the entry (an app added or removed, names saved) passes
+//! So every request lists every app that has a login key, with its port, its private name, its services
+//! and its Environment; an action that changes the entry (an app added or removed, names saved) passes
 //! the entry as it will be after the change.
 //!
 //! A token is not an argument: the caller that has a public app's tunnel run token, or the token of
@@ -12,7 +12,7 @@
 //! which one is its `/data`, and every request to the server carries it.
 
 use drydock_core::error::{Error, Result};
-use drydock_core::request::{Request, RequestApp, RequestStorage, WireVersion};
+use drydock_core::request::{Request, RequestApp, RequestService, RequestStorage, WireVersion};
 use drydock_core::types::{NonEmpty, VolumeName};
 
 use crate::model::{SeenVolume, ServerFile, VolumeFile};
@@ -27,6 +27,15 @@ pub fn request_of(record: &ServerFile, storage: Option<RequestStorage>) -> Reque
                 login_key,
                 port: app.port,
                 private: app.private.clone(),
+                services: (app.services.iter())
+                    .map(|(label, service)| {
+                        let service = RequestService {
+                            port: service.port,
+                            private: service.private.clone(),
+                        };
+                        (label.clone(), service)
+                    })
+                    .collect(),
                 environment: app.environment.clone(),
                 environment_token: None,
             };

@@ -12,7 +12,7 @@ use drydock_core::types::{AppName, Zone};
 use super::Job;
 use crate::engine::destroy::any_public;
 use crate::engine::{Engine, Prepared};
-use crate::model::App;
+use crate::model::{App, shared_name};
 use crate::tailscale::Client;
 use crate::tofu::address::{
     MENDS_AN_ADDRESS, created_hosts, created_services, describe, first_made, makes_the_tunnel,
@@ -23,8 +23,13 @@ use crate::vendor::Vendors;
 use crate::workdir::Lock;
 
 // A name another server's app holds is one the tailnet or the zone would hold twice.
-fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
+fn refuse_a_name_of_another_server(p: &Prepared, app: &AppName, wanted: &App) -> Result<()> {
     for (server, record) in &p.others {
+        if let Some((name, _, other)) = shared_name((app, wanted), &record.apps) {
+            return Err(Error::failure(format!(
+                "the name {name} is already used by {other} on {server}: choose another name"
+            )));
+        }
         for (app, held) in &record.apps {
             if let Some(name) = wanted
                 .private
@@ -99,7 +104,7 @@ impl<'a> Engine<'a> {
         save: bool,
     ) -> Result<(Tofu<'a>, Summary, Vec<String>)> {
         if let Some(wanted) = job.wanted() {
-            refuse_a_name_of_another_server(p, wanted)?;
+            refuse_a_name_of_another_server(p, job.app, wanted)?;
         }
         let before = &p.record.apps;
         let credential = self.credential_of(if any_public(before) { before } else { apps })?;
