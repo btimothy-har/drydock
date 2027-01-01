@@ -27,11 +27,16 @@ No profile sets up commit signing. To sign your commits on your Mac, set it up i
 
 ## Your own settings
 
-`~/.gitconfig` is yours. Only `user.name` and `user.email` in it are drydock's while the machine has `identity`: if you change them, the next `drydock toolchain` or `drydock server update` for the machine sets them back.
+`~/.gitconfig` is yours. While a machine has `identity`, drydock sets `user.name` and `user.email` in it, and leaves the rest. What that means for a change of yours differs:
+
+| Where you change them | What happens at the next run |
+|---|---|
+| on the Mac you run drydock on | your new values stay: drydock reads them from there, and gives them to the other machines as their toolchains are next switched |
+| on a server | `drydock toolchain` or `drydock server update` for it sets your Mac's values again |
 
 ## On a Mac and on a server
 
-The same, for your account on a Mac and for `admin` on a server.
+On a Mac it is your account's name and email, on a server those of `admin`. The Mac you run drydock on is where they come from.
 
 ## Left out
 

@@ -45,7 +45,7 @@ The first column is the package's name in nixpkgs.
 | Variable | What it does |
 |---|---|
 | `GOPATH` | `~/go` |
-| `PATH` | `~/go/bin` comes first, and `~/.cargo/bin` last, so `go install` and `cargo install` give you commands |
+| `PATH` | `~/go/bin` is added at the front and `~/.cargo/bin` at the end, so `go install` and `cargo install` give you commands |
 | `GPG_TTY` | lets `gpg` ask for a passphrase in your terminal |
 
 ## Settings
@@ -59,6 +59,7 @@ Cargo, Go and Ruby read their own files, such as `~/.cargo/config.toml` and `~/.
 ## On a Mac and on a server
 
 - `cmake`, `ninja`, `act` and `actionlint` are on a Mac only.
+- In zsh on a Mac, the toolchain's programs, `~/.local/bin` and Homebrew's come before `~/go/bin`, so one of theirs wins over a program of the same name that `go install` put there. In bash, and on a server, `~/go/bin` is first.
 - Containers work as [on `runtime`](runtime.md#on-a-mac-and-on-a-server).
 
 ## Left out
