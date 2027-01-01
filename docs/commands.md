@@ -132,6 +132,8 @@ drydock app add test1 web --private
 drydock app add test1 blog --public example.com
 ```
 
+What the app has to do to run there is in [apps](apps.md).
+
 Give `--private`, `--public` or both. `--private` makes the address `<app>.<your tailnet>`, served over https and reachable only on your tailnet. `--public example.com` makes `<app>.example.com` through a Cloudflare Tunnel. The domain must be one your Cloudflare token can see. Without `--port`, drydock picks a free port on the server, from 10000 to 19999.
 
 It makes the app's login key (an item in 1Password), makes the addresses, runs the app on the server, and waits up to five minutes for a private name to answer. You then log in to it with `ssh app-<app>@<server>`: see [logging in to an app](#logging-in-to-an-app).
