@@ -1,17 +1,19 @@
 # First start
 
-1. Run `drydock` with no arguments. It needs a terminal of at least 80 by 24 characters. If the vault has no operator item, it says `Not set up in vault "drydock". Paste the values below.`
-2. Fill in the Vultr API key, the name of the Vultr private network, the Tailscale client id and secret, and, if you have one, the Cloudflare token.
-3. Press Ctrl-s. drydock checks the values against Vultr and Tailscale (and Cloudflare, if you gave a token), read-only. It writes nothing unless every check passes.
-4. It then writes to the vault, in this order: the settings, an SSH Key item `admin key` (an ed25519 key that 1Password makes; one that is already there is kept), the `cloudflare` item if you gave a token, and last the `operator` item, which holds the credentials.
+1. Run `drydock`, in a terminal of at least 80 by 24 characters.
+2. Fill in the form:
+   - Vultr API key
+   - Vultr private network: its description
+   - Tailscale client id and client secret
+   - Cloudflare API token, if you want public apps
+3. Press Ctrl-s. drydock checks the values and keeps them in your vault. If one is wrong, it says which, and you correct it.
 
-The settings item holds your defaults: region `sgp` and size `vc2-1c-2gb`. Change them in 1Password. New volumes are made in the default region.
-
-If the first start stops before the last write, run `drydock` again to finish it.
+You then see the Cloud tab, with your servers, apps and volumes. The bottom line always shows the keys you can press. Every change shows its plan first, and nothing happens before your yes.
 
 ## The SSH agent file
 
-After the first start, and each time drydock opens while 1Password's SSH agent file lacks the vault, the screen offers to add it. The file is `~/.config/1Password/ssh/agent.toml`. Once it's added, your own `ssh admin@<server>.<tailnet>` is offered the admin key, and `ssh app-<app>@<server>` the app's. drydock's own logins use an ssh-agent of their own and don't need it.
+To log in to your servers and apps with `ssh`, turn on [1Password's SSH agent](https://www.1password.dev/ssh/get-started) and set up `ssh` to use it, as the 1Password app shows. When drydock then offers to add its vault to the agent's file, press `y`.
 
-- If the file is missing or empty, drydock writes it with the `Private` vault listed as well as yours.
-- Nothing is written until you press `y`.
+## Region and size
+
+New servers are made in Singapore (`sgp`) with the size `vc2-1c-2gb`, unless you say otherwise. To change that, edit the item `settings` in your vault after the first start. New volumes are always made in that region.

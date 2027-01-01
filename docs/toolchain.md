@@ -1,24 +1,32 @@
 # Toolchain
 
-A toolchain is the set of tools and settings drydock gives the account you work in: the `admin` account on a server, and your own account on your Mac. It is made of profiles, which you pick per machine. drydock builds it with Nix and Home Manager.
+A toolchain is a set of command-line tools with their settings, for the account you work in: `admin` on a server, and your own on [your Mac](toolchain/mac.md). You choose it by [profiles](toolchain/profiles.md), such as `development` or `desk`.
+
+## On a server
+
+Every server has the profile `base`. Add others when you [make it](servers/make.md), or later:
+
+```sh
+drydock toolchain test1 --profile development --profile desk --package sqlite
+```
+
+Or press `p` on the server's page. Your apps aren't touched.
+
+- **The profiles you name replace the ones there are,** and so do the packages. If you name no profile, they stay, and the same for packages.
+- `--package` adds any package from [nixpkgs](https://search.nixos.org/packages) by its name there, if its licence is free.
+- To remove every extra package, edit `~/.config/drydock/toolchain.json` as `admin` on the server, then run `drydock toolchain test1`.
+- `development` takes a small server a long time and much disk.
+
+If it stops or fails, run the same command again. If that doesn't help, run `drydock update` first.
 
 ## The packages' versions
 
-Every package comes from one pinned revision of nixpkgs and of Home Manager, in `toolchain/flake.lock` in drydock's repository, except the coding agents of the `agents` profile, which come from a second pinned nixpkgs that follows a faster channel, so they know new models sooner. Each day, the repository moves the pin to the newest revisions at least 3 days old, and the agents' nixpkgs to the newest at least 1 day old. Each time drydock plans a toolchain, it reads the pin from the repository's `main` branch, so a machine gets the newest pin without a new drydock.
-
-The toolchain row of a plan names the pin by the day of its nixpkgs, such as `toolchain: base, private · versions from 17 Dec`. When a change moves the machine to another day, the row ends with `was <day>`, the day of the versions the machine had until this run.
-
-drydock takes the pin on `main` only if it pins the same sources as the pin drydock carries, each at a full revision with its hash, and none less than 3 days old (1 day for the agents' nixpkgs). If `main` can't be reached or its pin is refused, drydock keeps the newer of the pin the machine last switched to and the one it carries, and the row says why, such as `main could not be reached: kept the newest known`.
-
-A newer pin can need a newer drydock. If a toolchain switch fails after the pin has moved, upgrade drydock and run the same command again.
-
-## Pages
-
-- [Profiles](toolchain/profiles.md)
-- [Your Mac](toolchain/mac.md)
-- [A server](toolchain/server.md)
-- [Clean-up](toolchain/clean-up.md)
+A machine gets newer versions only when you ask for them: with `drydock toolchain test1` or an [update of the server](servers/update.md), and on your Mac with `drydock toolchain --local`. They are then at least 3 days old, and the coding agents 1 day.
 
 ## Cleaning the Nix store
 
-Each machine cleans its Nix store every week: see [cleaning the Nix store](toolchain/clean-up.md#cleaning-the-nix-store).
+Every Sunday at 04:30, each machine deletes versions of its toolchain older than 30 days, and everything in the Nix store that nothing uses. If you use Nix yourself, that includes what `nix run` or a closed `nix develop` left. Nix fetches it again when you need it.
+
+An app on a server shouldn't name a program by its path under `/nix/store`, as that may be deleted.
+
+To see the last run on a server: `ssh admin@test1 journalctl -u drydock-store-clean-up`. On your Mac, the log is `~/.local/state/drydock/store/clean-up.log`. If it says `Operation not permitted`, macOS kept it from deleting an old app: run `sudo nix-collect-garbage` in your terminal once.

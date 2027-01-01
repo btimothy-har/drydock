@@ -1,12 +1,6 @@
 # desk
 
-`desk` is for the machine you sit at and work in a terminal on: a prompt, a file manager, a git screen, a pager, and on a Mac the fonts and terminal settings to go with them. Take it for your Mac, or for a server you work on by hand; a server that only runs apps doesn't need it.
-
-Every machine gets the tools of [`base`](base.md) as well.
-
-## Tools
-
-The first column is the package's name in nixpkgs.
+For the machine you sit at and work in a terminal on: your Mac, or a server you work on by hand.
 
 | Package | Start it with | What it does |
 |---|---|---|
@@ -25,7 +19,7 @@ The first column is the package's name in nixpkgs.
 
 ### On a Mac only
 
-Fonts, in `~/Library/Fonts/HomeManager`. The Nerd Fonts, and Maple Mono NF, carry the icons that `ls`, lazygit, yazi and the prompt draw.
+Fonts. The Nerd Fonts and Maple Mono NF have the icons that the prompt, `ls`, lazygit and yazi draw. Set one in your terminal, also for a server with `desk`.
 
 | Package | Font |
 |---|---|
@@ -46,172 +40,38 @@ Fonts, in `~/Library/Fonts/HomeManager`. The Nerd Fonts, and Maple Mono NF, carr
 | `cascadia-code` | Cascadia Code |
 | `source-code-pro` | Source Code Pro |
 
-## Shell
-
-These hold in bash and in zsh.
+## What you type
 
 | You type | What happens |
 |---|---|
-| `ls` | in your home folder, `lsd`: names only. Anywhere else, `lsd -l`: one file a line, with size, date, owner and permissions. With arguments, `lsd` with those arguments |
-| `cat` | `bat`, which shows the file with colours in `ov`. It stays open, also for a short file, until you press `q` or `Escape`. `command cat` is the plain one |
-| `y` | yazi. Leaving with `q` moves your shell to the folder you were looking at, and `Q` doesn't |
-| `lg` | lazygit. If you switched to another repository in it, your shell ends up there |
+| `ls` | `lsd`: names only in your home folder, a long list anywhere else |
+| `cat` | `bat`, which shows the file with colours until you press `q`. `command cat` is the plain one |
+| `y` | yazi. Leave with `q`, and your shell is in the folder you were looking at; `Q` stays where you were |
+| `lg` | lazygit |
+| `:Files`, `:Rg`, `:Buffers` in vim | search files, their text and open buffers |
 
-`BAT_PAGER` is `ov`, so `bat` pages with `ov` too.
+## Keys
 
-## Settings
+In `ov`, which also shows git's diffs, and in yazi, `,` and `.` page up and down, and `<` and `>` go to the top and bottom. `Ctrl+h` in `ov` lists its other keys.
 
-Home Manager writes the files below, and they are read-only: each switch writes them again. A file of yours that was already there is kept beside it, with `.backup` added to its name.
-
-### Prompt
-
-`~/.config/starship.toml`. Two lines: `user@host`, the folder and git's branch and state, then the character you type after.
-
-- The folder is shown short: its own name in full, and one letter for each folder above it.
-- User and host are always shown.
-- On the right, in zsh: the exit code of a command that failed, and the versions of Python, Node.js, Go and Rust where the folder uses them. bash shows nothing on the right.
-- The time a command took and a project's package version are left off.
-- starship waits one second for a command it runs for the prompt.
-
-### Git
-
-`desk` changes two things about the `delta` that `base` sets up, in `~/.config/git/config`: it colours code with the `base16` theme, and pages through `ov`. So the keys of `ov` below work in `git diff` and `git log -p`.
-
-### ov
-
-`~/.config/ov/config.yaml`. Long lines wrap. The keys follow lazygit's: `,` and `.` page, `<` and `>` go to the ends.
-
-| To | Keys |
-|---|---|
-| leave | `q`, `Escape` |
-| cancel | `Ctrl+c` |
-| one line up | `Up`, `k` |
-| one line down | `Down`, `j`, `Enter` |
-| page up | `,`, `PageUp`, `Ctrl+b` |
-| page down | `.`, `PageDown`, `Ctrl+v` |
-| half a page up, down | `Ctrl+u`, `Ctrl+d` |
-| top | `<`, `g`, `Home` |
-| bottom | `>`, `G`, `End` |
-| search forward, back | `/`, `?` |
-| next, previous match | `n`, `N` |
-| go to a line | `:` |
-| line numbers on or off | `#` |
-| set where a match lands | `J` |
-| mark by number | `'` |
-| next, previous mark | `]`, `[` |
-| colour several words | `Alt+.` |
-| set the column delimiter | `Alt+,` |
-| next, previous file | `}`, `{` |
-| help | `Ctrl+h` |
-
-### lsd
-
-`~/.config/lsd/config.yaml`:
-
-- The long listing has name, size, date, user and permissions, in that order.
-- Folders come first, and files are sorted by extension.
-- Dates are relative, such as "2 days ago".
-- A folder's size is that of everything in it.
-- Where a link points isn't shown.
-- Colours are always on, also into a pipe.
-
-### yazi
-
-`~/.config/yazi/yazi.toml`, `keymap.toml` and `theme.toml`.
-
-- The three columns are 2, 2 and 4 parts wide, so the preview has half.
-- Hidden files are not shown. Folders come first, files are sorted by extension, and each line shows the size.
-- Files are coloured by type.
-- A text file opens in `bat` ("View with bat"), and `e` offers VS Code as well ("Edit with VS Code"), which runs `code`.
-
-| To | Keys |
-|---|---|
-| show or hide hidden files | `Alt+.` |
-| choose how to open a file | `e` |
-| page up, down | `,` and `.` |
-| top, bottom | `<` and `>` |
-
-`Enter` does nothing, so that you don't open a file by accident. yazi's other keys are its own.
-
-### lazygit
-
-`~/.config/lazygit/config.yml` on a server, `~/Library/Application Support/lazygit/config.yml` on a Mac.
-
-- Diffs are shown through `delta`.
-- It fetches and refreshes by itself, and takes `main` and `master` as main branches.
-- It opens files in VS Code.
-- The file tree and the command log are shown, and a scroll moves 5 lines.
-- The active panel's border is green and bold, and the selected line is grey.
-- Started outside a repository, it doesn't ask to make one.
-- It draws Nerd Font icons.
-
-### vim
-
-The settings are built into the `vim` command: syntax colours, indentation by file type, 4 spaces for a tab, search that highlights as you type, line numbers, the cursor's position, and a status line that is always there.
-
-`:Files`, `:Rg` and `:Buffers` search files, their text and open buffers.
+In yazi, `e` chooses how to open a file, and `Alt+.` shows hidden files. `Enter` does nothing.
 
 ### Ghostty, on a Mac
 
-`~/.config/ghostty/config`. The profile sets Ghostty up, but doesn't install it.
-
-- Font 0xProto Nerd Font Mono, size 14, with a block cursor.
-- 10 points of padding, a grey line between splits, and the splits you aren't in dimmed.
-- The Option key acts as Alt.
-- Ghostty quits when its last window closes.
-
-| Keys | What they do |
-|---|---|
-| `Cmd+1` to `Cmd+9` | go to that tab |
-| `Cmd+.` | send `Alt+.` to the program, which yazi and `ov` use |
-| `Shift+Enter` | send `Shift+Enter` to the program, so it can tell it from `Enter` |
+Install the app yourself; the profile sets it up. `Cmd+1` to `Cmd+9` go to a tab.
 
 ### Herdr, on a Mac
 
-`~/.config/herdr/config.toml`. Herdr keeps coding agents in workspaces and tabs. The profile sets it up, but doesn't install it.
-
-Press `Ctrl+b`, then:
-
-| Keys | What they do |
-|---|---|
-| `n` | new workspace |
-| `w` | pick a workspace |
-| `Shift+Left`, `Shift+Right` | previous, next workspace |
-| `Shift+1` to `Shift+9` | go to that workspace |
-| `t` | new tab, without asking for a name |
-| `Left`, `Right` | previous, next tab |
-| `1` to `9` | go to that tab |
-
-Splitting has no keys. It takes the terminal's colours, lists agents by priority, shows its own notices after 5 seconds, makes no sound, and skips its first-run screens.
+Add it with `--package herdr-core`; the profile sets it up. Press `Ctrl+b`, then `n` for a new workspace, `w` to pick one, `t` for a new tab, or `1` to `9` to go to one.
 
 ## Your own settings
 
 | For | Put them in |
 |---|---|
-| Ghostty | `~/.config/ghostty/theme` and `~/.config/ghostty/local`. Ghostty reads both after the profile's settings, so yours win, and `local` wins over `theme` |
-| git and delta | `~/.gitconfig`, which wins over the profile's file |
-| vim | a file under `~/.vim/plugin/`. `~/.vimrc` is not read |
-| yazi | `~/.config/yazi/init.lua`, for what yazi can set from Lua |
+| Ghostty | `~/.config/ghostty/local` |
+| git and its diffs | `~/.gitconfig` |
+| vim | a file under `~/.vim/plugin/`; `~/.vimrc` isn't read |
+| yazi | `~/.config/yazi/init.lua` |
+| aliases | [`~/.config/drydock/shell.sh`](base.md#your-own-shell-lines) |
 
-The other files above have no place of yours beside them.
-
-Aliases, variables and `PATH` go in [`~/.config/drydock/shell.sh`](base.md#your-own-shell-lines), which wins over this profile's.
-
-## On a Mac and on a server
-
-- The fonts, Ghostty's file and Herdr's file are on a Mac only.
-- On a server the icons are drawn by the terminal you connect from, so give that one a Nerd Font.
-- A server's login shell is bash, so the prompt there has no right side.
-
-## Left out
-
-- The apps: Ghostty, Herdr and VS Code. Install them yourself. Without `code` on your `PATH`, editing from yazi or lazygit fails.
-- `EDITOR`: the profile doesn't set it.
-
-## Versions
-
-Versions move with the [toolchain's pin](../../toolchain.md#the-packages-versions), so they aren't listed here. On the machine, most tools say theirs with `--version`, and the path a command really is has it in its name:
-
-```sh
-readlink -f "$(command -v lsd)"
-```
+yazi and lazygit open files in VS Code, which needs its `code` command on your `PATH`.

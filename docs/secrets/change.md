@@ -1,13 +1,18 @@
-# Change a secret, or take one away
+# Change a secret
 
-Change, add or delete the secret in the Environment in the 1Password app. Then have the server read it again, with `r` on the app's page or with:
+1. In the 1Password app, open **Developer** > **View Environments**, and change, add or delete the secret in the app's Environment.
+2. Have the server read it again: press `r` on the app's page, or run
 
-```sh
-drydock app secrets <server> <app>
-```
+   ```sh
+   drydock app secrets test1 web
+   ```
 
-It ends with the names of the secrets the app now has, and never shows a value. It doesn't ask for an Environment or a token. If the app has no Environment or needs a token, it changes nothing and says to open the app's page: run `drydock` and press Enter on the app's row of the Cloud tab. The whole path is in [secrets](../secrets.md).
+3. **Restart the app.** Until then it runs on with the old values:
 
-**A running app keeps the old values until you restart it.** drydock doesn't restart it for you. A container has to be made again: `podman restart` keeps the values it was made with.
+   ```sh
+   ssh app-web@test1 systemctl --user restart web
+   ```
 
-To take all secrets away, delete them all in the Environment and read again. If the server then says that it doesn't understand the answer and leaves the file as it was, keep one secret with a harmless value in the Environment.
+   `podman restart` isn't enough: a container keeps the values it was made with.
+
+To take all secrets away, delete them all in the Environment and do the same. If the server then says that it doesn't understand the answer, keep one secret with a harmless value.
