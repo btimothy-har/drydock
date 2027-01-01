@@ -30,7 +30,7 @@ cargo build --release --manifest-path crates/drydock-server/Cargo.toml
 
 ## The docs
 
-`dev/docs serve` shows the site on your machine, and `dev/docs build` makes it in `site/`, which any static server can serve. A page goes where its topic is, not where the feature that brought it was built, and has a line in `docs/SUMMARY.md`, which is the site's hierarchy. Write plain Markdown that GitHub shows well: relative links between the pages, no mdBook-only syntax, and a link to a file outside `docs/` as its full `https://github.com/btimothy-har/drydock/blob/main/` address. Every page's title carries the version in `crates/drydock/Cargo.toml`: "drydock after 0.10.0, unreleased", or "drydock 0.10.0" when the build is given `--release`. `--at <path>` names the path the site is served under, which only the 404 page needs. mdBook and lychee are pinned in `dev/docs-tools.json`, each at least 5 days old.
+`dev/docs serve` shows the site on your machine, and `dev/docs build` makes it in `site/`, which any static server can serve. A page goes where its topic is, not where the feature that brought it was built, and has a line in `docs/SUMMARY.md`, which is the site's hierarchy. Write plain Markdown that GitHub shows well: relative links between the pages, no mdBook-only syntax, and a link to a file outside `docs/` as its full `https://github.com/btimothy-har/drydock/blob/main/` address. Every page's title carries the version in `crates/drydock/Cargo.toml`: "drydock after 0.10.0, unreleased", or "drydock 0.10.0" when the build is given `--release`. `--at <path>` names the path the site is served under, which only the 404 page needs. Each toolchain profile has a page, `docs/toolchain/profiles/<name>.md`, whose tables headed `Package` name what the profile brings, by its name in nixpkgs. `dev/check-profile-docs.sh` holds them to the profiles. mdBook and lychee are pinned in `dev/docs-tools.json`, each at least 5 days old.
 
 ## Checks
 
@@ -60,6 +60,8 @@ dev/tests/update-flake-lock/run.sh
 dev/tests/update-tailscale-pin/run.sh          # against stand-in gh and curl
 dev/tests/check-tailscale-update/run.sh
 dev/tests/propose-pins/run.sh                  # the merge job's report of the required checks
+dev/tests/profile-docs/run.sh                  # tests for the check below (needs nix)
+dev/check-profile-docs.sh                     # a toolchain profile and its page name different packages (needs nix)
 dev/tests/toolchain/run.sh                    # toolchain.sh against stand-in nix, nix-store, uname and sudo
 dev/tests/toolchain/store-clean-up.sh         # the weekly clean-up of a Mac's Nix store against stand-in Nix programs
 dev/tests/toolchain/server-store-clean-up.sh  # the same for a server's
@@ -70,9 +72,10 @@ shellcheck -x -P SCRIPTDIR <each script: install.sh, dev/docs, and those under d
 
 `dev/check-crate-age.sh` needs jq and network access to crates.io. `dev/check-flake-age.sh` needs jq. `dev/docs` needs jq, and network access the first time, to download mdBook and lychee. `.github/workflows/docs.yml` runs the docs' two lines on every push and pull request, and on `main` keeps the site as a download of the run.
 
-Three checks run on changes to what they cover:
+Four checks run on changes to what they cover:
 
 - `.github/workflows/recipe.yml` runs `recipe/check.sh`, which validates and tests the OpenTofu recipes with mocked providers and checks the cloud-init template. It runs when `recipe/` changes. To run it yourself it needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry.
+- `.github/workflows/profile-docs.yml` runs `dev/tests/profile-docs/run.sh` and `dev/check-profile-docs.sh` when `toolchain/`, `docs/` or the check changes. It evaluates the flake and builds nothing.
 - `.github/workflows/container.yml` builds the server tree with Nix and runs `crates/drydock-server/tests/container/run.sh` in a clean Ubuntu container (docker or podman, no network). Then `crates/drydock-server/tests/container/system.sh` updates Ubuntu's packages, moves Tailscale to another version and back, and looks at the tailnet after the daily upgrade, under a real systemd (podman, with network), and `move.sh` beside it moves `/data` between two ext4 disks with rootless containers running, cut off before every program the move starts. `compose.sh` beside them runs the compose file and unit of `docs/apps/run.md` under systemd, with the apps' podman-compose. It runs when `crates/`, `server/`, `recipe/server/pins.json` or `docs/apps/run.md` change.
 - `.github/workflows/toolchain.yml` runs `dev/tests/toolchain/values.sh` (needs nix, jq, git and network) and builds `toolchain@x86_64-linux` with base alone and with every profile. Then `dev/tests/toolchain/server-store.sh` switches a real `admin` account and runs the weekly clean-up under systemd; it changes the machine it runs on, so it refuses to run outside CI. It runs when `toolchain/`, `dev/tests/toolchain/` or `recipe/server/pins.json` change, and the daily lock updater starts it on its branch.
 

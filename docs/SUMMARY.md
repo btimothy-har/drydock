@@ -26,6 +26,7 @@
   - [When an app or a server goes](secrets/cleanup.md)
 - [Toolchain](toolchain.md)
   - [Profiles](toolchain/profiles.md)
+    - [desk](toolchain/profiles/desk.md)
   - [Your Mac](toolchain/mac.md)
   - [A server](toolchain/server.md)
   - [Clean-up](toolchain/clean-up.md)
