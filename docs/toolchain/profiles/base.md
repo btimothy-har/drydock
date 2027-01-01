@@ -72,6 +72,7 @@ For git and delta, use `~/.gitconfig`: git reads it after the profile's file, so
 Put your aliases, variables and `PATH` in **`~/.config/drydock/shell.sh`**. It is one file for zsh and bash, so write it in what both understand.
 
 - Every new interactive shell reads it, a login shell or not, after everything the profiles set. So what it says wins.
+- macOS's own `/bin/bash` reads it too. That one is too old for the rest of the profiles' bash setup: it gets their aliases and your file, and no completion, prompt or shell functions.
 - A script, `zsh -c` and `bash -c` don't read it.
 - A switch makes it, holding only a comment, when nothing is there. It never changes or removes a file or a link that is there. Without the file, the shells start as they would.
 - Don't put a token or a key in it: keep that in 1Password and use it through `op`.

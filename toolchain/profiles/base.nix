@@ -20,6 +20,14 @@ let
   readShellFile = lib.mkOrder 3000 ''
     if [ -f "$HOME/.config/drydock/shell.sh" ]; then . "$HOME/.config/drydock/shell.sh"; fi
   '';
+  # macOS's /bin/bash, 3.2, cannot parse the completion block Home Manager puts first in the rest
+  # of .bashrc (order 100) and stops reading there, so it reads the person's file and stops first.
+  oldBash = lib.mkOrder 50 ''
+    if [ "''${BASH_VERSINFO[0]}" -lt 4 ]; then
+      if [ -f "$HOME/.config/drydock/shell.sh" ]; then . "$HOME/.config/drydock/shell.sh"; fi
+      return
+    fi
+  '';
   newShellFile = pkgs.writeText "shell.sh" ''
     # Your own shell lines: aliases, variables, PATH. Every new interactive zsh and bash reads
     # this file last, so what it says wins over the toolchain's settings. Scripts don't read it.
@@ -72,6 +80,7 @@ in
   programs.bash = {
     enable = true;
     initExtra = lib.mkMerge [
+      oldBash
       opPlugins
       readShellFile
     ];
