@@ -38,6 +38,8 @@ tailnet crates/drydock-server/tests/ example.ts.net
 # A user manager's unit name, `user@<uid>.service`, which the email rule reads as an address.
 email crates/drydock-server/tests/storage.rs user@20001.service
 email crates/drydock-server/tests/storage.rs user@20002.service
+email crates/drydock-server/tests/users.rs user@1000.service
+email crates/drydock-server/tests/users.rs user@20001.service
 
 # The first line of the key pair a test has an add make.
 key crates/drydock/tests/engine_app_run.rs BEGIN OPENSSH PRIVATE KEY
