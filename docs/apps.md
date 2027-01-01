@@ -56,7 +56,7 @@ ExecStop=/usr/bin/env podman-compose stop --timeout 120
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=150
-KillSignal=SIGKILL
+KillMode=process
 
 [Install]
 WantedBy=default.target
@@ -66,6 +66,6 @@ Make the folder of each volume first, here with `mkdir -p /data/web/db`. `/data/
 
 **Secrets.** The unit has podman read the file, so **every service gets every secret**, as it is in 1Password. Don't name `secrets.env` under `env_file:` in the compose file, and don't put a secret into `environment:` as `${NAME}`: podman-compose changes some values as it reads them (it expands `${HOME}`, takes quotes off and cuts at ` #`), and passes them on podman's command line, which other accounts of the server can read. After a [change of a secret](secrets.md#change-a-secret-or-take-one-away), `systemctl --user restart web` makes the containers again with the new values.
 
-**Time to end.** The three `120` give every service two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [5 minutes](secrets.md#how-long-the-app-has-to-end). `KillSignal=SIGKILL` kills what is left in the unit once `ExecStop=` is done. The containers are not in it. Without the line, a helper that podman starts as the account stops holds the unit up for all of `TimeoutStopSec=`.
+**Time to end.** The three `120` give every service two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [5 minutes](secrets.md#how-long-the-app-has-to-end). With `KillMode=process` the unit is done when `ExecStop=` is. Without the line, a helper that podman starts as the account stops holds the unit up for all of `TimeoutStopSec=`.
 
 **A container that ends with an error** is started again because its service says `restart: on-failure`. Without that line it stays down, and the unit still shows `active`: it only starts and stops the containers, and doesn't watch them.

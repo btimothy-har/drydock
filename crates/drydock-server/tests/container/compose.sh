@@ -48,7 +48,6 @@ secret_in() { as_app podman exec "$1" sh -c 'printf %s "$SECRET"'; }
 state_of() { as_app podman inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$1"; }
 restarts_of() { as_app podman inspect --format '{{.RestartCount}}' "$1"; }
 pid_of() { as_app podman inspect --format '{{.State.Pid}}' "$1"; }
-in_unit() { cat "/sys/fs/cgroup$(user_unit show -p ControlGroup --value web.service)/cgroup.procs" 2>/dev/null | xargs; }
 crash_web() { as_app podman exec web_web_1 touch /tmp/crash; }
 # The starts and ends of the slow service. It can get the signal from more than one side.
 db_did() { uniq "$log" | xargs; }
@@ -146,13 +145,12 @@ inside() {
 	wait_for "the slow service's start" 30 eval '[ "$(db_did)" = "START TERM ENDED START" ]'
 	echo "ok: both end cleanly with the account's systemd and come back"
 
-	# A container beside the compose file's, on a network of its own, which the unit's KillSignal=
-	# must leave alone. Nothing of podman's may stay in the unit, where it would be killed.
+	# A container beside the compose file's, on a network of its own, which the unit must leave
+	# alone.
 	as_app podman network create beside >/dev/null
 	as_app podman run -d --name other --network beside ghcr.io/example/web >/dev/null
 	local other
 	other=$(pid_of other)
-	same "what runs in the unit itself" "" "$(in_unit)"
 	set_secret "$second"
 	user_unit stop web.service
 	same "the other container, after the unit's stop" "other $other" "$(runs) $(pid_of other)"
@@ -178,8 +176,10 @@ inside() {
 	same "web without restart:" "exited 3" "$(state_of web_web_1)"
 	same "the unit" active "$(user_unit is-active web.service)"
 	echo "ok: without restart: a container stays down, and the unit active"
+	# A stop of the unit must not kill what watches the containers, which podman keeps in it.
+	! journalctl "_UID=$uid" --no-pager | grep -q "conmon exited prematurely" || fail "the unit's stop killed a container's conmon"
 	user_unit disable --now web.service # TRIAL
-	printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nExecStart=/usr/bin/env podman run --rm --replace --name one --stop-timeout 120 --env-file %s ghcr.io/example/db\nExecStop=/usr/bin/env podman stop one\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=150\nKillSignal=SIGKILL\n[Install]\nWantedBy=default.target\n' "$secrets" >/home/app-web/.config/systemd/user/one.service # TRIAL
+	printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nExecStart=/usr/bin/env podman run --rm --replace --name one --stop-timeout 120 --env-file %s ghcr.io/example/db\nExecStop=/usr/bin/env podman stop one\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=150\nKillMode=process\n[Install]\nWantedBy=default.target\n' "$secrets" >/home/app-web/.config/systemd/user/one.service # TRIAL
 	user_unit daemon-reload # TRIAL
 	user_unit enable --now one.service # TRIAL
 	sleep 10 # TRIAL
