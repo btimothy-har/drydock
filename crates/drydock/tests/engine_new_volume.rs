@@ -270,7 +270,7 @@ fn a_volume_that_cannot_go_with_the_server_is_refused_before_anything_is_made() 
                 world
             },
             new_orchard(Some("ewr"), forty_gb()),
-            "a new volume is made in sgp and orchard would be in ewr",
+            "a new volume is made in sgp and orchard would be in ewr, and a volume attaches only to a server of its own region: leave --region out to make both in sgp",
         ),
         (
             "a server name too long for a volume name",

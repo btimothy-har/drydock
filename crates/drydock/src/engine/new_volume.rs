@@ -81,7 +81,7 @@ pub(super) fn chosen_volume(
         // A volume is made in the settings' default region, and attaches only to a server there.
         if region != default_region {
             return Err(Error::failure(format!(
-                "a new volume is made in {default_region} and {server} would be in {region}: a volume attaches only to a server of its own region; make one there with storage new <name> <GB> --region {region}, and give its name to --storage"
+                "a new volume is made in {default_region} and {server} would be in {region}, and a volume attaches only to a server of its own region: leave --region out to make both in {default_region}"
             )));
         }
         return Ok(Some(Chosen {
