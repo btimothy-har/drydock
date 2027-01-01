@@ -136,11 +136,13 @@ const USAGE: &str = "usage: drydock-server plan|apply --stage <dir> | purge <app
 
 const MAX_REQUEST_BYTES: u64 = 1_048_576;
 
-/// The app's private route as the state keeps it: its one private Service name at its port.
-pub(crate) fn wanted_route(app: &RequestApp) -> Option<PrivateRoute> {
-    app.private.clone().map(|name| PrivateRoute {
-        name,
-        port: app.port,
+/// The app's private routes as the state keeps them: each private name at its port.
+pub(crate) fn wanted_routes(app: &RequestApp) -> impl Iterator<Item = PrivateRoute> {
+    app.addresses().filter_map(|(port, private)| {
+        Some(PrivateRoute {
+            name: private?.clone(),
+            port,
+        })
     })
 }
 

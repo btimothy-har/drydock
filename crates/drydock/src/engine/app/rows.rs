@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use drydock_core::error::Result;
 use drydock_core::request::{Did, Request, RequestStorage, WireToken};
-use drydock_core::types::{AppName, DeployKey, StepName};
+use drydock_core::types::{AppName, DeployKey, Hostname, ServiceName, StepName};
 
 use super::{Change, Job};
 use crate::engine::plan::{Account, Plan, SSH_KEY, Step, TOKEN, Verb};
@@ -37,8 +37,8 @@ pub(super) struct Built {
     pub(super) server_rows: Range<usize>,
     // The rows OpenTofu's apply does; the DNS records too when `host_down` is no row.
     pub(super) apply: Range<usize>,
-    // The row that waits for the Service to answer, for a private name.
-    pub(super) wait: Option<usize>,
+    // The rows that wait for a private name to answer, each with its name.
+    pub(super) waits: Vec<(usize, ServiceName)>,
     // The token the state held when the plan was made, which the server's request carries.
     pub(super) token: Option<WireToken>,
     // Whether the server lacks the token of an app's Environment, which the request then brings.
@@ -54,6 +54,25 @@ pub(super) fn describe(app: &App) -> String {
     parts.join(", ")
 }
 
+// What a switch makes of each address it names.
+fn describe_the_switch(job: &Job, wanted: &App) -> String {
+    let named = wanted.addresses().filter(|it| job.names(it.service));
+    let mut said: Vec<String> = named
+        .map(|it| {
+            let mut parts = vec![format!("port {}", it.port)];
+            parts.extend(it.private.map(|name| format!("private {name}")));
+            parts.extend(it.public.map(|host| format!("public {host}")));
+            match it.service {
+                None => parts.join(", "),
+                Some(service) => format!("service {service}: {}", parts.join(", ")),
+            }
+        })
+        .collect();
+    let gone = (job.named.iter().flatten()).filter(|it| !wanted.services.contains_key(*it));
+    said.extend(gone.map(|service| format!("service {service}: removed")));
+    said.join("; ")
+}
+
 fn title(job: &Job) -> String {
     match &job.change {
         Change::Add(wanted) => format!(
@@ -66,7 +85,7 @@ fn title(job: &Job) -> String {
             "Change the addresses of app {} on {} ({})",
             job.app,
             job.server,
-            describe(wanted)
+            describe_the_switch(job, wanted)
         ),
         Change::Remove { .. } => format!("Remove app {} from {}", job.app, job.server),
     }
@@ -129,6 +148,7 @@ pub(super) fn with_addresses(entry: &App, wanted: &App) -> App {
     App {
         private: wanted.private.clone(),
         public: wanted.public.clone(),
+        services: wanted.services.clone(),
         ..entry.clone()
     }
 }
@@ -242,19 +262,20 @@ pub(super) fn app_plan(
     steps.extend(made);
     let apply = first..steps.len();
     let first = steps.len();
-    let tunnel_to_come = token.is_none()
-        && wanted.is_some_and(|w| w.public.is_some())
-        && matches!(planned, Planned::Steps(_));
+    let tunnel_to_come =
+        token.is_none() && job.needs_the_tunnel() && matches!(planned, Planned::Steps(_));
     steps.extend(server_row(job, held.is_some(), &planned, tunnel_to_come));
     let server_rows = first..steps.len();
-    let wait = wanted.and_then(|w| w.private.as_ref()).map(|_| {
-        steps.push(step(
-            Account::Tailscale,
-            Verb::Wait,
-            "response from service".to_owned(),
-        ));
-        steps.len() - 1
-    });
+    let mut waits = Vec::new();
+    for it in (wanted.into_iter().flat_map(App::addresses)).filter(|it| job.names(it.service)) {
+        let Some(name) = it.private else { continue };
+        waits.push((steps.len(), name.clone()));
+        let target = match it.service {
+            None => "response from service".to_owned(),
+            Some(_) => format!("response from service {name}"),
+        };
+        steps.push(step(Account::Tailscale, Verb::Wait, target));
+    }
     // The approval is a footnote of the row that makes the Service: no row of the plan is the
     // person's. An app's plan refuses a rebuilt machine, so an approval is owed only for a
     // Service made here.
@@ -290,7 +311,7 @@ pub(super) fn app_plan(
         connector,
         server_rows,
         apply,
-        wait,
+        waits,
         token,
         needs_tokens: false,
         changes: Summary::default(),
@@ -311,31 +332,36 @@ pub(super) fn note_who_can_reach_it(
     job: &Job,
     record: &ServerFile,
     tailnet: &str,
+    first_service: bool,
 ) {
     let (Change::Switch(wanted), Some(held)) = (&job.change, record.apps.get(job.app)) else {
         return;
     };
-    let app = job.app;
     let mut said = Vec::new();
-    if let Some(host) = &wanted.public {
-        said.push(format!(
-            "Anyone on the Internet can reach {app} at {host}: drydock puts no login in front of it."
-        ));
+    for it in wanted.addresses().filter(|it| job.names(it.service)) {
+        let what = it.name(job.app);
+        if let Some(host) = it.public {
+            said.push(format!(
+                "Anyone on the Internet can reach {what} at {host}: drydock puts no login in front of it."
+            ));
+        }
+        if let Some(name) = it.private {
+            said.push(format!(
+                "The devices your tailnet's policy lets in can reach {what} at {name}.{tailnet}."
+            ));
+        }
     }
-    if let Some(name) = &wanted.private {
-        said.push(format!(
-            "The devices your tailnet's policy lets in can reach {app} at {name}.{tailnet}."
-        ));
-    }
-    if let Some(host) = held
-        .public
-        .as_ref()
-        .filter(|h| wanted.public.as_ref() != Some(h))
-    {
-        said.push(format!("{host} stops working."));
-    }
-    if let Some(name) = held.private.as_ref().filter(|_| wanted.private.is_none()) {
-        said.push(format!("{name}.{tailnet} stops working."));
+    let stays: Vec<&Hostname> = wanted.hosts().collect();
+    let gone = held.hosts().filter(|host| !stays.contains(host));
+    said.extend(gone.map(|host| format!("{host} stops working.")));
+    let names = |app: &App| -> Vec<ServiceName> {
+        (app.addresses().filter_map(|it| it.private.cloned())).collect()
+    };
+    let stays = names(wanted);
+    let gone = names(held).into_iter().filter(|name| !stays.contains(name));
+    said.extend(gone.map(|name| format!("{name}.{tailnet} stops working.")));
+    if first_service {
+        said.push("This is the first service in this vault: from now on every other Mac that uses it needs drydock 0.11 or newer. Run drydock update there.".to_owned());
     }
     let record = built
         .plan

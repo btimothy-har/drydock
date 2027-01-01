@@ -45,7 +45,7 @@ fn left_alone(name: &ServerName, tag: &str, which: &str) -> Removal {
 
 /// Whether an app of the record is public, which is when the Cloudflare credential is read.
 pub(super) fn any_public(apps: &BTreeMap<AppName, App>) -> bool {
-    apps.values().any(|app| app.public.is_some())
+    apps.values().any(|app| app.hosts().next().is_some())
 }
 
 /// The row that stops the tunnel connector, in a destroy, a remove or a switch whose plan deletes the

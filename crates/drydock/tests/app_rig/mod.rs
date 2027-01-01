@@ -359,6 +359,7 @@ pub fn held_app(port: u32, private: Option<&str>, key: bool) -> App {
         port: Port::try_from(port).unwrap(),
         private: private.map(|name| ServiceName::try_from(name.to_owned()).unwrap()),
         public: None,
+        services: Default::default(),
         secrets: Default::default(),
         environment: None,
         login_key: key.then(|| server().apps[&app("lantern")].login_key.clone().unwrap()),

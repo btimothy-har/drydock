@@ -127,6 +127,48 @@ fn the_request_reads_and_writes_back_unchanged_with_apps_in_name_order() {
 }
 
 #[test]
+fn a_request_carries_the_services_of_an_app_which_may_share_its_port_but_no_other_apps() {
+    let text = edited(REQUEST, |v| {
+        v["apps"]["tally"]["services"] = json!({
+            "docs": {"port": 18080, "private": null},
+            "ui": {"port": 18099, "private": "tally-ui"},
+        });
+    });
+
+    let request = Request::parse(&text).unwrap();
+
+    let addresses: Vec<(u32, Option<&str>)> = (request.apps["tally"].addresses())
+        .map(|(port, name)| (port.into(), name.map(|name| name.as_str())))
+        .collect();
+    assert_eq!(
+        addresses,
+        [
+            (18080, Some("tally")),
+            (18080, None),
+            (18099, Some("tally-ui"))
+        ]
+    );
+    assert_eq!(serde_json::to_value(&request).unwrap().to_string(), text);
+    for (case, edit, said) in [
+        (
+            "the port of another app",
+            (|v| {
+                v["apps"]["tally"]["services"]["ui"]["port"] = v["apps"]["lantern"]["port"].clone()
+            }) as Edit,
+            "apps lantern and tally both use port",
+        ),
+        (
+            "the private name of another app",
+            |v| v["apps"]["lantern"]["private"] = json!("tally-ui"),
+            "apps lantern and tally both use the private name tally-ui",
+        ),
+    ] {
+        let refused = Request::parse(&edited(&text, edit)).unwrap_err();
+        assert!(refused.message.starts_with(said), "{case}: {refused:?}");
+    }
+}
+
+#[test]
 fn a_request_with_tokens_writes_them_back_but_never_prints_them() {
     let text = edited(REQUEST, |v| {
         v["tunnel_token"] = json!("eyJh.b-c_d==");

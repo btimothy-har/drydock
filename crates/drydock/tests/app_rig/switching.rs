@@ -14,9 +14,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use drydock::engine::Action;
 use drydock::engine::plan::{Account, Plan};
-use drydock::model::{App, ServerFile};
+use drydock::engine::{Action, At as Wanted, ServiceAt};
+use drydock::model::{App, AppService, ServerFile};
 use drydock_core::types::{EnvironmentId, Hostname, ServiceName};
 
 use super::{Apps, app, held_app, public_app};
@@ -156,8 +156,54 @@ pub fn switch(name: &str, (private, public): At) -> Action {
     Action::SwitchApp {
         server: orchard_name(),
         app: app(name),
+        own: Some(Wanted {
+            private,
+            public: public.map(|host| Hostname::try_from(host.to_owned()).unwrap()),
+        }),
+        services: Default::default(),
+    }
+}
+
+/// A service of `web`: its name, its port and where it is.
+pub type Service = (&'static str, u32, At);
+
+fn wanted((private, public): At) -> Wanted {
+    Wanted {
         private,
         public: public.map(|host| Hostname::try_from(host.to_owned()).unwrap()),
+    }
+}
+
+/// The change of `web` that sets its own address, when `own` has one, and each of `services` to
+/// what is beside it: a port and a place, or nothing for one that goes.
+pub fn change_web(own: Option<At>, services: &[(&str, Option<(u32, At)>)]) -> Action {
+    let service = |(port, at): (u32, At)| ServiceAt {
+        port: Some(port.try_into().unwrap()),
+        at: wanted(at),
+    };
+    Action::SwitchApp {
+        server: orchard_name(),
+        app: app("web"),
+        own: own.map(wanted),
+        services: (services.iter())
+            .map(|(name, to)| ((*name).to_owned().try_into().unwrap(), to.map(service)))
+            .collect(),
+    }
+}
+
+/// An entry of `web` at `at`, with `services`.
+pub fn web_with(at: At, services: &[Service]) -> App {
+    let service = |(name, port, (private, public)): &Service| {
+        let service = AppService {
+            port: (*port).try_into().unwrap(),
+            private: private.then(|| format!("web-{name}").try_into().unwrap()),
+            public: public.map(|host| host.to_owned().try_into().unwrap()),
+        };
+        ((*name).to_owned().try_into().unwrap(), service)
+    };
+    App {
+        services: services.iter().map(service).collect(),
+        ..web_at(at)
     }
 }
 
@@ -173,14 +219,26 @@ pub fn web_at((private, public): At) -> App {
 
 /// `orchard` with `web` at `at`, and the public app `shop` beside it when `shop`; all of it made.
 pub fn web_is(at: At, shop: bool) -> Apps {
-    let apps = Apps::holding(|record| hold(record, at, shop));
-    let mut hosts: Vec<&str> = at.1.into_iter().collect();
+    web_has(at, &[], shop)
+}
+
+/// The same, with `services` of `web`.
+pub fn web_has(at: At, services: &[Service], shop: bool) -> Apps {
+    let web = web_with(at, services);
+    let apps = Apps::holding(|record| hold(record, web.clone(), shop));
+    let mut hosts: Vec<&str> = web.hosts().map(Hostname::as_str).collect();
     hosts.extend(shop.then_some(SHOP));
     hosts.sort_unstable();
+    let mut names: Vec<&str> = (web.addresses())
+        .filter_map(|it| Some(it.private?.as_str()))
+        .collect();
+    names.sort_unstable();
     let mut net = String::new();
-    if at.0 {
-        net.push_str("tailscale_service.private[\"web\"]\t\n");
-        apps.world.set("served", "web\n");
+    for name in &names {
+        writeln!(net, "tailscale_service.private[\"{name}\"]\t").unwrap();
+    }
+    if !names.is_empty() {
+        apps.world.set("served", &(names.join("\n") + "\n"));
     }
     if !hosts.is_empty() {
         let (tunnel, route) = (super::TUNNEL, super::ROUTE);
@@ -203,7 +261,7 @@ pub fn web_is(at: At, shop: bool) -> Apps {
     for zone in ["example.test", "other.test"] {
         let found = r#"{"success":true,"result":[{"id":"zone1"}]}"#;
         apps.world.set(&format!("curl-out.zone-{zone}"), found);
-        for name in ["web", "shop", "new"] {
+        for name in ["web", "shop", "new", "web-ui", "web-air", "web-docs"] {
             let none = r#"{"success":true,"result":[]}"#;
             apps.world
                 .set(&format!("curl-out.record-{name}.{zone}"), none);
@@ -212,8 +270,8 @@ pub fn web_is(at: At, shop: bool) -> Apps {
     apps
 }
 
-fn hold(record: &mut ServerFile, at: At, shop: bool) {
-    record.apps.insert(app("web"), web_at(at));
+fn hold(record: &mut ServerFile, web: App, shop: bool) {
+    record.apps.insert(app("web"), web);
     if shop {
         record.apps.insert(app("shop"), public_app(SHOP, true));
     }
@@ -290,14 +348,23 @@ impl Apps {
     /// That `web` is at `at` and nowhere else, by its record, the vendors and the server, and that
     /// all else of its entry is as it was.
     pub fn is_settled(&self, at: At, case: &str) {
+        self.is_settled_with(at, &[], case);
+    }
+
+    /// The same, with `services` of `web`.
+    pub fn is_settled_with(&self, at: At, services: &[Service], case: &str) {
+        let web = web_with(at, services);
         let of_web = |names: BTreeSet<String>| -> Vec<String> {
             names.into_iter().filter(|n| n.starts_with("web")).collect()
         };
-        let host: Vec<String> = at.1.into_iter().map(str::to_owned).collect();
-        assert_eq!(self.web(), web_at(at), "{case}: the record");
-        assert_eq!(of_web(self.hosts_up()), host, "{case}: the hosts");
-        let name: Vec<&str> = at.0.then_some("web").into_iter().collect();
-        assert_eq!(of_web(self.names_up()), name, "{case}: the private name");
+        let mut hosts: Vec<String> = web.hosts().map(ToString::to_string).collect();
+        hosts.sort();
+        assert_eq!(self.web(), web, "{case}: the record");
+        assert_eq!(of_web(self.hosts_up()), hosts, "{case}: the hosts");
+        let private = web.addresses().filter_map(|it| it.private);
+        let mut names: Vec<String> = private.map(ToString::to_string).collect();
+        names.sort();
+        assert_eq!(of_web(self.names_up()), names, "{case}: the private names");
         let routed: BTreeSet<String> = self.routes().into_iter().collect();
         assert_eq!(routed, self.hosts_up(), "{case}: the tunnel's routes");
         let connected = !self.world.recorded("connected").is_empty();
@@ -328,12 +395,13 @@ impl Apps {
     /// That the record names every address of `web` that answers.
     pub fn claims_all_that_is_up(&self, case: &str) {
         let web = self.web();
-        for host in self.hosts_up().iter().filter(|h| h.starts_with("web.")) {
-            let named = web.public.as_ref().map(Hostname::as_str);
-            assert_eq!(named, Some(&**host), "{case}: {host} answers");
+        for host in self.hosts_up().iter().filter(|h| h.starts_with("web")) {
+            let named = web.hosts().any(|named| named.as_str() == host);
+            assert!(named, "{case}: {host} answers");
         }
-        if self.names_up().contains("web") {
-            assert!(web.private.is_some(), "{case}: the private name answers");
+        for name in self.names_up().iter().filter(|n| n.starts_with("web")) {
+            let named = (web.addresses().filter_map(|it| it.private)).any(|n| n.as_str() == name);
+            assert!(named, "{case}: the private name {name} answers");
         }
     }
 }

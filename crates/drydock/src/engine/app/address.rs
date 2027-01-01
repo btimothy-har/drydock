@@ -12,7 +12,7 @@ use drydock_core::types::{AppName, Zone};
 use super::Job;
 use crate::engine::destroy::any_public;
 use crate::engine::{Engine, Prepared};
-use crate::model::App;
+use crate::model::{App, owner_words, shared_name};
 use crate::tailscale::Client;
 use crate::tofu::address::{
     MENDS_AN_ADDRESS, created_hosts, created_services, describe, first_made, makes_the_tunnel,
@@ -23,23 +23,24 @@ use crate::vendor::Vendors;
 use crate::workdir::Lock;
 
 // A name another server's app holds is one the tailnet or the zone would hold twice.
-fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
+fn refuse_a_name_of_another_server(p: &Prepared, app: &AppName, wanted: &App) -> Result<()> {
     for (server, record) in &p.others {
-        for (app, held) in &record.apps {
-            if let Some(name) = wanted
-                .private
-                .as_ref()
-                .filter(|n| held.private.as_ref() == Some(n))
-            {
+        if let Some((name, _, other)) = shared_name((app, wanted), &record.apps) {
+            return Err(Error::failure(format!(
+                "the name {name} is already used by {other} on {server}: choose another name"
+            )));
+        }
+        let pairs = (record.apps.iter()).flat_map(|(app, held)| {
+            let pair = move |ours| held.addresses().map(move |theirs| (app, ours, theirs));
+            wanted.addresses().flat_map(pair)
+        });
+        for (app, ours, theirs) in pairs {
+            if let Some(name) = ours.private.filter(|_| ours.private == theirs.private) {
                 return Err(Error::failure(format!(
                     "the private name {name} is already used by app {app} on {server}: choose another app name"
                 )));
             }
-            if let Some(host) = wanted
-                .public
-                .as_ref()
-                .filter(|h| held.public.as_ref() == Some(h))
-            {
+            if let Some(host) = ours.public.filter(|_| ours.public == theirs.public) {
                 return Err(Error::failure(format!(
                     "the host {host} is already used by app {app} on {server}: choose another app name or another domain"
                 )));
@@ -49,33 +50,39 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
     Ok(())
 }
 
-// The record still names the host of another app whose switch to private or remove was cut short,
-// or whose add was, and a plan over all apps would make it. Whether that host goes on the Internet is for
-// the action on its own app, so the plan is made again without it: of what it is to change, all
-// but the records of those hosts, and but a new tunnel when it would serve no other. A tunnel
-// that is there may go on routing them, which reaches nobody without the record (see the
-// ASSUMPTION in `switch.rs`). The plan, and the hosts it leaves down.
+// The record still names the host of another app, or of a service this action does not name, whose
+// switch to private or remove was cut short, or whose add was, and a plan over all apps would make
+// it. Whether that host goes on the Internet is for the action on its own address, so the plan is
+// made again without it: of what it is to change, all but the records of those hosts, and but a
+// new tunnel when it would serve no other. A tunnel that is there may go on routing them, which
+// reaches nobody without the record (see the ASSUMPTION in `switch.rs`). The plan, and the hosts
+// it leaves down.
 fn leave_others_down(
     tofu: &Tofu,
     changes: Summary,
-    own: &AppName,
+    job: &Job,
     apps: &BTreeMap<AppName, App>,
     save: bool,
 ) -> Result<(Summary, Vec<String>)> {
     let made = created_hosts(&changes);
     let (said, records): (Vec<String>, Vec<String>) = (apps.iter())
-        .filter(|(app, _)| *app != own)
-        .filter_map(|(app, held)| Some((app, held.public.as_ref()?)))
-        .filter(|(_, host)| made.contains(&host.as_str()))
-        .map(|(app, host)| {
-            let said = format!("{host} of app {app} is down and stays so: if a change of {app}'s addresses or its remove was cut off, run that again; to have the host, run the add of {app} again.");
+        .flat_map(|(app, held)| held.addresses().map(move |it| (app, it)))
+        .filter(|(app, it)| *app != job.app || !job.names(it.service))
+        .filter_map(|(app, it)| Some((app, it.service, it.public?)))
+        .filter(|(_, _, host)| made.contains(&host.as_str()))
+        .map(|(app, service, host)| {
+            let to_have_it = match service {
+                None => format!("run the add of {app} again"),
+                Some(service) => format!("set the address of service {service} again"),
+            };
+            let said = format!("{host} of {} is down and stays so: if a change of {app}'s addresses or its remove was cut off, run that again; to have the host, {to_have_it}.", owner_words(app, service));
             (said, record_addr(host))
         })
         .unzip();
     if said.is_empty() {
         return Ok((changes, said));
     }
-    let all_down = apps.values().filter(|app| app.public.is_some()).count() == said.len();
+    let all_down = apps.values().flat_map(App::hosts).count() == said.len();
     let rest: Vec<&str> = (changes.resources.iter())
         .filter(|resource| !(all_down && makes_the_tunnel(resource)))
         .map(|resource| resource.addr.as_str())
@@ -99,23 +106,23 @@ impl<'a> Engine<'a> {
         save: bool,
     ) -> Result<(Tofu<'a>, Summary, Vec<String>)> {
         if let Some(wanted) = job.wanted() {
-            refuse_a_name_of_another_server(p, wanted)?;
+            refuse_a_name_of_another_server(p, job.app, wanted)?;
         }
         let before = &p.record.apps;
         let credential = self.credential_of(if any_public(before) { before } else { apps })?;
         let domains: Vec<Zone> = credential.iter().flat_map(|c| c.domains.clone()).collect();
         let inputs = self.machine_inputs(p, job.server)?;
         let tofu = self.tofu_over(lock, p, inputs, apps, credential)?;
-        if let Some(wanted) = job.wanted()
-            && let Some(host) = &wanted.public
-            && !domains
-                .iter()
-                .any(|domain| host.as_str() == format!("{}.{domain}", job.app))
-        {
+        let named = (job.wanted().into_iter().flat_map(App::addresses))
+            .filter(|it| job.names(it.service))
+            .filter_map(|it| Some((it.name(job.app), it.public?)))
+            .find(|(name, host)| {
+                !(domains.iter()).any(|domain| host.as_str() == format!("{name}.{domain}"))
+            });
+        if let Some((name, host)) = named {
             let names: Vec<&str> = domains.iter().map(Zone::as_str).collect();
             return Err(Error::failure(format!(
-                "{host} is not {} under a domain the token sees in Cloudflare: those domains are {}: add the app under one of them",
-                job.app,
+                "{host} is not {name} under a domain the token sees in Cloudflare: those domains are {}: add the app under one of them",
                 names.join(", ")
             )));
         }
@@ -145,7 +152,7 @@ impl<'a> Engine<'a> {
             )));
         }
         let (changes, left_down) = match job.wanted() {
-            Some(_) => leave_others_down(&tofu, changes, job.app, apps, save)?,
+            Some(_) => leave_others_down(&tofu, changes, job, apps, save)?,
             None => (changes, Vec::new()),
         };
         let services = created_services(&changes);
@@ -165,7 +172,7 @@ impl<'a> Engine<'a> {
         }
         let hosts = created_hosts(&changes);
         if let Some(token) = tofu.cloudflare_token() {
-            let public = apps.values().filter_map(|app| app.public.as_ref());
+            let public = apps.values().flat_map(App::hosts);
             for (host, zone) in public.filter_map(|host| Some((host, zone_of(host, &domains)?))) {
                 if hosts.contains(&host.as_str())
                     && Vendors::new(self.runner).cloudflare_has_record(

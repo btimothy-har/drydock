@@ -16,7 +16,7 @@ use app_rig::{
 };
 use drydock::engine::Action;
 use drydock::engine::plan::Plan;
-use drydock::model::{App, ServerFile};
+use drydock::model::{App, AppService, ServerFile};
 use drydock::store::{StateFile, Write};
 use drydock_core::types::ServerName;
 use engine_rig::{REPLACE_MACHINE, orchard_name, state_text};
@@ -49,6 +49,19 @@ fn holds(apps: &Apps, name: &str, held: App) {
         state: None,
     };
     apps.world.store().write(row).unwrap();
+}
+
+// `web` with the service `ui`, which is public only.
+fn web_with_ui() -> App {
+    let service = AppService {
+        port: 18080.try_into().unwrap(),
+        private: None,
+        public: Some("web-ui.example.test".to_owned().try_into().unwrap()),
+    };
+    App {
+        services: BTreeMap::from([("ui".to_owned().try_into().unwrap(), service)]),
+        ..web_at(PRIVATE)
+    }
 }
 
 // Another server, `grove`, whose one app is `name`.
@@ -191,6 +204,27 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             |apps| grove_holds(apps, "wiki", held_app(18080, Some("tally"), false)),
             tally(),
             "the private name tally is already used by app wiki on grove: choose another app name",
+        ),
+        (
+            "a name that a service of another server's app has",
+            |apps| grove_holds(apps, "web", web_with_ui()),
+            add("web-ui", Some(18099), Some("web-ui"), None),
+            "the name web-ui is already used by service ui of app web on grove: choose another name",
+        ),
+        (
+            "a name that a service of this server has",
+            |apps| holds(apps, "web", web_with_ui()),
+            add("web-ui", Some(18099), Some("web-ui"), None),
+            "service ui of app web and app web-ui are both called web-ui",
+        ),
+        (
+            "a switch of an app whose service another server's app is called as",
+            |apps| {
+                holds(apps, "web", web_with_ui());
+                grove_holds(apps, "web-ui", held_app(18099, Some("web-ui"), false));
+            },
+            switch_web(PRIVATE),
+            "the name web-ui is already used by app web-ui on grove: choose another name",
         ),
         (
             "a public host another server's app holds",
