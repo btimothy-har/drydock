@@ -14,8 +14,10 @@ use std::time::Duration;
 use common::{FakeOp, NO_WAIT, wait};
 use drydock::op::sign_in::attended;
 use drydock::op::{Field, OpClient};
-use drydock::screen::{Door, HeldItem, Msg, Screen, SignInRequest, Step, unlock_action};
+use drydock::screen::{Door, HeldItem, Screen, SignInRequest, Step, unlock_action};
 use drydock_core::error::Error;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use screen_rig::memory_store;
 use support::mac_with;
 
@@ -177,24 +179,43 @@ fn the_child_that_signs_in() {
     };
     let runner = mac_with(vec![("DRYDOCK_OP", program.into())]);
 
-    attended(&runner).unwrap();
+    if let Err(error) = attended(&runner) {
+        println!("failed: {}", error.message);
+    }
 }
 
-#[test]
-fn on_a_terminal_op_is_heard_on_standard_error_and_a_token_it_prints_goes_nowhere() {
-    let op = Op::new("ok", NOT_CURRENTLY);
-    let out = Command::new(std::env::current_exe().unwrap())
+fn sign_in_child(op: &Op) -> std::process::Output {
+    Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "the_child_that_signs_in", "--nocapture"])
         .env("DRYDOCK_SIGN_IN_CHILD", op.0.path())
         .process_group(0)
         .stdin(Stdio::null())
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn a_sign_in_refused_on_the_terminal_ends_in_the_sentence() {
+    let op = Op::new("refused", NOT_CURRENTLY);
+
+    let out = sign_in_child(&op);
+
+    let said = String::from_utf8_lossy(&out.stdout);
+    for part in ["failed: could not sign in to 1Password", "OP_ACCOUNT"] {
+        assert!(said.contains(part), "{said}");
+    }
+}
+
+#[test]
+fn on_a_terminal_op_is_heard_on_standard_error_and_a_token_it_prints_goes_nowhere() {
+    let op = Op::new("ok", NOT_CURRENTLY);
+    let out = sign_in_child(&op);
 
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("Which account?"));
     assert!(!String::from_utf8_lossy(&out.stdout).contains("the-token"));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("the-token"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("failed:"));
 }
 
 // Answers each request as the screen's loop does, with `signed_in` standing for what the
@@ -268,14 +289,28 @@ fn a_worker_that_waits_for_a_sign_in_is_released_when_the_screen_closes() {
     assert!(worker.join().unwrap());
 }
 
+// The page as it is drawn, its rows joined by spaces so that a wrapped sentence reads as one.
+fn drawn(screen: &Screen) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|frame| screen.draw(frame)).unwrap();
+    let cells = terminal.backend().buffer().content();
+    let rows: Vec<String> = cells
+        .chunks(80)
+        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+        .map(|row| row.trim().to_owned())
+        .collect();
+    rows.join(" ")
+}
+
 #[test]
-fn the_unlock_page_ends_in_home_after_a_sign_in_and_offers_r_after_a_failed_one() {
+fn the_unlock_page_ends_in_home_after_a_sign_in_and_in_the_sentence_with_r_after_a_failed_one() {
+    // A sign-in that works, and one that ends well and signs nobody in.
     for works in [true, false] {
-        let fake = FakeOp::new(&[("", "", 0)]);
-        fake.script("op", OP);
-        let op = Op(fake);
-        op.set("words", NOT_CURRENTLY);
-        op.set("answer", r#"{"fields": [{"label": "private key", "value": "k"}, {"label": "public key", "value": "k"}]}"#);
+        let op = Op::new("ok", NOT_CURRENTLY);
+        op.set(
+            "answer",
+            r#"{"fields": [{"label": "private key", "value": "k"}, {"label": "public key", "value": "k"}]}"#,
+        );
         let (door, requests) = Door::new();
         let session = op.0.path().with_file_name("session");
         let mut screen = Screen::new(Default::default());
@@ -293,16 +328,23 @@ fn the_unlock_page_ends_in_home_after_a_sign_in_and_offers_r_after_a_failed_one(
             serve(&requests, &[worker], || {
                 if works {
                     fs::write(&session, "").unwrap();
-                    Ok(())
-                } else {
-                    Err(Error::failure("refused"))
                 }
+                Ok(())
             });
         });
-
-        let failed = sent.iter().any(|msg| matches!(msg, Msg::Unlocked(Err(_))));
-        assert_eq!(failed, !works);
         sent.into_iter().for_each(|msg| screen.on(msg));
+
+        let page = drawn(&screen);
+        assert_eq!(page.contains("Unlocking"), !works, "{page}");
+        assert!(page.contains("[Cloud]"), "{page}");
+        assert!(page.contains("q quit"), "{page}");
+        for part in [
+            "could not sign in to 1Password",
+            "OP_ACCOUNT",
+            "r try again",
+        ] {
+            assert_eq!(page.contains(part), !works, "{part}: {page}");
+        }
         let retried = screen.key(crossterm::event::KeyCode::Char('r').into());
         assert_eq!(matches!(retried, Step::Retry), !works);
     }
