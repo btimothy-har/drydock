@@ -5,7 +5,7 @@ Before the first run:
 1. Install [Nix](https://nixos.org/download/). drydock runs it from `/nix/var/nix/profiles/default/bin/nix`; if yours is elsewhere, set `DRYDOCK_NIX` to its absolute path.
 2. For `private` with the Tailscale address, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings. `DRYDOCK_TAILSCALE` names another `tailscale`. A Mac that isn't on a tailnet sets its own address instead, and needs none of this.
 3. For `identity`, set your name and email in git on your Mac, as in [your name and email in git](profiles/identity.md#your-name-and-email-in-git).
-4. If a shell file of yours holds a token or key in plain text, move it into a 1Password item and use it through `op`: a shell plugin, `op run` or an Environment.
+4. If a shell file of yours holds a token or key in plain text, move it into a 1Password item and use it through `op`: a shell plugin, `op run` or an Environment. Your other shell lines go in [`~/.config/drydock/shell.sh`](profiles/base.md#your-own-shell-lines), as the switch makes your shell files read-only.
 
 Then run:
 
