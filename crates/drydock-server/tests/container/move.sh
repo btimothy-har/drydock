@@ -3,17 +3,18 @@
 # rsync, mount and rootless podman. The cases run side by side, each in a container of its own. One
 # cuts the move before every program that it starts.
 #
-# usage: move.sh <a static drydock-server> [<case>...]    (as root: needs podman and the network)
+# usage: move.sh <a static drydock-server> [<case>...]               (as root: needs podman and the network)
+#        move.sh <a static drydock-server> --part <part>/<parts>     one part of the cases
+#        move.sh --cases [<part>/<parts>]                            only print their names
 #
 # The cases, and what they use, are called by name.
 # shellcheck disable=SC2317,SC2329
 set -euo pipefail
 
-[ $# -ge 1 ] || { echo "usage: $0 <a static drydock-server> [<case>...]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 <a static drydock-server> [<case>... | --part <part>/<parts>] | --cases [<part>/<parts>]" >&2; exit 2; }
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 image_name=localhost/drydock-move-scenario
 prefix=drydock-move-$$
-work=$(mktemp -d)
 packages="systemd systemd-sysv dbus-user-session libpam-systemd udev podman uidmap passt busybox-static openssh-server rsync e2fsprogs acl attr jq"
 ubuntu=$(sed -n 's/^image=//p' "$here/run.sh")
 
@@ -25,24 +26,6 @@ cleanup() {
 	podman ps -aq --filter "name=^$prefix-" | xargs podman rm -f -v -t 0 >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
-trap cleanup EXIT
-
-cp "$1" "$work/drydock-server"
-cp "$here/move-guest.sh" "$work/guest.sh"
-shift
-# The packages first, in a layer that a new program or script leaves as it is.
-# Without the services that set the kernel's settings, modules and binary formats: a privileged
-# container's kernel is that of the machine it runs on.
-cat >"$work/Containerfile" <<IMAGE
-FROM $ubuntu
-ENV DEBIAN_FRONTEND=noninteractive
-RUN rm -f /usr/sbin/policy-rc.d; apt-get -qq update && apt-get -qq install $packages >/dev/null 2>&1
-RUN systemctl mask systemd-resolved systemd-networkd systemd-sysctl systemd-modules-load systemd-binfmt >/dev/null 2>&1
-COPY drydock-server guest.sh /opt/
-RUN bash /opt/guest.sh image
-CMD ["/sbin/init"]
-IMAGE
-podman build -q -t "$image_name" "$work" >/dev/null
 
 # What a systemd in a privileged container could change of the machine: the settings that the
 # image's own files name, the binary formats and the AppArmor profiles.
@@ -53,8 +36,6 @@ machine() {
 		mount -t securityfs none /mnt && sort /mnt/apparmor/profiles
 		true' 2>/dev/null
 }
-before=$(machine)
-[[ $before == *fs.protected_regular* ]] || { echo "FAIL: the settings of the machine were not read" >&2; exit 1; }
 
 # podman, again when it could not be reached: on a Mac it is a login to a virtual machine, which
 # refuses some of many at once. 125 is podman's own failure, not the command's.
@@ -100,7 +81,7 @@ calls() {
 # Each of `workers` takes every so many-th call.
 workers=4
 cuts() {
-	local how=$1 call=$2 last
+	local how=$1 call=$2 last made=
 	last=$(calls) || fail "the calls of a move were not counted"
 	[ "$last" -gt 20 ] || fail "a move makes only $last calls"
 	for (( ; call <= last; call += workers)); do
@@ -108,7 +89,9 @@ cuts() {
 			cat "$work/$name" >&2
 			fail "cut at call $call of $last"
 		}
+		made+=" $call"
 	done
+	echo "cuts: $how at$made of $last"
 }
 killed() { guest kill_at KILL "$1"; }
 released() { guest released_at "$1"; }
@@ -138,22 +121,71 @@ case_ended_by_term() {
 }
 
 one() {
-	name=${1#case_}
+	name=$1
 	box=$prefix-$name
 	# An overlay on the container's own is no place for podman's images.
 	pod create --name "$box" --hostname "$box" --privileged --systemd=always -v /home -v /var/tmp "$image_name" >/dev/null
 	boot
-	"$1"
+	"case_$name"
 	echo "ok: $name"
 }
 
+# part_of <part>/<parts> <names>: every so many-th of the names, so that each is in one part. A part
+# without a case is a mistake of who asks.
+part_of() {
+	local part=${1%/*} parts=${1#*/} names
+	if ! [[ $1 =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || [ "$part" -gt "$parts" ]; then
+		echo "$0: there is no part $1" >&2
+		return 2
+	fi
+	names=$(awk -v part="$part" -v parts="$parts" '(NR - part) % parts == 0' <<<"$2")
+	[ -n "$names" ] || { echo "$0: part $1 has no case" >&2; return 2; }
+	echo "$names"
+}
+cases=$(declare -F | sed -n 's/^declare -f case_//p')
+if [ "$1" = --cases ]; then
+	[ $# -eq 1 ] || cases=$(part_of "$2" "$cases")
+	echo "$cases"
+	exit
+fi
+program=$1
+shift
+if [ "${1-}" = --part ]; then
+	cases=$(part_of "${2-}" "$cases")
+elif [ $# -gt 0 ]; then
+	for name in "$@"; do
+		grep -qxF -- "$name" <<<"$cases" || { echo "$0: there is no case $name" >&2; exit 2; }
+	done
+	cases=$(printf '%s\n' "$@" | sort -u)
+fi
+
+work=$(mktemp -d)
+trap cleanup EXIT
+cp "$program" "$work/drydock-server"
+cp "$here/move-guest.sh" "$work/guest.sh"
+# The packages first, in a layer that a new program or script leaves as it is.
+# Without the services that set the kernel's settings, modules and binary formats: a privileged
+# container's kernel is that of the machine it runs on.
+cat >"$work/Containerfile" <<IMAGE
+FROM $ubuntu
+ENV DEBIAN_FRONTEND=noninteractive
+RUN rm -f /usr/sbin/policy-rc.d; apt-get -qq update && apt-get -qq install $packages >/dev/null 2>&1
+RUN systemctl mask systemd-resolved systemd-networkd systemd-sysctl systemd-modules-load systemd-binfmt >/dev/null 2>&1
+COPY drydock-server guest.sh /opt/
+RUN bash /opt/guest.sh image
+CMD ["/sbin/init"]
+IMAGE
+podman build -q -t "$image_name" "$work" >/dev/null
+
+before=$(machine)
+[[ $before == *fs.protected_regular* ]] || { echo "FAIL: the settings of the machine were not read" >&2; exit 1; }
+
 pids=()
-for scenario in $(declare -F | sed -n 's/^declare -f \(case_.*\)/\1/p'); do
-	[ $# -eq 0 ] || [[ " $* " == *" ${scenario#case_} "* ]] || continue
+for scenario in $cases; do
 	# All at once can be too much for a CI machine.
 	while [ "$(jobs -rp | wc -l)" -ge 8 ]; do sleep 1; done
 	(
-		trap 'status=$?; [ "$status" = 0 ] || echo "FAIL: ${scenario#case_} ended with $status" >&2' EXIT
+		trap 'status=$?; [ "$status" = 0 ] || echo "FAIL: $scenario ended with $status" >&2' EXIT
 		one "$scenario"
 	) &
 	pids+=($!)
