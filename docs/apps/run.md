@@ -90,7 +90,7 @@ services:
       - /data/web/db:/var/lib/db
 ```
 
-**Ports.** In `127.0.0.1:18081:8080`, 18081 is the port drydock gave the address, and 8080 the one the program listens on in its container. Both addresses' ports are on the app's page on the screen: press `a`. Keep the `127.0.0.1`: without it the port is open on all of the server's networks. A container that only the others use, like `db`, needs no port and no address.
+**Ports.** In `127.0.0.1:18081:8080`, 18081 is the port drydock gave the address, and 8080 the one the program listens on in its container. Both addresses' ports are on the app's page on the screen: press `a`. Keep the `127.0.0.1`: without it the container's port listens on all of the server's networks, and not only for drydock's addresses. A container that only the others use, like `db`, needs no port and no address.
 
 What a compose file calls a service is one container. In drydock, a service is a further address of the app. They need not have the same name.
 
