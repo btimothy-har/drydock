@@ -7,12 +7,13 @@ use drydock_core::error::Result;
 use drydock_core::request::{Did, Request, RequestStorage, WireToken};
 use drydock_core::types::{AppName, DeployKey, StepName};
 
-use super::Job;
+use super::{Change, Job};
 use crate::engine::plan::{Account, Plan, SSH_KEY, Step, TOKEN, Verb};
 use crate::engine::secrets::left_by_a_purge;
 use crate::model::{App, ServerFile};
 use crate::remote::Planned;
 use crate::server_request;
+use crate::tofu::Summary;
 
 // The server's plan compares the key, so an add, or an update that replaces a key, asks for its
 // plan before the key exists with this one, valid and no one's: the plan lists the same rows the
@@ -25,6 +26,8 @@ pub(super) struct Built {
     pub(super) plan: Plan,
     // Whether the first row makes the login key pair.
     pub(super) makes_key: bool,
+    // The row of a switch's host that goes down before the connector stops, when that has a row.
+    pub(super) host_down: Option<usize>,
     // The row that stops the tunnel connector, which a remove of the last public app takes first.
     pub(super) connector: Option<usize>,
     // The plan's row of the server's call, which stands for all of the server's own steps (they
@@ -38,6 +41,8 @@ pub(super) struct Built {
     pub(super) token: Option<WireToken>,
     // Whether the server lacks the token of an app's Environment, which the request then brings.
     pub(super) needs_tokens: bool,
+    // What OpenTofu's apply changes, by object.
+    pub(super) changes: Summary,
 }
 
 pub(super) fn describe(app: &App) -> String {
@@ -48,14 +53,20 @@ pub(super) fn describe(app: &App) -> String {
 }
 
 fn title(job: &Job) -> String {
-    match job.wanted() {
-        Some(wanted) => format!(
+    match &job.change {
+        Change::Add(wanted) => format!(
             "Add app {} to {} ({})",
             job.app,
             job.server,
             describe(wanted)
         ),
-        None => format!("Remove app {} from {}", job.app, job.server),
+        Change::Switch(wanted) => format!(
+            "Change the addresses of app {} on {} ({})",
+            job.app,
+            job.server,
+            describe(wanted)
+        ),
+        Change::Remove { .. } => format!("Remove app {} from {}", job.app, job.server),
     }
 }
 
@@ -111,7 +122,16 @@ pub(in crate::engine) fn target_of(step: &StepName, app: Option<&AppName>) -> St
     format!("{kind}: {name}")
 }
 
-// The request the server is asked with: the record as it will be after the add or the removal,
+// `entry` with the addresses of `wanted`, and all else of it as it is.
+pub(super) fn with_addresses(entry: &App, wanted: &App) -> App {
+    App {
+        private: wanted.private.clone(),
+        public: wanted.public.clone(),
+        ..entry.clone()
+    }
+}
+
+// The request the server is asked with: the record as it will be after the action,
 // built by the one builder every action uses. An app of the record with no login key has nothing
 // on the server yet and is not in what is sent; only this app, when `planning` an add, carries
 // the placeholder in place of the key the add has yet to make.
@@ -122,14 +142,20 @@ pub(super) fn request_for(
     storage: Option<RequestStorage>,
 ) -> Result<Request> {
     let mut after = record.clone();
-    match job.wanted() {
-        Some(wanted) => {
+    match &job.change {
+        Change::Add(wanted) => {
             after
                 .apps
                 .entry(job.app.clone())
                 .or_insert_with(|| wanted.clone());
         }
-        None => {
+        // The record still holds what the switch has yet to take down.
+        Change::Switch(wanted) => {
+            if let Some(entry) = after.apps.get_mut(job.app) {
+                *entry = with_addresses(entry, wanted);
+            }
+        }
+        Change::Remove { .. } => {
             after.apps.remove(job.app);
         }
     }
@@ -182,8 +208,8 @@ pub(super) fn app_plan(
     record: &ServerFile,
     vault: Option<&str>,
     planned: Planned,
+    before: Vec<Step>,
     address: Vec<Step>,
-    connector: Option<Step>,
     token: Option<WireToken>,
 ) -> Built {
     let (app, server, wanted) = (job.app, job.server, job.wanted());
@@ -199,10 +225,11 @@ pub(super) fn app_plan(
     }
     let (approve, made): (Vec<Step>, Vec<Step>) =
         address.into_iter().partition(|s| s.verb == Verb::ByHand);
-    let connector = connector.map(|row| {
-        steps.push(row);
-        steps.len() - 1
-    });
+    // What comes before the addresses: the host that goes down alone, and the connector's stop.
+    let first = steps.len();
+    let place = |account| Some(first + before.iter().position(|row| row.account == account)?);
+    let (host_down, connector) = (place(Account::Cloudflare), place(Account::Server));
+    steps.extend(before);
     let first = steps.len();
     // Where the approval of the Service is told.
     let service = made
@@ -255,13 +282,63 @@ pub(super) fn app_plan(
             steps,
         },
         makes_key,
+        host_down,
         connector,
         server_rows,
         apply,
         wait,
         token,
         needs_tokens: false,
+        changes: Summary::default(),
     }
+}
+
+// The hosts of other apps that the plan leaves down, under the last row too.
+pub(super) fn note_what_stays_down(built: &mut Built, hosts: Vec<String>) {
+    let record = (built.plan.steps.last_mut()).expect("a plan ends with the record");
+    let said: Vec<String> = record.footnote.take().into_iter().chain(hosts).collect();
+    record.footnote = (!said.is_empty()).then(|| said.join(" "));
+}
+
+// What a switch makes of who can reach the app, under the last row, which every plan has: a plan
+// that finishes a cut run may hold no row of an address any more.
+pub(super) fn note_who_can_reach_it(
+    built: &mut Built,
+    job: &Job,
+    record: &ServerFile,
+    tailnet: &str,
+) {
+    let (Change::Switch(wanted), Some(held)) = (&job.change, record.apps.get(job.app)) else {
+        return;
+    };
+    let app = job.app;
+    let mut said = Vec::new();
+    if let Some(host) = &wanted.public {
+        said.push(format!(
+            "Anyone on the Internet can reach {app} at {host}: drydock puts no login in front of it."
+        ));
+    }
+    if let Some(name) = &wanted.private {
+        said.push(format!(
+            "The devices your tailnet's policy lets in can reach {app} at {name}.{tailnet}."
+        ));
+    }
+    if let Some(host) = held
+        .public
+        .as_ref()
+        .filter(|h| wanted.public.as_ref() != Some(h))
+    {
+        said.push(format!("{host} stops working."));
+    }
+    if let Some(name) = held.private.as_ref().filter(|_| wanted.private.is_none()) {
+        said.push(format!("{name}.{tailnet} stops working."));
+    }
+    let record = built
+        .plan
+        .steps
+        .last_mut()
+        .expect("a plan ends with the record");
+    record.footnote = Some(said.join(" "));
 }
 
 // A purge deletes the token kept for the app, in the row before the record's, and says what of its

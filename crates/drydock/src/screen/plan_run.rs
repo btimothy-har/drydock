@@ -98,6 +98,7 @@ pub fn action(asked: &Asked) -> &'static str {
     match asked {
         Asked::Server(Action::New { .. }) => "new server",
         Asked::Server(Action::AddApp { .. }) => "add app",
+        Asked::Server(Action::SwitchApp { .. }) => "app addresses",
         Asked::Server(Action::RemoveApp { .. }) => "remove app",
         Asked::Server(Action::Secrets { .. }) => "load secrets",
         Asked::Server(Action::Destroy { .. }) => "destroy server",
@@ -119,6 +120,7 @@ pub fn subject(asked: &Asked) -> String {
     match asked {
         Asked::Server(
             Action::AddApp { app, .. }
+            | Action::SwitchApp { app, .. }
             | Action::RemoveApp { app, .. }
             | Action::Secrets { app, .. },
         ) => app.to_string(),

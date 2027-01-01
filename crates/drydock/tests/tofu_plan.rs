@@ -5,6 +5,8 @@
 mod common;
 mod tofu_rig;
 
+use std::fs;
+
 use drydock::engine::plan::Verb;
 use drydock::tofu::address::{Action, Resource, drift, machine_only, not_an_address};
 use drydock::tofu::{Mode, Summary};
@@ -320,6 +322,8 @@ fn an_object_that_already_exists_is_named_as_its_vendor_names_it() {
             r#"{{"type":"diagnostic","diagnostic":{{"severity":"error","summary":"creating","detail":"{named} already exists","address":"{address}"}}}}"#
         );
         world.reply("last", &out, "", 1);
+
+        fs::write(world.state.with_extension("tfplan"), "plan").unwrap();
 
         let error = world.tofu(TALLY).apply(&mut Vec::new()).unwrap_err();
 

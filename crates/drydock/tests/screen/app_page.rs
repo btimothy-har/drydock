@@ -13,11 +13,11 @@ use super::home::{server, shown, volume};
 use super::new_server::plan_step;
 use super::*;
 
-const NONE_BAR: &str = "Esc back   s set up secrets   x remove app   q quit";
+const NONE_BAR: &str = "Esc back   a addresses   s set up secrets   x remove app   q quit";
 const NEEDS_BAR: &str =
-    "Esc back   t give token   o open 1password.com   e other Environment   q quit";
+    "Esc back   a addresses   t token   o 1password.com   e Environment   q quit";
 const KEPT_BAR: &str =
-    "Esc back   r load again   t new token   e Environment   x remove app   q quit";
+    "Esc back   a addresses   r load   t token   e Environment   x remove   q quit";
 const TOKEN_BAR: &str = "Enter continue   Esc back";
 
 /// What every state of web's page begins with.
@@ -743,7 +743,7 @@ fn an_app_whose_token_1password_still_keeps_is_offered_its_secrets_again() {
                 "  1Password still keeps what web had here before. Press r, and test1 loads its",
                 "  secrets again.",
             ],
-            "Esc back   r load again   e other Environment   x remove app   q quit"
+            "Esc back   a addresses   r load again   e Environment   x remove app   q quit"
         )
     );
     assert!(matches!(

@@ -1,24 +1,17 @@
-//! The add-app form: the app's name and port, and a switch for each of its two addresses, the
-//! public one with a choice of domain, which Cloudflare names once it has answered.
+//! The add-app form: the app's name and port, and the switches of its two addresses.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
-use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName, Zone};
+use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName};
 
-use crate::cloudflare::ITEM;
 use crate::engine::{Action, free_port};
 
-use super::draw::{TEXT_WIDTH, chars, clipped};
-use super::{Cloudflare, Home, Step};
+use super::addresses::{Addresses, Switch};
+use super::{Home, Step};
 
 pub const LABELS: [&str; 4] = ["App name", "Port", "Private", "Public"];
 pub const PRIVATE: usize = 2;
 pub const PUBLIC: usize = 3;
-
-/// The columns of a row's label, which the drawing pads to.
-pub const LABEL_WIDTH: usize = 14;
-// What a row's value may fill: the page's text, less the indent and the label's columns.
-const VALUE_ROOM: usize = TEXT_WIDTH - 2 - LABEL_WIDTH;
 
 /// A port no app of `server` on Home has, for the form to start with.
 pub fn free_port_on(home: &Home, server: &ServerName) -> Option<Port> {
@@ -40,14 +33,7 @@ pub struct NewApp {
     pub focus: usize,
     /// Why the last Enter was refused, until the next key.
     pub error: Option<String>,
-    /// Whether the app has a Tailscale Service, named after the app.
-    private: bool,
-    tailnet: Option<Hostname>,
-    /// What Cloudflare said of the token; none while the form waits for it.
-    cloudflare: Option<Cloudflare>,
-    public: bool,
-    /// The domain Public is on, or comes back on, as an index of `domains`.
-    domain: usize,
+    pub addresses: Addresses,
 }
 
 fn port_of(text: &str) -> Result<Port, String> {
@@ -71,33 +57,7 @@ impl NewApp {
             port_edited: false,
             focus: 0,
             error: None,
-            private: true,
-            tailnet,
-            cloudflare: None,
-            public: false,
-            domain: 0,
-        }
-    }
-
-    /// Takes what Cloudflare said of the token. Only the first answer counts, whichever ask it
-    /// answers: a later one must not change the choices under a person's hand.
-    pub fn hears(&mut self, answer: Cloudflare) {
-        self.cloudflare.get_or_insert(answer);
-    }
-
-    // The domains Public can choose from: none until Cloudflare names some.
-    fn offered(&self) -> &[Zone] {
-        match &self.cloudflare {
-            Some(Cloudflare::Domains(domains)) => domains,
-            _ => &[],
-        }
-    }
-
-    /// Why there are no domains to choose from, in full, for the page to draw under the fields.
-    pub fn why_no_domains(&self) -> Option<&str> {
-        match &self.cloudflare {
-            Some(Cloudflare::Unreadable(why) | Cloudflare::Refused(why)) => Some(why),
-            _ => None,
+            addresses: Addresses::new(tailnet),
         }
     }
 
@@ -112,10 +72,6 @@ impl NewApp {
             KeyCode::BackTab | KeyCode::Up => {
                 self.focus = (self.focus + LABELS.len() - 1) % LABELS.len();
             }
-            KeyCode::Char(' ') if !typed && !held => self.switch(),
-            KeyCode::Left | KeyCode::Right if self.public && self.focus == PUBLIC && !held => {
-                self.pick_domain(key.code);
-            }
             KeyCode::Backspace if typed => {
                 self.values[self.focus].pop();
                 self.port_edited |= self.focus == 1;
@@ -125,7 +81,11 @@ impl NewApp {
                 self.values[self.focus].push(c);
                 self.port_edited |= self.focus == 1;
             }
-            _ => {}
+            code => {
+                if let Some(switch) = self.switch_in_focus().filter(|_| !held) {
+                    self.addresses.key(switch, code);
+                }
+            }
         }
         Step::Stay
     }
@@ -147,16 +107,11 @@ impl NewApp {
                 } else {
                     None
                 };
-                let private = self
-                    .private
+                let private = (self.addresses.private)
                     .then(|| ServiceName::try_from(app.as_str().to_owned()))
                     .transpose()
                     .map_err(|why| (PRIVATE, why))?;
-                let public = self
-                    .public
-                    .then(|| Hostname::try_from(format!("{app}.{}", self.offered()[self.domain])))
-                    .transpose()
-                    .map_err(|why| (PUBLIC, why))?;
+                let public = (self.addresses.host(&app)).map_err(|why| (PUBLIC, why))?;
                 Ok(Action::AddApp {
                     server: self.server.clone(),
                     app,
@@ -177,38 +132,20 @@ impl NewApp {
 
     // Whether the focus is on one of the two typed fields, the others being switches.
     fn typing(&self) -> bool {
-        self.focus < PRIVATE
+        self.switch_in_focus().is_none()
     }
 
-    // Space turns the row in focus on and off; Public has nothing to turn on without a domain.
-    fn switch(&mut self) {
-        if self.focus == PRIVATE {
-            self.private = !self.private;
-        } else if !self.offered().is_empty() {
-            self.public = !self.public;
+    fn switch_in_focus(&self) -> Option<Switch> {
+        match self.focus {
+            PRIVATE => Some(Switch::Private),
+            PUBLIC => Some(Switch::Public),
+            _ => None,
         }
     }
 
-    // The arrows pick the next or the previous domain round the ends; Public is on, so one is.
-    fn pick_domain(&mut self, code: KeyCode) {
-        let count = self.offered().len();
-        self.domain = if code == KeyCode::Left {
-            (self.domain + count - 1) % count
-        } else {
-            (self.domain + 1) % count
-        };
-    }
-
-    /// Whether the key bar names Space, and whether it names the arrows too: Space where a switch
-    /// is in focus, the arrows where they pick between several domains.
+    /// Whether the key bar names Space, and whether it names the arrows too.
     pub fn keys_named(&self) -> (bool, bool) {
-        let switches = match self.focus {
-            PRIVATE => true,
-            PUBLIC => !self.offered().is_empty(),
-            _ => false,
-        };
-        let picks = self.focus == PUBLIC && self.public && self.offered().len() > 1;
-        (switches, picks)
+        (self.switch_in_focus()).map_or((false, false), |switch| self.addresses.keys_named(switch))
     }
 
     // What the app is called in an address: what is typed so far, or a placeholder.
@@ -220,52 +157,13 @@ impl NewApp {
         }
     }
 
-    // A switch's value: its box, and when it is on the address it makes, cut with `…` so that the
-    // value, `tail` included, fits its room.
-    fn switch_shown(on: bool, address: &str, tail: &str) -> String {
-        if !on {
-            return "[ ]  off".to_owned();
-        }
-        let room = VALUE_ROOM - 5 - chars(tail);
-        format!("[x]  {}{tail}", clipped(address, room))
-    }
-
     /// What the Private row shows.
     pub fn private_shown(&self) -> String {
-        let app = self.app_typed();
-        let address = match &self.tailnet {
-            Some(tailnet) => format!("{app}.{tailnet}"),
-            None => app.to_owned(),
-        };
-        Self::switch_shown(self.private, &address, "")
+        self.addresses.private_shown(self.app_typed())
     }
 
-    /// What the Public row shows: its switch, the choice of domain beside the address when there
-    /// is more than one; with no domain to choose from, why not.
+    /// What the Public row shows.
     pub fn public_shown(&self) -> String {
-        let domains = self.offered();
-        if domains.is_empty() {
-            let why = match &self.cloudflare {
-                None => "asking Cloudflare for the domains …".to_owned(),
-                Some(Cloudflare::NotSet) => {
-                    "set up Cloudflare: Enter on its row in Cloud".to_owned()
-                }
-                Some(Cloudflare::Unreadable(_)) => {
-                    format!("the item \"{ITEM}\" cannot be used: see Cloud")
-                }
-                Some(Cloudflare::Refused(_) | Cloudflare::Domains(_)) => {
-                    "no domains from Cloudflare".to_owned()
-                }
-            };
-            return format!("[ ]  off  ({why})");
-        }
-        let address = format!("{}.{}", self.app_typed(), domains[self.domain]);
-        let count = domains.len();
-        let tail = if count > 1 {
-            format!("   ‹ {} of {count} ›", self.domain + 1)
-        } else {
-            String::new()
-        };
-        Self::switch_shown(self.public, &address, &tail)
+        self.addresses.public_shown(self.app_typed())
     }
 }

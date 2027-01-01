@@ -9,6 +9,7 @@ mod support;
 use std::io::Cursor;
 use std::time::Duration;
 
+use app_rig::switching::{BOTH, PRIVATE, switch_web};
 use app_rig::{
     Apps, LANTERN, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, only_reads, remove_tally,
 };
@@ -20,7 +21,7 @@ use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
 use drydock_core::error::Error;
 use engine_rig::orchard_name;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -51,6 +52,9 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("remove orchard tally --private", USAGE),
         ("remove orchard tally --public example.test", USAGE),
         ("add orchard tally --purge", USAGE),
+        ("address orchard tally", USAGE),
+        ("address orchard tally --private --port 18080", USAGE),
+        ("address orchard tally --private --purge", USAGE),
         ("secrets orchard", USAGE),
         ("secrets orchard tally --purge", USAGE),
         ("secrets orchard tally --port 18080", USAGE),
@@ -103,6 +107,16 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
                 Some("tally.example.test"),
             ),
             (true, true, true),
+        ),
+        (
+            "address orchard web --private",
+            switch_web(PRIVATE),
+            (false, false, false),
+        ),
+        (
+            "address orchard web --private --public example.test --yes",
+            switch_web(BOTH),
+            (false, true, false),
         ),
         (
             "remove orchard tally",

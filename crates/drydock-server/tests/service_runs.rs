@@ -4,12 +4,14 @@
 mod common;
 
 use std::fs;
+use std::time::Duration;
 
 use common::platform_world::{ALL_STEPS, Run, World, doc, fail, request};
 use common::world::{KEY_A, uid, user_step};
+use drydock_core::error::Result;
 use drydock_core::paths::APP_USER_PREFIX;
 use drydock_core::request::Outcome;
-use drydock_server::{Phase, services, users};
+use drydock_server::{Ctx, Phase, Report, services, users};
 use serde_json::{Value, json};
 
 const SERVICES_ROW: Phase = Phase {
@@ -45,6 +47,12 @@ const USERADD: &str = r#"#!/bin/sh
 while [ $# -gt 1 ]; do case "$1" in -u) uid=$2; shift 2;; -K|-s) shift 2;; *) shift;; esac; done
 echo "$1:x:$uid:$uid::/home/$1:/bin/bash" >>__ROOT__/etc/passwd
 mkdir -p "__ROOT__/home/$1"
+"#;
+
+// Gives an account the sub-ids it is told to.
+const SUB_IDS: &str = r#"#!/bin/sh
+case $1 in --add-subuids) file=subuid ;; --add-subgids) file=subgid ;; *) exit 0 ;; esac
+echo "$3:${2%-*}:$((${2#*-} - ${2%-*} + 1))" >>"__ROOT__/etc/$file"
 "#;
 
 // The real stand-in runs only for `drydock`; the users phase reloads sshd as root.
@@ -300,6 +308,58 @@ fn a_run_killed_after_the_set_is_finished_by_the_rerun_without_setting_again() {
             None,
             String::new()
         )
+    );
+}
+
+// The phase as it is, but for its wait between the drain and the clear.
+fn services_at_once(ctx: &Ctx, report: &mut Report) -> Result<()> {
+    let mut io = services::Io {
+        drain_wait: Duration::ZERO,
+        pause: &|_| (),
+    };
+    services::apply_with(ctx, &mut io, report)
+}
+
+#[test]
+fn an_app_that_stays_gets_and_loses_its_private_name_with_nothing_else_done_to_it() {
+    let at_once = Phase {
+        apply: services_at_once,
+        ..SERVICES_ROW
+    };
+    let phases = [at_once, USERS_ROW];
+    let server = Server::new();
+    server.record_alpha();
+    server.world.script("bin/usermod", SUB_IDS);
+    server.run(&phases, "apply", false).ok();
+    for program in ["usermod", "loginctl", "useradd", "systemctl"] {
+        let log = format!("#!/bin/sh\necho \"{program} $*\" >>__LOG__/calls\n");
+        server.world.script(&format!("bin/{program}"), &log);
+    }
+    let calls = || {
+        let all = server.world.log("calls");
+        // What only reads: the live Services, and the platform phase's checks as `drydock`.
+        let reads = |call: &&str| {
+            call.starts_with("runuser -u drydock") || *call == "tailscale serve status --json"
+        };
+        let changes = all.lines().filter(|call| !reads(call));
+        changes.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let before = calls().len();
+
+    server.run(&phases, "apply", true).ok();
+    let on = server.state()["apps"]["alpha"]["private"].clone();
+    server.set_live(true);
+    server.run(&phases, "apply", false).ok();
+
+    assert_eq!(on, json!([{"name": "hearth", "port": 18002}]));
+    assert_eq!(server.state()["apps"]["alpha"]["private"], json!([]));
+    assert_eq!(
+        calls()[before..],
+        [
+            "tailscale serve --service=svc:hearth --https=443 http://127.0.0.1:18002",
+            "tailscale serve drain svc:hearth",
+            "tailscale serve clear svc:hearth",
+        ]
     );
 }
 

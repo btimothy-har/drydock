@@ -33,7 +33,7 @@ use crate::op::server::login_key_title;
 use crate::remote::{Planned, Remote};
 use crate::server_request::request_of;
 use crate::tailscale_pin::TailscalePin;
-use crate::tofu::address::{describe, first_address, outside};
+use crate::tofu::address::{MENDS_AN_ADDRESS, describe, first_address, outside};
 use crate::tofu::{Mode, SERVER_OWN, Tofu};
 use crate::workdir::Lock;
 
@@ -334,7 +334,7 @@ impl<'a> Engine<'a> {
                 noted(
                     row(Account::Vultr, Verb::ByHand, format!("address: {addr}")),
                     format!(
-                        "{addr}, an app's address, differs from the recipe: server update leaves it; run the add or the remove of the app it belongs to again"
+                        "{addr}, an app's address, differs from the recipe: server update leaves it; {MENDS_AN_ADDRESS}"
                     ),
                 )
             });
@@ -350,7 +350,7 @@ impl<'a> Engine<'a> {
         }
         notes.extend(address.map(|addr| {
             format!(
-                "{addr}, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
+                "{addr}, an app's address, differs too: server update leaves it; {MENDS_AN_ADDRESS}"
             )
         }));
         let mut change = row(Account::Vultr, Verb::Change, target);

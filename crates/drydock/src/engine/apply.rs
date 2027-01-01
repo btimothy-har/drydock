@@ -57,7 +57,9 @@ impl Engine<'_> {
             emit(event);
         }
         // A failed read is no token: the run then says there is none.
-        if applied.is_ok() && matches!(action, Action::AddApp { .. }) && any_public(&p.record.apps)
+        if applied.is_ok()
+            && matches!(action, Action::AddApp { .. } | Action::SwitchApp { .. })
+            && any_public(&p.record.apps)
         {
             p.run_token = tofu.run_token().ok().flatten();
         }

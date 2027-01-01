@@ -1,5 +1,6 @@
 //! What the app page's workers send the screen, over the app rig's stand-ins, and the page in the
-//! program itself, given a long token through a pseudo-terminal as a terminal pastes it.
+//! program itself in a pseudo-terminal: given a long token as a terminal pastes it, and with the
+//! app's addresses changed.
 
 mod app_rig;
 mod common;
@@ -18,6 +19,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use app_rig::switching::{PRIVATE, PUBLIC, web_at, web_is};
 use app_rig::{Apps, app};
 use common::runner_of;
 use drydock::cloudflare;
@@ -305,6 +307,12 @@ impl Terminal {
         }
     }
 
+    // Waits for what the program draws next.
+    fn hear(&mut self) {
+        let bytes = self.output.recv_timeout(Duration::from_secs(30));
+        self.said.extend(bytes.expect("the program draws on"));
+    }
+
     // The rows drawn: a cursor moved by `ESC [ row ; column H`, and text. Colours and modes
     // change no text.
     fn rows(&self) -> Vec<String> {
@@ -416,5 +424,51 @@ fn a_long_paste_on_the_cloudflare_page_is_kept_whole() {
         let held = cloudflare::read(&apps.world.op_client()).unwrap().unwrap();
         let kept = revealed(&apps, &held);
         assert!(kept == token, "{} of {length} characters", kept.len());
+    }
+}
+
+// The program itself: `web` goes public with the keys of its page, and private again.
+#[test]
+fn an_app_is_switched_to_public_and_back_on_its_page() {
+    let apps = web_is(PRIVATE, false);
+    let mut terminal = Terminal::start(&apps);
+    terminal.wait_for("web");
+    terminal.type_in("\u{1b}[B");
+    terminal.wait_for(">  └ web");
+    terminal.type_in("\r");
+    terminal.wait_for("a addresses");
+    for (to, said) in [
+        (PUBLIC, "Anyone on the Internet can reach web at"),
+        (PRIVATE, "web.example.test stops working."),
+    ] {
+        terminal.type_in("a");
+        terminal.wait_for("The addresses of web on orchard:");
+        terminal.type_in(" \t");
+        terminal.wait_for("> Public");
+        if to == PUBLIC {
+            terminal.wait_for("[ ]  off");
+            while terminal
+                .rows()
+                .iter()
+                .any(|row| row.contains("asking Cloudflare"))
+            {
+                terminal.hear();
+            }
+        }
+        terminal.type_in(" ");
+        terminal.wait_for(if to == PUBLIC {
+            "[x]  web.example.test"
+        } else {
+            "[x]  web.example-tailnet"
+        });
+        terminal.type_in("\r");
+        terminal.wait_for(said);
+        terminal.type_in("y");
+        terminal.wait_for("Done");
+        terminal.wait_for("Enter or q back");
+        terminal.type_in("\r");
+        terminal.wait_for("private address");
+        assert_eq!(apps.web(), web_at(to));
+        apps.is_settled(to, "on the page");
     }
 }

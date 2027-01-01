@@ -1,5 +1,5 @@
-//! `drydock app add`, `remove` and `secrets`: the words they take. The plan, the question and
-//! the run are `server::drive`'s, as for `drydock server new`.
+//! `drydock app add`, `address`, `remove` and `secrets`: the words they take. The plan, the
+//! question and the run are `server::drive`'s, as for `drydock server new`.
 
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};
@@ -8,7 +8,7 @@ use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName};
 use super::server::Request;
 use crate::engine::Action;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
 
 const OPTIONS: Spec = Spec {
     flags: &["dry-run", "yes", "json", "purge", "private"],
@@ -28,6 +28,10 @@ pub fn parse(args: &[String]) -> Result<Request> {
     let purge = parsed.flags.contains("purge");
     let names_no_address = !parsed.flags.contains("private")
         && ["port", "public"].iter().all(|name| option(name).is_none());
+    let private = parsed.flags.contains("private");
+    let public = option("public")
+        .map(|domain| Hostname::try_from(format!("{app}.{domain}")).map_err(Error::usage))
+        .transpose()?;
     let action = match command.as_str() {
         "add" if !purge => Action::AddApp {
             server,
@@ -39,15 +43,18 @@ pub fn parse(args: &[String]) -> Result<Request> {
                     Port::try_from(number).map_err(Error::usage)
                 })
                 .transpose()?,
-            private: parsed
-                .flags
-                .contains("private")
+            private: private
                 .then(|| ServiceName::try_from(app.as_str().to_owned()).map_err(Error::usage))
                 .transpose()?,
-            public: option("public")
-                .map(|domain| Hostname::try_from(format!("{app}.{domain}")).map_err(Error::usage))
-                .transpose()?,
+            public,
             app,
+        },
+        // The addresses it names are those the app then has: none is no address at all.
+        "address" if !purge && option("port").is_none() && !names_no_address => Action::SwitchApp {
+            server,
+            app,
+            private,
+            public,
         },
         "remove" if names_no_address => Action::RemoveApp { server, app, purge },
         "secrets" if names_no_address && !purge => Action::Secrets { server, app },

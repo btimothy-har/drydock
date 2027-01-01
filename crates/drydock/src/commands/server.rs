@@ -113,6 +113,7 @@ impl Order for Action {
             | Action::Update { .. }
             | Action::Restart { .. }
             | Action::AddApp { .. }
+            | Action::SwitchApp { .. }
             | Action::RemoveApp { .. }
             | Action::Toolchain { .. }
             | Action::Secrets { .. } => Yes::Asked,

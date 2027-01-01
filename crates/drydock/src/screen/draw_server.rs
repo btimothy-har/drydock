@@ -1,8 +1,9 @@
 //! What the new-server, add-app and volume forms and the pick list look like.
 
+use super::addresses::LABEL_WIDTH;
 use super::draw::{VALUE_WIDTH, chars, clipped, right_aligned, rule};
 use super::draw_plan_run::indented;
-use super::new_app::{self, LABEL_WIDTH, NewApp};
+use super::new_app::{self, NewApp};
 use super::new_server::{LABELS, NewServer, PROFILES, STORAGE};
 use super::pick::Pick;
 use super::volume_form::{KIND, SIZE, Shape, VolumeForm};
@@ -71,7 +72,7 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
         .error
         .as_deref()
         .into_iter()
-        .chain(form.why_no_domains())
+        .chain(form.addresses.why_no_domains())
     {
         rows.push(String::new());
         rows.extend(indented(text));

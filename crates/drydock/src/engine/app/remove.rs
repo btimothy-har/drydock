@@ -71,15 +71,24 @@ impl Engine<'_> {
         built: &Built,
         c: &mut Course,
     ) -> bool {
-        if let Some(at) = built.connector {
+        self.stop_the_connector_first(remote, built, c)
+            && (built.apply.is_empty()
+                || (self.apply_address(held, tofu, action, built, c) && c.asked()))
+    }
+
+    // The connector's stop, when the plan has it. Whether the run goes on.
+    pub(super) fn stop_the_connector_first(
+        &self,
+        remote: &Remote,
+        built: &Built,
+        c: &mut Course,
+    ) -> bool {
+        built.connector.is_none_or(|at| {
             c.step(at, || {
                 remote.stop_tunnel_held(self.connector_window).map(drop)
             });
-            if !c.asked() {
-                return false;
-            }
-        }
-        built.apply.is_empty() || (self.apply_address(held, tofu, action, built, c) && c.asked())
+            c.asked()
+        })
     }
 
     // The server, then (purging) the purge, the entry out of the record, and (purging) the key

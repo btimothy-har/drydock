@@ -9,6 +9,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
+use app_rig::switching::{BOTH, PRIVATE, PUBLIC, WEB, switch, switch_web, web_at};
 use app_rig::{
     Apps, RECORD_LANTERN, SERVICE_TALLY, add, app, held_app, lantern, public_app, remove_app,
     remove_tally, tally,
@@ -172,7 +173,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 apps.world.set("plan-summary", &plans(made, "create"));
             },
             remove_tally(false),
-            "OpenTofu's plan for orchard also creates svc:sibling, which removing an app does not do: nothing was done; run the add or the remove of the app it belongs to again, then remove this one",
+            "OpenTofu's plan for orchard also creates svc:sibling, which removing an app does not do: nothing was done; if a change of its app's addresses was cut off, run that change again, else the app's add or remove; then remove this one",
         ),
         (
             "a remove whose plan would replace the Service of an app that stays",
@@ -183,7 +184,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 apps.world.set("plan-summary", &plans(made, "replace"));
             },
             remove_tally(false),
-            "OpenTofu's plan for orchard also creates svc:sibling, which removing an app does not do: nothing was done; run the add or the remove of the app it belongs to again, then remove this one",
+            "OpenTofu's plan for orchard also creates svc:sibling, which removing an app does not do: nothing was done; if a change of its app's addresses was cut off, run that change again, else the app's add or remove; then remove this one",
         ),
         (
             "a private name another server's app holds",
@@ -242,6 +243,83 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             |apps| lantern_lookups(apps, Some(NO_ZONE), None),
             lantern(),
             "the token cannot see the domain example.test in Cloudflare: check the token's zone and DNS permissions and its domain list",
+        ),
+        (
+            "a switch to a host another server's app holds",
+            |apps| {
+                holds(apps, "web", web_at(PRIVATE));
+                grove_holds(apps, "blog", public_app(WEB, false));
+            },
+            switch_web(PUBLIC),
+            "the host web.example.test is already used by app blog on grove: choose another app name or another domain",
+        ),
+        (
+            "a switch to a private name another server's app holds",
+            |apps| {
+                holds(apps, "web", web_at(PUBLIC));
+                grove_holds(apps, "wiki", held_app(18080, Some("web"), false));
+            },
+            switch_web(PRIVATE),
+            "the private name web is already used by app wiki on grove: choose another app name",
+        ),
+        (
+            "a switch to a private name a Service of the tailnet holds",
+            |apps| {
+                holds(apps, "web", web_at(PUBLIC));
+                apps.world.put_cloudflare_item();
+                let made = r#"tailscale_service.private["web"]"#;
+                apps.world.set("plan-summary", &plans(made, "create"));
+                let held = r#"{"vipServices":[{"name":"svc:web"}]}"#;
+                apps.world.set("curl-out.services", held);
+            },
+            switch_web(PRIVATE),
+            "a Service named web already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it",
+        ),
+        (
+            "a switch to a host a DNS record holds",
+            |apps| {
+                holds(apps, "web", web_at(PRIVATE));
+                lantern_lookups(apps, Some(ZONE), None);
+                let made = r#"cloudflare_dns_record.public["web.example.test"]"#;
+                apps.world.set("plan-summary", &plans(made, "create"));
+                apps.world.set("curl-out.record-web.example.test", RECORD);
+            },
+            switch_web(PUBLIC),
+            "a DNS record for web.example.test already exists in Cloudflare and is not one this server made: choose another app name or another domain, or delete that record in the Cloudflare dashboard if nothing uses it",
+        ),
+        (
+            "a switch whose plan also changes the machine",
+            |apps| {
+                holds(apps, "web", web_at(BOTH));
+                apps.world.put_cloudflare_item();
+                apps.world.set("plan-summary", REPLACE_MACHINE);
+            },
+            switch_web(PRIVATE),
+            "OpenTofu's plan for orchard also changes vultr_instance.server, which an app does not touch: nothing was done; drydock server update orchard shows that change and, when it is in place, makes it",
+        ),
+        (
+            "a switch to public and no Cloudflare item",
+            |apps| holds(apps, "web", web_at(PRIVATE)),
+            switch_web(PUBLIC),
+            "Cloudflare is not set up: there is no item \"cloudflare\" in vault \"drydock\". Set it up on the drydock screen, in a terminal (Enter on the Cloudflare row); nothing was asked or written.",
+        ),
+        (
+            "a switch that leaves no address",
+            |apps| holds(apps, "web", web_at(PRIVATE)),
+            switch_web((false, None)),
+            "web needs an address: leave private or public on, or remove the app",
+        ),
+        (
+            "a switch of an app whose add has not ended",
+            |apps| holds(apps, "tally", held_app(18080, Some("tally"), false)),
+            switch("tally", BOTH),
+            "tally cannot change its addresses yet: its add has not ended: run it again first, drydock app add orchard tally --port 18080 --private",
+        ),
+        (
+            "a switch of an app the server does not have",
+            |_| (),
+            switch_web(PRIVATE),
+            "web is not on orchard",
         ),
         (
             "a plan that moves an object",
