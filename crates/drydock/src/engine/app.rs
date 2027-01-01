@@ -146,21 +146,46 @@ fn not_there(server: &ServerName, app: &AppName) -> Error {
     Error::failure(format!("{app} is not on {server}"))
 }
 
+// The addresses of `app` as the commands take them, each after a space.
+fn address_flags(job: &Job, app: &App) -> String {
+    let mut flags = String::new();
+    if app.private.is_some() {
+        flags.push_str(" --private");
+    }
+    if let Some(host) = &app.public {
+        let domain = host.as_str().strip_prefix(&format!("{}.", job.app));
+        flags.push_str(&format!(" --public {}", domain.unwrap_or(host.as_str())));
+    }
+    flags
+}
+
+// What to run for an app whose add was cut before it had a login key: nothing else goes on first.
+fn finish_the_add(job: &Job, entry: &App) -> String {
+    format!(
+        "its add has not ended: run it again first, drydock app add {} {} --port {}{}",
+        job.server,
+        job.app,
+        entry.port,
+        address_flags(job, entry)
+    )
+}
+
 // Why an add of an app the record holds with another port or other addresses is refused, and what
 // makes it so.
 fn held_otherwise(job: &Job, entry: &App, wanted: &App) -> Error {
-    let way = if entry.port == wanted.port {
-        let mut command = format!("drydock app address {} {}", job.server, job.app);
-        if wanted.private.is_some() {
-            command.push_str(" --private");
-        }
-        if let Some(host) = &wanted.public {
-            let domain = host.as_str().strip_prefix(&format!("{}.", job.app));
-            command.push_str(&format!(" --public {}", domain.unwrap_or(host.as_str())));
-        }
-        format!("to change its addresses, run {command}, or press a on its page")
-    } else {
+    let way = if entry.port != wanted.port {
         "its port changes only when you remove it first".to_owned()
+    } else if entry.login_key.is_none() {
+        finish_the_add(job, entry)
+    } else {
+        let flags = match address_flags(job, wanted) {
+            none if none.is_empty() => " with --private, --public <domain> or both".to_owned(),
+            flags => flags,
+        };
+        format!(
+            "to change its addresses, press a on its page, or run drydock app address {} {}{flags}",
+            job.server, job.app
+        )
     };
     Error::failure(format!(
         "{} already exists on {} ({}): {way}",
@@ -234,8 +259,9 @@ impl<'a> Engine<'a> {
                 }
                 if wanted.login_key.is_none() {
                     return Err(Error::failure(format!(
-                        "the add of {} to {} has not ended: run it again first",
-                        job.app, job.server
+                        "{} cannot change its addresses yet: {}",
+                        job.app,
+                        finish_the_add(job, &record.apps[job.app])
                     )));
                 }
             }

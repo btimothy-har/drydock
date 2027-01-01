@@ -313,7 +313,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
             "a switch of an app whose add has not ended",
             |apps| holds(apps, "tally", held_app(18080, Some("tally"), false)),
             switch("tally", BOTH),
-            "the add of tally to orchard has not ended: run it again first",
+            "tally cannot change its addresses yet: its add has not ended: run it again first, drydock app add orchard tally --port 18080 --private",
         ),
         (
             "a switch of an app the server does not have",
