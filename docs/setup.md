@@ -1,5 +1,7 @@
 # Get started
 
+drydock makes servers for you at Vultr and runs your own apps on them, from your Mac. Everything is private to your Tailscale network, unless you make an app public.
+
 Do these once, in this order:
 
 1. [Install drydock](setup/install.md#install) and [OpenTofu](setup/install.md#opentofu).

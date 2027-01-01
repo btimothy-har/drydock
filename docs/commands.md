@@ -254,13 +254,3 @@ drydock help [<command>]
 `--help` or `-h` anywhere in a command does the same, and then nothing is started.
 
 <!-- end of commands -->
-
-## More on two of them
-
-### Deploying from GitHub Actions
-
-See [deploying from GitHub Actions](apps/log-in-and-deploy.md#deploying-from-github-actions).
-
-### Moving a server's data to another volume
-
-See [move a server to another volume](storage/move.md).

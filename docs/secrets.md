@@ -30,11 +30,3 @@ If it doesn't come back, clean up:
 ## The daily limits
 
 The server reads an app's secrets at most 12 times in 24 hours, and 1Password has [limits of its own](https://www.1password.dev/service-accounts/rate-limits) for all apps together. When one is reached, the app keeps the secrets it has, and a change has to wait.
-
-## A container
-
-See [run an app](apps/run.md#a-container).
-
-## How long the app has to end
-
-See [how long the app has to end](apps.md#how-long-the-app-has-to-end).
