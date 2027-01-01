@@ -69,19 +69,30 @@ With `KillMode=process` the unit is done when `ExecStop=` is. Without the line, 
 
 ## A compose file
 
-One user unit runs the whole compose file. This app `web` has two services, in `~/web/compose.yaml`:
+One user unit runs the whole compose file. This app `web` runs three containers, from `~/web/compose.yaml`. People open two of them: `web` at the app's own address, and `admin` at that of its [service](addresses.md#services-of-an-app) `admin`.
 
 ```yaml
 services:
   web:
     image: ghcr.io/example/web
     restart: on-failure
+    ports:
+      - "127.0.0.1:18080:8080"
+  admin:
+    image: ghcr.io/example/admin
+    restart: on-failure
+    ports:
+      - "127.0.0.1:18081:8080"
   db:
     image: ghcr.io/example/db
     restart: on-failure
     volumes:
       - /data/web/db:/var/lib/db
 ```
+
+**Ports.** In `127.0.0.1:18081:8080`, 18081 is the port drydock gave the address, and 8080 the one the program listens on in its container. Both addresses' ports are on the app's page on the screen: press `a`. Keep the `127.0.0.1`: without it the port is open on all of the server's networks. A container that only the others use, like `db`, needs no port and no address.
+
+What a compose file calls a service is one container. In drydock, a service is a further address of the app. They need not have the same name.
 
 The unit is `~/.config/systemd/user/web.service`:
 
@@ -108,11 +119,11 @@ WantedBy=default.target
 
 Make the folder of each volume first, here with `mkdir -p /data/web/db`. `/data/web` is there on a server with a [volume](../storage/volumes.md); without one, use a folder in the app's home. Then enable and start the unit, as [above](#the-units).
 
-**Secrets.** The unit has podman read the file, so **every service gets every secret**, as it is in 1Password. Don't name `secrets.env` under `env_file:` in the compose file, and don't put a secret into `environment:` as `${NAME}`: podman-compose changes some values as it reads them (it expands `${HOME}`, takes quotes off and cuts at ` #`), and passes them on podman's command line, which other accounts of the server can read. After a [change of a secret](../secrets/change.md), `systemctl --user restart web` makes the containers again with the new values.
+**Secrets.** The unit has podman read the file, so **every container gets every secret**, as it is in 1Password. Don't name `secrets.env` under `env_file:` in the compose file, and don't put a secret into `environment:` as `${NAME}`: podman-compose changes some values as it reads them (it expands `${HOME}`, takes quotes off and cuts at ` #`), and passes them on podman's command line, which other accounts of the server can read. After a [change of a secret](../secrets/change.md), `systemctl --user restart web` makes the containers again with the new values.
 
-**Time to end.** The three `120` give every service two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [5 minutes](../apps.md#how-long-the-app-has-to-end). `KillMode=process` is there for the same reason as with [one container](#a-container).
+**Time to end.** The three `120` give every container two minutes: `--stop-timeout` when drydock stops the app's account, and each `--timeout` when the unit stops or makes the containers again. Without them it is 10 seconds. `TimeoutStopSec=` is a bit longer. All of them go up to [5 minutes](../apps.md#how-long-the-app-has-to-end). `KillMode=process` is there for the same reason as with [one container](#a-container).
 
-**A container that ends with an error** is started again because its service says `restart: on-failure`. Without that line it stays down, and the unit still shows `active`: it only starts and stops the containers, and doesn't watch them.
+**A container that ends with an error** is started again because the compose file says `restart: on-failure` for it. Without that line it stays down, and the unit still shows `active`: it only starts and stops the containers, and doesn't watch them.
 
 ## After a restart of the server
 

@@ -96,7 +96,7 @@ fn one_plan_and_one_run_bring_the_whole_server_up_to_date() {
     assert_eq!(
         rows(&went.plan),
         [
-            server(Verb::Change, "drydock's setup (service: security updates)"),
+            server(Verb::Change, "drydock's setup (unit: security updates)"),
             server(Verb::Change, "packages: 2 to update"),
             server(Verb::Change, "tailscale: 1.900.1 → 1.900.2"),
             server(Verb::Record, "lists: ~/.config/drydock/toolchain.json"),

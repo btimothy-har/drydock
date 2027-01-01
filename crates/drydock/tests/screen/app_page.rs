@@ -55,6 +55,7 @@ fn home_with(environment: Option<&str>, token_for: Option<&str>) -> Home {
         private: Some("web.example-tailnet.ts.net".to_owned()),
         public: None,
         port: Port::try_from(18080).unwrap(),
+        services: Vec::new(),
         environment: environment.map(id),
         token_for: token_for.map(id),
         old_key: false,
@@ -521,7 +522,7 @@ fn a_token_is_drawn_as_dots_and_a_whole_one_is_handed_on_at_enter() {
     let field = |last: &[&str], bar: &str| {
         let dots = format!("  token             {}_", "•".repeat(49));
         let mut rows = vec![
-            "  Paste the token of the service account that reads the secrets of web.",
+            "  Paste the token of the 1Password service account that reads web's secrets.",
             "",
             &dots,
             "                    1200 characters",

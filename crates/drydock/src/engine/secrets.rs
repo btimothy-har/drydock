@@ -303,7 +303,7 @@ impl<'a> Engine<'a> {
 /// What a purge leaves of the app's secrets.
 pub(super) fn left_by_a_purge(app: &AppName) -> String {
     format!(
-        "Kept: the 1Password Environment of {app} and its service account. If nothing else uses them, delete the service account on 1password.com, then the Environment in 1Password"
+        "Kept: the 1Password Environment of {app} and its 1Password service account. If nothing else uses them, delete the service account on 1password.com, then the Environment in 1Password"
     )
 }
 

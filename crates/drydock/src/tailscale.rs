@@ -10,7 +10,7 @@ use crate::vendor::Vendors;
 
 const DEVICE: &str = "https://api.tailscale.com/api/v2/device";
 const SERVICES: &str = "https://api.tailscale.com/api/v2/tailnet/-/services";
-const SERVICES_REFUSED: &str = "Tailscale would not list this tailnet's Services: a private name needs Services and an OAuth client that may read them; a public name alone needs neither";
+const SERVICES_REFUSED: &str = "Tailscale would not list this tailnet's Tailscale Services: a private address needs them and an OAuth client that may read them; a public address alone needs neither";
 const DELETE_REFUSED: &str = "Tailscale refused to remove the machine or did not answer: the client needs the scope \"devices:core\" with write access, and this Mac must be online";
 
 /// A machine as Tailscale lists it: its id (what a removal is asked with) and its full name.

@@ -165,7 +165,7 @@ impl<'a> Engine<'a> {
             for name in services {
                 if client.has_service(name)? {
                     return Err(Error::failure(format!(
-                        "a Service named {name} already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it"
+                        "a Tailscale Service named {name} already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it"
                     )));
                 }
             }

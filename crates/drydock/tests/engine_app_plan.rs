@@ -37,7 +37,7 @@ fn wait_row(undo: Option<&str>) -> Step {
     row(
         Account::Tailscale,
         Verb::Wait,
-        "response from service",
+        "answer from private address: tally",
         undo,
     )
 }

@@ -82,7 +82,7 @@ fn rows_of_the_destroy() -> [Step; 8] {
         step(
             Account::Tailscale,
             Verb::Remove,
-            "service: tally (add 0, change 0, destroy 1)",
+            "private address: tally (add 0, change 0, destroy 1)",
         ),
         step(
             Account::Cloudflare,

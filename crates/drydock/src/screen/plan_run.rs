@@ -137,7 +137,7 @@ impl Kept {
                 Page::New(form)
             }
             Kept::App(mut form) => {
-                form.error = Some(why);
+                form.fields.error = Some(why);
                 Page::NewApp(form)
             }
             Kept::Volume(mut form) => {

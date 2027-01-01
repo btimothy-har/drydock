@@ -34,6 +34,7 @@ fn server(name: &str, apps: &[&str]) -> ServerRow {
                 private: None,
                 public: None,
                 environment: None,
+                services: Vec::new(),
                 token_for: None,
                 old_key: false,
             })

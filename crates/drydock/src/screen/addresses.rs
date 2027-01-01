@@ -3,7 +3,7 @@
 //! share it.
 
 use crossterm::event::KeyCode;
-use drydock_core::types::{AppName, Hostname, Zone};
+use drydock_core::types::{Hostname, Zone};
 
 use crate::cloudflare::ITEM;
 
@@ -22,7 +22,7 @@ pub enum Switch {
 }
 
 pub struct Addresses {
-    /// Whether the app has a Tailscale Service, named after the app.
+    /// Whether there is a private address.
     pub private: bool,
     tailnet: Option<Hostname>,
     /// What Cloudflare said of the token; none while it is waited for.
@@ -86,11 +86,11 @@ impl Addresses {
         }
     }
 
-    /// The public host they give `app`; none with Public off.
-    pub fn host(&self, app: &AppName) -> Result<Option<Hostname>, String> {
+    /// The public host they give what is called `name`; none with Public off.
+    pub fn host(&self, name: &str) -> Result<Option<Hostname>, String> {
         let domain = self.domains.get(self.domain).filter(|_| self.public);
         domain
-            .map(|domain| Hostname::try_from(format!("{app}.{domain}")))
+            .map(|domain| Hostname::try_from(format!("{name}.{domain}")))
             .transpose()
     }
 

@@ -328,7 +328,7 @@ impl<'a> Engine<'a> {
                 Service::NameUnresolved => (
                     "the name does not resolve yet (usually its host is not approved)",
                     format!(
-                        r#"the name {host} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve {} as the host of Service "{name}" in Tailscale's console, then run the same command again"#,
+                        r#"the name {host} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve {} as the host of the Tailscale Service "{name}" in Tailscale's console, then run the same command again"#,
                         job.server
                     ),
                 ),
@@ -342,7 +342,7 @@ impl<'a> Engine<'a> {
             if seen != Some(seen_now) {
                 seen = Some(seen_now);
                 c.emit(Event::Note {
-                    message: format!(r#"Service "{name}": {seen_now}"#),
+                    message: format!("private address {name}: {seen_now}"),
                 });
             }
             if Instant::now() >= end {
@@ -362,7 +362,7 @@ impl<'a> Engine<'a> {
                 c.emit(Event::StepFailed {
                     step: at,
                     message: format!(
-                        r#"stopped while waiting for Service "{name}": run the same command again to wait for it again"#
+                        "stopped while waiting for private address {name}: run the same command again to wait for it again"
                     ),
                 });
                 c.ending = Ending::Stopped;

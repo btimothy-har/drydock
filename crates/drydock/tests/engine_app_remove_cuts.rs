@@ -396,7 +396,7 @@ fn an_add_of_an_app_after_its_remove_plans_its_service_again() {
     assert_eq!(shown.len(), 5, "{shown:?}");
     assert_eq!(
         shown[1],
-        r#"Tailscale create service: tally (add 1, change 0, destroy 0)"#
+        r#"Tailscale create private address: tally (add 1, change 0, destroy 0)"#
     );
 }
 

@@ -33,8 +33,8 @@ fn the_wait_tells_what_it_sees_as_it_changes_and_ends_when_the_name_answers() {
     assert_eq!(
         notes(&went.events)[1..3],
         [
-            r#"Service "tally": the name does not resolve yet (usually its host is not approved)"#,
-            r#"Service "tally": approved, not answering (port 443)"#
+            "private address tally: the name does not resolve yet (usually its host is not approved)",
+            "private address tally: approved, not answering (port 443)"
         ]
     );
     assert_eq!(apps.service_hosts(), [HOST; 4]);
@@ -43,12 +43,12 @@ fn the_wait_tells_what_it_sees_as_it_changes_and_ends_when_the_name_answers() {
 #[test]
 fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry() {
     let unresolved = format!(
-        r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of Service "tally" in Tailscale's console, then run the same command again"#
+        r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of the Tailscale Service "tally" in Tailscale's console, then run the same command again"#
     );
     let silent = format!(
         "{HOST} resolves but port 443 does not answer: usually the policy has no grant from this Mac to the apps' tag: check the grant line of your policy, then run the same command again"
     );
-    let stopped = r#"stopped while waiting for Service "tally": run the same command again to wait for it again"#;
+    let stopped = "stopped while waiting for private address tally: run the same command again to wait for it again";
     // (case, what the name does, the window, the ask a stop is heard from, the looks at the name,
     // the stops asked, how it ends, the words)
     let rows = [
@@ -112,7 +112,11 @@ fn a_wait_that_ends_or_is_stopped_fails_saying_what_to_do_and_leaves_the_entry()
         let again = apps.add(&tally());
 
         let rerun: Vec<_> = rerun.steps.iter().map(|row| row.target.as_str()).collect();
-        assert_eq!(rerun, ["response from service", "app: tally"], "{case}");
+        assert_eq!(
+            rerun,
+            ["answer from private address: tally", "app: tally"],
+            "{case}"
+        );
         assert_eq!(again.ending(), Ending::Done, "{case}");
         assert_eq!(apps.world.applies(), 1, "{case}");
     }
@@ -158,7 +162,7 @@ fn the_wait_looks_with_one_https_request_to_the_name_and_ends_when_it_completes(
 #[test]
 fn a_look_that_curl_cannot_finish_fails_the_wait_with_the_words_of_what_it_found() {
     let unresolved = format!(
-        r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of Service "tally" in Tailscale's console, then run the same command again"#
+        r#"the name {HOST} does not resolve yet: usually its host is not approved: unless the tailnet's policy approves it automatically, approve orchard as the host of the Tailscale Service "tally" in Tailscale's console, then run the same command again"#
     );
     let silent = format!(
         "{HOST} resolves but port 443 does not answer: usually the policy has no grant from this Mac to the apps' tag: check the grant line of your policy, then run the same command again"

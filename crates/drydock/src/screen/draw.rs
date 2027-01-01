@@ -136,8 +136,15 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         ),
         Page::NewApp(form) => (
             right_aligned(" drydock ─ add app", form.server.as_str()),
-            draw_server::app_form_rows(form),
-            draw_server::app_form_bar(form).to_owned(),
+            {
+                let mut rows = vec![rule()];
+                rows.extend(draw_server::address_form_rows(
+                    &form.fields,
+                    form.name_typed(),
+                ));
+                rows
+            },
+            draw_server::address_form_bar(&form.fields, "review"),
         ),
         Page::Volume(form) => (
             draw_server::volume_form_header(form),
@@ -555,6 +562,14 @@ fn server_table(home: &Home, marked: &Selected) -> Vec<String> {
             let on_app = matches!(marked, Selected::App(owner, this)
                 if owner.as_str() == server.name && this.as_str() == app.name);
             table.push(marked_if(row, on_app));
+            let beside = if branch == '└' { ' ' } else { '│' };
+            for (i, service) in app.services.iter().enumerate() {
+                let last = i + 1 == app.services.len();
+                let branch = if last { '└' } else { '├' };
+                let name = format!(" {beside}  {branch} {}", service.name);
+                let port = service.port.to_string();
+                table.push(table_row(&name, &service.address, &port, ""));
+            }
         }
     }
     table

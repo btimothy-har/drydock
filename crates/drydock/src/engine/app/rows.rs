@@ -125,7 +125,7 @@ pub(in crate::engine) fn target_of(step: &StepName, app: Option<&AppName>) -> St
         ("bundle", _) => ("program", "drydock-server"),
         ("tool", _) => ("command", "drydock-server"),
         ("profile", _) => ("profile", "drydock"),
-        ("units", _) => ("service", "secrets"),
+        ("units", _) => ("unit", "secrets"),
         ("tools", _) => ("tools", "podman"),
         ("sshd", _) => ("ssh", "app logins"),
         ("key", Some(app)) => ("ssh key", app.as_str()),
@@ -136,7 +136,8 @@ pub(in crate::engine) fn target_of(step: &StepName, app: Option<&AppName>) -> St
         ("tunnel-unit", _) => ("tunnel", "unit"),
         ("tunnel-enable", _) => ("tunnel", "enable"),
         ("tunnel-restart", _) => ("tunnel", "restart"),
-        ("security-updates", _) => ("service", "security updates"),
+        ("security-updates", _) => ("unit", "security updates"),
+        ("service", Some(app)) => ("private address", app.as_str()),
         (other, Some(app)) => (other, app.as_str()),
         (other, None) => return other.to_owned(),
     };
@@ -270,10 +271,7 @@ pub(super) fn app_plan(
     for it in (wanted.into_iter().flat_map(App::addresses)).filter(|it| job.names(it.service)) {
         let Some(name) = it.private else { continue };
         waits.push((steps.len(), name.clone()));
-        let target = match it.service {
-            None => "response from service".to_owned(),
-            Some(_) => format!("response from service {name}"),
-        };
+        let target = format!("answer from private address: {name}");
         steps.push(step(Account::Tailscale, Verb::Wait, target));
     }
     // The approval is a footnote of the row that makes the Service: no row of the plan is the

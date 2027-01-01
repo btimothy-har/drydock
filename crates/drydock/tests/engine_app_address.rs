@@ -33,7 +33,7 @@ const LOOM: [(&str, &str); 4] = [
     ),
 ];
 const STALE: &str = "the plan changed since it was shown; nothing was done: open it again";
-const WAIT: &str = "response from service";
+const WAIT: &str = "answer from private address: tally";
 
 fn loom() -> Action {
     add("loom", Some(18100), Some("loom"), Some("loom.example.test"))
@@ -60,7 +60,8 @@ fn rows(app: &str, before: &[&str], after: &[&str]) -> Vec<String> {
 
 #[test]
 fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
-    let service = |name, verb, counts| format!(r#"Tailscale {verb} service: {name} ({counts})"#);
+    let service =
+        |name, verb, counts| format!(r#"Tailscale {verb} private address: {name} ({counts})"#);
     // The approval a created or replaced Service is owed, told under its row.
     let approved =
         |row: String, name| format!(r#"{row} [note: approve {name} in Tailscale if required]"#);
@@ -68,7 +69,7 @@ fn an_add_is_planned_with_the_rows_of_the_addresses_the_apply_makes() {
     let cloudflare = |host, added| {
         format!("Cloudflare create address: {host} (add {added}, change 0, destroy 0)")
     };
-    let wait = "Tailscale wait response from service";
+    let wait = "Tailscale wait answer from private address: tally";
     let loom = loom();
     let loom_found = LOOM.to_vec();
     let cases = [
@@ -346,7 +347,7 @@ fn a_public_add_cut_before_its_server_call_is_finished_with_the_token_it_made() 
 
 #[test]
 fn an_add_cut_at_each_step_is_finished_by_running_it_again() {
-    let service = "service: tally (add 1, change 0, destroy 0)";
+    let service = "private address: tally (add 1, change 0, destroy 0)";
     let done = "prepare, start 0, done 0, start 1, done 1, start 2, done 2, start 3, done 3, start 4, done 4, Done";
     // A knob set before the first run and unset before the second; the first row of the rerun's
     // plan; and the applies of both runs.

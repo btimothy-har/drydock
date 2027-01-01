@@ -3,7 +3,7 @@
 use super::addresses::LABEL_WIDTH;
 use super::draw::{VALUE_WIDTH, chars, clipped, right_aligned, rule};
 use super::draw_plan_run::indented;
-use super::new_app::{self, NewApp};
+use super::new_app::{self, Fields};
 use super::new_server::{LABELS, NewServer, PROFILES, STORAGE};
 use super::pick::Pick;
 use super::volume_form::{KIND, SIZE, Shape, VolumeForm};
@@ -49,12 +49,13 @@ pub fn form_bar(form: &NewServer) -> &'static str {
     }
 }
 
-pub fn app_form_rows(form: &NewApp) -> Vec<String> {
-    let mut rows = vec![rule()];
-    for (i, label) in new_app::LABELS.iter().enumerate() {
+/// The rows of a form for an address that is called `name`.
+pub fn address_form_rows(form: &Fields, name: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    for (i, label) in [form.name_label].iter().chain(&new_app::LABELS).enumerate() {
         let shown = match i {
-            new_app::PRIVATE => form.private_shown(),
-            new_app::PUBLIC => form.public_shown(),
+            new_app::PRIVATE => form.addresses.private_shown(name),
+            new_app::PUBLIC => form.addresses.public_shown(name),
             _ => {
                 let value = &form.values[i];
                 let skip = chars(value).saturating_sub(VALUE_WIDTH);
@@ -81,12 +82,14 @@ pub fn app_form_rows(form: &NewApp) -> Vec<String> {
 }
 
 // Space and the arrows are named only where they do something.
-pub fn app_form_bar(form: &NewApp) -> &'static str {
-    match form.keys_named() {
-        (false, _) => "Tab next field   Enter review   Esc cancel",
-        (true, false) => "Tab next field   Space on/off   Enter review   Esc cancel",
-        (true, true) => "Tab next field   Space on/off   ←/→ domain   Enter review   Esc cancel",
-    }
+/// `enter` is what Enter does.
+pub fn address_form_bar(form: &Fields, enter: &str) -> String {
+    let keys = match form.keys_named() {
+        (false, _) => "",
+        (true, false) => "Space on/off   ",
+        (true, true) => "Space on/off   ←/→ domain   ",
+    };
+    format!("Tab next field   {keys}Enter {enter}   Esc cancel")
 }
 
 pub fn volume_form_header(form: &VolumeForm) -> String {

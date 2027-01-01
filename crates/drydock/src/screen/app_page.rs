@@ -2,19 +2,17 @@
 //! addresses and its secrets, which are set here. Like the server page it is a view over Cloud's
 //! Home, so a plan and a run asked for here come back to it. A token given here is never drawn.
 
-use std::collections::BTreeMap;
-
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
 use drydock_core::paths::{APP_USER_PREFIX, DATA_DIR, SECRETS_DIR};
 use drydock_core::process::Secret;
-use drydock_core::types::{AppName, EnvironmentId, ServerName, Zone};
+use drydock_core::types::{AppName, EnvironmentId, ServerName};
 
-use crate::engine::{Action, At, EnvironmentChoice};
+use crate::engine::{Action, EnvironmentChoice};
 use crate::op::environments::{Environment, environment_name};
 use crate::op::server::login_key_title;
 
-use super::addresses::{Addresses, LABEL_WIDTH, Switch};
+use super::address_form::{AddressForm, Pressed};
 use super::draw::{TEXT_WIDTH, broken, chars, right_aligned, rule, windowed_to};
 use super::draw_plan_run::indented;
 use super::local::row;
@@ -45,15 +43,7 @@ enum Part {
     /// The worker records the Environment that was chosen, and makes it when it is a new one.
     Recording(EnvironmentChoice),
     Token(TokenField),
-    Addresses(AddressForm),
-}
-
-/// The switches of the app's two addresses, set as the app has them at first.
-struct AddressForm {
-    addresses: Addresses,
-    at: Switch,
-    /// Why the last Enter was refused, until the next key.
-    error: Option<String>,
+    Addresses(Box<AddressForm>),
 }
 
 #[derive(Default)]
@@ -186,7 +176,7 @@ impl TokenField {
         // As many dots as the row has room for, and the count under them.
         let count = chars(&self.text);
         let mut rows = indented(&format!(
-            "Paste the token of the service account that reads the secrets of {}.",
+            "Paste the token of the 1Password service account that reads {}'s secrets.",
             page.app
         ));
         rows.push(String::new());
@@ -213,36 +203,6 @@ impl TokenField {
             None => None,
         };
         if let Some(said) = said {
-            rows.push(String::new());
-            rows.extend(indented(said));
-        }
-        rows
-    }
-}
-
-impl AddressForm {
-    fn rows(&self, page: &AppPage) -> Vec<String> {
-        let app = page.app.as_str();
-        let mut rows = indented(&format!("The addresses of {app} on {}:", page.server));
-        rows.push(String::new());
-        for (switch, label, shown) in [
-            (
-                Switch::Private,
-                "Private",
-                self.addresses.private_shown(app),
-            ),
-            (Switch::Public, "Public", self.addresses.public_shown(app)),
-        ] {
-            let mark = if switch == self.at { ">" } else { " " };
-            rows.push(format!("{mark} {label:<LABEL_WIDTH$}{shown}"));
-        }
-        rows.push(String::new());
-        rows.extend(indented("Private is for the devices your tailnet's policy lets in. Public is for anyone on the Internet: drydock puts no login in front of it."));
-        rows.push(String::new());
-        rows.extend(indented(&format!(
-            "{app} keeps running, with its port, data, login key and secrets."
-        )));
-        for said in (self.error.as_deref().into_iter()).chain(self.addresses.why_no_domains()) {
             rows.push(String::new());
             rows.extend(indented(said));
         }
@@ -456,7 +416,7 @@ impl Screen {
             }
             Part::Recording(_) => return Step::Stay,
             Part::Token(_) => return self.token_key(code, letter),
-            Part::Addresses(_) => return self.addresses_key(code),
+            Part::Addresses(_) => return self.addresses_key(code, letter),
         }
         // Whether the bar names each of these keys where the secrets stand.
         let (set_up, load, token, other, remove) = match stand(row) {
@@ -602,16 +562,9 @@ impl Screen {
         let Some((page, row)) = self.opened_app.as_ref().zip(self.app_row()) else {
             return Step::Stay;
         };
-        let domain = (row.public.as_ref())
-            .and_then(|host| host.strip_prefix(&format!("{}.", page.app)))
-            .and_then(|domain| Zone::try_from(domain.to_owned()).ok());
-        let tailnet = self.home.tailnet.clone();
-        let form = AddressForm {
-            addresses: Addresses::held(row.private.is_some(), domain, tailnet),
-            at: Switch::Private,
-            error: None,
-        };
-        self.app_part(Part::Addresses(form));
+        let (server, app) = (page.server.clone(), page.app.clone());
+        let form = AddressForm::new(server, app, row, self.home.tailnet.clone());
+        self.app_part(Part::Addresses(Box::new(form)));
         Step::ReadCloudflare { fresh: false }
     }
 
@@ -620,53 +573,31 @@ impl Screen {
         if let Some(page) = &mut self.opened_app
             && let Part::Addresses(form) = &mut page.part
         {
-            form.addresses.hears(answer.clone());
+            form.hears(answer);
         }
     }
 
-    fn addresses_key(&mut self, code: KeyCode) -> Step {
+    fn addresses_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
         let Some(page) = &mut self.opened_app else {
             return Step::Stay;
         };
         let Part::Addresses(form) = &mut page.part else {
             return Step::Stay;
         };
-        form.error = None;
-        match code {
-            KeyCode::Esc => self.app_part(Part::Seen),
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
-                form.at = match form.at {
-                    Switch::Private => Switch::Public,
-                    Switch::Public => Switch::Private,
-                };
+        match form.key(code, letter, &self.home) {
+            Pressed::Stay => Step::Stay,
+            Pressed::Back => {
+                self.app_part(Part::Seen);
+                Step::Stay
             }
-            KeyCode::Enter if form.addresses.none() => {
-                form.error = Some(format!(
-                    "{0} needs an address: turn Private or Public on. To take {0} off {1}, go back and press x.",
-                    page.app, page.server
-                ));
+            Pressed::Review(action) => {
+                let asked = Asked::Server(action);
+                self.app_part(Part::Seen);
+                let step = asked.plan_step();
+                self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
+                step
             }
-            KeyCode::Enter => match form.addresses.host(&page.app) {
-                Ok(public) => {
-                    let asked = Asked::Server(Action::SwitchApp {
-                        server: page.server.clone(),
-                        app: page.app.clone(),
-                        own: Some(At {
-                            private: form.addresses.private,
-                            public,
-                        }),
-                        services: BTreeMap::new(),
-                    });
-                    self.app_part(Part::Seen);
-                    let step = asked.plan_step();
-                    self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
-                    return step;
-                }
-                Err(why) => form.error = Some(why),
-            },
-            code => form.addresses.key(form.at, code),
         }
-        Step::Stay
     }
 
     /// What the page's worker is at, when it is: a quit then waits for it.
@@ -705,11 +636,7 @@ impl Screen {
             (Part::Choosing { .. }, _) => "Up/Down choose   Enter use it   Esc back",
             (Part::Token(field), _) if !field.keeping => "Enter continue   Esc back",
             (Part::Recording(_) | Part::Token(_), _) => "Ctrl-c quit",
-            (Part::Addresses(form), _) => match form.addresses.keys_named(form.at) {
-                (false, _) => "Tab next   Enter review   Esc back",
-                (true, false) => "Tab next   Space on/off   Enter review   Esc back",
-                (true, true) => "Tab next   Space on/off   ←/→ domain   Enter review   Esc back",
-            },
+            (Part::Addresses(form), _) => return Some((header, rows, form.bar())),
         };
         Some((header, rows, bar.to_owned()))
     }
@@ -738,7 +665,7 @@ impl Screen {
                 rows
             }
             Part::Token(field) => field.rows(page, &self.home.vault),
-            Part::Addresses(form) => form.rows(page),
+            Part::Addresses(form) => form.rows(),
         }
     }
 
@@ -755,6 +682,13 @@ impl Screen {
         rows.extend(row("private address", &or_none(&app.private)));
         rows.extend(row("public address", &or_none(&app.public)));
         rows.extend(row("port", &app.port.to_string()));
+        for service in &app.services {
+            let what = format!("{}, port {}", service.name, service.port);
+            rows.extend(row("service", &what));
+            for address in [&service.private, &service.public].into_iter().flatten() {
+                rows.extend(row("", address));
+            }
+        }
         rows.extend(row(
             "login",
             &format!("ssh {APP_USER_PREFIX}{name}@{server}"),
