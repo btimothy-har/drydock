@@ -149,6 +149,15 @@ fn key(addr: &str) -> Option<&str> {
     rest.strip_suffix("\"]")
 }
 
+/// Where the description has the DNS record of a public host.
+pub fn record_addr(host: &Hostname) -> String {
+    format!("{RECORD}.public[\"{host}\"]")
+}
+
+/// What a person does about an address that is not as the record has it. The change comes first:
+/// after a cut one the record still names what it turned off, and an add would make that again.
+pub const MENDS_AN_ADDRESS: &str = "if a change of its app's addresses was cut off, run that change again, else the app's add or remove";
+
 /// An address object in a person's words.
 pub fn describe(addr: &str) -> String {
     if addr.is_empty() {
@@ -206,6 +215,11 @@ fn created<'a>(plan: &'a Summary, kind: &str) -> Vec<&'a str> {
         .filter(|r| r.kind() == kind && r.action == Action::Create)
         .filter_map(Resource::key)
         .collect()
+}
+
+/// Whether the plan makes this object for the tunnel itself: the tunnel, or its route.
+pub fn makes_the_tunnel(resource: &Resource) -> bool {
+    [TUNNEL, ROUTE].contains(&resource.kind()) && resource.action == Action::Create
 }
 
 /// The private names of the Services the plan creates.

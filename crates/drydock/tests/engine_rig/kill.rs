@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use drydock::engine::Engine;
+use drydock::engine::event::Ending;
+use drydock::engine::{Action, Engine};
 use drydock::model::Settings;
 use drydock::op::OpClient;
 use drydock::store::{OnePasswordStore, Snapshot, Store, VolumeWrite, Want, Write};
@@ -183,7 +184,7 @@ impl World {
             self.fake.script(
                 program,
                 &format!(
-                    "#!/bin/sh\nd=${{0%/*}}; case \"$*\" in *'item edit'*|*'item create'*|*'item delete'*|apply*|*'drydock-server apply'*|*'move start'*|*/detach*) ;; *) exec \"$d/{program}-whole\" \"$@\" ;; esac\necho {program} >>\"$d/killed-calls\"\n[ $(grep -c '' \"$d/killed-calls\") -eq {n} ] && {{ kill -9 $PPID; exit 1; }}\nexec \"$d/{program}-whole\" \"$@\"\n"
+                    "#!/bin/sh\nd=${{0%/*}}; case \"$*\" in *'item edit'*|*'item create'*|*'item delete'*|apply*|*'drydock-server apply'*|*stop-tunnel*|*'move start'*|*/detach*) ;; *) exec \"$d/{program}-whole\" \"$@\" ;; esac\necho {program} >>\"$d/killed-calls\"\n[ $(grep -c '' \"$d/killed-calls\") -eq {n} ] && {{ kill -9 $PPID; exit 1; }}\nexec \"$d/{program}-whole\" \"$@\"\n"
                 ),
             );
         }
@@ -203,6 +204,22 @@ impl World {
             .unwrap();
         }
         !status.success()
+    }
+
+    /// The run of `action` that `kill_a_volume_run_at_its_change` starts in its place, for a test
+    /// that gives it words of its own.
+    pub fn run_app_for_the_test_that_kills_it(action: impl FnOnce(&str) -> Action) {
+        let (dir, runner, store) = killed_world();
+        let workdir = Workdir::new(dir.join("work"));
+        let item = operator_item("vault-a");
+        let op = runner_of(&[("DRYDOCK_OP", &dir.join("op"))]);
+        let op = OpClient::new(op, NO_WAIT, |_| None);
+        store.load(&Want::default()).unwrap();
+        let engine = Engine::new(&runner, &store, &workdir, &item).with_op(&op);
+        let action = action(&std::env::var(VOLUME_ACTION).unwrap());
+        let plan = engine.plan(&action).unwrap();
+        let ending = engine.run(&action, &plan, &mut |_| (), &|| false).unwrap();
+        assert_eq!(ending, Ending::Done);
     }
 
     /// The run `kill_a_run_in_its_state_write` starts, in the world it names. It does not return

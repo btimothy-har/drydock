@@ -86,7 +86,7 @@ The plan names each package with its version now and its next one, and shows a p
 - a package that keeps Ubuntu's packages from being updated. The row names it and says what to do. If what it depends on can't be installed, Ubuntu's own daily security updates install nothing either
 - a toolchain that can't be planned, for example because the server's lists can't be read. The row says why
 - the server itself, when it doesn't answer and something differs at Vultr: only that is changed. When nothing differs there, the command stops
-- an app's address that differs. Run the app's add or remove again
+- an app's address that differs. If a change of the app's addresses was cut off, run that change again: an add would turn on again what it turned off. Else run the app's add or remove again
 
 A server never restarts for Ubuntu's packages or Tailscale. If one is needed, the run says so at its end: see [server restart](#server-restart). When a machine setting at Vultr changes, Vultr may restart the machine, and the plan says so.
 
@@ -199,7 +199,7 @@ It removes the app's Service, Cloudflare route and DNS record, and the tunnel if
 
 `--purge` deletes the account, the home, the login key and the kept token too. It leaves the app's 1Password Environment and service account, and its plan says so: [how to delete them](secrets.md#when-an-app-or-a-server-goes). On a server with a volume, it also deletes `/data/<app>` and everything in it. A plain remove keeps `/data/<app>`. The delete only goes ahead if `/data` is mounted from that volume's disk. If it isn't, the purge fails, says so, and you fix that and run the purge again.
 
-It stops without changing anything if OpenTofu's plan would also change the machine (`drydock server update <server>` shows that change), if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (run the add or the remove for that app again first).
+It stops without changing anything if OpenTofu's plan would also change the machine (`drydock server update <server>` shows that change), if the app is public and Cloudflare isn't set up, doesn't answer or refuses the token, or if the plan would make an address for an app that stays (if a change of that app's addresses was cut off, run that change again first, else its add or remove).
 
 ## app secrets
 

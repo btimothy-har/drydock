@@ -1,5 +1,5 @@
-//! `AddApp` and `RemoveApp`. An add plans the app's entry in the server's record, its login key
-//! pair, the addresses OpenTofu makes for it (the approval of a Service is a footnote of its
+//! `AddApp`, `SwitchApp` and `RemoveApp`. An add plans the app's entry in the server's record, its
+//! login key pair, the addresses OpenTofu makes for it (the approval of a Service is a footnote of its
 //! row), what the server's program says it would change and, for a private name, the wait for its
 //! Service; a remove plans the connector's stop and the addresses OpenTofu takes down, the
 //! server's part and, with `purge`, the app's home, its folder on the volume and its key item.
@@ -8,7 +8,8 @@
 //! the key item (made once, read on every rerun), then the entry with the key, then the addresses
 //! (one OpenTofu apply, its state stored), then asks the server, then waits for the Service; a
 //! remove stops the connector (the last public app's), takes the addresses down (one apply, its
-//! state stored), asks the server, purges, takes the entry out, then deletes the key item. Both
+//! state stored), asks the server, purges, takes the entry out, then deletes the key item. A
+//! switch gives an app that stays other addresses, in the order `switch.rs` keeps. All three
 //! change the record's `apps`, the server and the app's own addresses, never the machine: OpenTofu
 //! runs over the apps' addresses only, and a plan that reaches the machine is refused.
 
@@ -17,13 +18,14 @@ mod key;
 mod remove;
 pub(super) mod rows;
 pub(super) mod run;
+mod switch;
 
 use std::collections::BTreeSet;
 
 use drydock_core::error::{Error, Result};
 use drydock_core::paths::{PORT_MAX, PORT_MIN};
 use drydock_core::request::{Outcome, WireToken};
-use drydock_core::types::{AppName, Port, ServerName};
+use drydock_core::types::{AppName, Port, ServerName, ServiceName};
 
 use super::destroy::{address_rows, any_public, connector_row};
 use super::move_volume::refuse_in_a_move;
@@ -33,9 +35,13 @@ use crate::model::{App, ServerFile};
 use crate::op::OpClient;
 use crate::remote::{Planned, Remote};
 use crate::ssh::Login;
-use crate::tofu::Tofu;
+use crate::tofu::address::{Resource, record_addr};
+use crate::tofu::{Summary, Tofu};
 use crate::workdir::Lock;
-use rows::{Built, add_the_secrets, app_plan, describe, note_the_data_folder, request_for};
+use rows::{
+    Built, add_the_secrets, app_plan, describe, note_the_data_folder, note_what_stays_down,
+    note_who_can_reach_it, request_for,
+};
 
 // What a person asked of one app.
 struct Job<'a> {
@@ -47,13 +53,15 @@ struct Job<'a> {
 enum Change {
     // The entry the add wants, as the record must hold it besides the key and the secrets.
     Add(App),
+    // The record's entry with the addresses the switch wants.
+    Switch(App),
     Remove { purge: bool },
 }
 
 impl<'a> Job<'a> {
     fn wanted(&self) -> Option<&App> {
         match &self.change {
-            Change::Add(wanted) => Some(wanted),
+            Change::Add(wanted) | Change::Switch(wanted) => Some(wanted),
             Change::Remove { .. } => None,
         }
     }
@@ -94,6 +102,29 @@ impl<'a> Job<'a> {
                     }),
                 })
             }
+            Action::SwitchApp {
+                server,
+                app,
+                private,
+                public,
+            } => {
+                let held = (record.apps.get(app)).ok_or_else(|| not_there(server, app))?;
+                let name = match &held.private {
+                    Some(name) => name.clone(),
+                    None => {
+                        ServiceName::try_from(app.as_str().to_owned()).map_err(Error::failure)?
+                    }
+                };
+                Ok(Job {
+                    server,
+                    app,
+                    change: Change::Switch(App {
+                        private: private.then_some(name),
+                        public: public.clone(),
+                        ..held.clone()
+                    }),
+                })
+            }
             Action::RemoveApp { server, app, purge } => Ok(Job {
                 server,
                 app,
@@ -109,6 +140,34 @@ impl<'a> Job<'a> {
             }
         }
     }
+}
+
+fn not_there(server: &ServerName, app: &AppName) -> Error {
+    Error::failure(format!("{app} is not on {server}"))
+}
+
+// Why an add of an app the record holds with another port or other addresses is refused, and what
+// makes it so.
+fn held_otherwise(job: &Job, entry: &App, wanted: &App) -> Error {
+    let way = if entry.port == wanted.port {
+        let mut command = format!("drydock app address {} {}", job.server, job.app);
+        if wanted.private.is_some() {
+            command.push_str(" --private");
+        }
+        if let Some(host) = &wanted.public {
+            let domain = host.as_str().strip_prefix(&format!("{}.", job.app));
+            command.push_str(&format!(" --public {}", domain.unwrap_or(host.as_str())));
+        }
+        format!("to change its addresses, run {command}, or press a on its page")
+    } else {
+        "its port changes only when you remove it first".to_owned()
+    };
+    Error::failure(format!(
+        "{} already exists on {} ({}): {way}",
+        job.app,
+        job.server,
+        describe(entry)
+    ))
 }
 
 /// A port for a new app of `server`, none of `taken`: it starts from a place in the record's
@@ -162,11 +221,21 @@ impl<'a> Engine<'a> {
                     && (entry.port, &entry.private, &entry.public)
                         != (wanted.port, &wanted.private, &wanted.public)
                 {
+                    return Err(held_otherwise(job, entry, wanted));
+                }
+            }
+            Change::Switch(wanted) => {
+                self.op_for_apps()?;
+                if wanted.private.is_none() && wanted.public.is_none() {
                     return Err(Error::failure(format!(
-                        "{} already exists on {} ({}): remove it first",
-                        job.app,
-                        job.server,
-                        describe(entry)
+                        "{} needs an address: leave private or public on, or remove the app",
+                        job.app
+                    )));
+                }
+                if wanted.login_key.is_none() {
+                    return Err(Error::failure(format!(
+                        "the add of {} to {} has not ended: run it again first",
+                        job.app, job.server
                     )));
                 }
             }
@@ -175,10 +244,7 @@ impl<'a> Engine<'a> {
                     self.op_for_apps()?;
                 }
                 if !record.apps.contains_key(job.app) {
-                    return Err(Error::failure(format!(
-                        "{} is not on {}",
-                        job.app, job.server
-                    )));
+                    return Err(not_there(job.server, job.app));
                 }
             }
         }
@@ -196,7 +262,7 @@ impl<'a> Engine<'a> {
                 after.apps.remove(job.app);
             }
         }
-        let (tofu, changes) = self.check_addresses(lock, p, job, &after.apps, save)?;
+        let (tofu, changes, left_down) = self.check_addresses(lock, p, job, &after.apps, save)?;
         // The token the state holds already, which the server is asked with; when there is none,
         // an add's apply makes it, and a remove carries none.
         let token = match any_public(&after.apps) {
@@ -205,12 +271,19 @@ impl<'a> Engine<'a> {
         }
         .transpose()?;
         request.tunnel_token.clone_from(&token);
-        let address = address_rows(job.server, &changes, &after.apps);
-        let connector = job
-            .wanted()
-            .is_none()
+        let connector = (!matches!(job.change, Change::Add(_)))
             .then(|| connector_row(&changes))
             .flatten();
+        // A switch takes its host down before the connector stops, which is a row of its own then.
+        let goes = (record.apps.get(job.app))
+            .and_then(|held| held.public.as_ref())
+            .filter(|_| connector.is_some() && matches!(job.change, Change::Switch(_)))
+            .map(record_addr);
+        let (down, rest): (Vec<Resource>, Vec<Resource>) = (changes.resources.iter().cloned())
+            .partition(|resource| goes.as_ref() == Some(&resource.addr));
+        let address = address_rows(job.server, &Summary::of(rest), &after.apps);
+        let mut before = address_rows(job.server, &Summary::of(down), &after.apps);
+        before.extend(connector);
         let host = format!("{}.{}", job.server, p.settings.tailnet);
         let login = Login::start(
             self.runner,
@@ -235,10 +308,13 @@ impl<'a> Engine<'a> {
         }
         let vault = self.op.map(OpClient::vault);
         let needs_tokens = secrets::lacks_a_token(&request, &planned);
-        let mut built = app_plan(job, record, vault, planned, address, connector, token);
+        let mut built = app_plan(job, record, vault, planned, before, address, token);
         built.needs_tokens = needs_tokens;
         add_the_secrets(&mut built, job, record, p.kept_tokens.contains(job.app));
         note_the_data_folder(&mut built, job, storage.as_ref());
+        note_who_can_reach_it(&mut built, job, record, p.settings.tailnet.as_str());
+        note_what_stays_down(&mut built, left_down);
+        built.changes = changes;
         Ok((login, tofu, built))
     }
 }

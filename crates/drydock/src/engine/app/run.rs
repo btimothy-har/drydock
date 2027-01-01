@@ -1,5 +1,5 @@
-//! The run of `AddApp` and `RemoveApp`: the plan's steps in order, each its events, and the
-//! record row at the end, also after a step failed or the run was stopped.
+//! The run of `AddApp`, `SwitchApp` and `RemoveApp`: the plan's steps in order, each its events, and
+//! the record row at the end, also after a step failed or the run was stopped.
 
 use std::thread;
 use std::time::Instant;
@@ -10,6 +10,7 @@ use drydock_core::request::{Did, Outcome, WireToken};
 use drydock_core::types::{ServerName, ServiceName};
 
 use super::rows::{Built, request_for, target_of};
+use super::switch::on_the_way;
 use super::{Change, Job};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
@@ -191,18 +192,27 @@ impl<'a> Engine<'a> {
         if !c.asked() {
             return Ok(c.finish());
         }
-        let entry_out = match &job.change {
-            // The first thing an add writes is the app's entry, so a half-added app is in the
-            // record and a rerun finishes it. The first step starts before it, so a stop heard
-            // while the entry is written is told that the run stops after this step.
+        // The first thing an add writes is the app's entry, so a half-added app is in the
+        // record and a rerun finishes it; a switch writes there what it turns on. The first step
+        // starts before it, so a stop heard while the entry is written is told that the run stops
+        // after this step.
+        let entry = held.record.apps.get(job.app);
+        let first = match &job.change {
+            Change::Add(wanted) => entry.is_none().then(|| wanted.clone()),
+            Change::Switch(wanted) => entry
+                .map(|entry| on_the_way(entry, wanted))
+                .filter(|on_the_way| entry != Some(on_the_way)),
+            Change::Remove { .. } => None,
+        };
+        if let Some(entry) = first {
+            c.start(0);
+            if let Err(e) = self.write_entry(&mut held, &job, Some(entry)) {
+                c.fail(0, e.message.clone());
+                return Err(e);
+            }
+        }
+        let record_written = match &job.change {
             Change::Add(wanted) => {
-                if !held.record.apps.contains_key(job.app) {
-                    c.start(0);
-                    if let Err(e) = self.write_entry(&mut held, &job, Some(wanted.clone())) {
-                        c.fail(0, e.message.clone());
-                        return Err(e);
-                    }
-                }
                 // The stop is asked after the key and after the addresses, each only when its
                 // step ran.
                 let key_done = !built.makes_key
@@ -214,16 +224,20 @@ impl<'a> Engine<'a> {
                 {
                     self.call_server(&mut held, &job, &remote, &built, &mut c);
                 }
-                // The one before the last row waits for a private name's Service to answer,
-                // which is asked after the server's call.
-                if let Some((at, name)) = built
-                    .wait
-                    .zip(wanted.private.as_ref())
-                    .filter(|_| c.asked())
-                {
-                    self.wait_for_service(&held, &job, &remote, name, at, &mut c);
-                }
+                self.wait_if_private(&held, &job, &remote, &built, &mut c);
                 Ok(())
+            }
+            Change::Switch(wanted) => {
+                if self.switch_addresses(
+                    &lock, &mut held, &job, wanted, tofu, action, &remote, &built, &mut c,
+                ) {
+                    self.call_server(&mut held, &job, &remote, &built, &mut c);
+                }
+                let written = self.record_the_switch(&mut held, &job, wanted, &c);
+                if written.is_ok() {
+                    self.wait_if_private(&held, &job, &remote, &built, &mut c);
+                }
+                written
             }
             Change::Remove { .. } => {
                 if self.take_down_addresses(&mut held, &tofu, action, &remote, &built, &mut c) {
@@ -233,12 +247,12 @@ impl<'a> Engine<'a> {
                 }
             }
         };
-        // An add writes nothing here: the entry and its key were written by the steps before. A
-        // remove's entry that could not be taken out is this row's failure. The row closes the
+        // Nothing is written here: the steps before did it. A remove's entry that could not be
+        // taken out, or what a switch turned off, is this row's failure. The row closes the
         // run, so what was done is told.
         let record = built.plan.steps.len() - 1;
-        c.step(record, || entry_out);
-        if job.wanted().is_some() && c.go_on() {
+        c.step(record, || record_written);
+        if matches!(job.change, Change::Add(_)) && c.go_on() {
             c.emit(Event::Note {
                 message: format!(
                     "To log in: ssh {APP_USER_PREFIX}{app}@{server}   key: 1Password item \"{title}\"",
@@ -249,6 +263,22 @@ impl<'a> Engine<'a> {
             });
         }
         Ok(c.finish())
+    }
+
+    // The one before the last row waits for a private name's Service to answer, which is asked
+    // after the server's call.
+    fn wait_if_private(
+        &self,
+        held: &Prepared,
+        job: &Job,
+        remote: &Remote,
+        built: &Built,
+        c: &mut Course,
+    ) {
+        let name = job.wanted().and_then(|wanted| wanted.private.as_ref());
+        if let Some((at, name)) = built.wait.zip(name).filter(|_| c.asked()) {
+            self.wait_for_service(held, job, remote, name, at, c);
+        }
     }
 
     // Looks at the Service's name until it answers, the window ends or a stop is heard, telling

@@ -168,6 +168,9 @@ pub const SERVER_OWN: [&str; 2] = [MACHINE, "tailscale_tailnet_key.join"];
 // The description's sensitive output holding the token that runs the tunnel.
 const RUN_TOKEN: &str = "tunnel_run_token";
 
+// Where the description reads that token from Cloudflare.
+const RUN_TOKEN_SOURCE: &str = "data.cloudflare_zero_trust_tunnel_cloudflared_token.public";
+
 struct Diagnostic {
     summary: String,
     detail: String,
@@ -441,6 +444,35 @@ impl<'a> Tofu<'a> {
 
     /// The same plan as `plan(mode)`, kept in a file beside the state for `apply`.
     pub fn plan_to_apply(&self, mode: Mode) -> Result<Summary> {
+        self.keep_plan(mode, self.targets)
+    }
+
+    /// The part of a plan that changes the objects at `targets`, kept for `apply` when `save`. The
+    /// token that runs the tunnel is read with one of Cloudflare's: OpenTofu leaves an output as it
+    /// was when what it is made from is no target. With none of them it is no target, for it would
+    /// have the tunnel made.
+    pub fn plan_part(&self, targets: &[&str], save: bool) -> Result<Summary> {
+        let mut targets = targets.to_vec();
+        if targets
+            .iter()
+            .any(|target| target.starts_with("cloudflare_"))
+        {
+            targets.push(RUN_TOKEN_SOURCE);
+        }
+        if save {
+            self.keep_plan(Mode::Apply, &targets)
+        } else {
+            self.run_json("plan", self.plan_cmd(Mode::Apply, &targets, &[])?)
+        }
+    }
+
+    /// The plan that deletes the object at `target`, kept for `apply`. A plan of an apply limited to
+    /// it would take in what it depends on, and delete a tunnel that is to go as well.
+    pub fn plan_to_delete(&self, target: &str) -> Result<Summary> {
+        self.keep_plan(Mode::Destroy, &[target])
+    }
+
+    fn keep_plan(&self, mode: Mode, targets: &[&str]) -> Result<Summary> {
         if let Some(dir) = self.state.parent() {
             DirBuilder::new()
                 .recursive(true)
@@ -449,7 +481,7 @@ impl<'a> Tofu<'a> {
                 .map_err(|e| Error::failure(format!("{}: {e}", dir.display())))?;
         }
         let out = format!("-out={}", self.plan_file().display());
-        self.run_json("plan", self.plan_cmd(mode, self.targets, &[&out])?)
+        self.run_json("plan", self.plan_cmd(mode, targets, &[&out])?)
     }
 
     // In the server's folder, beside the state, and removed with the folder.

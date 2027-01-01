@@ -1,7 +1,8 @@
-//! What an add or a remove checks before it changes anything: that no other server holds the names
-//! an add wants, that OpenTofu's plan over the apps as the action leaves them reaches nothing but
-//! addresses, that a remove's plan makes none, and that the objects an add's plan creates are not
-//! already held in the vendors' accounts by someone else.
+//! What an add, a switch or a remove checks before it changes anything: that no other server holds
+//! the names it wants, that OpenTofu's plan over the apps as the action leaves them reaches nothing
+//! but addresses, that a remove's plan makes none, and that the objects a plan creates are not
+//! already held in the vendors' accounts by someone else. An add's or a switch's plan leaves out
+//! the hosts of other apps that are down.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,8 @@ use crate::engine::{Engine, Prepared};
 use crate::model::App;
 use crate::tailscale::Client;
 use crate::tofu::address::{
-    created_hosts, created_services, describe, first_made, not_an_address, zone_of,
+    MENDS_AN_ADDRESS, created_hosts, created_services, describe, first_made, makes_the_tunnel,
+    not_an_address, record_addr, zone_of,
 };
 use crate::tofu::{Mode, Summary, Tofu};
 use crate::vendor::Vendors;
@@ -47,11 +49,52 @@ fn refuse_a_name_of_another_server(p: &Prepared, wanted: &App) -> Result<()> {
     Ok(())
 }
 
+// The record still names the host of another app whose switch to private was cut short, or whose
+// add was, and a plan over all apps would make it. Whether that host goes on the Internet is for
+// the action on its own app, so the plan is made again without it: of what it is to change, all
+// but the records of those hosts, and but a new tunnel when it would serve no other. A tunnel
+// that is there may go on routing them, which reaches nobody without the record (see the
+// ASSUMPTION in `switch.rs`). The plan, and the hosts it leaves down.
+fn leave_others_down(
+    tofu: &Tofu,
+    changes: Summary,
+    own: &AppName,
+    apps: &BTreeMap<AppName, App>,
+    save: bool,
+) -> Result<(Summary, Vec<String>)> {
+    let made = created_hosts(&changes);
+    let (said, records): (Vec<String>, Vec<String>) = (apps.iter())
+        .filter(|(app, _)| *app != own)
+        .filter_map(|(app, held)| Some((app, held.public.as_ref()?)))
+        .filter(|(_, host)| made.contains(&host.as_str()))
+        .map(|(app, host)| {
+            let said = format!("{host} of app {app} is down and stays so: if a change of {app}'s addresses was cut off, run that change again; to have the host, run the add of {app} again.");
+            (said, record_addr(host))
+        })
+        .unzip();
+    if said.is_empty() {
+        return Ok((changes, said));
+    }
+    let all_down = apps.values().filter(|app| app.public.is_some()).count() == said.len();
+    let rest: Vec<&str> = (changes.resources.iter())
+        .filter(|resource| !(all_down && makes_the_tunnel(resource)))
+        .map(|resource| resource.addr.as_str())
+        .filter(|addr| !records.iter().any(|record| record == addr))
+        .collect();
+    // No target at all would be the whole plan.
+    let part = match rest.is_empty() {
+        true => Summary::default(),
+        false => tofu.plan_part(&rest, save)?,
+    };
+    Ok((part, said))
+}
+
 impl<'a> Engine<'a> {
     // Refuses the action with the words a person can act on, before the entry, the key or the
     // server is touched. OpenTofu only plans, and keeps the plan to apply when `save`; the
     // vendors are only read. `apps` are the apps OpenTofu is given, as the action leaves them;
     // Cloudflare is asked for the token's domains when one is public before the action or after it.
+    // Told too is each host of another app that the plan leaves down.
     pub(super) fn check_addresses(
         &self,
         lock: &Lock,
@@ -59,7 +102,7 @@ impl<'a> Engine<'a> {
         job: &Job,
         apps: &BTreeMap<AppName, App>,
         save: bool,
-    ) -> Result<(Tofu<'a>, Summary)> {
+    ) -> Result<(Tofu<'a>, Summary, Vec<String>)> {
         if let Some(wanted) = job.wanted() {
             refuse_a_name_of_another_server(p, wanted)?;
         }
@@ -101,11 +144,15 @@ impl<'a> Engine<'a> {
             && let Some(made) = first_made(&changes)
         {
             return Err(Error::failure(format!(
-                "OpenTofu's plan for {} also creates {}, which removing an app does not do: nothing was done; run the add or the remove of the app it belongs to again, then remove this one",
+                "OpenTofu's plan for {} also creates {}, which removing an app does not do: nothing was done; {MENDS_AN_ADDRESS}; then remove this one",
                 job.server,
                 describe(&made.addr)
             )));
         }
+        let (changes, left_down) = match job.wanted() {
+            Some(_) => leave_others_down(&tofu, changes, job.app, apps, save)?,
+            None => (changes, Vec::new()),
+        };
         let services = created_services(&changes);
         if !services.is_empty() {
             let client = Client::new(
@@ -138,6 +185,6 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        Ok((tofu, changes))
+        Ok((tofu, changes, left_down))
     }
 }

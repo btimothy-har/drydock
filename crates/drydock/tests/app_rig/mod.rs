@@ -23,6 +23,8 @@
 //!   `delete`) to let pass, then the text the next fails with (see `Apps::arm`).
 #![allow(dead_code)]
 
+pub mod switching;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;

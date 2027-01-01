@@ -7,6 +7,7 @@ mod common;
 mod engine_rig;
 mod support;
 
+use app_rig::switching::{PRIVATE, switch};
 use app_rig::{Apps, app, held_app, remove_tally, tally};
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::{Action, VolumeAction};
@@ -36,10 +37,11 @@ fn no_app(_: &mut ServerFile) {}
 
 type Case = (&'static str, fn(&mut ServerFile), Action);
 
-fn on_the_server() -> [Case; 5] {
+fn on_the_server() -> [Case; 6] {
     let name = orchard_name();
     [
         ("app add", no_app, tally()),
+        ("app address", holds_tally, switch("tally", PRIVATE)),
         ("app remove", holds_tally, remove_tally(false)),
         ("app remove --purge", holds_tally, remove_tally(true)),
         (

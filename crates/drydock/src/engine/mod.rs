@@ -87,6 +87,14 @@ pub enum Action {
         private: Option<ServiceName>,
         public: Option<Hostname>,
     },
+    /// Gives an app that stays on its server these addresses, and no other: `private` its name on
+    /// the tailnet, `public` the host a person gave. Nothing else of the app changes.
+    SwitchApp {
+        server: ServerName,
+        app: AppName,
+        private: bool,
+        public: Option<Hostname>,
+    },
     /// Takes an app off a server: its addresses first (its Service, its public route and DNS
     /// record, and the tunnel with its connector when it was the last public app), then the
     /// server's part and the record's entry. With `purge` the server also
@@ -127,6 +135,7 @@ impl Action {
             | Action::Update { name }
             | Action::Restart { name } => name,
             Action::AddApp { server, .. }
+            | Action::SwitchApp { server, .. }
             | Action::RemoveApp { server, .. }
             | Action::Toolchain { server, .. }
             | Action::Secrets { server, .. } => server,
@@ -137,7 +146,10 @@ impl Action {
     fn is_app(&self) -> bool {
         matches!(
             self,
-            Action::AddApp { .. } | Action::RemoveApp { .. } | Action::Secrets { .. }
+            Action::AddApp { .. }
+                | Action::SwitchApp { .. }
+                | Action::RemoveApp { .. }
+                | Action::Secrets { .. }
         )
     }
 }
@@ -192,7 +204,7 @@ struct Prepared<'l> {
     storage: Option<RequestStorage>,
     // A second volume on it, which is not its `/data`.
     beside: Option<RequestStorage>,
-    // The token that runs the tunnel an add's apply made, read from OpenTofu's state before the
+    // The token that runs the tunnel an add's or a switch's apply made, read from OpenTofu's state before the
     // state is stored and the folder with it goes.
     run_token: Option<Secret>,
     volume: Option<ServerVolume>,

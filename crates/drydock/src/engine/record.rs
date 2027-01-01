@@ -37,6 +37,7 @@ pub(super) fn record_of(
                 .ok_or_else(|| Error::failure(format!("1Password holds no server named {name}")));
         }
         Action::AddApp { server, .. }
+        | Action::SwitchApp { server, .. }
         | Action::RemoveApp { server, .. }
         | Action::Toolchain { server, .. }
         | Action::Secrets { server, .. }

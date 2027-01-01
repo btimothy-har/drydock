@@ -173,7 +173,7 @@ fn an_address_that_differs_alone_is_left_to_a_person_and_named() {
     assert_eq!(
         left.footnote.as_deref(),
         Some(
-            "svc:tally, an app's address, differs from the recipe: server update leaves it; run the add or the remove of the app it belongs to again"
+            "svc:tally, an app's address, differs from the recipe: server update leaves it; if a change of its app's addresses was cut off, run that change again, else the app's add or remove"
         )
     );
     assert_eq!(world.row().unwrap().version, written);
@@ -219,7 +219,7 @@ fn an_update_applies_the_servers_own_part_and_says_an_address_that_differs_is_le
     assert_eq!(
         ran.plan.steps[3].footnote.as_deref(),
         Some(
-            "svc:tally, an app's address, differs too: server update leaves it; run the add or the remove of the app it belongs to again"
+            "svc:tally, an app's address, differs too: server update leaves it; if a change of its app's addresses was cut off, run that change again, else the app's add or remove"
         )
     );
     assert_eq!(story(&ran.events), DONE);

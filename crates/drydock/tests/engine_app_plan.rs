@@ -306,7 +306,20 @@ fn an_add_that_cannot_be_made_is_refused_alike_by_its_plan_and_its_run_and_chang
             "the app is held with other values",
             || holding("tally", held_app(18081, Some("tally"), false)),
             tally,
-            "tally already exists on orchard (port 18081, private tally): remove it first",
+            "tally already exists on orchard (port 18081, private tally): its port changes only when you remove it first",
+        ),
+        refusal(
+            "the app is held with other addresses",
+            || holding("tally", held_app(18080, Some("tally"), false)),
+            || {
+                add(
+                    "tally",
+                    Some(18080),
+                    Some("tally"),
+                    Some("tally.example.test"),
+                )
+            },
+            "tally already exists on orchard (port 18080, private tally): to change its addresses, run drydock app address orchard tally --private --public example.test, or press a on its page",
         ),
         refusal(
             "another app holds the port",
