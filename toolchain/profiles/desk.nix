@@ -31,7 +31,6 @@ in
       ov
       ffmpegthumbnailer
       p7zip
-      poppler
       imagemagick
       yubikey-manager
       ookla-speedtest

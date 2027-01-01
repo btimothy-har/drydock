@@ -12,14 +12,13 @@ The first column is the package's name in nixpkgs.
 |---|---|---|
 | `starship` | runs by itself | draws the shell prompt |
 | `carapace` | Tab | completes commands and their flags in bash and zsh |
-| `yazi` | `y` | a file manager in the terminal |
+| `yazi` | `y` | a file manager in the terminal, which previews PDFs too |
 | `lazygit` | `lg` | git on one screen: changes, branches, commits |
 | `lsd` | `ls` | lists files, with colours and icons |
 | `ov` | `ov <file>` | a pager: scrolls and searches text |
 | `vim` | `vim`, `vi` | the editor, with `vim-airline` for its status line and `fzf.vim` to search from inside it |
 | `ffmpegthumbnailer` | `ffmpegthumbnailer` | makes a picture of a frame of a video |
 | `p7zip` | `7z` | packs and unpacks archives |
-| `poppler-glib` | no command | the Poppler libraries for reading PDF files; yazi brings the Poppler programs it previews PDFs with itself |
 | `imagemagick` | `magick` | converts and edits pictures |
 | `yubikey-manager` | `ykman` | sets up a YubiKey |
 | `ookla-speedtest` | `speedtest` | measures your connection's speed; it isn't free software, and asks you to accept Ookla's licence |
@@ -196,7 +195,7 @@ Splitting has no keys. It takes the terminal's colours, lists agents by priority
 
 The other files above have no place of yours beside them.
 
-The shell files are read-only as well: see [`base`](base.md#your-own-settings).
+Aliases, variables and `PATH` go in [`~/.config/drydock/shell.sh`](base.md#your-own-shell-lines), which wins over this profile's.
 
 ## On a Mac and on a server
 
