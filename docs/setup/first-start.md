@@ -17,3 +17,5 @@ To log in to your servers and apps with `ssh`, turn on [1Password's SSH agent](h
 ## Region and size
 
 New servers are made in Singapore (`sgp`) with the size `vc2-1c-2gb`, unless you say otherwise. To change that, edit the item `settings` in your vault after the first start. New volumes are always made in that region.
+
+A server needs your private network in its own region. `vultr network` in `settings` names the one network that all your servers use, so don't change it while you have servers in another region.
