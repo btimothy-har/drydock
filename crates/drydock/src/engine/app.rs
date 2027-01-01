@@ -73,6 +73,13 @@ impl<'a> Job<'a> {
         self.named.contains(&service.cloned())
     }
 
+    // Whether an address the action is about is public, which takes a tunnel. Another public one of
+    // the app may be down and stay so (`leave_others_down`), with no tunnel there.
+    fn needs_the_tunnel(&self) -> bool {
+        (self.wanted().into_iter().flat_map(App::addresses))
+            .any(|it| it.public.is_some() && self.names(it.service))
+    }
+
     fn purge(&self) -> bool {
         matches!(self.change, Change::Remove { purge: true })
     }
@@ -130,6 +137,17 @@ impl<'a> Job<'a> {
                     wanted.private = own.private.then_some(name);
                     wanted.public.clone_from(&own.public);
                 }
+                // A removal of a service that is not there is refused, unless the action is about
+                // more: the run that took it away can have been cut after that.
+                if own.is_none()
+                    && let Some((label, None)) = services.first_key_value()
+                    && services.len() == 1
+                    && !held.services.contains_key(label)
+                {
+                    return Err(Error::failure(format!(
+                        "{app} has no service {label} on {server}"
+                    )));
+                }
                 wanted.services = services_after(server, app, record, held, services)?;
                 let named = services.keys().cloned().map(Some);
                 Ok(Job {
@@ -161,9 +179,7 @@ fn ports_of(apps: &BTreeMap<AppName, App>) -> impl Iterator<Item = Port> {
     (apps.values().flat_map(App::addresses)).map(|it| it.port)
 }
 
-// The services of `app` with what a person wants of some of them. A removal of a service that is
-// not there is refused, unless the action is about more: the run that took it away can have been
-// cut after that.
+// The services of `app` with what a person wants of some of them.
 fn services_after(
     server: &ServerName,
     app: &AppName,
@@ -176,11 +192,7 @@ fn services_after(
     taken.extend((changes.values().flatten()).filter_map(|change| change.port));
     for (label, change) in changes {
         let Some(change) = change else {
-            if services.remove(label).is_none() && changes.len() == 1 {
-                return Err(Error::failure(format!(
-                    "{app} has no service {label} on {server}"
-                )));
-            }
+            services.remove(label);
             continue;
         };
         let name = name_of_service(app, label).map_err(Error::failure)?;

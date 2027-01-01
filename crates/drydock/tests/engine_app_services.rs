@@ -269,6 +269,23 @@ fn a_change_of_services_that_cannot_be_made_is_refused_and_changes_nothing() {
     }
 }
 
+// The service has left the record by then, and only the wait is left to do.
+#[test]
+fn a_change_whose_private_name_does_not_answer_yet_is_run_again_though_its_service_is_gone() {
+    let apps = web_has(PUBLIC, &[AIR], false);
+    apps.service_says(
+        &[drydock::engine::Service::NameUnresolved],
+        std::time::Duration::ZERO,
+    );
+    let action = change_web(Some(PRIVATE), &[("air", None)]);
+
+    assert_eq!(apps.add(&action).ending(), Ending::Failed);
+    apps.is_settled(PRIVATE, "the host is not approved yet");
+
+    done(&apps, &action, "again");
+    apps.is_settled(PRIVATE, "again");
+}
+
 #[test]
 fn a_server_with_another_build_gets_this_one_with_its_first_service() {
     let apps = web_has(PRIVATE, &[], false);

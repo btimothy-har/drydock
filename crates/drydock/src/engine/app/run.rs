@@ -443,7 +443,7 @@ impl<'a> Engine<'a> {
                 Some(token) => Some(WireToken::from_secret(&token)?),
                 None => built.token.clone(),
             };
-            if job.wanted().is_some_and(|w| w.hosts().next().is_some()) && request.tunnel_token.is_none() {
+            if job.needs_the_tunnel() && request.tunnel_token.is_none() {
                 return Err(Error::failure(format!(
                     "OpenTofu's output has no run token for the tunnel of {}: nothing was started on the server; run the same command again",
                     job.server

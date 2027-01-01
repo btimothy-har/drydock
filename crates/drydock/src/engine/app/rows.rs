@@ -262,9 +262,8 @@ pub(super) fn app_plan(
     steps.extend(made);
     let apply = first..steps.len();
     let first = steps.len();
-    let tunnel_to_come = token.is_none()
-        && wanted.is_some_and(|w| w.hosts().next().is_some())
-        && matches!(planned, Planned::Steps(_));
+    let tunnel_to_come =
+        token.is_none() && job.needs_the_tunnel() && matches!(planned, Planned::Steps(_));
     steps.extend(server_row(job, held.is_some(), &planned, tunnel_to_come));
     let server_rows = first..steps.len();
     let mut waits = Vec::new();
