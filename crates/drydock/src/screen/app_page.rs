@@ -577,6 +577,26 @@ impl Screen {
         }
     }
 
+    /// No plan could be made for the addresses of the open form, which Home's note tells why: it
+    /// is said in the form.
+    pub(super) fn addresses_refused(&mut self) {
+        if let Some(page) = &mut self.opened_app
+            && let Part::Addresses(form) = &mut page.part
+            && let Some(why) = self.home.note.take()
+        {
+            form.refused(why);
+        }
+    }
+
+    /// A run of what the form asked for starts: the page opens from the record again after it.
+    pub(super) fn close_addresses(&mut self) {
+        if let Some(page) = &self.opened_app
+            && matches!(page.part, Part::Addresses(_))
+        {
+            self.app_part(Part::Seen);
+        }
+    }
+
     fn addresses_key(&mut self, code: KeyCode, letter: Option<char>) -> Step {
         let Some(page) = &mut self.opened_app else {
             return Step::Stay;
@@ -591,8 +611,8 @@ impl Screen {
                 Step::Stay
             }
             Pressed::Review(action) => {
+                // The form stays open behind the plan, to go back to until the run starts.
                 let asked = Asked::Server(action);
-                self.app_part(Part::Seen);
                 let step = asked.plan_step();
                 self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 step

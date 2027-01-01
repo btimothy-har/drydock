@@ -237,16 +237,62 @@ fn the_domain_the_app_has_stays_a_choice_whatever_cloudflare_says() {
     }
 }
 
-#[test]
-fn a_plan_that_could_not_be_made_says_why_on_the_page() {
-    let mut screen = switches(true, None);
+// A page with a service typed in, one marked to go and the mark on the new one, and the change
+// that Enter asked the plan of.
+fn a_change_asked_for() -> (Screen, Asked) {
+    let mut screen = page_of(with_services(&TWO));
+    tabs(&mut screen, 2);
+    screen.key(press('x'));
+    screen.key(press('n'));
+    types(&mut screen, "ui");
     screen.key(key(KeyCode::Enter));
+    let step = screen.key(key(KeyCode::Enter));
+    (screen, asked(&step))
+}
 
-    screen.on(Msg::Planned(Err(Error::failure("test1 is offline"))));
+#[test]
+fn a_refused_plan_goes_back_to_the_form_as_it_was_and_says_why_there() {
+    let (mut screen, wanted) = a_change_asked_for();
+    let why = "apps shop and web both use port 18081";
 
-    assert_eq!(
-        rows(&screen, 80, 24)[2],
-        "  The plan could not be made: test1 is offline"
+    screen.on(Msg::Planned(Err(Error::failure(why))));
+
+    let said = format!("  The plan could not be made: {why}");
+    assert!(rows(&screen, 80, 24).contains(&said), "{}", text(&screen));
+    let step = screen.key(key(KeyCode::Enter));
+    assert_eq!(asked(&step), wanted);
+}
+
+#[test]
+fn esc_on_the_plan_goes_back_to_the_form_as_it_was() {
+    let (mut screen, wanted) = a_change_asked_for();
+    screen.on(Msg::Planned(Ok(a_plan())));
+
+    assert!(is_stay(screen.key(key(KeyCode::Esc))));
+
+    assert!(text(&screen).contains("> Private       [x]  web-ui."));
+    let step = screen.key(key(KeyCode::Enter));
+    assert_eq!(asked(&step), wanted);
+}
+
+#[test]
+fn after_a_run_has_started_the_page_shows_the_record_again() {
+    let (mut screen, _) = a_change_asked_for();
+    screen.on(Msg::Planned(Ok(a_plan())));
+    assert!(matches!(screen.key(press('y')), Step::Run(..)));
+    screen.on(Msg::Progress(Event::Finished {
+        ending: Ending::Done,
+    }));
+    screen.on(Msg::Ran(Ok(with_services(&TWO))));
+
+    screen.key(press('q'));
+
+    assert!(text(&screen).contains("  service           airflow, port 18093"));
+    screen.key(press('a'));
+    let shown = text(&screen);
+    assert!(
+        !shown.contains("web-ui") && !shown.contains("to be removed"),
+        "{shown}"
     );
 }
 

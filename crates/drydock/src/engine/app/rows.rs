@@ -138,6 +138,9 @@ pub(in crate::engine) fn target_of(step: &StepName, app: Option<&AppName>) -> St
         ("tunnel-restart", _) => ("tunnel", "restart"),
         ("security-updates", _) => ("unit", "security updates"),
         ("service", Some(app)) => ("private address", app.as_str()),
+        // The server tells of no app for a name its records do not hold, and for the whole stage.
+        ("service", None) => return "private address".to_owned(),
+        ("services", _) => return "private addresses".to_owned(),
         (other, Some(app)) => (other, app.as_str()),
         (other, None) => return other.to_owned(),
     };

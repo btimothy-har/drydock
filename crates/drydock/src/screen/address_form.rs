@@ -121,6 +121,11 @@ impl AddressForm {
         }
     }
 
+    /// Why there is no plan for the change that was asked for.
+    pub(super) fn refused(&mut self, why: String) {
+        self.error = Some(why);
+    }
+
     pub(super) fn hears(&mut self, answer: &Cloudflare) {
         let all = (self.entries.iter_mut().map(|entry| &mut entry.addresses))
             .chain(self.adding.as_mut().map(|form| &mut form.addresses));

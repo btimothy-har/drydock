@@ -494,6 +494,7 @@ impl Screen {
                             format!("The plan could not be made: {}", error.message),
                             &mut self.home,
                         );
+                        self.addresses_refused();
                     }
                 }
             }
@@ -913,7 +914,13 @@ impl Screen {
                 self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
-            (Page::Review(_) | Page::Run(_), _) => self.plan_run_key(key.code, letter),
+            (Page::Review(_) | Page::Run(_), _) => {
+                let step = self.plan_run_key(key.code, letter);
+                if matches!(step, Step::Run(..)) {
+                    self.close_addresses();
+                }
+                step
+            }
             _ => Step::Stay,
         }
     }
