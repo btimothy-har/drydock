@@ -11,15 +11,19 @@
 //! DNS record and nothing else. Until then nothing about it has changed, and from then on the
 //! missing record tells every other action that the host is to stay down (`leave_others_down`).
 //! Were the connector stopped or the route changed first, a cut would leave a host that is down
-//! and looks up, and the next action on another app would bring it back. An entry holds one public
-//! host, so for another domain the record names the new one only then. What is left is planned
-//! again and applied.
+//! and looks up, and the next action on another app would bring it back. The record holds one
+//! public host for each address, so for another domain it names the new one only then. What is left
+//! is planned again and applied.
+//!
+//! An app's services (`App::services`) are addresses like its own, and all hosts that go off in one
+//! switch, or with the app, go down in that one first apply.
 //!
 //! ASSUMPTION: Cloudflare stops answering at a host once the API has deleted its proxied record,
 //! whatever route of the tunnel still names it; it was not seen on a real account. That route goes
 //! with the second apply.
 
 use drydock_core::error::{Error, Result};
+use drydock_core::types::Hostname;
 
 use super::Job;
 use super::rows::{Built, with_addresses};
@@ -33,11 +37,21 @@ use crate::tofu::{Summary, Tofu};
 use crate::workdir::Lock;
 
 // The entry while the switch is under way: with what goes on, and still with what goes off. Of two
-// public hosts it is the old one, until that is down.
+// public hosts of an address it is the old one, until that is down.
 pub(super) fn on_the_way(entry: &App, wanted: &App) -> App {
+    let mut services = entry.services.clone();
+    for (label, wanted) in &wanted.services {
+        (services.entry(label.clone()))
+            .and_modify(|held| {
+                held.private = wanted.private.clone().or(held.private.take());
+                held.public = held.public.take().or_else(|| wanted.public.clone());
+            })
+            .or_insert_with(|| wanted.clone());
+    }
     App {
         private: wanted.private.clone().or_else(|| entry.private.clone()),
         public: entry.public.clone().or_else(|| wanted.public.clone()),
+        services,
         ..entry.clone()
     }
 }
@@ -56,9 +70,9 @@ fn not_as_shown() -> Error {
 // The DNS records of the app's public hosts that the action takes off: those that the app's entry
 // names and what is wanted of it does not.
 pub(super) fn records_that_go(entry: Option<&App>, wanted: Option<&App>) -> Vec<String> {
-    let stays = wanted.and_then(|wanted| wanted.public.as_ref());
-    (entry.and_then(|entry| entry.public.as_ref()).into_iter())
-        .filter(|host| stays != Some(host))
+    let stays: Vec<&Hostname> = wanted.into_iter().flat_map(App::hosts).collect();
+    (entry.into_iter().flat_map(App::hosts))
+        .filter(|host| !stays.contains(host))
         .map(record_addr)
         .collect()
 }
@@ -143,17 +157,21 @@ impl Engine<'_> {
         self.apply(held, tofu, action, false, at, &mut |event| c.emit(event))
     }
 
-    // The record names a switch's new host once the old one is down.
+    // The record names a switch's new hosts once the old ones are down.
     fn record_host(&self, held: &mut Prepared, job: &Job) -> Result<()> {
-        let entry = &held.record.apps[job.app];
-        let host = job.wanted().and_then(|wanted| wanted.public.clone());
-        if host.is_none() || host == entry.public {
+        let Some(wanted) = job.wanted() else {
+            return Ok(());
+        };
+        let held_now = &held.record.apps[job.app];
+        let mut entry = held_now.clone();
+        entry.public = wanted.public.clone().or(entry.public);
+        for (label, service) in &mut entry.services {
+            let host = (wanted.services.get(label)).and_then(|wanted| wanted.public.clone());
+            service.public = host.or(service.public.take());
+        }
+        if entry == *held_now {
             return Ok(());
         }
-        let entry = App {
-            public: host,
-            ..entry.clone()
-        };
         self.write_entry(held, job, Some(entry))
     }
 

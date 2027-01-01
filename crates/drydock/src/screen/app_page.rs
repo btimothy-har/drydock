@@ -2,13 +2,15 @@
 //! addresses and its secrets, which are set here. Like the server page it is a view over Cloud's
 //! Home, so a plan and a run asked for here come back to it. A token given here is never drawn.
 
+use std::collections::BTreeMap;
+
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
 use drydock_core::paths::{APP_USER_PREFIX, DATA_DIR, SECRETS_DIR};
 use drydock_core::process::Secret;
 use drydock_core::types::{AppName, EnvironmentId, ServerName, Zone};
 
-use crate::engine::{Action, EnvironmentChoice};
+use crate::engine::{Action, At, EnvironmentChoice};
 use crate::op::environments::{Environment, environment_name};
 use crate::op::server::login_key_title;
 
@@ -649,8 +651,11 @@ impl Screen {
                     let asked = Asked::Server(Action::SwitchApp {
                         server: page.server.clone(),
                         app: page.app.clone(),
-                        private: form.addresses.private,
-                        public,
+                        own: Some(At {
+                            private: form.addresses.private,
+                            public,
+                        }),
+                        services: BTreeMap::new(),
                     });
                     self.app_part(Part::Seen);
                     let step = asked.plan_step();

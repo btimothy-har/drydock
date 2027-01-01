@@ -2,9 +2,9 @@
 //! the change.
 
 use crossterm::event::KeyCode;
-use drydock::engine::Action;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, Plan, Verb};
+use drydock::engine::{Action, At};
 use drydock::screen::{AppRow, Cloudflare, Home, Msg, Screen, Step};
 use drydock_core::error::Error;
 use drydock_core::types::{AppName, Hostname, Port, ServerName, Zone};
@@ -73,8 +73,11 @@ fn switch(private: bool, public: Host) -> Action {
     Action::SwitchApp {
         server: ServerName::try_from("test1".to_owned()).unwrap(),
         app: AppName::try_from("web".to_owned()).unwrap(),
-        private,
-        public: public.map(|host| Hostname::try_from(host.to_owned()).unwrap()),
+        own: Some(At {
+            private,
+            public: public.map(|host| Hostname::try_from(host.to_owned()).unwrap()),
+        }),
+        services: Default::default(),
     }
 }
 

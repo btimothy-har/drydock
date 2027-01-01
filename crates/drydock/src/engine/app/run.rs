@@ -275,8 +275,8 @@ impl<'a> Engine<'a> {
         Ok(c.finish())
     }
 
-    // The one before the last row waits for a private name's Service to answer, which is asked
-    // after the server's call.
+    // The rows before the last wait for the private names to answer, one after another, which is
+    // asked after the server's call.
     fn wait_if_private(
         &self,
         held: &Prepared,
@@ -285,9 +285,11 @@ impl<'a> Engine<'a> {
         built: &Built,
         c: &mut Course,
     ) {
-        let name = job.wanted().and_then(|wanted| wanted.private.as_ref());
-        if let Some((at, name)) = built.wait.zip(name).filter(|_| c.asked()) {
-            self.wait_for_service(held, job, remote, name, at, c);
+        for (at, name) in &built.waits {
+            if !c.asked() {
+                return;
+            }
+            self.wait_for_service(held, job, remote, name, *at, c);
         }
     }
 
@@ -441,7 +443,7 @@ impl<'a> Engine<'a> {
                 Some(token) => Some(WireToken::from_secret(&token)?),
                 None => built.token.clone(),
             };
-            if job.wanted().is_some_and(|w| w.public.is_some()) && request.tunnel_token.is_none() {
+            if job.wanted().is_some_and(|w| w.hosts().next().is_some()) && request.tunnel_token.is_none() {
                 return Err(Error::failure(format!(
                     "OpenTofu's output has no run token for the tunnel of {}: nothing was started on the server; run the same command again",
                     job.server

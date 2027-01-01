@@ -675,6 +675,14 @@ fn a_service_of_an_app_is_added_moved_and_removed_while_the_apps_other_routes_st
         let mut held: Vec<String> = wanted.iter().map(|r| format!("web/{r}")).collect();
         held.sort();
         assert_eq!(host.state_routes(), held, "{case}");
+        let touched: Vec<String> = (host.calls().into_iter())
+            .filter(|call| {
+                ["stop", "restart", "kill", "terminate"]
+                    .iter()
+                    .any(|w| call.contains(w))
+            })
+            .collect();
+        assert_eq!(touched, Vec::<String>::new(), "{case}: the app runs on");
         fs::write(
             host.world.standins.dir.join("status.json"),
             status_json(routes),

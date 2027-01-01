@@ -1,12 +1,14 @@
 //! `drydock app add`, `address`, `remove` and `secrets`: the words they take. The plan, the
 //! question and the run are `server::drive`'s, as for `drydock server new`.
 
+use std::collections::BTreeMap;
+
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};
 use drydock_core::types::{AppName, Hostname, Port, ServerName, ServiceName};
 
 use super::server::Request;
-use crate::engine::Action;
+use crate::engine::{Action, At};
 
 const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
 
@@ -53,8 +55,8 @@ pub fn parse(args: &[String]) -> Result<Request> {
         "address" if !purge && option("port").is_none() && !names_no_address => Action::SwitchApp {
             server,
             app,
-            private,
-            public,
+            own: Some(At { private, public }),
+            services: BTreeMap::new(),
         },
         "remove" if names_no_address => Action::RemoveApp { server, app, purge },
         "secrets" if names_no_address && !purge => Action::Secrets { server, app },

@@ -224,6 +224,16 @@ pub struct Address<'a> {
     pub public: Option<&'a Hostname>,
 }
 
+impl Address<'_> {
+    /// The name of the address, private and public alike, of an address of `app`.
+    pub fn name(&self, app: &AppName) -> String {
+        match self.service {
+            None => app.to_string(),
+            Some(service) => format!("{app}-{service}"),
+        }
+    }
+}
+
 impl App {
     /// The app's own address, then its services' by their names.
     pub fn addresses(&self) -> impl Iterator<Item = Address<'_>> {
@@ -263,16 +273,11 @@ pub(crate) fn shared_name(
     others: &BTreeMap<AppName, App>,
 ) -> Option<(String, String, String)> {
     let names = |name: &AppName, app: &App| -> Vec<(String, bool, String)> {
-        let of = |service: Option<&ServiceLabel>| {
-            let full = match service {
-                None => name.to_string(),
-                Some(service) => format!("{name}-{service}"),
-            };
-            (full, service.is_some(), owner_words(name, service))
+        let of = |it: Address| {
+            let words = owner_words(name, it.service);
+            (it.name(name), it.service.is_some(), words)
         };
-        std::iter::once(of(None))
-            .chain(app.services.keys().map(|service| of(Some(service))))
-            .collect()
+        app.addresses().map(of).collect()
     };
     let own = names(name, app);
     others.iter().find_map(|(other, held)| {
