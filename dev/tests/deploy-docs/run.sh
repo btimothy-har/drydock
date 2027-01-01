@@ -247,7 +247,9 @@ deploy || fail "the first deploy"
 serves one
 if [ "$mode" = --here ]; then
 	is "where the web server listens" "127.0.0.1:$port" "$(ss -Hltn "sport = :$port" | awk '{ print $4 }')"
-	as_app podman exec manual sh -c '! touch /srv/manual/x' 2>/dev/null || fail "the web server can write to the site"
+	# By the account's systemd: podman exec sets a container's limits again, which this shell may not.
+	as_app systemd-run --user --quiet --pipe --wait --collect podman exec manual touch /srv/manual/x >"$work/touch" 2>&1 || true
+	grep -q 'Read-only file system' "$work/touch" || fail "the web server can write to the site, or this can't be tried: $(cat "$work/touch")"
 	is "the web server's log of requests" "" "$(as_app podman logs manual 2>&1 | grep -F 'GET /' || true)"
 	is "after a restart of the server" enabled "$(as_app systemctl --user is-enabled manual.service)"
 fi
