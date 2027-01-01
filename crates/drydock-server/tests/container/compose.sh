@@ -133,10 +133,10 @@ inside() {
 	# As drydock does for a restart of the server and a move of its data.
 	local began=$SECONDS
 	systemctl stop "user@$uid"
-	echo "the app's systemd stopped after $((SECONDS - began)) seconds"
-	journalctl "_UID=$uid" --no-pager -o short-precise --since "-$((SECONDS - began + 2)) seconds" | grep -v "health_status" | sed -E "s/\(image=[^)]*\)//; s/([0-9a-f]{8})[0-9a-f]{56}/\1/g; s/^.{11}//" | cut -c1-220 | sed "s/^/STOP /" # TRIAL
-	echo "STOP log: $(cat "$log" | xargs)" # TRIAL
-	exit 9 # TRIAL
+	local took=$((SECONDS - began))
+	echo "the app's systemd stopped after $took seconds"
+	# The slow service takes 30. The unit's own 150 are for what would hang.
+	[ "$took" -lt 90 ] || fail "the app's systemd took $took seconds to stop"
 	same "how the app's systemd ended" success "$(systemctl show -p Result --value "user@$uid")"
 	same "the slow service" "START TERM ENDED" "$(db_did)"
 	systemctl start "user@$uid"
@@ -162,6 +162,15 @@ inside() {
 	same "web without restart:" "exited 3" "$(state_of web_web_1)"
 	same "the unit" active "$(user_unit is-active web.service)"
 	echo "ok: without restart: a container stays down, and the unit active"
+	user_unit disable --now web.service # TRIAL
+	printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nExecStart=/usr/bin/env podman run --rm --replace --name one --stop-timeout 120 --env-file %s ghcr.io/example/db\nExecStop=/usr/bin/env podman stop one\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=150\n[Install]\nWantedBy=default.target\n' "$secrets" >/home/app-web/.config/systemd/user/one.service # TRIAL
+	user_unit daemon-reload # TRIAL
+	user_unit enable --now one.service # TRIAL
+	sleep 10 # TRIAL
+	began=$SECONDS # TRIAL
+	systemctl stop "user@$uid" # TRIAL
+	echo "LIMITS one container: stopped after $((SECONDS - began))" # TRIAL
+	journalctl "_UID=$uid" --no-pager --since "-$((SECONDS - began + 2)) seconds" | grep -E "timed out|Killing|Failed|pause" | cut -c1-220 | sed "s/^/STOP /" # TRIAL
 }
 
 if [ "${1-}" = inside ]; then
