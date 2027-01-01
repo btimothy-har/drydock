@@ -44,7 +44,7 @@ as_app() { shell systemd-run --user --quiet --pipe --wait --collect --working-di
 user_unit() { shell systemctl --user "$@"; }
 runs() { as_app podman ps --format '{{.Names}}' | sort | xargs; }
 both_run() { [ "$(runs)" = "web_db_1 web_web_1" ] && user_unit is-active web.service; }
-secret_in() { as_app podman exec "$1" printenv SECRET; }
+secret_in() { as_app podman exec "$1" sh -c 'printf %s "$SECRET"'; }
 state_of() { as_app podman inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$1"; }
 restarts_of() { as_app podman inspect --format '{{.RestartCount}}' "$1"; }
 crash_web() { as_app podman exec web_web_1 touch /tmp/crash; }
@@ -80,10 +80,9 @@ images() {
 	local name seconds
 	mkdir -p /tmp/root/bin
 	cp /bin/busybox /tmp/root/bin/
-	for name in sh sleep date rm touch printenv; do ln -sf busybox "/tmp/root/bin/$name"; done
+	for name in sh sleep date rm touch mkdir; do ln -sf busybox "/tmp/root/bin/$name"; done
 	cat >/tmp/root/bin/app <<'APP'
 #!/bin/sh
-mkdir() { /bin/busybox mkdir "$@"; }
 mkdir -p /var/lib/db
 log=/var/lib/db/log
 echo START >>$log
@@ -123,7 +122,6 @@ inside() {
 	same "the containers without the secrets" "" "$(runs)"
 	set_secret "$first"
 	wait_for "the containers, once the secrets are there" 90 both_run
-	echo "LIMITS shell $(shell sh -c 'ulimit -Sn; ulimit -Hn' | xargs) unit $(as_app sh -c 'ulimit -Sn; ulimit -Hn' | xargs)"
 	same "the secret in web" "$first" "$(secret_in web_web_1)"
 	same "the secret in db" "$first" "$(secret_in web_db_1)"
 	echo "ok: the unit waits for the secrets"
