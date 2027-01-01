@@ -41,6 +41,7 @@ Both bash and zsh are set up, and your login shell stays the one the system give
 - Both load the completions and `zoxide`.
 - Both keep history. zsh keeps 10,000 lines, shares them between open shells, and leaves out a line that repeats the one before or starts with a space.
 - Both load `~/.config/op/plugins.sh` if it is there. `op plugin init gh` writes that file and lets the GitHub client take its token from 1Password.
+- Both read [your own lines](#your-own-settings) last.
 - On a Mac, zsh puts the toolchain's programs and `~/.local/bin` first on your `PATH`, before macOS's and Homebrew's. Homebrew stays on it. A `zsh -c` leaves a `PATH` that already has them as it is.
 
 ## Settings
@@ -66,7 +67,17 @@ Commits aren't signed unless you set that up.
 
 For git and delta, use `~/.gitconfig`: git reads it after the profile's file, so what it says wins.
 
-The shell files are read-only, such as `~/.zshrc`, `~/.bashrc` and `~/.profile`, and no profile reads a file of yours for aliases or variables. The one file of yours they load is `~/.config/op/plugins.sh`. zsh itself reads `~/.zlogin` in a login shell, such as a new terminal window on a Mac, and the toolchain doesn't write that one.
+### Your own shell lines
+
+Put your aliases, variables and `PATH` in **`~/.config/drydock/shell.sh`**. It is one file for zsh and bash, so write it in what both understand.
+
+- Every new interactive shell reads it, a login shell or not, after everything the profiles set. So what it says wins.
+- macOS's own `/bin/bash` reads it too. That one is too old for the rest of the profiles' bash setup: it gets their aliases and your file, and no completion, prompt or shell functions.
+- A script, `zsh -c` and `bash -c` don't read it.
+- A switch makes it, holding only a comment, when nothing is there. It never changes or removes a file or a link that is there. Without the file, the shells start as they would.
+- Don't put a token or a key in it: keep that in 1Password and use it through `op`.
+
+The shell files, such as `~/.zshrc`, `~/.bashrc` and `~/.profile`, are read-only, so your lines don't go there. A `~/.zshrc` you had before is kept as `~/.zshrc.backup` and isn't read: move what you want from it into `shell.sh`. Besides `shell.sh`, the shells load `~/.config/op/plugins.sh`.
 
 ## On a Mac and on a server
 
