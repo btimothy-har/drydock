@@ -34,7 +34,7 @@ fn tally_leaves() -> Apps {
 #[test]
 fn a_remove_is_planned_with_the_rows_of_the_addresses_the_apply_takes_down() {
     let cloudflare = |what: &str, counts: &str| format!("Cloudflare {what} ({counts})");
-    let service = "Tailscale remove service: tally (add 0, change 0, destroy 1)";
+    let service = "Tailscale remove private address: tally (add 0, change 0, destroy 1)";
     let host = cloudflare(
         &format!("remove address: {LANTERN}"),
         "add 0, change 0, destroy 1",

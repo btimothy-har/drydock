@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use drydock_core::error::Result;
 use drydock_core::process::Runner;
-use drydock_core::types::{AppName, EnvironmentId};
+use drydock_core::types::{AppName, EnvironmentId, Hostname, ServiceName};
 
 use crate::cloudflare::{self, Zones};
 use crate::model::App;
@@ -15,7 +15,7 @@ use crate::op::{Item, OpClient};
 use crate::store::{Snapshot, Store, Want};
 use crate::vendor::Vendors;
 
-use super::{AppRow, Cloudflare, Home, ServerRow, VolumeRow};
+use super::{AppRow, Cloudflare, Home, ServerRow, ServiceRow, VolumeRow};
 
 impl Cloudflare {
     /// What Cloudflare says of the token the item holds: one `op` call, then the domains from
@@ -109,20 +109,36 @@ fn app_row(
     kept: Option<&EnvironmentId>,
     old_key: bool,
 ) -> AppRow {
-    let public = app.public.as_ref().map(ToString::to_string);
-    let private = app.private.as_ref().map(|service| match tailnet {
-        Some(tailnet) => format!("{service}.{tailnet}"),
-        None => service.to_string(),
+    let shown = |private: &Option<ServiceName>, public: &Option<Hostname>| {
+        let public = public.as_ref().map(ToString::to_string);
+        let private = private.as_ref().map(|name| match tailnet {
+            Some(tailnet) => format!("{name}.{tailnet}"),
+            None => name.to_string(),
+        });
+        // Public is the wider exposure, so it is the one a list shows when there are both.
+        let address = (public.as_ref().map(|host| format!("public   {host}")))
+            .or(private.as_ref().map(|host| format!("private  {host}")))
+            .unwrap_or_default();
+        (address, private, public)
+    };
+    let services = (app.services.iter()).map(|(label, service)| {
+        let (address, private, public) = shown(&service.private, &service.public);
+        ServiceRow {
+            name: label.clone(),
+            address,
+            private,
+            public,
+            port: service.port,
+        }
     });
+    let (address, private, public) = shown(&app.private, &app.public);
     AppRow {
         name: name.to_string(),
-        // Public is the wider exposure, so it is the one shown when an app has both.
-        address: (public.as_ref().map(|host| format!("public   {host}")))
-            .or(private.as_ref().map(|host| format!("private  {host}")))
-            .unwrap_or_default(),
+        address,
         private,
         public,
         port: app.port,
+        services: services.collect(),
         environment: app.environment.clone(),
         token_for: kept.cloned(),
         old_key,

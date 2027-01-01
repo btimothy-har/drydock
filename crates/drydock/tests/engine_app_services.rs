@@ -118,7 +118,7 @@ fn all_hosts_that_go_lose_their_dns_records_in_the_first_apply_and_nothing_else_
         for host in [WEB, UI_HOST, DOCS_HOST] {
             assert!(first.contains(host), "{case}: {first}");
         }
-        let private = "remove service: web, web-air, web-ui";
+        let private = "remove private address: web, web-air, web-ui";
         let shown = (went.plan.steps.iter()).map(|s| format!("{} {}", s.verb, s.target));
         let listed = shown.filter(|row| row.starts_with(private)).count();
         assert_eq!(listed, usize::from(case != "a switch"), "{case}");
@@ -151,11 +151,11 @@ fn a_plan_names_what_is_set_who_reaches_it_and_each_name_to_approve() {
     assert_eq!(
         rows,
         [
-            "Tailscale change service: web-air, web-docs, web-ui (add 2, change 0, destroy 1)",
+            "Tailscale change private address: web-air, web-docs, web-ui (add 2, change 0, destroy 1)",
             "Cloudflare create address: web-docs.other.test (add 3, change 0, destroy 0)",
             "Server change app: web",
-            "Tailscale wait response from service web-air",
-            "Tailscale wait response from service web-docs",
+            "Tailscale wait answer from private address: web-air",
+            "Tailscale wait answer from private address: web-docs",
             "OnePassword record app: web",
         ]
     );

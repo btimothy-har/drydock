@@ -1,7 +1,7 @@
 #!/bin/bash
 # The compose file and its systemd user unit from docs/apps/run.md, as they are written there, under
-# a real systemd with the podman and podman-compose that the apps of a server get. Two services, of
-# which one needs 30 seconds to end.
+# a real systemd with the podman and podman-compose that the apps of a server get. Three containers:
+# two answer at a port of their own, and the third needs 30 seconds to end.
 #
 # usage: compose.sh <the built drydock-app> <the built drydock-containers>    (as root: needs podman,
 #        the network, and a kernel that lets an account make a user namespace)
@@ -43,7 +43,10 @@ shell() {
 as_app() { shell systemd-run --user --quiet --pipe --wait --collect --working-directory=/home/app-web -- "$@"; }
 user_unit() { shell systemctl --user "$@"; }
 runs() { as_app podman ps --format '{{.Names}}' | sort | xargs; }
-both_run() { [ "$(runs)" = "web_db_1 web_web_1" ] && user_unit is-active web.service; }
+all_run() { [ "$(runs)" = "web_admin_1 web_db_1 web_web_1" ] && user_unit is-active web.service; }
+# What answers at a port of the server, as drydock's addresses reach it.
+at_port() { busybox wget -q -T 5 -O - "http://127.0.0.1:$1/"; }
+each_answers() { [ "$(at_port 18080)" = web ] && [ "$(at_port 18081)" = admin ]; }
 secret_in() { as_app podman exec "$1" sh -c 'printf %s "$SECRET"'; }
 state_of() { as_app podman inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$1"; }
 restarts_of() { as_app podman inspect --format '{{.RestartCount}}' "$1"; }
@@ -79,12 +82,14 @@ account() {
 # given seconds for its end, and ends with an error when it is told to.
 images() {
 	local name seconds
-	mkdir -p /tmp/root/bin /tmp/root/tmp
+	mkdir -p /tmp/root/bin /tmp/root/tmp /tmp/root/srv
 	cp /bin/busybox /tmp/root/bin/
 	for name in sh sleep date rm touch mkdir; do ln -sf busybox "/tmp/root/bin/$name"; done
 	cat >/tmp/root/bin/app <<'APP'
 #!/bin/sh
-mkdir -p /var/lib/db
+mkdir -p /var/lib/db /srv
+echo "$2" >/srv/index.html
+busybox httpd -p 8080 -h /srv
 log=/var/lib/db/log
 echo START >>$log
 trap 'echo TERM >>$log; end=$(($(date +%s) + '"$1"')); while [ $(date +%s) -lt $end ]; do sleep 1; done; echo ENDED >>$log; exit 0' TERM
@@ -94,10 +99,10 @@ while :; do
 done
 APP
 	chmod 0755 /tmp/root/bin/app
-	for name in web:0 db:30; do
+	for name in web:0 admin:0 db:30; do
 		seconds=${name#*:}
 		tar -C /tmp/root -c . |
-			as_app podman import -q --change "CMD [\"/bin/app\", \"$seconds\"]" - "ghcr.io/example/${name%:*}" >/dev/null
+			as_app podman import -q --change "CMD [\"/bin/app\", \"$seconds\", \"${name%:*}\"]" - "ghcr.io/example/${name%:*}" >/dev/null
 	done
 }
 
@@ -122,13 +127,14 @@ inside() {
 	wait_for "another try without the secrets" 60 tried_again
 	same "the containers without the secrets" "" "$(runs)"
 	set_secret "$first"
-	wait_for "the containers, once the secrets are there" 90 both_run
+	wait_for "the containers, once the secrets are there" 90 all_run
 	same "the secret in web" "$first" "$(secret_in web_web_1)"
 	same "the secret in db" "$first" "$(secret_in web_db_1)"
-	echo "ok: the unit waits for the secrets"
+	wait_for "web and admin, each at its port" 30 each_answers
+	echo "ok: the unit waits for the secrets, and then each address's port answers"
 
 	crash_web
-	wait_for "web, started again" 60 eval '[ "$(restarts_of web_web_1)" = 1 ] && both_run'
+	wait_for "web, started again" 60 eval '[ "$(restarts_of web_web_1)" = 1 ] && all_run'
 	echo "ok: restart: on-failure brings a container back"
 
 	# As drydock does for a restart of the server and a move of its data.
@@ -141,9 +147,10 @@ inside() {
 	same "how the app's systemd ended" success "$(systemctl show -p Result --value "user@$uid")"
 	same "the slow service" "START TERM ENDED" "$(db_did)"
 	systemctl start "user@$uid"
-	wait_for "both services, after the account's systemd started" 90 both_run
+	wait_for "all three, after the account's systemd started" 90 all_run
 	wait_for "the slow service's start" 30 eval '[ "$(db_did)" = "START TERM ENDED START" ]'
-	echo "ok: both end cleanly with the account's systemd and come back"
+	wait_for "web and admin again, each at its port" 30 each_answers
+	echo "ok: all end cleanly with the account's systemd and come back"
 
 	# A container beside the compose file's, on a network of its own, which the unit must leave
 	# alone.
@@ -156,7 +163,7 @@ inside() {
 	user_unit stop web.service
 	same "the other container, after the unit's stop" "other $other" "$(runs) $(pid_of other)"
 	user_unit start web.service
-	wait_for "both services and the other one" 90 eval '[ "$(runs)" = "other web_db_1 web_web_1" ]'
+	wait_for "all three and the other one" 90 eval '[ "$(runs)" = "other web_admin_1 web_db_1 web_web_1" ]'
 	# The file changes while the containers run: only the restart brings it to them.
 	set_secret "$second"
 	same "the secret in web, before the restart" "$first" "$(secret_in web_web_1)"
@@ -165,7 +172,8 @@ inside() {
 	as_app podman exec other sh -c true || fail "podman exec in the other container fails"
 	as_app podman run --rm --network beside ghcr.io/example/web sh -c true || fail "podman starts no container any more"
 	as_app podman rm -f -t 0 other >/dev/null
-	wait_for "both services, after the unit's restart" 90 both_run
+	wait_for "all three, after the unit's restart" 90 all_run
+	wait_for "web and admin after the unit's restart, each at its port" 30 each_answers
 	same "the changed secret in web" "$second" "$(secret_in web_web_1)"
 	same "the changed secret in db" "$second" "$(secret_in web_db_1)"
 	wait_for "the slow service's start" 30 eval '[ "$(db_did)" = "START TERM ENDED START TERM ENDED START TERM ENDED START" ]'
@@ -173,7 +181,7 @@ inside() {
 
 	sed -i '/restart:/d' "$compose"
 	user_unit restart web.service
-	wait_for "both services, without restart:" 90 both_run
+	wait_for "all three, without restart:" 90 all_run
 	crash_web
 	wait_for "the end of web" 30 eval '[ "$(state_of web_web_1)" = "exited 3" ]'
 	# Longer than the unit's RestartSec.

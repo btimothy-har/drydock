@@ -243,7 +243,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 );
             },
             tally(),
-            "a Service named tally already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it",
+            "a Tailscale Service named tally already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it",
         ),
         (
             "a tailnet that will not list its Services",
@@ -252,7 +252,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                     .set("plan-summary", &plans(SERVICE_TALLY, "create"))
             },
             tally(),
-            "Tailscale would not list this tailnet's Services: a private name needs Services and an OAuth client that may read them; a public name alone needs neither",
+            "Tailscale would not list this tailnet's Tailscale Services: a private address needs them and an OAuth client that may read them; a public address alone needs neither",
         ),
         (
             "a host a DNS record holds",
@@ -307,7 +307,7 @@ fn an_action_whose_addresses_cannot_be_made_is_refused_in_plan_and_run_with_noth
                 apps.world.set("curl-out.services", held);
             },
             switch_web(PRIVATE),
-            "a Service named web already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it",
+            "a Tailscale Service named web already exists in Tailscale and is not one this server made: choose another app name, or delete that Service in Tailscale's console if nothing uses it",
         ),
         (
             "a switch to a host a DNS record holds",

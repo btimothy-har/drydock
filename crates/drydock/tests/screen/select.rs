@@ -29,6 +29,7 @@ fn home_of(servers: Servers) -> Home {
                 private: None,
                 public: None,
                 environment: None,
+                services: Vec::new(),
                 token_for: None,
                 old_key: false,
             })

@@ -413,6 +413,30 @@ fn a_server_that_fails_names_the_step_it_failed_at_in_the_rows_output() {
     );
 }
 
+// The server's own word for these is a service, which to a person is a part of an app.
+#[test]
+fn what_the_server_did_with_private_names_is_told_as_private_addresses() {
+    let apps = Apps::new();
+    apps.apply_says(r#"{"version":1,"steps":[{"step":"service","app":"tally","did":"created"},{"step":"service","app":null,"did":"removed"}],"notes":[],"failed":{"step":"services","app":null,"message":"no"}}"#);
+
+    let went = apps.add(&tally());
+
+    let lines: Vec<&str> = (went.events.iter())
+        .filter_map(|event| match event {
+            Event::Output { line, .. } => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "private address: tally created",
+            "private address removed",
+            "private addresses failed"
+        ]
+    );
+}
+
 #[test]
 fn the_server_row_starts_before_the_server_is_asked_and_the_next_rows_after() {
     let apps = Apps::new();

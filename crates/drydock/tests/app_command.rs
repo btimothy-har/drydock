@@ -9,7 +9,7 @@ mod support;
 use std::io::Cursor;
 use std::time::Duration;
 
-use app_rig::switching::{BOTH, PRIVATE, PUBLIC, switch_web, web_is};
+use app_rig::switching::{BOTH, PRIVATE, PUBLIC, change_web, switch_web, web_is};
 use app_rig::{Apps, RECORD_LANTERN, ROUTE, SERVICE_TALLY, TUNNEL, add, only_reads, remove_tally};
 use common::runner_of;
 use drydock::commands::app;
@@ -19,7 +19,9 @@ use drydock::engine::Service::{Answers, NameUnresolved, NotAnswering};
 use drydock_core::error::Error;
 use engine_rig::orchard_name;
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
+const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--service <service> [--port <port>]] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> --service <service> --remove [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
+
+const NO_ADDRESS: &str = "service ui needs an address: give --private, --public <domain> or both, or take the service away with --remove";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -53,6 +55,21 @@ fn a_mistake_in_the_command_line_is_a_usage_error() {
         ("address orchard tally", USAGE),
         ("address orchard tally --private --port 18080", USAGE),
         ("address orchard tally --private --purge", USAGE),
+        ("address orchard web --remove", USAGE),
+        ("address orchard web --service ui --remove --private", USAGE),
+        (
+            "address orchard web --service ui --remove --port 18081",
+            USAGE,
+        ),
+        ("add orchard web --service ui --private", USAGE),
+        ("remove orchard web --service ui", USAGE),
+        ("remove orchard web --remove", USAGE),
+        ("address orchard web --service ui --port 18081", NO_ADDRESS),
+        ("address orchard web --service ui", NO_ADDRESS),
+        (
+            "address orchard web --service Ui --private",
+            "service \"Ui\" must match",
+        ),
         ("secrets orchard", USAGE),
         ("secrets orchard tally --purge", USAGE),
         ("secrets orchard tally --port 18080", USAGE),
@@ -117,6 +134,19 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
             (false, true, false),
         ),
         (
+            "address orchard web --service ui --port 18081 --private --public example.test",
+            change_web(
+                None,
+                &[("ui", Some((18081, (true, Some("web-ui.example.test")))))],
+            ),
+            (false, false, false),
+        ),
+        (
+            "address orchard web --service ui --remove",
+            change_web(None, &[("ui", None)]),
+            (false, false, false),
+        ),
+        (
             "remove orchard tally",
             remove_tally(false),
             (false, false, false),
@@ -146,7 +176,7 @@ fn the_words_of_an_add_or_a_remove_make_the_request() {
 const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
     1. 1Password create ssh key: tally\n\
     2. orchard create app: tally\n\
-    3. Tailscale wait response from service\n\
+    3. Tailscale wait answer from private address: tally\n\
     4. 1Password record app: tally\n\
     Undo: remove app tally from orchard, then purge its account and home\n\
     prepare\n\
@@ -155,7 +185,7 @@ const ADDED: &str = "Add app tally to orchard (port 10620, private tally)\n\
     2/4 orchard create app: tally\n\
     note: orchard ran 2 steps\n\
     2/4 done\n\
-    3/4 Tailscale wait response from service\n\
+    3/4 Tailscale wait answer from private address: tally\n\
     3/4 done\n\
     4/4 1Password record app: tally\n\
     4/4 done\n\
@@ -317,7 +347,7 @@ fn the_approval_of_a_new_service_is_a_footnote_of_its_row_and_no_row_of_the_plan
     let lines: Vec<&str> = out.lines().collect();
     let service = lines
         .iter()
-        .position(|line| line.starts_with("2. Tailscale create service:"))
+        .position(|line| line.starts_with("2. Tailscale create private address:"))
         .unwrap();
     assert_eq!(lines[service + 1], format!("note: {APPROVE}"), "{out}");
     assert!(!out.contains("by hand"), "{out}");
@@ -361,13 +391,13 @@ fn the_wait_for_the_service_prints_a_note_for_each_change_of_what_it_sees_and_no
     assert_eq!(done, Ok(()));
     let waits: Vec<&str> = out
         .lines()
-        .filter(|line| line.starts_with("note: Service \"tally\": "))
+        .filter(|line| line.starts_with("note: private address tally: "))
         .collect();
     assert_eq!(
         waits,
         [
-            "note: Service \"tally\": the name does not resolve yet (usually its host is not approved)",
-            "note: Service \"tally\": approved, not answering (port 443)"
+            "note: private address tally: the name does not resolve yet (usually its host is not approved)",
+            "note: private address tally: approved, not answering (port 443)"
         ]
     );
 }

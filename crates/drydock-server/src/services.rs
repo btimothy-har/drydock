@@ -234,7 +234,7 @@ fn plan_of(seen: &Seen) -> Plan {
                 } else {
                     plan.held_back.insert(name.clone());
                     plan.notes.push(format!(
-                        "service {name} set by hand at :{shown}, left alone: the request wants it but the state file does not record it"
+                        "Tailscale Service {name} set by hand at :{shown}, left alone: the request wants it but the state file does not record it"
                     ));
                 }
             }
@@ -243,7 +243,7 @@ fn plan_of(seen: &Seen) -> Plan {
             }
             (None, Some(_), None) => plan
                 .notes
-                .push(format!("service {name} set by hand, left alone")),
+                .push(format!("Tailscale Service {name} set by hand, left alone")),
             (None, None, Some(name)) => plan.steps.push(Step::Forget { name: name.clone() }),
             _ => {}
         }
@@ -380,7 +380,7 @@ pub fn apply_with(ctx: &Ctx, io: &mut Io, report: &mut Report) -> Result<()> {
         Ok(())
     } else {
         Err(Error::failure(format!(
-            "Services not set: {}",
+            "Tailscale Services not set: {}",
             failed.join(", ")
         )))
     }

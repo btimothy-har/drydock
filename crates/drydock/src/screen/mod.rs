@@ -3,6 +3,7 @@
 //! Mac's toolchain, and its plan and run. `Screen` is the state of the pages and what a key does
 //! to it; `run` is the terminal around it.
 
+mod address_form;
 mod address_page;
 mod addresses;
 mod agent;
@@ -36,7 +37,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::error::Result;
 use drydock_core::process::Secret;
 use drydock_core::types::{
-    AppName, DeployKey, EnvironmentId, Hostname, Port, ServerName, VolumeKind, Zone,
+    AppName, DeployKey, EnvironmentId, Hostname, Port, ServerName, ServiceLabel, VolumeKind, Zone,
 };
 use ratatui::Frame;
 
@@ -147,12 +148,24 @@ pub struct AppRow {
     pub private: Option<String>,
     pub public: Option<String>,
     pub port: Port,
+    /// Its further addresses, by name.
+    pub services: Vec<ServiceRow>,
     /// The 1Password Environment the record gives the app.
     pub environment: Option<EnvironmentId>,
     /// The Environment that 1Password keeps the app's token for; none when it keeps no token.
     pub token_for: Option<EnvironmentId>,
     /// Whether its login key is still in a note of an older drydock, which no ssh is offered.
     pub old_key: bool,
+}
+
+/// A service of an app as Home and the app's page show it, like the app's own address.
+#[derive(Debug, Clone)]
+pub struct ServiceRow {
+    pub name: ServiceLabel,
+    pub address: String,
+    pub private: Option<String>,
+    pub public: Option<String>,
+    pub port: Port,
 }
 
 /// What the workers (unlock, first start, plan, run and pick list) tell the screen.
@@ -481,6 +494,7 @@ impl Screen {
                             format!("The plan could not be made: {}", error.message),
                             &mut self.home,
                         );
+                        self.addresses_refused();
                     }
                 }
             }
@@ -495,12 +509,12 @@ impl Screen {
                 **page = CloudflarePage::opened(answer);
             }
             (Page::NewApp(form), Msg::CloudflareRead { answer, .. }) => {
-                form.addresses.hears(answer);
+                form.fields.addresses.hears(answer);
             }
             // The form is held behind the plan it was sent for, and is what a refusal returns to.
             (Page::Review(review), Msg::CloudflareRead { answer, .. }) => {
                 if let Kept::App(form) = &mut review.kept {
-                    form.addresses.hears(answer);
+                    form.fields.addresses.hears(answer);
                 }
             }
             (Page::Cloudflare(page), Msg::CloudflareChecked(check)) => page.checked(check),
@@ -625,7 +639,7 @@ impl Screen {
                 Step::Stay
             }
             (Some('a'), Selected::Server(server) | Selected::App(server, _)) => {
-                let port = new_app::free_port_on(&self.home, &server);
+                let port = new_app::free_port_on(&self.home, &server, []);
                 let tailnet = self.home.tailnet.clone();
                 self.page = Page::NewApp(NewApp::new(server, port, tailnet));
                 // The form opens at once: the domains are asked for while it is filled in.
@@ -900,7 +914,13 @@ impl Screen {
                 self.page = Page::Review(Box::new(self.review_of(Kept::Home, asked)));
                 Step::PlanServer(action)
             }
-            (Page::Review(_) | Page::Run(_), _) => self.plan_run_key(key.code, letter),
+            (Page::Review(_) | Page::Run(_), _) => {
+                let step = self.plan_run_key(key.code, letter);
+                if matches!(step, Step::Run(..)) {
+                    self.close_addresses();
+                }
+                step
+            }
             _ => Step::Stay,
         }
     }
