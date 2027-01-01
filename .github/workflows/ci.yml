@@ -112,6 +112,9 @@ jobs:
     name: drydock tests (${{ matrix.group.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner has no zsh, which the test of the completion asks.
+      - if: contains(matrix.group.args, '--test completion')
+        run: sudo apt-get update && sudo apt-get install --yes zsh
       - run: cargo test --locked $ARGS
         working-directory: crates/drydock
         env:

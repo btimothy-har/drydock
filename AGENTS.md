@@ -36,7 +36,7 @@ The owner's own site is an app on drydock, say `web` on `test1`, and `.github/wo
 
 ## The commands
 
-`COMMANDS` in `crates/drydock/src/commands/describe.rs` describes every command once: its name, what it does, usage, flags, an example, its page in the manual and the function that runs it. Help, the usage in an error, the nearest command to a mistyped one and the flags a parser takes come from there, so a new command starts with an entry. Help starts nothing and needs no first start, 1Password or network; keep `--help` looked for before a command gets its words.
+`COMMANDS` in `crates/drydock/src/commands/describe.rs` describes every command once: its name, what it does, usage, flags, an example, its page in the manual and the function that runs it. Help, the usage in an error, the nearest command to a mistyped one, the flags a parser takes and what Tab completes (`completion.rs`, whose test needs bash and zsh) come from there, so a new command starts with an entry. Help starts nothing and needs no first start, 1Password or network; keep `--help` looked for before a command gets its words.
 
 The flags and the commands in `docs/commands.md` are written from it too. A test fails when they differ; write the page with this, from `crates/drydock`:
 

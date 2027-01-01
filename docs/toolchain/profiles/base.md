@@ -39,6 +39,7 @@ The first column is the package's name in nixpkgs.
 Both bash and zsh are set up, and your login shell stays the one the system gives.
 
 - Both load the completions and `zoxide`.
+- On a Mac, both complete [drydock's own commands](../../setup/install.md#completion-with-tab) with Tab.
 - Both keep history. zsh keeps 10,000 lines, shares them between open shells, and leaves out a line that repeats the one before or starts with a space.
 - Both load `~/.config/op/plugins.sh` if it is there. `op plugin init gh` writes that file and lets the GitHub client take its token from 1Password.
 - Both read [your own lines](#your-own-settings) last.

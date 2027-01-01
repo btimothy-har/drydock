@@ -40,6 +40,26 @@ It needs no 1Password, no server and no setup. If it can't write to the folder d
 
 It updates your Mac only. Your servers get what is new with [`drydock server update <name>`](../servers/update.md).
 
+## Completion with Tab
+
+With Tab, zsh and bash complete drydock's commands and their flags. On a Mac with a [toolchain](../toolchain/mac.md) that comes by itself. Without one, add a line to your shell's file.
+
+For zsh, in `~/.zshrc`:
+
+```sh
+eval "$(drydock completion zsh)"
+```
+
+For bash, in `~/.bashrc`, or in `~/.bash_profile` if that is the file your terminal reads:
+
+```sh
+eval "$(drydock completion bash)"
+```
+
+Put it after the line that puts drydock on your `PATH`. It works in the next shell you open, and so do new commands after an update of drydock.
+
+Tab starts no program and asks nothing. It doesn't complete the names of your servers, apps and volumes.
+
 ## OpenTofu
 
 `tofu` must be on your `PATH`, or `DRYDOCK_TOFU` must say where it is. The first start and every plan check this first, and stop with:

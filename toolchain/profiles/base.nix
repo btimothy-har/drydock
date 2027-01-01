@@ -20,6 +20,15 @@ let
   readShellFile = lib.mkOrder 3000 ''
     if [ -f "$HOME/.config/drydock/shell.sh" ]; then . "$HOME/.config/drydock/shell.sh"; fi
   '';
+  # Tab for drydock's own commands, which only a Mac runs. After the shells' completions and PATH
+  # are set up, and before the person's file. Whatever drydock does, the shell starts silently.
+  drydockCompletion =
+    shell:
+    lib.mkIf isDarwin (
+      lib.mkOrder 2000 ''
+        if drydock_words=$(drydock completion ${shell} 2>/dev/null); then eval "$drydock_words" 2>/dev/null; fi; unset drydock_words
+      ''
+    );
   # macOS's /bin/bash, 3.2, cannot parse the completion block Home Manager puts first in the rest
   # of .bashrc (order 100) and stops reading there, so it reads the person's file and stops first.
   oldBash = lib.mkOrder 50 ''
@@ -82,6 +91,7 @@ in
     initExtra = lib.mkMerge [
       oldBash
       opPlugins
+      (drydockCompletion "bash")
       readShellFile
     ];
   };
@@ -89,6 +99,7 @@ in
     enable = true;
     initContent = lib.mkMerge [
       opPlugins
+      (drydockCompletion "zsh")
       (lib.mkIf isDarwin (
         lib.mkAfter ''
           [[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"

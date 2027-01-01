@@ -177,6 +177,39 @@ jq -e '.enable and (.time | tojson | test("\"Weekday\":0"))
 [ "$(cfg x86_64-linux config.launchd.agents 'a: a ? drydock-store-clean-up')" = false ] ||
   fail "a server has no weekly clean-up"
 
+# A Mac's shells read what completes drydock's commands: after their own completions and PATH, and
+# before the person's file, which stays last. A server's shells don't.
+values '{}'
+mkdir "$dir/bin"
+for shell in zsh bash; do
+  init=programs.zsh.initContent
+  [ "$shell" = zsh ] || init=programs.bash.initExtra
+  cfg aarch64-darwin "config.$init" >"$dir/init" || fail "$init evaluates: $(tail -5 "$dir/err")"
+  line=$(grep -F "drydock completion $shell" "$dir/init") || fail "a Mac's $shell completes drydock"
+  # shellcheck disable=SC2016 # the text that is looked for
+  order=$(grep -noE 'compinit$|nix-profile/bin:|drydock completion|\. "\$HOME/\.config/drydock/shell\.sh"' "$dir/init" |
+    cut -d: -f2 | sed 's/.*shell\.sh.*/shell.sh/' | tail -n 2 | paste -sd ' ' -)
+  [ "$order" = "drydock completion shell.sh" ] || fail "$shell reads the completion just before shell.sh: $order"
+  cfg x86_64-linux "config.$init" | grep -qF "drydock completion" && fail "a server's $shell completes drydock"
+
+  # Whatever drydock does, the shell goes on without a word: each is what a stand-in of it runs.
+  while IFS='|' read -r what does read; do
+    rm -f "$dir/bin/drydock"
+    if [ -n "$does" ]; then
+      printf '#!/bin/sh\n%s\n' "$does" >"$dir/bin/drydock"
+      chmod +x "$dir/bin/drydock"
+    fi
+    got=$(PATH="$dir/bin:/usr/bin:/bin" bash --norc -c "$line"$'\necho "goes on ${completes-}"' 2>&1) || true
+    [ "$got" = "goes on $read" ] || fail "$shell with $what: $got"
+  done <<'CASES'
+a drydock that knows the command|echo completes=it|it
+no drydock||
+drydock 0.11.0|echo 'drydock: unknown command "completion"' >&2; exit 2|
+a drydock that fails halfway|echo completes=it; exit 1|
+a drydock that prints nonsense|echo 'no (script'|
+CASES
+done
+
 # private adds nothing on Linux, set or not.
 values '{}'
 base=$(drv x86_64-linux) || fail "the default evaluates"
