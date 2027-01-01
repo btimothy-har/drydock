@@ -8,7 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -845,8 +845,9 @@ impl Runner {
     }
 
     /// Runs a program that may ask the person something on the caller's terminal, and returns
-    /// its exit status, a signal being -1: its standard input and error are the caller's, and
-    /// its standard output goes nowhere, so a token printed there is neither shown nor held.
+    /// its exit status, a signal being -1. Its standard input, output and error are the
+    /// caller's, but an output that is no terminal goes nowhere: a program that prints a token
+    /// only where nobody reads along would print it into the caller's pipe or file.
     /// It takes no standard input of its own and no secret.
     pub fn run_asking(&self, c: Cmd) -> Result<i32> {
         if !matches!(c.stdin, Stdin::Null) || c.op_token.is_some() {
@@ -855,10 +856,15 @@ impl Runner {
         if self.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
             return Err(cancelled());
         }
+        let stdout = if std::io::stdout().is_terminal() {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        };
         let status = self
             .command(&c)?
             .args(&c.args)
-            .stdout(Stdio::null())
+            .stdout(stdout)
             .status()
             .map_err(|_| Error::failure(format!("cannot run {}", c.program.name())))?;
         Ok(status.code().unwrap_or(-1))

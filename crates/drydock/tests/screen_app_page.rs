@@ -6,18 +6,11 @@ mod app_rig;
 mod common;
 mod engine_rig;
 mod support;
+mod terminal;
 
-use std::ffi::OsStr;
-use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use app_rig::switching::{PRIVATE, PUBLIC, web_at, web_is};
 use app_rig::{Apps, app};
@@ -33,8 +26,7 @@ use drydock_core::process::Secret;
 use drydock_core::types::EnvironmentId;
 use engine_rig::destroy::ZONES;
 use engine_rig::{operator_item, orchard_name};
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use rustix::termios::{Winsize, tcsetwinsize};
+use terminal::Terminal;
 
 const ENVIRONMENTS: &str = "envtally drydock orchard tally\nenvshop shop\n";
 
@@ -212,148 +204,24 @@ exec "$d/op" "$@"
 
 const AGENT_FILE: &str = ".config/1Password/ssh/agent.toml";
 
-/// The program in a pseudo-terminal of 80 by 24: what is typed goes in as a terminal sends it,
-/// and what it draws is kept as the 24 rows a person sees.
-struct Terminal {
-    child: Child,
-    side: File,
-    output: Receiver<Vec<u8>>,
-    said: Vec<u8>,
-}
-
-impl Terminal {
-    fn start(apps: &Apps) -> Terminal {
-        let dir = folder(apps);
-        fs::write(dir.join("item.operator"), OPERATOR).unwrap();
-        fs::write(dir.join("item.admin key"), ADMIN_KEY).unwrap();
-        script(&dir.join("front-op"), FRONT_OP);
-        // The vault is offered to SSH already, so no page asks about it.
-        fs::create_dir_all(dir.join(AGENT_FILE).parent().unwrap()).unwrap();
-        fs::write(dir.join(AGENT_FILE), "[[ssh-keys]]\nvault = \"drydock\"\n").unwrap();
-
-        let side = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        grantpt(&side).unwrap();
-        unlockpt(&side).unwrap();
-        let size = Winsize {
-            ws_row: 24,
-            ws_col: 80,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        let name = ptsname(&side, Vec::new()).unwrap();
-        let name = OsStr::from_bytes(name.as_bytes());
-        let open = || File::options().read(true).write(true).open(name).unwrap();
-        let tty = open();
-        tcsetwinsize(&tty, size).unwrap();
-
-        let mut command = Command::new(env!("CARGO_BIN_EXE_drydock"));
-        command
-            .env_remove("DRYDOCK_VAULT")
-            .env("HOME", &dir)
-            .env("XDG_STATE_HOME", dir.join("state"))
-            .env("TERM", "xterm-256color");
-        for (var, file) in [
-            ("DRYDOCK_OP", "front-op"),
-            ("DRYDOCK_TOFU", "tofu"),
-            ("DRYDOCK_SSH", "ssh"),
-            ("DRYDOCK_SSH_AGENT", "ssh-agent"),
-            ("DRYDOCK_SSH_ADD", "ssh-add"),
-            ("DRYDOCK_CURL", "curl"),
-        ] {
-            command.env(var, dir.join(file));
-        }
-        command
-            .stdin(Stdio::from(tty))
-            .stdout(open())
-            .stderr(open());
-        // A session of its own: the terminal the tests run in is not the program's.
-        // SAFETY: `setsid` is one system call and allocates nothing, as `pre_exec` asks.
-        unsafe {
-            command.pre_exec(|| rustix::process::setsid().map(drop).map_err(Into::into));
-        }
-        let child = command.spawn().unwrap();
-        let side = File::from(side);
-        let (tx, output) = mpsc::channel();
-        let mut from = side.try_clone().unwrap();
-        thread::spawn(move || {
-            let mut bytes = [0; 4096];
-            // The end is an error on Linux and an empty read on a Mac.
-            while let Ok(n @ 1..) = from.read(&mut bytes) {
-                if tx.send(bytes[..n].to_vec()).is_err() {
-                    break;
-                }
-            }
-        });
-        Terminal {
-            child,
-            side,
-            output,
-            said: Vec::new(),
-        }
-    }
-
-    fn type_in(&mut self, text: &str) {
-        self.side.write_all(text.as_bytes()).unwrap();
-    }
-
-    fn wait_for(&mut self, text: &str) {
-        let end = Instant::now() + Duration::from_secs(30);
-        while !self.rows().iter().any(|row| row.contains(text)) {
-            let left = end.saturating_duration_since(Instant::now());
-            match self.output.recv_timeout(left) {
-                Ok(bytes) => self.said.extend(bytes),
-                Err(_) => panic!("no {text:?} on the screen: {:#?}", self.rows()),
-            }
-        }
-    }
-
-    // Waits for what the program draws next.
-    fn hear(&mut self) {
-        let bytes = self.output.recv_timeout(Duration::from_secs(30));
-        self.said.extend(bytes.expect("the program draws on"));
-    }
-
-    // The rows drawn: a cursor moved by `ESC [ row ; column H`, and text. Colours and modes
-    // change no text.
-    fn rows(&self) -> Vec<String> {
-        let mut cells = vec![vec![' '; 80]; 24];
-        let (mut y, mut x) = (0, 0);
-        let text = String::from_utf8_lossy(&self.said);
-        let mut chars = text.chars();
-        while let Some(c) = chars.next() {
-            if c != '\u{1b}' {
-                if let Some(cell) = cells.get_mut(y).and_then(|row| row.get_mut(x)) {
-                    *cell = c;
-                }
-                x += 1;
-                continue;
-            }
-            if chars.next() != Some('[') {
-                continue;
-            }
-            let mut asked = String::new();
-            let last = chars.by_ref().find(|c| {
-                asked.push(*c);
-                c.is_ascii_alphabetic()
-            });
-            let at: Vec<usize> = (asked.trim_end_matches(char::is_alphabetic).split(';'))
-                .filter_map(|n| n.parse().ok())
-                .collect();
-            match (last, &at[..]) {
-                (Some('H'), [row, column]) => (y, x) = (row - 1, column - 1),
-                (Some('J'), _) => cells = vec![vec![' '; 80]; 24],
-                _ => {}
-            }
-        }
-        cells.iter().map(|row| row.iter().collect()).collect()
-    }
-}
-
-impl Drop for Terminal {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// The program in a terminal, over the rig's stand-ins.
+fn start(apps: &Apps) -> Terminal {
+    let dir = folder(apps);
+    fs::write(dir.join("item.operator"), OPERATOR).unwrap();
+    fs::write(dir.join("item.admin key"), ADMIN_KEY).unwrap();
+    script(&dir.join("front-op"), FRONT_OP);
+    // The vault is offered to SSH already, so no page asks about it.
+    fs::create_dir_all(dir.join(AGENT_FILE).parent().unwrap()).unwrap();
+    fs::write(dir.join(AGENT_FILE), "[[ssh-keys]]\nvault = \"drydock\"\n").unwrap();
+    let programs = [
+        ("DRYDOCK_OP", "front-op"),
+        ("DRYDOCK_TOFU", "tofu"),
+        ("DRYDOCK_SSH", "ssh"),
+        ("DRYDOCK_SSH_AGENT", "ssh-agent"),
+        ("DRYDOCK_SSH_ADD", "ssh-add"),
+        ("DRYDOCK_CURL", "curl"),
+    ];
+    Terminal::start(&dir, &programs.map(|(var, file)| (var, dir.join(file))))
 }
 
 /// Both longer than the 1,024 bytes the terminal is read in at a time, the second many times.
@@ -368,7 +236,7 @@ fn token_of(length: usize) -> String {
 
 /// The program at its Cloud page, the mark on the row that holds `row` after `downs` Downs.
 fn at_the_row(apps: &Apps, downs: usize, row: &str) -> Terminal {
-    let mut terminal = Terminal::start(apps);
+    let mut terminal = start(apps);
     terminal.wait_for("tally");
     terminal.type_in(&"\u{1b}[B".repeat(downs));
     terminal.wait_for(row);
@@ -431,7 +299,7 @@ fn a_long_paste_on_the_cloudflare_page_is_kept_whole() {
 #[test]
 fn an_app_is_switched_to_public_and_back_on_its_page() {
     let apps = web_is(PRIVATE, false);
-    let mut terminal = Terminal::start(&apps);
+    let mut terminal = start(&apps);
     terminal.wait_for("web");
     terminal.type_in("\u{1b}[B");
     terminal.wait_for(">  └ web");

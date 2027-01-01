@@ -168,6 +168,11 @@ pub struct OpClient {
     sign_in: SignIn,
 }
 
+// The first line of what `op` said that says something.
+fn first_line(stderr: &str) -> Option<&str> {
+    stderr.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
 // `args` start with the noun and verb (or the verb alone), which name the call in an error.
 fn succeeded(args: &[&str], out: Output) -> Result<Output> {
     if out.status == 0 {
@@ -175,12 +180,10 @@ fn succeeded(args: &[&str], out: Output) -> Result<Output> {
     }
     let name = format!("op {}", args[..args.len().min(2)].join(" "));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    Err(Error::failure(
-        match stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
-            Some(line) => format!("{name} failed: {line}"),
-            None => format!("{name} failed with status {}", out.status),
-        },
-    ))
+    Err(Error::failure(match first_line(&stderr) {
+        Some(line) => format!("{name} failed: {line}"),
+        None => format!("{name} failed with status {}", out.status),
+    }))
 }
 
 // What `op` says when the item, or the vault that holds it, is missing. Both mean the first
@@ -279,7 +282,7 @@ impl OpClient {
             let out = self.runner.run(cmd()?)?;
             if out.status != 0 && sign_in::signed_out(&out.stderr) {
                 if signed_in {
-                    return Err(sign_in::failed(None));
+                    return Err(sign_in::still_signed_out(&out.stderr));
                 }
                 self.sign_in
                     .after_refusal(seen, &self.runner, self.wait.window)?;

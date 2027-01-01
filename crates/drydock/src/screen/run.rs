@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -31,7 +31,7 @@ use crate::toolchain_pin::MainPin;
 use crate::workdir::Workdir;
 
 use super::{
-    AppRead, Door, HeldItem, Home, Msg, Screen, ServerLogin, Step, Wanted, Workers,
+    AppRead, Door, HeldItem, Home, Msg, Screen, ServerLogin, SignInRequest, Step, Wanted, Workers,
     check_server_action, choose_environment_action, create_worker, engine_worker, keep_action,
     keep_token_action, list_action, open_link_action, plan_action, plan_server, read_app_action,
     read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
@@ -365,19 +365,32 @@ fn start_read_cloudflare(workers: &mut Workers, tx: Sender<Msg>, fresh: bool) {
 
 // `op signin` with the terminal as a command has it: the screen is left, and come back to with
 // what was typed meanwhile thrown away, so no key meant for `op` is taken for one of the
-// screen's.
-fn sign_in_on_the_terminal(terminal: &mut DefaultTerminal) -> Result<()> {
+// screen's. After a failure the screen stays away until Enter, so that what `op` said can be
+// read; the worker has its answer before that, and a run goes on or ends without the wait.
+fn sign_in_on_the_terminal(terminal: &mut DefaultTerminal, request: SignInRequest) -> Result<()> {
     disable_raw_mode().map_err(terminal_failed)?;
     execute!(io::stdout(), LeaveAlternateScreen, Show).map_err(terminal_failed)?;
     eprintln!("drydock: signing in to 1Password: approve it in the 1Password app, or answer here");
     let signed_in = sign_in::attended(&Runner::mac());
+    let failed = signed_in.is_err();
+    request.answer(signed_in);
     enable_raw_mode().map_err(terminal_failed)?;
-    execute!(io::stdout(), EnterAlternateScreen).map_err(terminal_failed)?;
-    terminal.clear().map_err(terminal_failed)?;
     while event::poll(Duration::ZERO).map_err(terminal_failed)? {
         event::read().map_err(terminal_failed)?;
     }
-    signed_in
+    if failed {
+        eprint!("drydock: op signin failed; press Enter to go back\r\n");
+        while !goes_back(&event::read().map_err(terminal_failed)?) {}
+    }
+    execute!(io::stdout(), EnterAlternateScreen).map_err(terminal_failed)?;
+    terminal.clear().map_err(terminal_failed)
+}
+
+// Enter, or Ctrl-C, which raw mode gives as a key: it ends the wait and not drydock.
+fn goes_back(event: &Event) -> bool {
+    matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press
+        && (key.code == KeyCode::Enter
+            || key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)))
 }
 
 /// Runs the screen until the owner quits.
@@ -425,9 +438,9 @@ pub fn run() -> Result<()> {
         if let Some(requests) = &sign_ins {
             while let Ok(request) = requests.try_recv() {
                 interruptible.store(false, Ordering::SeqCst);
-                let signed_in = sign_in_on_the_terminal(&mut terminal);
+                let back = sign_in_on_the_terminal(&mut terminal, request);
                 interruptible.store(true, Ordering::SeqCst);
-                request.answer(signed_in);
+                back?;
             }
         }
         terminal

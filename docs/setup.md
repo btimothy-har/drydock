@@ -19,7 +19,8 @@ You don't need to run `op signin` yourself. When `op` says that nobody is signed
 - With the app's command-line integration on (Settings › Developer in the 1Password app), the approval is the app's own: Touch ID or its question.
 - What `op signin` asks in the terminal, such as which account, you answer there. The screen steps aside for it and comes back.
 - A command without a terminal can't be asked anything. drydock gives up after a minute instead of waiting.
-- If the sign-in doesn't work, drydock tries it only once and says what to check. Press `r` on the screen, or run the command again.
+- If the sign-in doesn't work, drydock tries it only once. The screen leaves what `op signin` said on the terminal until you press Enter, then says what to check. Press `r` there, or run the command again.
+- No window of the 1Password app? Turn on its integration and restart the app. On macOS 27, also turn on "Data shared by 1Password" for your terminal in System Settings › Privacy & Security › Files & Folders, and reopen the terminal. If `op signin` fails in a new terminal window too, it isn't drydock. [1Password's page](https://www.1password.dev/cli/app-integration) has more.
 
 If you have several 1Password accounts, set `OP_ACCOUNT` in your shell. drydock waits while 1Password approves your Mac.
 
