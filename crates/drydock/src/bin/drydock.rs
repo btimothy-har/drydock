@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use drydock::commands::{COMMANDS, dispatch, say};
+use drydock::commands::{dispatch, say};
 use drydock::screen;
 
 fn main() -> ExitCode {
@@ -8,7 +8,7 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    match dispatch(&args, COMMANDS, screen::run) {
+    match dispatch(&args, screen::run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             say(format_args!("drydock: {error}"));

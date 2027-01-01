@@ -6,9 +6,9 @@ use std::ops::RangeInclusive;
 
 use crate::error::{Error, Result};
 
-pub struct Spec {
-    pub flags: &'static [&'static str],
-    pub valued: &'static [&'static str],
+pub struct Spec<'a> {
+    pub flags: &'a [&'static str],
+    pub valued: &'a [&'static str],
     pub positionals: RangeInclusive<usize>,
 }
 
@@ -19,7 +19,7 @@ pub struct Parsed {
     pub values: BTreeMap<&'static str, String>,
 }
 
-fn known(names: &'static [&'static str], name: &str) -> Option<&'static str> {
+fn known(names: &[&'static str], name: &str) -> Option<&'static str> {
     names.iter().copied().find(|n| *n == name)
 }
 

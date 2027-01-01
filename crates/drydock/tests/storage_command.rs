@@ -17,7 +17,11 @@ use drydock_core::types::{VolumeKind, VolumeName};
 use engine_rig::World;
 use engine_rig::volume::{attach_data_to, new_data, with_orchard};
 
-const USAGE: &str = "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]\n       drydock storage list";
+const LIST: &str = "usage: drydock storage list";
+const NEW: &str =
+    "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]";
+const GROW: &str = "usage: drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]";
+const EVERY: &str = "usage: drydock storage list\n       drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -44,10 +48,10 @@ fn run(world: &World, line: &str, input: Option<&str>) -> (String, Result<(), Er
 #[test]
 fn a_mistake_in_the_command_line_is_a_usage_error() {
     let rows = [
-        ("", USAGE),
-        ("new data", USAGE),
-        ("list --json", USAGE),
-        ("grow data 80 --standard", USAGE),
+        ("", EVERY),
+        ("new data", NEW),
+        ("list --json", LIST),
+        ("grow data 80 --standard", GROW),
         ("new data 0", "the size is a whole number of GB, not \"0\""),
         (
             "new data 4.5",

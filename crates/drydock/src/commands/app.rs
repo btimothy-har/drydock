@@ -3,28 +3,23 @@
 
 use std::collections::BTreeMap;
 
-use drydock_core::cli::{Spec, parse as read};
+use drydock_core::cli::parse as read;
 use drydock_core::error::{Error, Result};
 use drydock_core::types::{
     AppName, Hostname, Port, ServerName, ServiceLabel, ServiceName, name_of_service,
 };
 
+use super::describe::Known;
+use super::help::usage;
 use super::server::Request;
 use crate::engine::{Action, At, ServiceAt};
 
-const USAGE: &str = "usage: drydock app add <server> <app> [--port <port>] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> [--service <service> [--port <port>]] [--private] [--public <domain>] [--dry-run] [--yes] [--json]\n       drydock app address <server> <app> --service <service> --remove [--dry-run] [--yes] [--json]\n       drydock app remove <server> <app> [--purge] [--dry-run] [--yes] [--json]\n       drydock app secrets <server> <app> [--dry-run] [--yes] [--json]";
-
-const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json", "purge", "private", "remove"],
-    valued: &["port", "public", "service"],
-    positionals: 0..=usize::MAX,
-};
-
 /// A command line that is accepted: nothing has been read or touched to accept it.
 pub fn parse(args: &[String]) -> Result<Request> {
-    let parsed = read(&OPTIONS, args.iter().cloned())?;
+    let known = Known::of("app");
+    let parsed = read(&known.spec(), args.iter().cloned())?;
     let [command, server, app] = parsed.positionals.as_slice() else {
-        return Err(Error::usage(USAGE));
+        return Err(usage("app", args));
     };
     let server = ServerName::try_from(server.clone()).map_err(Error::usage)?;
     let app = AppName::try_from(app.clone()).map_err(Error::usage)?;
@@ -54,7 +49,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
         .transpose()?;
     let remove = parsed.flags.contains("remove");
     if (service.is_some() || remove) && (command != "address" || purge) {
-        return Err(Error::usage(USAGE));
+        return Err(usage("app", args));
     }
     if let Some(service) = (service.as_ref()).filter(|_| !remove && !private && public.is_none()) {
         return Err(Error::usage(format!(
@@ -69,7 +64,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
                 own: None,
                 services: BTreeMap::from([(service, None)]),
             },
-            None => return Err(Error::usage(USAGE)),
+            None => return Err(usage("app", args)),
         },
         "address" if service.is_some() => {
             let at = At { private, public };
@@ -99,7 +94,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
         },
         "remove" if names_no_address => Action::RemoveApp { server, app, purge },
         "secrets" if names_no_address && !purge => Action::Secrets { server, app },
-        _ => return Err(Error::usage(USAGE)),
+        _ => return Err(usage("app", args)),
     };
     Ok(Request {
         action,

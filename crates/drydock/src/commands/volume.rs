@@ -4,24 +4,18 @@
 use std::fmt::Display;
 use std::io::Write;
 
-use drydock_core::cli::{Spec, parse as read};
+use drydock_core::cli::parse as read;
 use drydock_core::error::{Error, Result};
 use drydock_core::types::{ServerName, VolumeKind, VolumeName};
 
+use super::describe::Known;
+use super::help::usage;
 use super::server::{Order, Request, Yes};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::Plan;
 use crate::engine::{Engine, VolumeAction};
 use crate::store::{Store, Want};
 use crate::tofu::volume::kind_word;
-
-const USAGE: &str = "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]\n       drydock storage list";
-
-const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json", "standard"],
-    valued: &[],
-    positionals: 0..=usize::MAX,
-};
 
 /// A command line that is accepted: nothing has been read or touched to accept it.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,7 +25,8 @@ pub enum Storage {
 }
 
 pub fn parse(args: &[String]) -> Result<Storage> {
-    let parsed = read(&OPTIONS, args.iter().cloned())?;
+    let known = Known::of("storage");
+    let parsed = read(&known.spec(), args.iter().cloned())?;
     let flag = |name: &str| parsed.flags.contains(name);
     let volume = |word: &str| VolumeName::try_from(word.to_owned()).map_err(Error::usage);
     let size = |word: &str| {
@@ -54,7 +49,7 @@ pub fn parse(args: &[String]) -> Result<Storage> {
                 VolumeKind::Performance
             },
         },
-        _ if flag("standard") => return Err(Error::usage(USAGE)),
+        _ if flag("standard") => return Err(usage("storage", args)),
         ["attach", name, server] => VolumeAction::Attach {
             name: volume(name)?,
             server: ServerName::try_from((*server).to_owned()).map_err(Error::usage)?,
@@ -70,7 +65,7 @@ pub fn parse(args: &[String]) -> Result<Storage> {
         ["destroy", name] => VolumeAction::Destroy {
             name: volume(name)?,
         },
-        _ => return Err(Error::usage(USAGE)),
+        _ => return Err(usage("storage", args)),
     };
     Ok(Storage::Change(Request {
         action,

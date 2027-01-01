@@ -34,6 +34,16 @@ cargo build --release --manifest-path crates/drydock-server/Cargo.toml
 
 The owner's own site is an app on drydock, say `web` on `test1`, and `.github/workflows/deploy-docs.yml` delivers it: on a push to `main` that changes the docs, on a published release and by hand, once the repository variable `DEPLOY_DOCS` is `true`. `dev/docs-site` builds a folder for each release from its tag, `/latest/` and `/next/`, from the repository alone. `dev/deploy-docs` joins the tailnet, copies the site beside the old one, and has `dev/docs-server/apply.sh` switch to it on the server with one rename. The web server's unit and config in `dev/docs-server/` go along, so a newer nginx is a pull request (pinned by digest, at least 5 days old). The server, the account, its key, the port and the Tailscale secret are secrets of the environment `docs`, which only `main` and `v*` tags may use. The log is public, so `dev/deploy-docs` shows nothing that ssh, Tailscale or the server prints: keep that when you change it.
 
+## The commands
+
+`COMMANDS` in `crates/drydock/src/commands/describe.rs` describes every command once: its name, what it does, usage, flags, an example, its page in the manual and the function that runs it. Help, the usage in an error, the nearest command to a mistyped one and the flags a parser takes come from there, so a new command starts with an entry. Help starts nothing and needs no first start, 1Password or network; keep `--help` looked for before a command gets its words.
+
+The flags and the commands in `docs/commands.md` are written from it too. A test fails when they differ; write the page with this, from `crates/drydock`:
+
+```sh
+DRYDOCK_WRITE_DOCS=1 cargo test --locked --test help
+```
+
 ## Checks
 
 CI runs the first three for each of `crates/drydock`, `crates/drydock-core` and `crates/drydock-server`. Run them from the crate's folder:

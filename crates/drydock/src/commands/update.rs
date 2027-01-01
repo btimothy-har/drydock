@@ -8,6 +8,8 @@ use std::path::Path;
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Program, Runner};
 
+use super::help::usage;
+
 // The script that was built in, never one fetched when it runs.
 const INSTALL: &str = include_str!("../../../../install.sh");
 
@@ -18,7 +20,7 @@ pub fn parse(args: &[String]) -> Result<()> {
         Some(name) if !name.starts_with('-') => Err(Error::usage(format!(
             "drydock update updates drydock on this Mac and takes no name. To update a server: drydock server update {name}"
         ))),
-        Some(_) => Err(Error::usage("usage: drydock update")),
+        Some(_) => Err(usage("update", args)),
     }
 }
 

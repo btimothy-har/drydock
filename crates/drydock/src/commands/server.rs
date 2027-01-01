@@ -4,25 +4,19 @@
 use std::fmt::Display;
 use std::io::{BufRead, Write};
 
-use drydock_core::cli::{Spec, parse as read};
+use drydock_core::cli::parse as read;
 use drydock_core::error::{Error, Result};
 use drydock_core::process::Runner;
 use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 
 use super::ask::{confirm, confirm_name, type_name};
+use super::describe::Known;
+use super::help::usage;
 use super::{interrupt, toolchain};
 use crate::engine::event::{Ending, Event};
 use crate::engine::plan::{Plan, StorageChoice, Verb};
 use crate::engine::{Action, Engine};
 use crate::remote::plain;
-
-const USAGE: &str = "usage: drydock server new <name> [--region <region>] [--size <size>] [--storage <GB|volume> [--standard]] [--profile <profile>]... [--package <name>]... [--dry-run] [--yes] [--json]\n       drydock server destroy <name> [--purge] [--dry-run] [--yes] [--json]\n       drydock server update <name> [--dry-run] [--yes] [--json]\n       drydock server restart <name> [--dry-run] [--yes] [--json]\n       drydock update\n       drydock --version";
-
-const OPTIONS: Spec = Spec {
-    flags: &["dry-run", "yes", "json", "purge", "standard"],
-    valued: &["region", "size", "storage"],
-    positionals: 0..=usize::MAX,
-};
 
 /// A command line that is accepted: nothing has been read or touched to accept it.
 #[derive(Debug, PartialEq, Eq)]
@@ -135,14 +129,12 @@ impl Order for Action {
 }
 
 pub fn parse(args: &[String]) -> Result<Request> {
-    let toolchain::Lists {
-        rest,
-        profiles,
-        packages,
-    } = toolchain::lists(&OPTIONS, args)?;
-    let parsed = read(&OPTIONS, rest.into_iter())?;
+    let known = Known::of("server");
+    let lists = toolchain::lists(&known, args)?;
+    let (profiles, packages) = (lists.profiles()?, lists.packages()?);
+    let parsed = read(&known.spec(), lists.rest.into_iter())?;
     let [command, name] = parsed.positionals.as_slice() else {
-        return Err(Error::usage(USAGE));
+        return Err(usage("server", args));
     };
     let vendor_word = |option: &str| {
         parsed
@@ -176,7 +168,7 @@ pub fn parse(args: &[String]) -> Result<Request> {
         "destroy" if only_flags => Action::Destroy { name, purge },
         "update" if only_flags && !purge => Action::Update { name },
         "restart" if only_flags && !purge => Action::Restart { name },
-        _ => return Err(Error::usage(USAGE)),
+        _ => return Err(usage("server", args)),
     };
     Ok(Request {
         action,
