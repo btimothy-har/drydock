@@ -150,7 +150,7 @@ pub(super) fn observe<'a>(ctx: &Ctx<'a>) -> Result<Observed<'a>> {
         }
     }
     Ok(Observed {
-        tools_due: tools::due(paths, &built_from, &commit),
+        tools_due: tools::due(paths, &built_from, &commit)?,
         apparmor: tools::has_apparmor(paths),
         sshd_current: sshd == Some(sshd_text())
             && tries == Some(tries_text())

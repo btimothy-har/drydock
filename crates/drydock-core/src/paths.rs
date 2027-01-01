@@ -26,7 +26,12 @@ pub const SSHD_TRIES_DROPIN: &str = "/etc/ssh/sshd_config.d/05-drydock-tries.con
 pub const TMPFILES: &str = "/etc/tmpfiles.d/drydock.conf";
 pub const SECRETS_DIR: &str = "/run/drydock/secrets";
 pub const APP_PROFILE: &str = "/nix/var/nix/profiles/drydock-app";
-pub const ENVIRONMENT_D: &str = "/etc/environment.d/10-drydock.conf";
+/// systemd reads the files of `environment.d` in the order of their names, and the last one wins.
+/// This one comes after Ubuntu's `99-environment.conf`, which stands for `/etc/environment` and
+/// sets a whole PATH.
+pub const ENVIRONMENT_D: &str = "/etc/environment.d/99-zz-drydock.conf";
+/// The name of the file up to drydock 0.9.0, which `/etc/environment` came after.
+pub const OLD_ENVIRONMENT_D: &str = "/etc/environment.d/10-drydock.conf";
 pub const CONTAINERS_DIR: &str = "/etc/containers";
 pub const APPARMOR_DIR: &str = "/etc/apparmor.d";
 pub const HOST_ENV: &str = "/etc/drydock/host.env";
@@ -308,6 +313,10 @@ impl Paths {
 
     pub fn environment_d(&self) -> PathBuf {
         self.under(ENVIRONMENT_D)
+    }
+
+    pub fn old_environment_d(&self) -> PathBuf {
+        self.under(OLD_ENVIRONMENT_D)
     }
 
     pub fn containers_dir(&self) -> PathBuf {
