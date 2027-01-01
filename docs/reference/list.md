@@ -4,7 +4,7 @@
 drydock list
 ```
 
-Lists every server and its apps, with each app's port and addresses:
+Shows every server and its apps, with each app's port and addresses:
 
 ```
 SERVER                APP        PORT   PRIVATE                   PUBLIC
@@ -14,13 +14,13 @@ test1                 web-admin  10002  web-admin.<your tailnet>  -
 test2 (not finished)  -          -      -                         -
 ```
 
-- A [service](../apps/addresses.md#services-of-an-app) of an app has a row of its own, under the name of its address.
-- A server without apps has a row too. One that is `not finished` is still being made, or its `drydock server new` was cut off: run that again to finish it.
-- It reads what drydock recorded in 1Password and changes nothing. It asks no server, so it doesn't say whether one is online or an address answers.
+- A [service](../apps/addresses.md#services-of-an-app) of an app has a row of its own, such as `web-admin`.
+- For a server that is `not finished`, run its `drydock server new` again.
+- It doesn't say whether a server or an app is up.
 
 ## As JSON
 
-`drydock list --json` prints the same as one JSON document, for a script or an agent:
+`drydock list --json` prints the same for a script or an agent:
 
 ```json
 {
@@ -51,18 +51,18 @@ test2 (not finished)  -          -      -                         -
 
 | Field | Value |
 |---|---|
-| `servers` | every server |
+| `servers` | the servers |
 | `servers[].name` | the server's name |
-| `servers[].finished` | `false` while it is being made, or when that was cut off |
+| `servers[].finished` | `false` until it is fully made |
 | `servers[].apps` | its apps |
 | `servers[].apps[].name` | the app's name |
-| `servers[].apps[].port` | the port it listens on, on the server |
-| `servers[].apps[].private` | the host of its address on your tailnet, served over https |
-| `servers[].apps[].public` | the host of its address on the Internet, served over https |
+| `servers[].apps[].port` | its port on the server |
+| `servers[].apps[].private` | the host of its private address (https) |
+| `servers[].apps[].public` | the host of its public address (https) |
 | `servers[].apps[].services` | its services |
-| `servers[].apps[].services[].name` | the name of the service's address, `<app>-<service>` |
-| `servers[].apps[].services[].port` | the port it listens on, on the server |
+| `servers[].apps[].services[].name` | `<app>-<service>` |
+| `servers[].apps[].services[].port` | its port on the server |
 | `servers[].apps[].services[].private` | as for the app |
 | `servers[].apps[].services[].public` | as for the app |
 
-`null` and `[]` mean that there is none. A later drydock may add fields. It doesn't rename or remove one, and doesn't give one another meaning.
+`null` and `[]` mean that there is none. A later drydock may add fields, but these stay as they are.

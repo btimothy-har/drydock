@@ -1,7 +1,21 @@
 # Storage
 
-Gives a server a disk for its apps' data that stays when the server is destroyed. The volume is mounted at `/data`, and each app gets a folder there, `/data/<app>`, owned by the app's account and closed to every other account. What a volume is, and its kinds, are in [Vultr's block storage documentation](https://docs.vultr.com/products/storage/block-storage).
+A volume is a disk at Vultr for your apps' data. It stays when the server is destroyed, and can go to another one. On a server with a volume, each app has a folder `/data/<app>` that no other app can read.
 
-- [Volumes](storage/volumes.md)
-- [What is kept and deleted](storage/kept-and-deleted.md)
-- [Move a server to another volume](storage/move.md)
+A server holds one volume. Without one there is no `/data`, and everything the apps keep goes with the server.
+
+- [Volumes](storage/volumes.md): make, attach, grow or delete one
+- [Move a server to another volume](storage/move.md): for a smaller one or another kind
+
+## What is kept and deleted
+
+| You run | The volume | `/data/<app>` |
+|---|---|---|
+| `app remove` | stays | stays |
+| `app remove --purge` | stays | **deleted** |
+| `server destroy` | stays | stays |
+| `server destroy --purge` | **deleted** | **deleted** |
+| `storage move` | the old one stays | moves to the new volume, and a copy stays on the old one |
+| `storage destroy` | **deleted** | **deleted** |
+
+A volume that stays goes on costing money, on a server or not.
