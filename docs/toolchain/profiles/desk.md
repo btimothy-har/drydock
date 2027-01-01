@@ -2,7 +2,7 @@
 
 `desk` is for the machine you sit at and work in a terminal on: a prompt, a file manager, a git screen, a pager, and on a Mac the fonts and terminal settings to go with them. Take it for your Mac, or for a server you work on by hand; a server that only runs apps doesn't need it.
 
-Every machine gets the tools of `base` as well.
+Every machine gets the tools of [`base`](base.md) as well.
 
 ## Tools
 
@@ -196,7 +196,7 @@ Splitting has no keys. It takes the terminal's colours, lists agents by priority
 
 The other files above have no place of yours beside them.
 
-The shell files, such as `~/.zshrc` and `~/.bashrc`, are read-only too, and the profile reads no file of yours for aliases or variables. zsh itself reads `~/.zlogin` in a login shell, such as a new terminal window on a Mac, and the toolchain doesn't write that one.
+The shell files are read-only as well: see [`base`](base.md#your-own-settings).
 
 ## On a Mac and on a server
 
