@@ -18,7 +18,7 @@ To take it down, see [remove an app](apps/remove.md).
 
 ## How long the app has to end
 
-When the server restarts, when its data moves, or when you remove the app, the app is told to stop. It gets as long as it asks for, **up to 5 minutes**, and is then killed. A database often needs more than it gets without asking:
+When the server restarts, when its data moves, when you remove the app, or when you destroy a server with a volume, the app is told to stop. It gets as long as it asks for, **up to 5 minutes**, and is then killed. A database often needs more than it gets without asking:
 
 | What runs | How it asks for its time | Without asking |
 |---|---|---|

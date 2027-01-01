@@ -5,7 +5,7 @@ Give your own account on your Mac the same tools as your servers. You can do thi
 ## Before the first time
 
 1. Install [Nix](https://nixos.org/download/).
-2. **Your shell files become read-only.** What is in `~/.zshrc`, `~/.bashrc` and `~/.profile` is kept beside them as `.backup`, but no longer read. Move the lines you want into [`~/.config/drydock/shell.sh`](profiles/base.md#your-own-shell-lines), and tokens or keys into 1Password.
+2. **Your shell files become read-only.** What is in `~/.zshrc`, `~/.zprofile`, `~/.zshenv`, `~/.bashrc`, `~/.bash_profile` and `~/.profile` is kept beside them as `.backup`, but no longer read. Move the lines you want into [`~/.config/drydock/shell.sh`](profiles/base.md#your-own-shell-lines), and tokens or keys into 1Password.
 3. For the profile `identity`, [set your name and email in git](profiles/identity.md).
 4. For the profile `private`, install the [Tailscale app](https://tailscale.com/download/mac), sign in, and turn on its command line in the app's settings.
 

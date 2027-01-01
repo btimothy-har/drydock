@@ -15,7 +15,7 @@ Whoever has an app's token can read all its secrets.
 1. On 1password.com, choose **Developer**, then **Service accounts**, and open the account.
 2. Under Token, choose **Rotate Token** and let the existing token expire **now**.
 3. On the app's page in drydock, press `t` and paste the new token. Do this for every app that uses the account.
-4. Somebody may have read the secrets: replace them where they come from, then [change them](secrets/change.md) in the Environment.
+4. Somebody may have read the secrets: replace them where they come from, then [change them](secrets/change.md) in the Environment and restart the app.
 
 ## When an app or a server goes
 

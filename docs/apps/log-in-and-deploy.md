@@ -24,9 +24,21 @@ op read "op://drydock/server test1/machine/host key" | gh variable set DEPLOY_HO
 
 If your vault isn't called `drydock`, put its name after `op://`.
 
-The job first has to join your tailnet, for example with [Tailscale's GitHub Action](https://tailscale.com/kb/1276/tailscale-github-action). Your tailnet's policy has to let it reach the server on port 22. Then this step deploys:
+The job also has to join your tailnet:
+
+1. In the tailnet's policy, add a tag `tag:ci` to `tagOwners`, and let it reach `tag:drydock-server` on port 22.
+2. Make another OAuth client, with the scope Auth Keys, read and write, and that tag.
+3. Give GitHub its id and secret, with `gh secret set TS_OAUTH_CLIENT_ID` and `gh secret set TS_OAUTH_SECRET`.
+
+These are the steps of the job:
 
 ```yaml
+- uses: actions/checkout@v7
+- uses: tailscale/github-action@v4
+  with:
+    oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+    oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+    tags: tag:ci
 - env:
     DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
     DEPLOY_HOST_KEY: ${{ vars.DEPLOY_HOST_KEY }}
@@ -36,9 +48,9 @@ The job first has to join your tailnet, for example with [Tailscale's GitHub Act
     eval "$(ssh-agent)"
     printf '%s\n' "$DEPLOY_KEY" | ssh-add -
     scp compose.yaml app-web@test1:web/
-    ssh app-web@test1 systemctl --user restart web
+    ssh app-web@test1 'cd web && podman-compose pull && systemctl --user restart web'
 ```
 
-Keep the `printf`: ssh refuses the key without the newline it adds.
+Keep the `printf`, or ssh refuses the key. Without the `podman-compose pull`, the app runs on with the images it has.
 
-Removing the app with `--purge`, or destroying the server, deletes the key. An app you add after that has a new one, and GitHub needs it.
+Removing the app with `--purge`, or destroying the server, deletes the key. Afterwards, run the two `op read` lines again, as the new app or server has keys of its own.

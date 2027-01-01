@@ -16,7 +16,7 @@ For a machine that runs code but where you don't build software. [`development`]
 
 ## The wait for new releases
 
-**A package released less than 5 days ago isn't installed,** because harmful releases are mostly found within days. This holds for `npm`, `pnpm`, `npx`, `bun`, `uvx`, `uv tool` and `uv pip`. It doesn't hold for `uv add`, `uv sync` and `uv lock`.
+**A package released less than 5 days ago isn't installed,** which keeps out most harmful ones. This holds for `npm`, `pnpm`, `npx`, `bun`, `uvx`, `uv tool` and `uv pip`. It doesn't hold for `uv add`, `uv sync` and `uv lock`.
 
 To take a newer release on purpose:
 
@@ -28,4 +28,4 @@ pnpm_config_minimum_release_age=0 pnpm add <package>
 
 On a Mac, containers run in a virtual machine. Make it once with `podman machine init`, and start it with `podman machine start`. There is no Docker: use `podman`.
 
-On a server, these are for the containers of `admin`. Your apps have `podman` without this profile.
+On a server, these are for the containers of `admin`. Your apps have `podman` and `podman-compose` without this profile.

@@ -10,7 +10,7 @@ If the app has no [secrets](../secrets.md), leave out the lines `EnvironmentFile
 
 ## The units
 
-Each example is a systemd user unit, which starts the app with the server. Save it as `~/.config/systemd/user/web.service` in the app's account, then:
+Each example is a systemd user unit, which starts the app with the server. Save it as `~/.config/systemd/user/web.service` in the app's account (make the folder first), then:
 
 ```sh
 systemctl --user daemon-reload
@@ -22,9 +22,20 @@ systemctl --user start web.service
 
 Keep these lines of the examples:
 
-- `Restart=`, `RestartSec=` and `StartLimitIntervalSec=0` have the app try again until its secrets are there, which can take a moment after a restart of the server.
+- `Restart=`, `RestartSec=` and `StartLimitIntervalSec=0` have the app try again until its secrets are there.
 - `TimeoutStopSec=` is how long the app has [to end](../apps.md#how-long-the-app-has-to-end).
 - `KillMode=process`, with containers, lets them end in time.
+
+## Images
+
+`podman` and `podman-compose` are there in every app's account. A restart keeps the image the app has. For a newer one, run `podman pull <image>`, or `podman-compose pull` in the compose file's folder, and then restart.
+
+For a private registry, log in once in the app's account, in a way that outlasts a restart of the server:
+
+```sh
+mkdir -p ~/.config/containers
+podman login --authfile ~/.config/containers/auth.json ghcr.io
+```
 
 ## A systemd user unit
 

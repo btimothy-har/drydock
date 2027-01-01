@@ -12,8 +12,8 @@ You then see the Cloud tab, with your servers, apps and volumes. The bottom line
 
 ## The SSH agent file
 
-drydock offers to add its vault to 1Password's SSH agent. Press `y`. With it, your own `ssh` can log in to your servers and apps, and 1Password asks for your approval. Without it, only drydock can.
+To log in to your servers and apps with `ssh`, turn on [1Password's SSH agent](https://www.1password.dev/ssh/get-started) and set up `ssh` to use it, as the 1Password app shows. When drydock then offers to add its vault to the agent's file, press `y`.
 
 ## Region and size
 
-New servers are made in Singapore (`sgp`) with the size `vc2-1c-2gb`, unless you say otherwise. To change that, edit the item `settings` in your vault. New volumes are always made in that region.
+New servers are made in Singapore (`sgp`) with the size `vc2-1c-2gb`, unless you say otherwise. To change that, edit the item `settings` in your vault after the first start. New volumes are always made in that region.

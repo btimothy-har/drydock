@@ -19,13 +19,13 @@ If you have several 1Password accounts, set `OP_ACCOUNT` to the one to use.
 Your servers and volumes run here, and Vultr bills you for them.
 
 1. Make an API key, and allow your Mac's IP address in its access control.
-2. Make a private network in the region you want your servers in, and give it a description. drydock asks for that description.
+2. Make a private network and give it a description, which drydock asks for. Make it in Singapore, where drydock makes servers unless you [change the region](first-start.md#region-and-size).
 
 ## Tailscale
 
 You reach your servers and private apps over your tailnet.
 
-1. Install Tailscale on your Mac and sign in.
+1. Install Tailscale on your Mac and sign in. In Tailscale's admin console, under DNS, turn on MagicDNS and HTTPS certificates.
 2. Add this to the tailnet's policy. With `autoApprovers`, you don't have to approve each private address by hand:
 
    ```json
@@ -39,7 +39,7 @@ You reach your servers and private apps over your tailnet.
    ```
 
    Also let your Mac reach `tag:drydock-server` on port 22 and `tag:drydock-app` on port 443, if your policy limits that.
-3. Make an OAuth client with the scopes Devices Core, Auth Keys and Services, each read and write. Keep its id and secret.
+3. Make an OAuth client with the scopes Devices Core, Auth Keys and Services, each read and write. Where it asks for a tag, choose `tag:drydock-server`. Keep its id and secret.
 
 ## Cloudflare
 

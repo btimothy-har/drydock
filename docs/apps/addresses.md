@@ -5,6 +5,8 @@ An app has an address on your tailnet, on the Internet, or both:
 - **Private:** `https://web.<your tailnet>`, for the devices your tailnet's policy lets in.
 - **Public:** `https://web.example.com`. **Anyone on the Internet can reach it,** and drydock puts no login in front of it. It needs [Cloudflare](../setup/accounts.md#cloudflare), and a domain you have there.
 
+The name in front is always the app's. You can't choose another.
+
 ## Add an app
 
 ```sh

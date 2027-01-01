@@ -40,7 +40,7 @@ What every machine with a toolchain has.
 
 ## Your own shell lines
 
-Put your aliases, variables and `PATH` in **`~/.config/drydock/shell.sh`**. Both zsh and bash read it in every new terminal, after everything else, so what it says wins. Scripts don't read it. Your other shell files, such as `~/.zshrc`, are read-only.
+Put your aliases, variables and `PATH` in **`~/.config/drydock/shell.sh`**. The first switch makes it, if you haven't. Both zsh and bash read it in every new terminal, after everything else, so what it says wins. Scripts don't read it. Your other shell files, such as `~/.zshrc`, are read-only.
 
 **Don't put a token or a key in it:** keep that in 1Password and use it through `op`.
 

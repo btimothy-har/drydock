@@ -7,7 +7,7 @@ You do this once per app, after you [added it](../apps/addresses.md#add-an-app).
 3. In the 1Password app, open **Developer** > **View Environments**, choose that Environment and type the secrets in.
 4. Make a service account, which the server reads them with: press `o` on the app's page. On 1Password's website, choose no vault under **Vault access**, and only this app's Environment under **Environment access**.
 5. Save the token in 1Password, as the website shows it only once. Then press `t` on the app's page, paste it and press Enter.
-6. Press `y` on the plan. The page then lists the names of the app's secrets.
+6. Press `y` on the plan. The page then lists the names of the app's secrets. If the app runs already, restart it.
 
 If you stop halfway, open the page again. It shows what is still missing.
 

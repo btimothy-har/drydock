@@ -5,6 +5,7 @@ To make a server and its volume together, use [`server new --storage`](../server
 | To | Command | In the Cloud tab |
 |---|---|---|
 | see your volumes | `drydock storage list` | |
+| see how full it is | `ssh admin@test1 df -h /data` | |
 | make one of 50 GB | `drydock storage new data 50` | `n` on a volume |
 | put it on a server, at `/data` | `drydock storage attach data test1` | `a` |
 | make it 100 GB | `drydock storage grow data 100` | `g` |

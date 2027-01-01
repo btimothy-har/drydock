@@ -1,6 +1,6 @@
 # private
 
-Lets you log in to your Mac with ssh from your other machines, over your tailnet only. It brings no tools. On a server it does nothing: every server has it.
+Lets you log in to your Mac with ssh from your other machines, over your tailnet only. It brings no tools.
 
 Put the public key of the machine you come from in `~/.ssh/authorized_keys` on your Mac. Then, from there:
 

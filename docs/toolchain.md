@@ -29,4 +29,4 @@ Every Sunday at 04:30, each machine deletes versions of its toolchain older than
 
 An app on a server shouldn't name a program by its path under `/nix/store`, as that may be deleted.
 
-To see the last run on a server: `ssh admin@test1 journalctl -u drydock-store-clean-up`. On your Mac, the log is `~/.local/state/drydock/store/clean-up.log`. If it says `Operation not permitted`, an old app such as Ghostty is in the way: run `sudo nix-collect-garbage` in your terminal once.
+To see the last run on a server: `ssh admin@test1 journalctl -u drydock-store-clean-up`. On your Mac, the log is `~/.local/state/drydock/store/clean-up.log`. If it says `Operation not permitted`, macOS kept it from deleting an old app: run `sudo nix-collect-garbage` in your terminal once.
