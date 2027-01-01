@@ -1,5 +1,5 @@
-//! The run of `AddApp`, `SwitchApp` and `RemoveApp`: the plan's steps in order, each its events, and
-//! the record row at the end, also after a step failed or the run was stopped.
+//! The run of `AddApp`, `SwitchApp` and `RemoveApp`: the plan's steps in order, each its events,
+//! and the record row at the end, also after a step failed or the run was stopped.
 
 use std::thread;
 use std::time::Instant;

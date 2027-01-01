@@ -6,8 +6,8 @@
 //! Files beside the stand-ins: `net`, the objects, a line each (an address, a tab, a route's
 //! hosts); `served`, the private names; `connected`, while the connector runs; `half-applied`, for
 //! which an apply fails having done only its `creates` (with the updates), what is `new` (without
-//! them) or its `deletes`; `changed`, what the applies of a run changed in `net`, which has to be in
-//! the plan that was shown.
+//! them) or its `deletes`; `changed`, what the applies of a run changed in `net`, which has to be
+//! in the plan that was shown.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -243,7 +243,8 @@ impl Apps {
         self.keys_in_net("cloudflare_dns_record")
     }
 
-    /// Whether the Internet reaches `host`: it has its record and its route, and the connector runs.
+    /// Whether the Internet reaches `host`: it has its record and its route, and the connector
+    /// runs.
     pub fn answers(&self, host: &str) -> bool {
         self.hosts_up().contains(host)
             && self.routes().iter().any(|routed| routed == host)

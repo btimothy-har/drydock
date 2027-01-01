@@ -90,7 +90,8 @@ fn a_switch_whose_apply_did_half_claims_what_is_up_and_is_finished() {
 
 #[test]
 fn a_switch_stopped_at_any_step_claims_what_is_up_and_is_finished() {
-    // Which steps there are to stop after differs in these: a connector, two addresses, a host moved.
+    // Which steps there are to stop after differs in these: a connector, two addresses, a host
+    // moved.
     let changes = [PUBLIC_TO_PRIVATE, PRIVATE_TO_PUBLIC, ANOTHER_DOMAIN];
     for (change, from, to) in changes.map(|change| CHANGES[change]) {
         for ask in 0.. {

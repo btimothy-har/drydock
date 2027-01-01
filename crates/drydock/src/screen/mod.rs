@@ -4,6 +4,7 @@
 //! to it; `run` is the terminal around it.
 
 mod address_page;
+mod addresses;
 mod agent;
 mod app_page;
 mod check;
@@ -60,7 +61,7 @@ use local::{Profiles, Purpose};
 use new_app::NewApp;
 use new_server::{NewServer, STORAGE};
 use pick::Pick;
-use plan_run::{Asked, Kept, Review, Run, Said, Shown};
+use plan_run::{Asked, Kept, Over, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
 use server::ServerPage;
@@ -412,6 +413,7 @@ impl Screen {
             Msg::CloudflareRead { answer, .. } => {
                 self.cloudflare = Some(answer.clone());
                 self.cloudflare_reading = false;
+                self.addresses_hear(answer);
             }
             Msg::CloudflareKept(Ok(Outcome::Made | Outcome::AlreadyThere)) => {
                 self.cloudflare = None;
@@ -490,11 +492,13 @@ impl Screen {
             ) if page.is_reading() => {
                 **page = CloudflarePage::opened(answer);
             }
-            (Page::NewApp(form), Msg::CloudflareRead { answer, .. }) => form.hears(answer),
+            (Page::NewApp(form), Msg::CloudflareRead { answer, .. }) => {
+                form.addresses.hears(answer);
+            }
             // The form is held behind the plan it was sent for, and is what a refusal returns to.
             (Page::Review(review), Msg::CloudflareRead { answer, .. }) => {
                 if let Kept::App(form) = &mut review.kept {
-                    form.hears(answer);
+                    form.addresses.hears(answer);
                 }
             }
             (Page::Cloudflare(page), Msg::CloudflareChecked(check)) => page.checked(check),
@@ -502,8 +506,12 @@ impl Screen {
             (Page::Run(run), Msg::Progress(event)) if run.over.is_none() => run.event(event),
             (Page::Run(run), Msg::Tick(elapsed)) => run.tick(elapsed),
             (Page::Run(run), Msg::Ran(result)) if run.over.is_none() => {
+                let switched = matches!(run.asked, Asked::Server(Action::SwitchApp { .. }));
                 if let Some(home) = run.ran(result) {
                     self.set_home(home);
+                } else if switched && !matches!(run.over, Some(Over::Refused(_))) {
+                    // The app's page must not go on showing fewer addresses than there may be.
+                    self.home.note = Some("The addresses shown are from before the change, and may not be all there are now: they could not be read again. Open drydock anew to see them.".to_owned());
                 }
             }
             _ => {}

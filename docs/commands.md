@@ -145,6 +145,31 @@ It stops without changing anything if:
 - OpenTofu's plan would change more than the addresses: `drydock server update <server>` shows that change and, when it is in place, makes it
 - you gave `--public` and Cloudflare isn't set up, doesn't answer or refuses the token, or the host isn't `<app>.<one of your token's domains>`
 
+An app that is on the server already keeps the addresses it has: to change them, see [app address](#app-address). Its port changes only when you remove it first.
+
+## app address
+
+Changes the addresses of an app that stays on its server: private, public, both, or another domain.
+
+On the screen, press Enter on the app's row of the Cloud tab, then `a`. Private and Public are set as the app has them. Space turns one on or off, and the arrows pick the domain. Enter shows the plan, and `y` runs it.
+
+The command does the same. Give it every address the app is to have, for one you leave out is turned off:
+
+```sh
+drydock app address <server> <app> [--private] [--public <domain>] [--dry-run] [--yes] [--json]
+drydock app address test1 web --private
+drydock app address test1 web --private --public example.com
+```
+
+- **With Public on, anyone on the Internet can reach the app at that address.** drydock puts no login in front of it. The plan says who can reach the app after the change, and which address stops working.
+- The app keeps running. Its port, home, data, login key and [secrets](secrets.md) stay as they are, and so do the addresses of the other apps.
+- At least one address stays on. To take the app off the server, use [`drydock app remove`](#app-remove).
+- For another domain, the old address goes down before the new one is made, so neither answers for a moment.
+
+If the change is cut off or fails, run it again, or press `r` on the screen: it finishes what is left. Until then drydock still shows an address that was to go, even if it is down already. An add or a change of another app doesn't bring a public address back that is down: its plan names that address and says what to run.
+
+It stops without changing anything for the same reasons as [`app add`](#app-add), and while the server's data [moves to another volume](#moving-a-servers-data-to-another-volume).
+
 ## Logging in to an app
 
 ```sh

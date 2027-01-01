@@ -1,5 +1,5 @@
-//! `drydock app add`, `address`, `remove` and `secrets`: the words they take. The plan, the question and
-//! the run are `server::drive`'s, as for `drydock server new`.
+//! `drydock app add`, `address`, `remove` and `secrets`: the words they take. The plan, the
+//! question and the run are `server::drive`'s, as for `drydock server new`.
 
 use drydock_core::cli::{Spec, parse as read};
 use drydock_core::error::{Error, Result};

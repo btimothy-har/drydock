@@ -204,8 +204,8 @@ struct Prepared<'l> {
     storage: Option<RequestStorage>,
     // A second volume on it, which is not its `/data`.
     beside: Option<RequestStorage>,
-    // The token that runs the tunnel an add's or a switch's apply made, read from OpenTofu's state before the
-    // state is stored and the folder with it goes.
+    // The token that runs the tunnel an add's or a switch's apply made, read from OpenTofu's state
+    // before the state is stored and the folder with it goes.
     run_token: Option<Secret>,
     volume: Option<ServerVolume>,
     // The volume a new server is given.

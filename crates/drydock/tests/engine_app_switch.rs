@@ -265,9 +265,9 @@ fn a_host_that_a_switch_cut_anywhere_took_down_stays_down_through_an_add() {
     }
 }
 
-// `shop` was added with both addresses, its DNS record made and the tunnel's route not; then the switch of `web` was cut
-// once its host was down. Once the record of `shop` goes too, all that OpenTofu still wants is the
-// host of `web`.
+// `shop` was added with both addresses, its DNS record made and the tunnel's route not; then the
+// switch of `web` was cut once its host was down. Once the record of `shop` goes too, all that
+// OpenTofu still wants is the host of `web`.
 #[test]
 fn a_switch_with_nothing_left_to_apply_brings_no_other_host_back() {
     let add_shop = add("shop", Some(18098), Some("shop"), Some(SHOP));

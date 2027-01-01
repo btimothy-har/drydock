@@ -470,8 +470,8 @@ impl<'a> Tofu<'a> {
         }
     }
 
-    /// The plan that deletes the object at `target`, kept for `apply`. A plan of an apply limited to
-    /// it would take in what it depends on, and delete a tunnel that is to go as well.
+    /// The plan that deletes the object at `target`, kept for `apply`. A plan of an apply limited
+    /// to it would take in what it depends on, and delete a tunnel that is to go as well.
     pub fn plan_to_delete(&self, target: &str) -> Result<Summary> {
         self.keep_plan(Mode::Destroy, &[target])
     }
@@ -532,9 +532,9 @@ impl<'a> Tofu<'a> {
     }
 
     /// What the plan `plan_to_apply` kept does to the one object of type `kind`, as `tofu show`
-    /// reads the plan file: its actions and its attributes before and after. `None` when the
-    /// plan changes no such object, or changed nothing and was not kept. Called for a volume's stack only, whose attributes
-    /// hold no secret.
+    /// reads the plan file: its actions and its attributes before and after. `None` when the plan
+    /// changes no such object, or changed nothing and was not kept. Called for a volume's stack
+    /// only, whose attributes hold no secret.
     pub fn planned_change(&self, kind: &str) -> Result<Option<PlannedChange>> {
         let plan = self.plan_file();
         if !plan.exists() {
