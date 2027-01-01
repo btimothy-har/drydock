@@ -844,6 +844,26 @@ impl Runner {
         Ok(status.code().unwrap_or(-1))
     }
 
+    /// Runs a program that may ask the person something on the caller's terminal, and returns
+    /// its exit status, a signal being -1: its standard input and error are the caller's, and
+    /// its standard output goes nowhere, so a token printed there is neither shown nor held.
+    /// It takes no standard input of its own and no secret.
+    pub fn run_asking(&self, c: Cmd) -> Result<i32> {
+        if !matches!(c.stdin, Stdin::Null) || c.op_token.is_some() {
+            return Err(Error::failure("an asking program takes no standard input"));
+        }
+        if self.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+            return Err(cancelled());
+        }
+        let status = self
+            .command(&c)?
+            .args(&c.args)
+            .stdout(Stdio::null())
+            .status()
+            .map_err(|_| Error::failure(format!("cannot run {}", c.program.name())))?;
+        Ok(status.code().unwrap_or(-1))
+    }
+
     /// Runs `c` and keeps its standard output as a `Secret`, one trailing newline dropped.
     /// The output is never returned or printed otherwise, not even in an error.
     pub fn run_secret(&self, c: Cmd) -> Result<Secret> {

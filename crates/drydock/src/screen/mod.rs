@@ -23,6 +23,7 @@ mod run;
 mod scroll;
 mod select;
 mod server;
+mod sign_in;
 mod volume_form;
 mod work;
 mod workers;
@@ -65,6 +66,7 @@ pub use run::run;
 pub use select::Selected;
 use server::ServerPage;
 pub use server::{ServerAnswer, ServerLogin};
+pub use sign_in::{Door, SignInRequest};
 use volume_form::VolumeForm;
 pub use work::{
     check_server_action, choose_environment_action, create_action, create_worker, engine_worker,
