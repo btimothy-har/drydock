@@ -73,7 +73,7 @@ usermod -p '*' "$account"
 ssh-keygen -q -t ed25519 -N '' -C "login key $host" -f "$work/login"
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/other"
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/host"
-mkdir -p "$work/keys" /run/sshd
+mkdir -p "$work/keys"
 echo "restrict,pty $(cat "$work/login.pub")" >"$work/keys/$account"
 cat >"$work/sshd_config" <<CONFIG
 ListenAddress 127.0.0.1
@@ -123,6 +123,8 @@ esac
 SH
 	chmod +x /usr/local/bin/podman /usr/local/bin/systemctl
 fi
+# After the stop of the machine's own, which takes this folder away.
+mkdir -p /run/sshd
 sshd_up() { "$(command -v sshd)" -f "$work/sshd_config"; }
 sshd_down() {
 	kill "$(cat "$work/sshd.pid")"
