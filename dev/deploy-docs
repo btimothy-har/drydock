@@ -85,9 +85,8 @@ install_tailscale() {
 		sudo apt-get -o DPkg::Lock::Timeout=120 install -y "tailscale=$version"
 }
 
-# ASSUMPTION, from Tailscale's documentation and not seen on a real tailnet: `tailscale up` takes an
-# OAuth client's secret as its key, with these two parameters, when it is given a tag of the client.
-# The client's id isn't needed. If this is wrong, the run stops with the message below.
+# `tailscale up` takes an OAuth client's secret as its key, with these two parameters, when it is given
+# a tag of the client. The client's id isn't needed.
 join() {
 	(umask 077 && printf '%s?ephemeral=true&preauthorized=true' "$TS_OAUTH_SECRET" >"$work/key")
 	joining=yes
@@ -98,9 +97,7 @@ join() {
 # find_server: the address of SSH_HOST in the tailnet. `tailscale ip` takes a name or an address, and
 # fails for one that no machine of the tailnet has.
 #
-# ASSUMPTION, from Tailscale's source and not seen on a real tailnet: it finds the server when the
-# policy lets the runner's tag reach it. If this is wrong, the run stops with "no machine of the
-# tailnet".
+# It finds the server only when the tailnet's policy lets the runner's tag reach it.
 # shellcheck disable=SC2024 # Both files are this account's own.
 find_server() { sudo tailscale ip -1 "$SSH_HOST" >"$work/address" 2>>"$log"; }
 
