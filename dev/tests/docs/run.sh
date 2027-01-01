@@ -59,7 +59,7 @@ holds() {
 
 tree
 passes "a sound tree" check
-holds "an unmarked build" start.html 'drydock 1.2.3, unreleased'
+holds "an unmarked build" start.html 'drydock after 1.2.3, unreleased'
 holds "the 404 page at the root" 404.html '<base href="/">'
 passes "a release" build --release --at manual/1.2.3
 holds "a release" start.html '>drydock 1.2.3</h1>'

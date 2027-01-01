@@ -54,7 +54,8 @@ tool() {
 	echo "$dir/$name"
 }
 
-# The title of every page: the name and the version the pages are for.
+# The title of every page: the name and the version the pages are for. main keeps the last
+# release's version until the next one, so an unreleased build says that it is newer.
 title() {
 	local version
 	version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$root/crates/drydock/Cargo.toml" | head -n 1)
@@ -62,7 +63,7 @@ title() {
 	if [ "$1" = release ]; then
 		echo "drydock $version"
 	else
-		echo "drydock $version, unreleased"
+		echo "drydock after $version, unreleased"
 	fi
 }
 
