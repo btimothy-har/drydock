@@ -2,9 +2,10 @@ name: Container
 
 # Builds what a server is built from, the way a server builds it (the tree the Mac stages, with
 # Nix installed from the release pinned in recipe/server/pins.json), then runs the server program's
-# privileged steps as root in a clean Ubuntu container. A Nix install, a Rust build and the moves of
-# a volume, cut at every step, make it take 25 to 30 minutes, so it runs only when what it proves
-# changes.
+# privileged steps as root in a clean Ubuntu container. It takes about 7 minutes, so it runs only
+# when what it proves changes. It is split because the update of the system and the moves of a
+# volume, cut at every step, take half an hour after one another, and the moves alone 20 minutes
+# when they share one machine. The job `container` passes only when all the others did.
 on:
   push:
     branches: [main]
@@ -32,11 +33,32 @@ defaults:
     shell: bash
 
 jobs:
-  container:
+  # A static program built by cargo, as a release's is. Every other job takes this one.
+  program:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: dev/build-server.sh x86_64 /tmp/server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program
+          path: /tmp/server/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # What needs Nix and what it built stays in one job: the store is not handed on.
+  tree:
+    needs: program
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program
+          path: /tmp/server
+      - run: chmod +x /tmp/server/*
       # Only GitHub's own actions are allowed here, so Nix comes from its release, checked
       # against the hash pinned beside the one cloud-init uses.
       - name: Install Nix
@@ -87,23 +109,15 @@ jobs:
           test -x /tmp/profile/home-path/bin/cloudflared
       - name: Run the scenario
         run: crates/drydock-server/tests/container/run.sh /tmp/drydock-server/bin/drydock-server /tmp/openssh
-      # A static program built by cargo, put in the store as a release's program would be: the
-      # scenario's program has to be in /nix/store, and the units run it from there.
-      - name: Build the server as a static musl program and put it in the store
+      # The static program, put in the store as a release's program would be: the scenario's
+      # program has to be in /nix/store, and the units run it from there.
+      - name: Put the static musl program in the store
         run: |
-          dev/build-server.sh x86_64 /tmp/server
           mkdir -p /tmp/musl-tool/bin
           cp "/tmp/server/$(dev/build-server.sh --asset x86_64)" /tmp/musl-tool/bin/drydock-server
           nix store add --name drydock-server /tmp/musl-tool >/tmp/musl-store-path
       - name: Run the scenario with the musl program
         run: crates/drydock-server/tests/container/run.sh "$(cat /tmp/musl-store-path)/bin/drydock-server" /tmp/openssh
-      # The program under a real systemd, with real packages. As root: a systemd in a
-      # container needs a cgroup of its own.
-      - name: Update Ubuntu's packages and Tailscale under systemd, cut off and with nobody connected
-        run: sudo crates/drydock-server/tests/container/system.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
-      # Real ext4 disks, rsync, mount, systemd and rootless podman. As root, for the loop devices.
-      - name: Move /data to another volume, cut off before every program it starts
-        run: sudo crates/drydock-server/tests/container/move.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
       # The runner's AppArmor keeps an account from making a user namespace, as a server's does not.
       - name: Run the compose unit of the guide under systemd
         run: |
@@ -136,3 +150,55 @@ jobs:
           readlink -f /tmp/stage/result | grep -q '^/nix/store/'
       - name: Run the scenario with the fetched program
         run: crates/drydock-server/tests/container/run.sh "$(readlink -f /tmp/stage/result)/bin/drydock-server" /tmp/openssh
+
+  system:
+    needs: program
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program
+          path: /tmp/server
+      - run: chmod +x /tmp/server/*
+      # The program under a real systemd, with real packages. As root: a systemd in a
+      # container needs a cgroup of its own.
+      - name: Update Ubuntu's packages and Tailscale under systemd, cut off and with nobody connected
+        run: sudo crates/drydock-server/tests/container/system.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)"
+
+  # move.sh deals its cases out to as many parts as there are jobs here, so none is left out. All
+  # of them on one machine slow each other down so much that they take five times as long.
+  move:
+    name: move (${{ matrix.part }} of ${{ strategy.job-total }})
+    needs: program
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program
+          path: /tmp/server
+      - run: chmod +x /tmp/server/*
+      # Real ext4 disks, rsync, mount, systemd and rootless podman. As root, for the loop devices.
+      - name: Move /data to another volume, cut off before every program it starts
+        run: sudo crates/drydock-server/tests/container/move.sh "/tmp/server/$(dev/build-server.sh --asset x86_64)" --part "$((INDEX + 1))/$PARTS"
+        env:
+          INDEX: ${{ strategy.job-index }}
+          PARTS: ${{ strategy.job-total }}
+
+  # The one name for all of it: a job that was skipped or cancelled is a failure too.
+  container:
+    needs: [program, tree, system, move]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success success"
+        env:
+          RESULTS: ${{ needs.program.result }} ${{ needs.tree.result }} ${{ needs.system.result }} ${{ needs.move.result }}
