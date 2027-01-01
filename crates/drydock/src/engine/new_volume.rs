@@ -81,7 +81,7 @@ pub(super) fn chosen_volume(
         // A volume is made in the settings' default region, and attaches only to a server there.
         if region != default_region {
             return Err(Error::failure(format!(
-                "a new volume is made in {default_region} and {server} would be in {region}, and a volume attaches only to a server of its own region: leave --region out to make both in {default_region}, or first change the default region in the item settings in 1Password, which needs your private network to be there too"
+                "a new volume is made in {default_region} and {server} would be in {region}, and a volume attaches only to a server of its own region: leave --region out to make both in {default_region}"
             )));
         }
         return Ok(Some(Chosen {
