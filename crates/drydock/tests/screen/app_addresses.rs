@@ -263,6 +263,43 @@ fn a_refused_plan_goes_back_to_the_form_as_it_was_and_says_why_there() {
     assert_eq!(asked(&step), wanted);
 }
 
+// A failed login to the server is told with the last lines ssh printed.
+#[test]
+fn a_long_reason_for_no_plan_is_read_to_its_end_in_the_form() {
+    let (mut screen, wanted) = a_change_asked_for();
+    let lines: Vec<String> = (1..=14)
+        .map(|n| format!("line {n} of what ssh printed, which is long enough to take a row"))
+        .collect();
+    screen.on(Msg::Planned(Err(Error::failure(lines.join("\n")))));
+    let first = text(&screen);
+    assert!(first.contains("> Private       [x]  web-ui."), "{first}");
+    assert!(
+        first.contains("line 1 of") && !first.contains("line 14 of"),
+        "{first}"
+    );
+    assert!(first.contains("more below   PgUp/PgDn scroll"), "{first}");
+
+    screen.key(key(KeyCode::PageDown));
+
+    let end = text(&screen);
+    assert!(end.contains("line 14 of"), "{end}");
+    screen.key(key(KeyCode::PageUp));
+    assert_eq!(text(&screen), first);
+    screen.key(key(KeyCode::PageDown));
+    screen.key(key(KeyCode::Tab));
+    let moved = text(&screen);
+    assert!(
+        moved.contains("  The addresses of web on test1:"),
+        "{moved}"
+    );
+    assert!(
+        moved.contains("> Public ") && !moved.contains("line 1 of"),
+        "{moved}"
+    );
+    let step = screen.key(key(KeyCode::Enter));
+    assert_eq!(asked(&step), wanted);
+}
+
 #[test]
 fn esc_on_the_plan_goes_back_to_the_form_as_it_was() {
     let (mut screen, wanted) = a_change_asked_for();

@@ -604,6 +604,11 @@ impl Screen {
         let Part::Addresses(form) = &mut page.part else {
             return Step::Stay;
         };
+        // A long reason for no plan is read to its end, and stays until another key.
+        if matches!(code, KeyCode::PageUp | KeyCode::PageDown) {
+            return self.scroll_app(code, None);
+        }
+        page.scroll = Scroll::default();
         match form.key(code, letter, &self.home) {
             Pressed::Stay => Step::Stay,
             Pressed::Back => {
@@ -637,8 +642,12 @@ impl Screen {
             &format!("{} · {}", page.server, page.app),
         );
         let mut rows = vec![rule()];
-        let letters = !matches!(page.part, Part::Token(_));
-        rows.extend(page.scroll.window(self.app_body(), letters));
+        rows.extend(match page.part {
+            // Up and Down move the mark there.
+            Part::Addresses(_) => page.scroll.window_by(self.app_body(), "PgUp/PgDn"),
+            Part::Token(_) => page.scroll.window(self.app_body(), false),
+            _ => page.scroll.window(self.app_body(), true),
+        });
         let bar = match (&page.part, stand(self.app_row()?)) {
             (Part::Seen, Stand::None) => {
                 "Esc back   a addresses   s set up secrets   x remove app   q quit"
