@@ -12,13 +12,27 @@ Every command that changes something, but for [`update`](setup/install.md#update
 
 <!-- end of flags -->
 
-You need to have done the [first start](setup/first-start.md). Until then these commands stop with "the first start has not been done". `drydock help`, `drydock --version`, `drydock update`, `drydock storage list` and `drydock toolchain --local` work without it.
+You need to have done the [first start](setup/first-start.md). Until then these commands stop with "the first start has not been done". `drydock help`, `drydock --version`, `drydock update`, `drydock list`, `drydock storage list` and `drydock toolchain --local` work without it.
 
 If a run stops or fails, run the same command again. It carries on where it left off. A plain command ends with `finished: done`, `failed` or `stopped`. If drydock can't reach a server, it says `No response from <server>. Check it is online, then run again`.
 
 `drydock help` lists the commands, and `--help` after any of them shows its flags and an example. Nothing is started then.
 
 <!-- commands: written from the program, see AGENTS.md -->
+
+## list
+
+List the servers and apps, with each app's port and addresses. See [list servers and apps](reference/list.md).
+
+```sh
+drydock list [--json]
+```
+
+It asks 1Password only, so it doesn't say whether a server is online. An app's service has a row of its own.
+
+| Flag | What it does |
+|---|---|
+| `--json` | Print one JSON document instead, with the same in fields that stay as they are |
 
 ## server new
 
