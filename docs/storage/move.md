@@ -2,9 +2,11 @@
 
 Moves everything in `/data` to a new volume, for one that is smaller or of another kind. If you only need more room, [grow the volume](volumes.md) you have: that takes no app down.
 
+Here the volume `data` of 200 GB gives way to one of 50 GB:
+
 ```sh
-drydock storage new bigger 100
-drydock storage move data bigger
+drydock storage new data-2 50
+drydock storage move data data-2
 ```
 
 Or press `m` on the volume in the Cloud tab, and choose the new one.
@@ -31,4 +33,4 @@ drydock storage destroy data
 ## When it goes wrong
 
 - **The run was cut off or failed:** run the same `storage move` again. It finishes the move, or says what to put right first. If the move gave up, your apps are on the old volume as before.
-- **The run says that no move can use the new volume,** mostly because it isn't empty: it is still attached to the server. Take it off in Vultr's console (that may restart the server), delete it with `drydock storage destroy bigger`, and make another one.
+- **The run says that no move can use the new volume,** mostly because it isn't empty: it is still attached to the server. Take it off in Vultr's console (that may restart the server), delete it with `drydock storage destroy data-2`, and make another one.
