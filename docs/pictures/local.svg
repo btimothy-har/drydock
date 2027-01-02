@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="469" height="264" viewBox="0 0 469.2 264.0">
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:#d5dae3;white-space:pre}
+.bold{font-weight:bold;fill:#fff}
+.dim{fill:#9aa5b5}
+path{stroke:#5d6878;fill:none}
+rect{fill:#161b24;stroke:#5d6878}
+</style>
+<rect x=".5" y=".5" width="468.2" height="263.0" rx="8"/>
+<text class="bold" x="20.4" y="26.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">drydock</text>
+<text class="bold" x="121.2" y="26.5" textLength="42.0" lengthAdjust="spacingAndGlyphs">Cloud</text>
+<text class="bold" x="188.4" y="26.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">[Local]</text>
+<text class="bold" x="390.0" y="26.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">this Mac</text>
+<path d="M12.0 42H457.2"/>
+<text x="28.8" y="66.5" textLength="75.6" lengthAdjust="spacingAndGlyphs">TOOLCHAIN</text>
+<text x="180.0" y="66.5" textLength="184.8" lengthAdjust="spacingAndGlyphs">installed 23 Dec 15:27</text>
+<text x="28.8" y="86.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">profiles</text>
+<text x="180.0" y="86.5" textLength="277.2" lengthAdjust="spacingAndGlyphs">base, identity, development, desk</text>
+<text x="28.8" y="106.5" textLength="117.6" lengthAdjust="spacingAndGlyphs">extra packages</text>
+<text x="180.0" y="106.5" textLength="50.4" lengthAdjust="spacingAndGlyphs">sqlite</text>
+<text x="28.8" y="126.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">versions</text>
+<text x="180.0" y="126.5" textLength="50.4" lengthAdjust="spacingAndGlyphs">29 Nov</text>
+<text x="28.8" y="166.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">GIT</text>
+<text x="180.0" y="166.5" textLength="243.6" lengthAdjust="spacingAndGlyphs">Test One &lt;test1@example.test&gt;</text>
+<text x="28.8" y="186.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">SSH SERVER</text>
+<text x="180.0" y="186.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">off</text>
+<path d="M12.0 202H457.2"/>
+<text class="dim" x="28.8" y="226.5" textLength="75.6" lengthAdjust="spacingAndGlyphs">Tab cloud</text>
+<text class="dim" x="129.6" y="226.5" textLength="151.2" lengthAdjust="spacingAndGlyphs">u update toolchain</text>
+<text class="dim" x="306.0" y="226.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">p profiles</text>
+<text class="dim" x="28.8" y="246.5" textLength="75.6" lengthAdjust="spacingAndGlyphs">a address</text>
+<text class="dim" x="129.6" y="246.5" textLength="50.4" lengthAdjust="spacingAndGlyphs">q quit</text>
+</svg>

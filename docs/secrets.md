@@ -19,13 +19,13 @@ Whoever has an app's token can read all its secrets.
 
 ## When an app or a server goes
 
-The Environment and the service account always stay in 1Password. Add the app again under the same name, to a server of the same name, and press `r` on its page: it has its secrets back. After an `app remove --purge`, [give them to it](secrets/give.md) again, with the Environment you have.
+The Environment and the service account always stay in 1Password. Add the app again under the same name, to a server of the same name, and press `r` on its page: it has its secrets back. If you deleted the app's data, [give them to it](secrets/give.md) again, with the Environment you have.
 
 If it doesn't come back, clean up:
 
 1. On 1password.com, choose **Developer**, then **Service accounts**, and open the account. Under Token, choose **Revoke Token**. Leave an account that another app still uses.
 2. In the 1Password app, open **Developer** > **View Environments**, choose the Environment, then **Manage Environment** > **Delete environment**. This can't be undone.
-3. Delete the copy of the token that you saved, and after a `server destroy` also the item `service account <server> <app>` in drydock's vault.
+3. Delete the copy of the token that you saved, and if you destroyed the server, also the item `service account <server> <app>` in drydock's vault.
 
 ## The daily limits
 

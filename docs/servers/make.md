@@ -1,6 +1,6 @@
 # Make a server
 
-1. Run `drydock`. In the Cloud tab, with the mark `>` in the list of servers, press `n`.
+1. Run `drydock`. In the Cloud tab, with the mark `>` on a server or on `No servers yet.`, press `n`.
 2. Fill in the form. Tab goes to the next field, and Space opens a list to choose from.
 
    ![The form "new server", filled in: Name test1, Region sgp, Size vc2-1c-2gb, Storage a new volume of 50 GB, Profiles base and private](../pictures/new-server.svg)
@@ -14,7 +14,7 @@
 
 When it's done, log in with `ssh admin@test1`. The new volume is called `test1-data`.
 
-If it stops or fails, press `r`. If you closed drydock, fill in the form again in the same way. drydock finishes the server and makes no second one.
+If it stops or fails, press `r`. If you closed drydock, fill in the same form again. drydock finishes the server and makes no second one.
 
 Next: [put an app on it](../apps.md).
 

@@ -2,14 +2,16 @@
 
 You do this once per app, after you [added it](../apps/addresses.md#add-an-app).
 
-1. Run `drydock` and press Enter on the app in the Cloud tab.
-2. Press `s` and choose the Environment: a new one, or one you have. The app gets everything that is in it.
+1. In the Cloud tab, press Enter with the mark on the app.
+2. Press `s` and choose the Environment: a new one, or one you have. The app gets everything that is in it. You can change it later with `e`. The app's page then shows what is left to do:
+
+   ![The page of the app web on test1: its addresses, port and login, and under SECRETS that it needs a token, with the three steps to get one](../pictures/app-secrets.svg)
 3. In the 1Password app, open **Developer** > **View Environments**, choose that Environment and type the secrets in.
-4. Make a service account, which the server reads them with: press `o` on the app's page. On 1Password's website, choose no vault under **Vault access**, and only this app's Environment under **Environment access**.
+4. Make a service account, which the server reads them with: press `o`, and fill in 1Password's website as the app's page says. Give it **no vault, and only this app's Environment**.
 5. Save the token in 1Password, as the website shows it only once. Then press `t` on the app's page, paste it and press Enter.
 6. Press `y` on the plan. The page then lists the names of the app's secrets. If the app runs already, restart it.
 
-If you stop halfway, open the page again. It shows what is still missing.
+If you stop halfway, open the app's page again.
 
 You can use one service account for several apps, but if its token leaks, the secrets of all of them do. You can't add an Environment to it later.
 

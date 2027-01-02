@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="528" height="244" viewBox="0 0 528.0 244.0">
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:#d5dae3;white-space:pre}
+.bold{font-weight:bold;fill:#fff}
+.dim{fill:#9aa5b5}
+path{stroke:#5d6878;fill:none}
+rect{fill:#161b24;stroke:#5d6878}
+</style>
+<rect x=".5" y=".5" width="527.0" height="243.0" rx="8"/>
+<text class="bold" x="20.4" y="26.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">drydock</text>
+<path d="M87.6 22H96.0"/>
+<text class="bold" x="104.4" y="26.5" textLength="92.4" lengthAdjust="spacingAndGlyphs">first start</text>
+<path d="M12.0 42H516.0"/>
+<text x="28.8" y="66.5" textLength="453.6" lengthAdjust="spacingAndGlyphs">Not set up in vault "drydock". Paste the values below.</text>
+<text x="28.8" y="106.5" textLength="109.2" lengthAdjust="spacingAndGlyphs">Vultr API key</text>
+<text x="247.2" y="106.5" textLength="126.0" lengthAdjust="spacingAndGlyphs">•••••••••••••••</text>
+<text x="28.8" y="126.5" textLength="176.4" lengthAdjust="spacingAndGlyphs">Vultr private network</text>
+<text x="247.2" y="126.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">servers</text>
+<text x="28.8" y="146.5" textLength="159.6" lengthAdjust="spacingAndGlyphs">Tailscale client id</text>
+<text x="247.2" y="146.5" textLength="75.6" lengthAdjust="spacingAndGlyphs">client-id</text>
+<text x="28.8" y="166.5" textLength="193.2" lengthAdjust="spacingAndGlyphs">Tailscale client secret</text>
+<text x="247.2" y="166.5" textLength="117.6" lengthAdjust="spacingAndGlyphs">•••••••••••••_</text>
+<text x="28.8" y="186.5" textLength="168.0" lengthAdjust="spacingAndGlyphs">Cloudflare API token</text>
+<text x="247.2" y="186.5" textLength="268.8" lengthAdjust="spacingAndGlyphs">(optional: for public addresses)</text>
+<path d="M12.0 202H516.0"/>
+<text class="dim" x="28.8" y="226.5" textLength="117.6" lengthAdjust="spacingAndGlyphs">Tab next field</text>
+<text class="dim" x="171.6" y="226.5" textLength="109.2" lengthAdjust="spacingAndGlyphs">Ctrl-s create</text>
+<text class="dim" x="306.0" y="226.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">Esc quit</text>
+</svg>
