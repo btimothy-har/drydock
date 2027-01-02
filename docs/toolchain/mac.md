@@ -1,6 +1,6 @@
 # Your Mac
 
-Give your own account on your Mac the same tools as your servers. You can do this before the [first start](../setup/first-start.md).
+Give your own account on your Mac the same tools as your servers. Before the [first start](../setup/first-start.md), you can do it only [with the command](#with-the-command).
 
 ## Before the first time
 
@@ -11,19 +11,17 @@ Give your own account on your Mac the same tools as your servers. You can do thi
 
 ## Choose your tools
 
-```sh
-drydock toolchain --local --profile identity --profile development --profile desk
-```
+1. Run `drydock` and press Tab for the Local tab, which shows what your Mac has.
 
-Or run `drydock`, press Tab for the Local tab, then `p`.
+   ![The Local tab: the toolchain of this Mac with its profiles, an extra package and the date of its versions, git's name and email, and the ssh server, which is off](../pictures/local.svg)
+2. Press `p`. Space turns a profile on or off, and `base` is always on.
+3. Press Enter for the plan, and `y` to do it.
 
-Without a profile, you get `base`. The profiles you name replace the ones you have, and so do the packages. What you don't name at all stays.
-
-For newer versions, run `drydock toolchain --local`, or press `u` on the Local tab. If it stops or fails, run the same command again.
+For newer versions, press `u` in the Local tab. If it stops or fails, press `r`.
 
 ## The file with your choices
 
-`~/.config/drydock/toolchain.json` holds what you chose. After editing it, run `drydock toolchain --local`:
+`~/.config/drydock/toolchain.json` holds what you chose. After editing it, press `u` in the Local tab:
 
 ```json
 {"profiles": ["desk", "private"], "packages": ["sqlite"], "port": 2222}
@@ -33,6 +31,14 @@ Three fields are for [`private`](profiles/private.md):
 
 | Field | Value |
 |---|---|
-| `address` | the IP address to log in at; your Mac's Tailscale address without it |
+| `address` | the IP address to log in at; your Mac's Tailscale address without it. You can also set it with `a` in the Local tab |
 | `port` | the port to log in at; 2222 without it |
 | `forwards` | where else a login may forward to, as a list of `host:port` or `host:*` |
+
+## With the command
+
+```sh
+drydock toolchain --local --profile identity --profile development --package sqlite
+```
+
+The profiles you name replace the ones you have, and so do the packages. What you don't name at all stays. Without any, it brings newer versions.

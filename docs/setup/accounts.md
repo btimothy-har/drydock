@@ -51,4 +51,4 @@ Make an API token for those domains with these permissions:
 - Zone · Zone · Read
 - Zone · DNS · Edit
 
-Give it to drydock at the first start, or later: press Enter on the Cloudflare row of the Cloud tab. To replace it, delete the item `cloudflare` in 1Password first.
+Give it to drydock at the first start, or later: in the Cloud tab, press Enter with the mark on `CLOUDFLARE`. To replace it, delete the item `cloudflare` in 1Password first.

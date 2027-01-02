@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="662" height="204" viewBox="0 0 662.4 204.0">
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:#d5dae3;white-space:pre}
+.bold{font-weight:bold;fill:#fff}
+.dim{fill:#9aa5b5}
+path{stroke:#5d6878;fill:none}
+rect{fill:#161b24;stroke:#5d6878}
+</style>
+<rect x=".5" y=".5" width="661.4" height="203.0" rx="8"/>
+<text class="bold" x="20.4" y="26.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">drydock</text>
+<path d="M87.6 22H96.0"/>
+<text class="bold" x="104.4" y="26.5" textLength="92.4" lengthAdjust="spacingAndGlyphs">move volume</text>
+<text class="bold" x="616.8" y="26.5" textLength="33.6" lengthAdjust="spacingAndGlyphs">data</text>
+<path d="M12.0 42H650.4"/>
+<text x="28.8" y="66.5" textLength="33.6" lengthAdjust="spacingAndGlyphs">From</text>
+<text x="112.8" y="66.5" textLength="302.4" lengthAdjust="spacingAndGlyphs">data (200 GB, performance, on test1)</text>
+<text x="28.8" y="86.5" textLength="16.8" lengthAdjust="spacingAndGlyphs">To</text>
+<text x="112.8" y="86.5" textLength="277.2" lengthAdjust="spacingAndGlyphs">data-2 (50 GB, performance, free)</text>
+<text x="28.8" y="126.5" textLength="621.6" lengthAdjust="spacingAndGlyphs">The volume it goes to has to be new and empty: one that was used before is</text>
+<text x="28.8" y="146.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">refused.</text>
+<path d="M12.0 162H650.4"/>
+<text class="dim" x="28.8" y="186.5" textLength="117.6" lengthAdjust="spacingAndGlyphs">Space/←/→ pick</text>
+<text class="dim" x="171.6" y="186.5" textLength="100.8" lengthAdjust="spacingAndGlyphs">Enter review</text>
+<text class="dim" x="297.6" y="186.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">Esc cancel</text>
+</svg>

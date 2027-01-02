@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="637" height="404" viewBox="0 0 637.2 404.0">
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;fill:#d5dae3;white-space:pre}
+.bold{font-weight:bold;fill:#fff}
+.dim{fill:#9aa5b5}
+path{stroke:#5d6878;fill:none}
+rect{fill:#161b24;stroke:#5d6878}
+</style>
+<rect x=".5" y=".5" width="636.2" height="403.0" rx="8"/>
+<text class="bold" x="20.4" y="26.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">drydock</text>
+<path d="M87.6 22H96.0"/>
+<text class="bold" x="104.4" y="26.5" textLength="75.6" lengthAdjust="spacingAndGlyphs">cloud app</text>
+<text class="bold" x="532.8" y="26.5" textLength="92.4" lengthAdjust="spacingAndGlyphs">test1 · web</text>
+<path d="M12.0 42H625.2"/>
+<text x="28.8" y="66.5" textLength="252.0" lengthAdjust="spacingAndGlyphs">The addresses of web on test1:</text>
+<text x="28.8" y="106.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">web</text>
+<text x="146.4" y="106.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">port 10284</text>
+<text x="28.8" y="126.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">Private</text>
+<text x="146.4" y="126.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">[x]</text>
+<text x="188.4" y="126.5" textLength="218.4" lengthAdjust="spacingAndGlyphs">web.example-tailnet.ts.net</text>
+<text x="12.0" y="146.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">&gt; Public</text>
+<text x="146.4" y="146.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">[x]</text>
+<text x="188.4" y="146.5" textLength="126.0" lengthAdjust="spacingAndGlyphs">web.example.com</text>
+<text x="339.6" y="146.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">‹ 1 of 2 ›</text>
+<text x="28.8" y="186.5" textLength="42.0" lengthAdjust="spacingAndGlyphs">admin</text>
+<text x="146.4" y="186.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">port 10285</text>
+<text x="28.8" y="206.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">Private</text>
+<text x="146.4" y="206.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">[x]</text>
+<text x="188.4" y="206.5" textLength="268.8" lengthAdjust="spacingAndGlyphs">web-admin.example-tailnet.ts.net</text>
+<text x="28.8" y="226.5" textLength="50.4" lengthAdjust="spacingAndGlyphs">Public</text>
+<text x="146.4" y="226.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">[ ]</text>
+<text x="188.4" y="226.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">off</text>
+<text x="28.8" y="266.5" textLength="504.0" lengthAdjust="spacingAndGlyphs">In the compose file: 127.0.0.1:10284:&lt;port in the container&gt;</text>
+<text x="28.8" y="286.5" textLength="596.4" lengthAdjust="spacingAndGlyphs">Private is for the devices your tailnet's policy lets in. Public is for</text>
+<text x="28.8" y="306.5" textLength="512.4" lengthAdjust="spacingAndGlyphs">anyone on the Internet: drydock puts no login in front of it.</text>
+<text x="28.8" y="346.5" textLength="470.4" lengthAdjust="spacingAndGlyphs">web keeps running, with its data, login key and secrets.</text>
+<path d="M12.0 362H625.2"/>
+<text class="dim" x="28.8" y="386.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">Tab next</text>
+<text class="dim" x="112.8" y="386.5" textLength="100.8" lengthAdjust="spacingAndGlyphs">Space on/off</text>
+<text class="dim" x="230.4" y="386.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">←/→ domain</text>
+<text class="dim" x="331.2" y="386.5" textLength="42.0" lengthAdjust="spacingAndGlyphs">n new</text>
+<text class="dim" x="390.0" y="386.5" textLength="100.8" lengthAdjust="spacingAndGlyphs">Enter review</text>
+<text class="dim" x="507.6" y="386.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">Esc back</text>
+</svg>

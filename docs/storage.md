@@ -9,13 +9,13 @@ A server holds one volume. Without one there is no `/data`, and everything the a
 
 ## What is kept and deleted
 
-| You run | The volume | `/data/<app>` |
+| You | The volume | `/data/<app>` |
 |---|---|---|
-| `app remove` | stays | stays |
-| `app remove --purge` | stays | **deleted** |
-| `server destroy` | stays | stays |
-| `server destroy --purge` | **deleted** | **deleted** |
-| `storage move` | the old one stays | moves to the new volume, and a copy stays on the old one |
-| `storage destroy` | **deleted** | **deleted** |
+| remove an app | stays | stays |
+| remove an app and its data | stays | **deleted** |
+| destroy a server | stays | stays |
+| destroy a server and its volume | **deleted** | **deleted** |
+| move a server to another volume | the old one stays | moves to the new volume, and a copy stays on the old one |
+| delete a volume | **deleted** | **deleted** |
 
 A volume that stays goes on costing money, on a server or not.

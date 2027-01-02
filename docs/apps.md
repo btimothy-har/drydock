@@ -10,7 +10,7 @@ To take it down, see [remove an app](apps/remove.md).
 
 ## What the app has to do
 
-- **Listen on its port,** on `127.0.0.1`. `drydock list` shows the port.
+- **Listen on its port,** on `127.0.0.1`. The Cloud tab shows the port.
 - **Start by itself,** from a systemd user unit that you enable: [examples](apps/run.md). Without one it stays down after the server restarts or its data moves to another volume.
 - **Keep its data in `/data/<app>`,** on a server with a [volume](storage.md). Anything else, its home folder too, is lost when the server is destroyed.
 - **Read its secrets from `/run/drydock/secrets/app-<app>/secrets.env`.** After a restart of the server the file can appear later than the app, so the app has to keep trying. The examples do.

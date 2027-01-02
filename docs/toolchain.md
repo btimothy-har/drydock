@@ -4,24 +4,31 @@ A toolchain is a set of command-line tools with their settings, for the account 
 
 ## On a server
 
-Every server has the profile `base`. Add others when you [make it](servers/make.md), or later:
+Every server has the profile `base`. Choose others when you [make it](servers/make.md), or later:
+
+1. In the Cloud tab, press Enter with the mark on the server, then `p`.
+2. Space turns a profile on or off.
+
+   ![The list of profiles for test1: base and private, which are always on, development and desk, which are turned on, and identity, runtime and agents, which are off](pictures/profiles.svg)
+3. Press Enter for the plan, and `y` to do it. Your apps aren't touched.
+
+`development` takes a small server a long time and much disk.
+
+If it stops or fails, press `r`. If that doesn't help, run `drydock update` first.
+
+### With the command
 
 ```sh
 drydock toolchain test1 --profile development --profile desk --package sqlite
 ```
 
-Or press `p` on the server's page. Your apps aren't touched.
-
 - **The profiles you name replace the ones there are,** and so do the packages. If you name no profile, they stay, and the same for packages.
-- `--package` adds any package from [nixpkgs](https://search.nixos.org/packages) by its name there, if its licence is free.
+- `--package` adds any package from [nixpkgs](https://search.nixos.org/packages) by its name there, if its licence is free. Only the command can do this.
 - To remove every extra package, edit `~/.config/drydock/toolchain.json` as `admin` on the server, then run `drydock toolchain test1`.
-- `development` takes a small server a long time and much disk.
-
-If it stops or fails, run the same command again. If that doesn't help, run `drydock update` first.
 
 ## The packages' versions
 
-A machine gets newer versions only when you ask for them: with `drydock toolchain test1` or an [update of the server](servers/update.md), and on your Mac with `drydock toolchain --local`. They are then at least 3 days old, and the coding agents 1 day.
+A machine gets newer versions only when you ask for them: with an [update of the server](servers/update.md), and on your Mac with `u` in the [Local tab](toolchain/mac.md). They are then at least 3 days old, and the coding agents 1 day.
 
 ## Cleaning the Nix store
 

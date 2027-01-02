@@ -99,8 +99,9 @@ services:
       - /data/web/db:/var/lib/db
 ```
 
-- **Ports:** in `127.0.0.1:18081:8080`, 18081 is the port drydock gave the address (`drydock list` shows it), and 8080 the one the program listens on in its container. **Keep the `127.0.0.1`,** or the container's port is open on all of the server's networks.
+- **Ports:** put the ports drydock gave your addresses in place of 18080 and 18081. The Cloud tab shows them. In `127.0.0.1:18081:8080`, 8080 is the one the program listens on in its container. **Keep the `127.0.0.1`,** or the container's port is open on all of the server's networks.
 - **A container that only the others use,** like `db`, needs no port and no address.
+- **Make the folder of each volume** before the first start, here with `mkdir -p /data/web/db`. On a server without a [volume](../storage.md), use a folder in the app's home instead.
 - **Keep `restart: on-failure`:** without it, a container that ends with an error stays down.
 
 The unit:
@@ -125,8 +126,6 @@ KillMode=process
 [Install]
 WantedBy=default.target
 ```
-
-Make the folder of each volume before the first start, here with `mkdir -p /data/web/db`. On a server without a [volume](../storage.md), use a folder in the app's home instead.
 
 **Secrets.** Every container gets all of the app's secrets as environment variables. Don't pass them in the compose file as well, with `env_file:` or `${NAME}`: that can change a value, and lets other accounts on the server read it.
 
