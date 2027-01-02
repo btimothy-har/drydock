@@ -833,7 +833,7 @@ fn the_lists_change_the_forms_values_only_by_enter_and_only_in_the_field_they_ca
 
 #[test]
 fn a_region_picked_that_has_no_network_says_so_on_the_form_keeps_it_and_the_form_goes_on() {
-    let why = "no network described \"orchard-net\" in region ewr: make one there at Vultr, with that description and a NAT gateway";
+    let why = "no private network named \"orchard-net\" in region ewr: make one there at Vultr, with that name and a NAT gateway";
     let mut rows_read = regions();
     rows_read[0].warning = Some(why.to_owned());
     let mut screen = region_form("sgp");
@@ -852,7 +852,7 @@ fn a_region_picked_that_has_no_network_says_so_on_the_form_keeps_it_and_the_form
     // The form is still filled in, and the warning stays while the region does.
     screen.key(key(KeyCode::Tab));
     let still = text(&screen);
-    assert!(still.contains("no network described"), "{still}");
+    assert!(still.contains("no private network named"), "{still}");
 
     let mut other = region_form("sgp");
     let Step::List(wanted) = other.key(press(' ')) else {

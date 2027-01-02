@@ -2,9 +2,8 @@
 # Shows what the mocked tests cannot, with the real Vultr provider against a stand-in for Vultr's
 # API inside a container: a server made when the network was looked up by description alone has
 # no change planned once its region is looked at too, with one network of that description or two,
-# and a server in each region joins that region's network. Run it by hand after a change of the
-# lookup or of the provider. It needs podman or docker, and the network for OpenTofu and the
-# providers; it reaches no account.
+# and a server in each region joins that region's network. It needs podman or docker, and the
+# network for OpenTofu and the providers; it reaches no account.
 set -euo pipefail
 
 if [[ ${1:-} != --inside ]]; then

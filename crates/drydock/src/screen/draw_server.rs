@@ -135,7 +135,7 @@ pub fn volume_form_rows(form: &VolumeForm) -> Vec<String> {
     }
     if let Shape::New { .. } = &form.shape {
         rows.push(String::new());
-        rows.push("  Made attached to nothing, for a server of the same region.".to_owned());
+        rows.push("  On no server yet. Only a server in the same region can have it.".to_owned());
     }
     if let Shape::Move {
         volume, targets, ..

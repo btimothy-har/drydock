@@ -88,7 +88,7 @@ pub fn network_in(networks: &[Value], description: &str, region: &str) -> Networ
         )
     };
     Network::Missing(format!(
-        "no network described \"{description}\" in region {region}{found}: make one there at Vultr, with that description and a NAT gateway{or}"
+        "no private network named \"{description}\" in region {region}{found}: make one there at Vultr, with that name and a NAT gateway{or}"
     ))
 }
 

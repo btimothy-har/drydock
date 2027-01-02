@@ -16,7 +16,7 @@ use super::volumes::{harbor, name, new_form, on_data1, tabbed};
 use super::*;
 
 const NEW_BAR: &str = "Tab next field   Enter review   Esc cancel";
-const NOTE: &str = "  Made attached to nothing, for a server of the same region.";
+const NOTE: &str = "  On no server yet. Only a server in the same region can have it.";
 const KIND_BAR: &str = "Tab next field   Space/←/→ pick   Enter review   Esc cancel";
 
 // The new form with data2, a size of 60 and standard, and Enter pressed.

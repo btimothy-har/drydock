@@ -125,7 +125,7 @@ fn a_network_is_missing_unless_a_description_is_exactly_the_one_asked() {
         assert_eq!(
             found.unwrap(),
             Network::Missing(format!(
-                "no network described \"{asked}\" in region ewr: make one there at Vultr, with that description and a NAT gateway"
+                "no private network named \"{asked}\" in region ewr: make one there at Vultr, with that name and a NAT gateway"
             ))
         );
     }
@@ -147,7 +147,7 @@ fn a_network_of_one_description_is_found_in_its_own_region_and_missing_in_anothe
     assert_eq!(found("ams"), Network::Here);
     assert_eq!(
         found("ewr"),
-        Network::Missing("no network described \"orchard-net\" in region ewr (it is in ams, sgp): make one there at Vultr, with that description and a NAT gateway, or choose ams, sgp".to_owned())
+        Network::Missing("no private network named \"orchard-net\" in region ewr (it is in ams, sgp): make one there at Vultr, with that name and a NAT gateway, or choose ams, sgp".to_owned())
     );
 }
 
@@ -564,7 +564,7 @@ fn a_failed_check_leaves_the_others_to_run_and_only_the_device_list_waits_for_th
             [
                 bad(
                     "Vultr network",
-                    "no network described \"orchard-net\" in region ewr: make one there at Vultr, with that description and a NAT gateway",
+                    "no private network named \"orchard-net\" in region ewr: make one there at Vultr, with that name and a NAT gateway",
                 ),
                 os_ok.clone(),
                 tailnet_ok,

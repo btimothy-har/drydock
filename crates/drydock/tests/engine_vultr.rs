@@ -96,7 +96,7 @@ fn a_region_or_size_vultr_does_not_sell_is_refused_in_the_plan_in_one_sentence_a
         (
             "a region with no network",
             (Some("fra"), None),
-            r#"no network described "private-net" in region fra (it is in ams, ewr, hnd, sgp): make one there at Vultr, with that description and a NAT gateway, or choose ams, ewr, hnd, sgp"#,
+            r#"no private network named "private-net" in region fra (it is in ams, ewr, hnd, sgp): make one there at Vultr, with that name and a NAT gateway, or choose ams, ewr, hnd, sgp"#,
         ),
         (
             "a region Vultr lists with no more than its id",

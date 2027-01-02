@@ -118,7 +118,7 @@ fn the_new_server_forms_regions_say_which_have_no_network_and_what_to_make() {
         warnings,
         [
             Some(
-                "no network described \"orchard-net\" in region ewr (it is in sgp): make one there at Vultr, with that description and a NAT gateway, or choose sgp"
+                "no private network named \"orchard-net\" in region ewr (it is in sgp): make one there at Vultr, with that name and a NAT gateway, or choose sgp"
             ),
             None
         ]
