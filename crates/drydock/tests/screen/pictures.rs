@@ -305,17 +305,16 @@ fn the_manual_s_pictures_are_what_the_screen_draws() {
     );
 }
 
-fn markdown_under(folder: &Path) -> Vec<String> {
-    let mut pages = Vec::new();
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            pages.extend(markdown_under(&path));
-        } else if path.extension().is_some_and(|extension| extension == "md") {
-            pages.push(fs::read_to_string(path).unwrap());
-        }
-    }
-    pages
+fn files_under(folder: &Path) -> Vec<PathBuf> {
+    let paths = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    paths
+        .flat_map(|path| match path.is_dir() {
+            true => files_under(&path),
+            false => vec![path],
+        })
+        .collect()
 }
 
 #[test]
@@ -323,15 +322,20 @@ fn every_picture_in_the_manual_is_drawn_here_and_shown_on_one_page_with_words_fo
     let drawn: Vec<String> = (pictures().iter())
         .map(|(name, _)| format!("{name}.svg"))
         .collect();
-    let files: BTreeSet<String> = fs::read_dir(docs().join("pictures"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    assert_eq!(files, drawn.iter().cloned().collect());
+    // Whatever is in the manual and no page is a picture, wherever it lies.
+    let (pages, others): (Vec<PathBuf>, Vec<PathBuf>) = files_under(&docs())
+        .into_iter()
+        .partition(|path| path.extension().is_some_and(|extension| extension == "md"));
+    let folder = docs().join("pictures");
+    assert_eq!(
+        others.into_iter().collect::<BTreeSet<_>>(),
+        drawn.iter().map(|name| folder.join(name)).collect()
+    );
 
     // The name of each picture that has words, as often as a page shows it.
     let mut shown: Vec<String> = Vec::new();
-    for page in markdown_under(&docs()) {
+    for page in pages {
+        let page = fs::read_to_string(page).unwrap();
         for image in page.split("![").skip(1) {
             let (words, rest) = image.split_once("](").unwrap();
             let (path, _) = rest.split_once(')').unwrap();

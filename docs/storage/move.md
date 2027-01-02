@@ -26,7 +26,7 @@ It is taken off the server and keeps the data as it was. **It goes on costing mo
 ## When it goes wrong
 
 - **The run was cut off or failed:** press `r`, or start the same move again. It finishes the move, or says what to put right first. If the move gave up, your apps are on the old volume as before.
-- **The run says that no move can use the new volume,** mostly because it isn't empty: it is still attached to the server. Take it off in Vultr's console (that may restart the server), delete it with `D`, and make another one.
+- **The run says that no move can use the new volume,** mostly because it isn't empty: it is still attached to the server. Take it off in Vultr's console (that may restart the server), delete it with `drydock storage destroy data-2`, as `D` doesn't work on it, and make another one.
 
 ## With the command
 
