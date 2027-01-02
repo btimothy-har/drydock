@@ -5,6 +5,8 @@
 //! (`vultr_detach` says why OpenTofu does not), and the token and device list that `tailscale` uses
 //! to remove a machine. Nothing here shows a credential: a failed call says what to check.
 
+use std::collections::BTreeSet;
+
 use drydock_core::error::{Error, Result};
 use drydock_core::process::{Cmd, Program, Runner, Secret};
 use drydock_core::types::{Hostname, VendorWord};
@@ -92,19 +94,37 @@ impl<'a> Vendors<'a> {
             .ok_or_else(|| Error::failure(format!("Vultr's answer was not a list of {of}")))
     }
 
-    /// Ok when the account has a network whose description is `description`.
-    pub fn vultr_network(&self, key: &Secret, description: &str) -> Result<()> {
+    /// Ok when the account has a network described `description` in `region`; else what to do,
+    /// naming the regions that do have one.
+    pub fn vultr_network(&self, key: &Secret, description: &str, region: &str) -> Result<()> {
         let networks = self.vultr_list(key, VPCS, "vpcs", "networks")?;
-        if networks
+        let mut elsewhere = BTreeSet::new();
+        for network in networks
             .iter()
-            .any(|network| network["description"].as_str() == Some(description))
+            .filter(|network| network["description"].as_str() == Some(description))
         {
-            Ok(())
-        } else {
-            Err(Error::failure(format!(
-                "no network described \"{description}\" in your Vultr account"
-            )))
+            // ASSUMPTION: each network names its `region` by id, as Vultr's own Go client reads
+            // it. No real answer has been seen.
+            let at = network["region"].as_str().ok_or_else(|| {
+                Error::failure("Vultr's answer does not say which region the network is in")
+            })?;
+            if at == region {
+                return Ok(());
+            }
+            elsewhere.insert(at);
         }
+        let elsewhere = elsewhere.into_iter().collect::<Vec<_>>().join(", ");
+        let (found, or) = if elsewhere.is_empty() {
+            Default::default()
+        } else {
+            (
+                format!(" (it is in {elsewhere})"),
+                format!(", or choose {elsewhere}"),
+            )
+        };
+        Err(Error::failure(format!(
+            "no network described \"{description}\" in region {region}{found}: make one there at Vultr, with that description and a NAT gateway{or}"
+        )))
     }
 
     /// The ids of the servers in the account labelled exactly `label`: the list is asked for the
@@ -376,13 +396,13 @@ pub(crate) fn line(what: &'static str, result: Result<String>) -> Check {
 /// never stops the other checks.
 pub fn check_first_start(runner: &Runner, first: &FirstStart) -> Checked {
     let vendors = Vendors::new(runner);
-    let network = vendors.vultr_network(&first.vultr_api_key, &first.vultr_network);
+    let network = vendors.vultr_network(&first.vultr_api_key, &first.vultr_network, &first.region);
     let os = vendors.vultr_os(&first.vultr_api_key, VULTR_OS);
     let tailnet = vendors.tailnet(&first.tailscale_client_id, &first.tailscale_client_secret);
     let mut lines = vec![
         line(
             "Vultr network",
-            network.map(|()| "found in your account".to_owned()),
+            network.map(|()| format!("found in region {}", first.region)),
         ),
         line("Vultr OS", os.map(|()| format!("\"{VULTR_OS}\" is listed"))),
         line(

@@ -33,8 +33,9 @@ use crate::workdir::Workdir;
 use super::{
     AppRead, Door, HeldItem, Home, Msg, Screen, ServerLogin, SignInRequest, Step, Wanted, Workers,
     check_server_action, choose_environment_action, create_worker, engine_worker, keep_action,
-    keep_token_action, list_action, open_link_action, plan_action, plan_server, read_app_action,
-    read_cloudflare_action, read_server_action, run_action, run_server, unlock_action,
+    keep_token_action, list_action, list_first_action, open_link_action, plan_action, plan_server,
+    read_app_action, read_cloudflare_action, read_server_action, run_action, run_server,
+    unlock_action,
 };
 
 const TICK: Duration = Duration::from_millis(100);
@@ -309,6 +310,14 @@ fn start_list(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, wanted: Wa
     });
 }
 
+// As `start_list`, before there is an operator item: 1Password is not asked.
+fn start_first_list(workers: &mut Workers, tx: Sender<Msg>, wanted: Wanted, key: Secret) {
+    workers.spawn(move |cancel| {
+        let listed = list_first_action(&Runner::mac().with_cancel(&cancel), &key);
+        let _ = tx.send(Msg::Listed(wanted, listed));
+    });
+}
+
 // The read of a server's toolchain is made off the screen's thread: the login and ssh take their
 // time. A quit stops it.
 fn start_read_server(workers: &mut Workers, tx: Sender<Msg>, held: HeldItem, login: ServerLogin) {
@@ -493,6 +502,9 @@ pub fn run() -> Result<()> {
                 }
                 Step::Stop => stop.store(true, Ordering::Relaxed),
                 Step::List(wanted) => start_list(&mut workers, tx.clone(), held.clone(), wanted),
+                Step::ListFirst { wanted, key } => {
+                    start_first_list(&mut workers, tx.clone(), wanted, key)
+                }
                 Step::KeepCloudflare(token) => start_cloudflare(&mut workers, tx.clone(), token),
                 Step::ReadCloudflare { fresh } => {
                     start_read_cloudflare(&mut workers, tx.clone(), fresh)

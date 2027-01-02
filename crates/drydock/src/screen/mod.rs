@@ -62,7 +62,7 @@ pub use load::{HeldItem, read_home};
 use local::{Profiles, Purpose};
 use new_app::NewApp;
 use new_server::{NewServer, STORAGE};
-use pick::Pick;
+use pick::{Behind, Pick};
 use plan_run::{Asked, Kept, Over, Review, Run, Said, Shown};
 pub use run::run;
 pub use select::Selected;
@@ -72,9 +72,9 @@ pub use sign_in::{Door, SignInRequest};
 use volume_form::VolumeForm;
 pub use work::{
     check_server_action, choose_environment_action, create_action, create_worker, engine_worker,
-    keep_action, keep_token_action, list_action, open_link_action, plan_action, plan_server,
-    read_app_action, read_cloudflare_action, read_server_action, run_action, run_server,
-    unlock_action,
+    keep_action, keep_token_action, list_action, list_first_action, open_link_action, plan_action,
+    plan_server, read_app_action, read_cloudflare_action, read_server_action, run_action,
+    run_server, unlock_action,
 };
 pub use workers::Workers;
 
@@ -233,10 +233,14 @@ pub enum Msg {
     LinkOpened(Result<()>),
 }
 
-/// What a pick list of the new-server form is read from Vultr for.
+/// What a pick list of the new-server or first-start form is read from Vultr for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wanted {
     Regions,
+    /// The regions for the first start's form; `list` counts the form's asks.
+    FirstRegions {
+        list: u64,
+    },
     /// The sizes sold in `region`, which is the Region field's text as it stood.
     Sizes {
         region: String,
@@ -263,6 +267,12 @@ pub enum Step {
     Stop,
     /// The caller reads this list from Vultr and answers with exactly one `Msg::Listed`.
     List(Wanted),
+    /// As `List`, with the key typed in the first start's form, since there is no operator item
+    /// yet: the caller answers with exactly one `Msg::Listed` for `wanted`.
+    ListFirst {
+        wanted: Wanted,
+        key: Secret,
+    },
     /// The caller checks and keeps the Cloudflare credential, and answers with at most one
     /// `Msg::CloudflareChecked` and then exactly one `Msg::CloudflareKept`.
     KeepCloudflare(Secret),
@@ -550,9 +560,16 @@ impl Screen {
     // Back to the form behind the pick list, with `error` on it.
     fn leave_pick(&mut self, error: Option<String>) {
         if let Page::Pick(pick) = self.swap_page(Page::home()) {
-            let mut form = pick.form;
-            form.error = error;
-            self.page = Page::New(form);
+            self.page = match pick.form {
+                Behind::New(mut form) => {
+                    form.error = error;
+                    Page::New(form)
+                }
+                Behind::First(mut form) => {
+                    form.error = error;
+                    Page::First(form)
+                }
+            };
         }
     }
 
@@ -775,8 +792,13 @@ impl Screen {
         match (&mut self.page, letter) {
             (Page::First(form), _) => {
                 let step = form.key(&key);
-                if matches!(step, Step::Create(_)) {
-                    self.page = Page::Creating(std::mem::take(form));
+                match &step {
+                    Step::Create(_) => self.page = Page::Creating(std::mem::take(form)),
+                    Step::ListFirst { wanted, .. } => {
+                        let form = Behind::First(std::mem::take(form));
+                        self.page = Page::Pick(Box::new(Pick::new(form, wanted.clone())));
+                    }
+                    _ => {}
                 }
                 step
             }
@@ -845,7 +867,8 @@ impl Screen {
                         self.page = Page::Review(Box::new(Review::new(kept, asked)));
                     }
                     Step::List(wanted) => {
-                        let pick = Pick::new(std::mem::take(form), wanted.clone());
+                        let form = Behind::New(std::mem::take(form));
+                        let pick = Pick::new(form, wanted.clone());
                         self.page = Page::Pick(Box::new(pick));
                     }
                     _ => {}

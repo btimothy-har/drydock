@@ -9,11 +9,11 @@ const BAR: &str = "Tab next field   Ctrl-s create   Esc quit";
 const HEADER: &str = " drydock ─ first start";
 const BOOM: &str = "op item create failed: [ERROR] boom";
 
-// The first-start form with four fields typed, the focus on the last of them.
+// The first-start form with the required fields typed, the focus on the last of them.
 fn typed() -> Screen {
     let mut screen = unlock();
     missing(&mut screen);
-    for value in ["vk1", "orchard-net", "tsid", "tss"] {
+    for value in ["vk1", "ewr", "orchard-net", "tsid", "tss"] {
         type_text(&mut screen, value);
         screen.key(key(KeyCode::Tab));
     }
@@ -55,6 +55,7 @@ fn form_page(row8: &str, failure: &[&str]) -> String {
         "  Not set up in vault \"ops\". Paste the values below.",
         "",
         "  Vultr API key             •••",
+        "  Default region            ewr",
         "  Vultr private network     orchard-net",
         "  Tailscale client id       tsid",
         row8,
@@ -92,10 +93,10 @@ fn a_failure_longer_than_a_row_is_wrapped_at_76_characters() {
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(
-        shown[10],
+        shown[11],
         "  The first start stopped: word word word word word word word word word word"
     );
-    assert_eq!(shown[11], format!("  {}", ["word"; 10].join(" ")));
+    assert_eq!(shown[12], format!("  {}", ["word"; 10].join(" ")));
 }
 
 #[test]

@@ -88,6 +88,7 @@ pub fn first() -> FirstStart {
     let secret = |text: &str| Secret::text(text.to_owned()).unwrap();
     FirstStart {
         vultr_api_key: secret("vk1"),
+        region: "ewr".to_owned(),
         vultr_network: "orchard-net".to_owned(),
         tailscale_client_id: "tsid".to_owned(),
         tailscale_client_secret: secret("tss"),

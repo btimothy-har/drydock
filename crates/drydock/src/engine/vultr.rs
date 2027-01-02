@@ -48,14 +48,14 @@ impl Engine<'_> {
         }))
     }
 
-    // A region or size a person gave for a new server is one Vultr sells: told here in a sentence,
-    // not by OpenTofu failing later. What the settings default to is not asked.
+    // A region a person gave for a new server is one of Vultr's, and the server's size, the
+    // default one too, is sold there: told here in a sentence, not by OpenTofu failing later.
     pub(super) fn refuse_an_id_vultr_lacks(
         &self,
         action: &Action,
         record: &ServerFile,
     ) -> Result<()> {
-        let Action::New { region, size, .. } = action else {
+        let Action::New { region, .. } = action else {
             return Ok(());
         };
         let key = self.item.field("vultr api key")?;
@@ -63,9 +63,6 @@ impl Engine<'_> {
         if let Some(region) = region {
             vendors.vultr_region(key, region.as_str())?;
         }
-        if let Some(size) = size {
-            vendors.vultr_size(key, record.region.as_str(), size.as_str())?;
-        }
-        Ok(())
+        vendors.vultr_size(key, record.region.as_str(), record.size.as_str())
     }
 }

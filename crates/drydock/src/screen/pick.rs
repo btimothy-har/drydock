@@ -1,5 +1,5 @@
-//! The pick list of the new-server form: the form kept behind it, the read of Vultr's list waited
-//! for, then the rows to choose from.
+//! The pick list of a form's Region or Size: the form kept behind it, the read of Vultr's list
+//! waited for, then the rows to choose from.
 
 use crossterm::event::KeyCode;
 use drydock_core::error::Result;
@@ -7,6 +7,7 @@ use drydock_core::error::Result;
 use crate::vendor::Listed;
 
 use super::Wanted;
+use super::form::{self, Form};
 use super::new_server::NewServer;
 
 /// The rows once read, and the one the cursor is on.
@@ -15,15 +16,21 @@ pub struct Shown {
     pub cursor: usize,
 }
 
+/// The form a list was opened from.
+pub enum Behind {
+    New(NewServer),
+    First(Form),
+}
+
 pub struct Pick {
-    pub form: NewServer,
+    pub form: Behind,
     pub wanted: Wanted,
     /// `None` while the read is waited for.
     pub shown: Option<Shown>,
 }
 
 impl Pick {
-    pub fn new(form: NewServer, wanted: Wanted) -> Pick {
+    pub fn new(form: Behind, wanted: Wanted) -> Pick {
         Pick {
             form,
             wanted,
@@ -35,14 +42,31 @@ impl Pick {
     pub fn field(&self) -> usize {
         match self.wanted {
             Wanted::Regions => 1,
+            Wanted::FirstRegions { .. } => form::REGION,
             Wanted::Sizes { .. } => 2,
+        }
+    }
+
+    /// The field's text in the form behind the list.
+    pub fn value(&self) -> &str {
+        match &self.form {
+            Behind::New(form) => &form.values[self.field()],
+            Behind::First(form) => &form.values[self.field()],
+        }
+    }
+
+    /// What the settings default the field to; the first start makes them, so it has none.
+    pub fn default_of(&self) -> Option<String> {
+        match &self.form {
+            Behind::New(form) => form.default_of(self.field()),
+            Behind::First(_) => None,
         }
     }
 
     /// What the list is of, as the pages say it.
     pub fn what(&self) -> String {
         match &self.wanted {
-            Wanted::Regions => "regions".to_owned(),
+            Wanted::Regions | Wanted::FirstRegions { .. } => "regions".to_owned(),
             Wanted::Sizes { region } => format!("sizes in region {region}"),
         }
     }
@@ -58,13 +82,13 @@ impl Pick {
         let rows = listed.map_err(|error| error.message)?;
         if rows.is_empty() {
             return Err(match &self.wanted {
-                Wanted::Regions => "Vultr lists no region".to_owned(),
+                Wanted::Regions | Wanted::FirstRegions { .. } => "Vultr lists no region".to_owned(),
                 Wanted::Sizes { region } => format!("Vultr lists no size in region {region}"),
             });
         }
         let cursor = rows
             .iter()
-            .position(|row| row.id == self.form.values[self.field()])
+            .position(|row| row.id == self.value())
             .unwrap_or(0);
         self.shown = Some(Shown { rows, cursor });
         Ok(())
@@ -80,8 +104,14 @@ impl Pick {
                 shown.cursor = (shown.cursor + 1).min(shown.rows.len() - 1);
             }
             (KeyCode::Enter, Some(shown)) => {
-                self.form.values[field] = shown.rows[shown.cursor].id.clone();
-                self.form.edited[field] = true;
+                let id = shown.rows[shown.cursor].id.clone();
+                match &mut self.form {
+                    Behind::New(form) => {
+                        form.values[field] = id;
+                        form.edited[field] = true;
+                    }
+                    Behind::First(form) => form.values[field] = id,
+                }
                 return true;
             }
             _ => {}

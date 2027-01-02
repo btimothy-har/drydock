@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{FakeOp, NO_WAIT, first, runner_of};
-use drydock::operator::{DEFAULT_REGION, DEFAULT_SIZE};
+use drydock::operator::DEFAULT_SIZE;
 use drydock::screen::{Msg, create_action, create_worker};
 use drydock::store::{OnePasswordStore, Store};
 use drydock::vendor::Check;
@@ -20,7 +20,7 @@ use screen_rig::CountingStore;
 use support::Scratch;
 use vault::VAULT_OP;
 
-const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net"}]}"#;
+const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net","region":"ewr"}]}"#;
 const SYSTEMS: &str = r#"{"os":[{"id":2,"name":"Ubuntu 26.04 LTS x64"}]}"#;
 const TOKEN: &str = r#"{"access_token":"tskey-api-tok123"}"#;
 const DEVICES: &str = r#"{"devices":[{"name":"mac.example-tailnet.ts.net"}]}"#;
@@ -167,7 +167,7 @@ fn a_first_start_sends_its_checks_and_then_the_home_read_from_the_settings_it_ma
     let defaults = home.defaults.as_ref().unwrap();
     assert_eq!(
         (defaults.region.as_str(), defaults.size.as_str()),
-        (DEFAULT_REGION, DEFAULT_SIZE)
+        ("ewr", DEFAULT_SIZE)
     );
     assert_eq!(rig.titles(), ["admin key", "operator", "settings"]);
     // The first start's own look, its settings, and the one load that makes the home.
