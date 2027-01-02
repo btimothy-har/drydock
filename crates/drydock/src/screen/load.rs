@@ -91,6 +91,10 @@ impl Home {
                 .settings
                 .as_ref()
                 .map(|settings| settings.defaults.clone()),
+            network: snapshot
+                .settings
+                .as_ref()
+                .map(|settings| settings.vultr.network.to_string()),
             tailnet: tailnet.cloned(),
             cloudflare_item: snapshot.cloudflare_item,
         }

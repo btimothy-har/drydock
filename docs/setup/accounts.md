@@ -19,7 +19,7 @@ If you have several 1Password accounts, set `OP_ACCOUNT` to the one to use.
 Your servers and volumes run here, and Vultr bills you for them.
 
 1. Make an API key, and allow your Mac's IP address in its access control.
-2. Make a private network **with a NAT gateway**. Your servers have no public address, and reach the Internet only through it. Vultr bills for the gateway.
+2. Make a private network **with a NAT gateway**. Your servers have no public address, and reach the Internet only through it. Vultr bills for the gateway. Each region you put servers in needs one, all with the same name.
    1. Go to **Network** › **VPC Networks** and click **Create VPC Network**.
    2. Under **VPC Connectivity**, choose **VPC Network with NAT Gateway**.
    3. Give it a **Name**, which drydock asks for, and choose the location: your default region.

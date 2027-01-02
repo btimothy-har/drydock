@@ -22,16 +22,35 @@ const HOLDS: &str =
     r#"{"instances":[{"id":"i-77","label":"orchard"},{"id":"i-78","label":"orchard-2"}]}"#;
 const HELD: &str = "Vultr already holds a server labelled orchard (id i-77), and no state, in 1Password or in the folder, holds it: it may be another vault's, left by a run, or made by hand. Choose another name, or remove it in Vultr if nothing uses it, then run again";
 
+const VPCS: &str = "https://api.vultr.com/v2/vpcs?per_page=500";
+
+// The list of networks: one of the settings' description in each of `regions`.
+fn networks(regions: &[&str]) -> String {
+    let list: Vec<_> = (regions.iter())
+        .map(|region| json!({"id": region, "description": "private-net", "region": region}))
+        .collect();
+    json!({ "vpcs": list }).to_string()
+}
+
+// The arguments of the plans OpenTofu was asked for.
+fn planned_with(world: &World, var: &str) -> bool {
+    let args = world.recorded("tofu-args");
+    args.split_whitespace()
+        .any(|arg| arg == format!("-var={var}"))
+}
+
 // Vultr sells the regions sgp, ewr, ams (listed with no more than its id) and hnd, and the sizes
 // vc2-1c-2gb (sgp, ewr, ams), vc2-2c-4gb (ewr) and vhf-1c-1gb (sgp), a plan of another family.
 fn vultr_sells(world: &World) {
+    // A network of the settings' description in each region but fra.
+    world.set("curl-out.vpcs", &networks(&["sgp", "ewr", "ams", "hnd"]));
     world.set(
         "curl-out.regions",
-        r#"{"regions":[{"id":"sgp"},{"id":"ewr"},{"id":"ams"},{"id":"hnd"}]}"#,
+        r#"{"regions":[{"id":"sgp"},{"id":"ewr"},{"id":"ams"},{"id":"hnd"},{"id":"fra"}]}"#,
     );
     world.set(
         "curl-out.plans",
-        r#"{"plans":[{"id":"vc2-1c-2gb","locations":["sgp","ewr","ams"]},{"id":"vc2-2c-4gb","locations":["ewr"]},{"id":"vhf-1c-1gb","locations":["sgp"]}]}"#,
+        r#"{"plans":[{"id":"vc2-1c-2gb","locations":["sgp","ewr","ams","fra"]},{"id":"vc2-2c-4gb","locations":["ewr"]},{"id":"vhf-1c-1gb","locations":["sgp"]}]}"#,
     );
 }
 
@@ -73,6 +92,11 @@ fn a_region_or_size_vultr_does_not_sell_is_refused_in_the_plan_in_one_sentence_a
             "the default size, not sold in the region given",
             (Some("hnd"), None),
             r#"Vultr has no size "vc2-1c-2gb" in region hnd"#,
+        ),
+        (
+            "a region with no network",
+            (Some("fra"), None),
+            r#"no network described "private-net" in region fra (it is in ams, ewr, hnd, sgp): make one there at Vultr, with that description and a NAT gateway, or choose ams, ewr, hnd, sgp"#,
         ),
         (
             "a region Vultr lists with no more than its id",
@@ -120,13 +144,17 @@ fn vultr_is_asked_for_a_region_only_when_one_was_given_for_the_size_always_and_f
  {
     // (what the person gave, the addresses asked)
     let rows = [
-        ("nothing", (None, None), vec![SERVERS, PLANS]),
+        ("nothing", (None, None), vec![SERVERS, PLANS, VPCS]),
         (
             "a region",
             (Some("ewr"), None),
-            vec![SERVERS, REGIONS, PLANS],
+            vec![SERVERS, REGIONS, PLANS, VPCS],
         ),
-        ("a size", (None, Some("vc2-1c-2gb")), vec![SERVERS, PLANS]),
+        (
+            "a size",
+            (None, Some("vc2-1c-2gb")),
+            vec![SERVERS, PLANS, VPCS],
+        ),
     ];
     for (case, (region, size), asked) in rows {
         let world = World::in_memory();
@@ -152,7 +180,7 @@ fn vultr_is_asked_for_a_region_only_when_one_was_given_for_the_size_always_and_f
 }
 
 #[test]
-fn a_server_the_store_holds_costs_no_vultr_call_and_keeps_its_own_refusal() {
+fn a_server_the_store_holds_asks_vultr_for_its_network_alone_and_keeps_its_own_refusal() {
     let world = World::in_memory();
     world.go_half_way();
     world.records_curl();
@@ -170,7 +198,7 @@ fn a_server_the_store_holds_costs_no_vultr_call_and_keeps_its_own_refusal() {
         !world
             .curl_urls()
             .iter()
-            .any(|url| url.starts_with("https://api.vultr.com/"))
+            .any(|url| url.starts_with("https://api.vultr.com/") && url != VPCS)
     );
 }
 
@@ -215,8 +243,8 @@ fn a_region_or_server_vultr_changed_after_the_plan_was_shown_ends_the_run_in_its
 }
 
 #[test]
-fn a_plan_over_a_state_a_killed_run_left_asks_vultr_nothing_says_the_same_twice_and_stores_nothing()
-{
+fn a_plan_over_a_state_a_killed_run_left_looks_for_no_server_says_the_same_twice_and_stores_nothing()
+ {
     let world = World::in_memory();
     world.records_curl();
     world.leave_next_state();
@@ -230,7 +258,7 @@ fn a_plan_over_a_state_a_killed_run_left_asks_vultr_nothing_says_the_same_twice_
         !world
             .curl_urls()
             .iter()
-            .any(|url| url.starts_with("https://api.vultr.com/")),
+            .any(|url| url.starts_with("https://api.vultr.com/") && url != VPCS),
         "no look for a server of that name"
     );
     assert!(world.row().is_none());
@@ -438,4 +466,34 @@ fn blank_lines_are_dropped_and_control_characters_are_replaced() {
     let said = ["bell\u{7} ring", "", "   "].map(String::from).to_vec();
 
     assert_eq!(lines(Event::output(0, said)), ["bell? ring"]);
+}
+
+#[test]
+fn a_server_is_planned_with_its_own_region_and_the_network_looked_up_in_it() {
+    for (asked, region) in [(None, "sgp"), (Some("ewr"), "ewr")] {
+        let world = World::in_memory();
+        vultr_sells(&world);
+
+        assert_eq!(refusal(&world, asked, None), "");
+
+        assert!(
+            planned_with(&world, &format!("region={region}")),
+            "{region}"
+        );
+        assert!(planned_with(&world, "network_by_region=true"), "{region}");
+    }
+}
+
+#[test]
+fn a_list_that_says_no_networks_region_refuses_no_server_and_the_description_alone_is_looked_up() {
+    let world = World::in_memory();
+    vultr_sells(&world);
+    world.set(
+        "curl-out.vpcs",
+        r#"{"vpcs":[{"id":"v1","description":"private-net"}]}"#,
+    );
+
+    assert_eq!(refusal(&world, Some("ewr"), None), "");
+
+    assert!(planned_with(&world, "network_by_region=false"));
 }

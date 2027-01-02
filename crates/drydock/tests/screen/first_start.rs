@@ -309,6 +309,7 @@ fn regions() -> Vec<Listed> {
             id: id.to_owned(),
             note: note.to_owned(),
             group: None,
+            warning: None,
         })
         .into()
 }

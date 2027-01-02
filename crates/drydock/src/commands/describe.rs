@@ -299,12 +299,16 @@ pub const COMMANDS: &[Command] = &[
         name: "storage new",
         also: None,
         line: "Make a volume",
-        usage: &["<name> <GB> [--standard]"],
-        more: "It is made in the region of your settings, on no server yet.",
-        flags: &[flag(
-            "standard",
-            "Make it of the standard kind, not performance",
-        )],
+        usage: &["<name> <GB> [--standard] [--region <region>]"],
+        more: "It is made on no server yet.",
+        flags: &[
+            flag("standard", "Make it of the standard kind, not performance"),
+            valued(
+                "region",
+                "region",
+                "Where Vultr makes it. Without it, the one in your settings",
+            ),
+        ],
         asks: Asks::Plan,
         example: "drydock storage new data 50",
         page: page("Volumes", "storage/volumes.md"),

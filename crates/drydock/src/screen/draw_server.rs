@@ -30,9 +30,12 @@ pub fn form_rows(form: &NewServer) -> Vec<String> {
         let lead = if i == form.focus { ">" } else { " " };
         rows.push(format!("{lead} {label:<10}{shown}"));
     }
-    if let Some(error) = &form.error {
+    for note in [form.warning(), form.error.as_deref()]
+        .into_iter()
+        .flatten()
+    {
         rows.push(String::new());
-        rows.extend(indented(error));
+        rows.extend(indented(note));
     }
     rows
 }
@@ -130,13 +133,9 @@ pub fn volume_form_rows(form: &VolumeForm) -> Vec<String> {
         };
         rows.push(format!("  {label:<10}{value}"));
     }
-    if let Shape::New {
-        region: Some(region),
-        ..
-    } = &form.shape
-    {
+    if let Shape::New { .. } = &form.shape {
         rows.push(String::new());
-        rows.push(format!("  Made in region {region}, attached to nothing."));
+        rows.push("  Made attached to nothing, for a server of the same region.".to_owned());
     }
     if let Shape::Move {
         volume, targets, ..

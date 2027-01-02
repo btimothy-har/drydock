@@ -23,6 +23,7 @@ use crate::server_request::on_machine;
 use crate::store::{ServerRow, Snapshot, StateFile, VolumeRow, VolumeWrite, Want};
 use crate::tofu::volume::{VOLUME_TYPE, Volume, inputs, kind_of, kind_word};
 use crate::tofu::{self, Mode, PlannedChange, Tofu};
+use crate::vendor::Vendors;
 use crate::workdir::{ASIDE, Lock, VolumeDir};
 
 /// Vultr grows a volume by at least this much, and never shrinks one.
@@ -36,11 +37,12 @@ const HELD: &str = "the folder is held until the step that ends it";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VolumeAction {
-    /// A volume in the settings' default region, attached to nothing.
+    /// A volume attached to nothing, in `region`, or in the settings' default region with none.
     New {
         name: VolumeName,
         size_gb: u32,
         kind: VolumeKind,
+        region: Option<VendorWord>,
     },
     /// Attaches a free volume, live, to a server of its region.
     Attach {
@@ -73,7 +75,7 @@ impl VolumeAction {
 
 // Everything a volume's action holds from its start to its end.
 pub(super) struct Held<'l> {
-    // Where `storage new` makes the volume: the settings' default region.
+    // Where `storage new` makes the volume.
     region: VendorWord,
     // Whether 1Password holds the volume's item.
     listed: bool,
@@ -416,10 +418,16 @@ impl<'a> Engine<'a> {
             }
             _ => row_record,
         };
+        let region = match action {
+            VolumeAction::New {
+                region: Some(region),
+                ..
+            } => region.clone(),
+            _ => settings.defaults.region.clone(),
+        };
         if let (VolumeAction::New { size_gb, kind, .. }, Some(made), Some(_)) =
             (action, &record, &left)
-            && (made.size_gb, made.kind, &made.region)
-                != (*size_gb, *kind, &settings.defaults.region)
+            && (made.size_gb, made.kind, &made.region) != (*size_gb, *kind, &region)
         {
             return Err(Error::failure(format!(
                 "an earlier storage new made volume {name} with {} GB, {}, in {}: run it again with those to finish it",
@@ -429,7 +437,7 @@ impl<'a> Engine<'a> {
             )));
         }
         Ok(Held {
-            region: settings.defaults.region,
+            region,
             listed: row.is_some(),
             dir: Some(dir),
             record,
@@ -460,7 +468,12 @@ impl<'a> Engine<'a> {
                 .ok_or_else(|| Error::failure(format!("1Password holds no volume named {name}")))
         };
         let (title, rows) = match action {
-            VolumeAction::New { size_gb, kind, .. } => {
+            VolumeAction::New {
+                size_gb,
+                kind,
+                region,
+                ..
+            } => {
                 let what = format!("{name} ({size_gb} GB, {})", kind_word(*kind));
                 if held.listed && held.left.is_none() {
                     return Err(Error::failure(format!(
@@ -476,6 +489,12 @@ impl<'a> Engine<'a> {
                         undo: Some(format!("drydock storage destroy {name}")),
                         ..step(Account::Vultr, Verb::Create, what.clone())
                     };
+                    // A region a person gave is one of Vultr's: told here, not by OpenTofu after
+                    // the yes.
+                    if let Some(region) = region {
+                        let key = self.item.field("vultr api key")?;
+                        Vendors::new(self.runner).vultr_region(key, region.as_str())?;
+                    }
                     vec![create, record_row()]
                 };
                 (format!("New volume {what}"), rows)

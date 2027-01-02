@@ -236,6 +236,7 @@ case $url in
 */devices) k=devices ;;
 */v2/regions*) k=regions ;;
 */v2/plans*) k=plans ;;
+*/v2/vpcs*) k=vpcs ;;
 */v2/instances*) k=instances; [ -e "$d/curl-out.instances" ] || { echo '{"instances":[]}'; exit 0; } ;;
 */services) k=services ;;
 */recipe/server/pins.json) k=pins ;;
@@ -275,6 +276,9 @@ const TOKEN: &str =
 const ORCHARD_JOINED: &str = r#"{"devices":[{"nodeId":"n1","name":"orchard.example-tailnet.ts.net","hostname":"orchard","tags":["tag:drydock-server"]}]}"#;
 
 const REGIONS: &str = r#"{"regions":[{"id":"sgp","city":"Singapore","country":"SG"},{"id":"ewr","city":"New Jersey","country":"US"}]}"#;
+
+// The network of the settings' description, one in each region Vultr sells.
+const NETWORKS: &str = r#"{"vpcs":[{"id":"v1","description":"private-net","region":"sgp"},{"id":"v2","description":"private-net","region":"ewr"}]}"#;
 
 const PLANS: &str = r#"{"plans":[{"id":"vc2-1c-2gb","locations":["sgp","ewr"]},{"id":"vc2-2c-4gb","locations":["ewr"]}]}"#;
 
@@ -492,6 +496,8 @@ impl World {
         world.set("curl-out.devices", ORCHARD_JOINED);
         // Every new server's size is looked up before its plan.
         world.set("curl-out.plans", PLANS);
+        // Every plan of a server looks its network up.
+        world.set("curl-out.vpcs", NETWORKS);
         world.set("devices-before-apply", r#"{"devices":[]}"#);
         world.set("curl-out.lock", &main_lock(MAIN_DATE));
         world.set("curl-out.pins", &system::pins(system::PINNED, "2026-01-02"));

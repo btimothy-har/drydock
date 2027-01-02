@@ -6,7 +6,7 @@ use std::io::Write;
 
 use drydock_core::cli::parse as read;
 use drydock_core::error::{Error, Result};
-use drydock_core::types::{ServerName, VolumeKind, VolumeName};
+use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 
 use super::describe::Known;
 use super::help::usage;
@@ -39,7 +39,9 @@ pub fn parse(args: &[String]) -> Result<Storage> {
     };
     let words: Vec<&str> = parsed.positionals.iter().map(String::as_str).collect();
     let action = match words.as_slice() {
-        ["list"] if parsed.flags.is_empty() => return Ok(Storage::List),
+        ["list"] if parsed.flags.is_empty() && parsed.values.is_empty() => {
+            return Ok(Storage::List);
+        }
         ["new", name, gb] => VolumeAction::New {
             name: volume(name)?,
             size_gb: size(gb)?,
@@ -48,8 +50,15 @@ pub fn parse(args: &[String]) -> Result<Storage> {
             } else {
                 VolumeKind::Performance
             },
+            region: parsed
+                .values
+                .get("region")
+                .map(|word| VendorWord::try_from(word.clone()).map_err(Error::usage))
+                .transpose()?,
         },
-        _ if flag("standard") => return Err(usage("storage", args)),
+        _ if flag("standard") || parsed.values.contains_key("region") => {
+            return Err(usage("storage", args));
+        }
         ["attach", name, server] => VolumeAction::Attach {
             name: volume(name)?,
             server: ServerName::try_from((*server).to_owned()).map_err(Error::usage)?,

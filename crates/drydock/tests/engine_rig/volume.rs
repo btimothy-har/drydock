@@ -131,6 +131,7 @@ pub fn new_named(name: VolumeName, size_gb: u32, kind: VolumeKind) -> VolumeActi
         name,
         size_gb,
         kind,
+        region: None,
     }
 }
 
@@ -314,6 +315,7 @@ pub fn data_free_and_logs_on_orchard(world: &World) {
             name: logs.clone(),
             size_gb: 10,
             kind: VolumeKind::Performance,
+            region: None,
         })
         .unwrap();
     world
@@ -384,6 +386,7 @@ pub fn data_free_and_logs_on_orchard_in_the_folder_alone(world: &World) {
             name: VolumeName::try_from("logs".to_owned()).unwrap(),
             size_gb: 10,
             kind: VolumeKind::Performance,
+            region: None,
         })
         .unwrap();
     attached_in_the_folder_alone(world, "logs");

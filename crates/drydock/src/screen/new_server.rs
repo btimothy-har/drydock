@@ -1,11 +1,14 @@
 //! The new-server form.
 
+use std::collections::BTreeMap;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use drydock_core::types::{Profile, ServerName, VendorWord, VolumeKind, VolumeName};
 
 use crate::engine::Action;
 use crate::engine::plan::StorageChoice;
 use crate::model::Defaults;
+use crate::vendor::Listed;
 
 use super::check::profiles_words;
 use super::choice_list::Choice;
@@ -45,6 +48,10 @@ pub struct NewServer {
     pub edited: [bool; 3],
     // What Region and Size were filled with.
     defaults: Option<Defaults>,
+    // The description of the settings' network, which the list of regions is held against.
+    network: Option<String>,
+    // The regions no server can be made in, and why, as the last list read said.
+    warnings: BTreeMap<String, String>,
     // The volumes no server holds, as Home listed them when the form opened.
     free: Vec<VolumeRow>,
     storage: Storage,
@@ -57,7 +64,11 @@ pub struct NewServer {
 impl NewServer {
     /// Region and Size start as the settings' defaults, when they are known; `free` are the
     /// volumes no server holds, of which the Storage row offers those of the chosen region.
-    pub fn new(defaults: Option<Defaults>, free: Vec<VolumeRow>) -> NewServer {
+    pub fn new(
+        defaults: Option<Defaults>,
+        network: Option<String>,
+        free: Vec<VolumeRow>,
+    ) -> NewServer {
         let values = match &defaults {
             Some(set) => [String::new(), set.region.to_string(), set.size.to_string()],
             None => Default::default(),
@@ -65,10 +76,23 @@ impl NewServer {
         NewServer {
             values,
             defaults,
+            network,
             free,
             gb: FIRST_GB.to_owned(),
             ..NewServer::default()
         }
+    }
+
+    /// Keeps what a read of Vultr's regions said of each.
+    pub fn heard(&mut self, regions: &[Listed]) {
+        self.warnings = (regions.iter())
+            .filter_map(|region| Some((region.id.clone(), region.warning.clone()?)))
+            .collect();
+    }
+
+    /// Why no server can be made in the region as the form stands.
+    pub fn warning(&self) -> Option<&str> {
+        self.warnings.get(&self.region()?).map(String::as_str)
     }
 
     // The region the server will be made in: the one typed, else the settings' default.
@@ -187,7 +211,9 @@ impl NewServer {
     // else the settings' region.
     fn list(&mut self) -> Step {
         match self.focus {
-            1 => Step::List(Wanted::Regions),
+            1 => Step::List(Wanted::Regions {
+                network: self.network.clone(),
+            }),
             2 => {
                 let region = self.region();
                 match region {

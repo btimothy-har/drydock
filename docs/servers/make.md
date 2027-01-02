@@ -9,7 +9,7 @@
    - **Storage** is the [volume](../storage.md) for your apps' data. Choose a new one and type its size in GB, or take a free one that you have. **With `off`, all data on the server goes when the server does.** You can also [attach a volume](../storage/volumes.md) later.
    - **Profiles** are [tools](../toolchain/profiles.md) for yourself.
 
-   A new volume is made in your default region, and the server has to be in the same one.
+   **For another region**, [make a private network](../setup/accounts.md#vultr) there too, with the same name as your first. The form tells you when a region has none. A new volume is made where the server is.
 3. Press Enter to see the plan, and `y` to do it. **Vultr bills you for the server and its volume** until you delete them.
 
 When it's done, log in with `ssh admin@test1`. The new volume is called `test1-data`.

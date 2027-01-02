@@ -90,6 +90,8 @@ pub struct Home {
     pub note: Option<String>,
     /// The region and size a new server gets when the form leaves them empty: the settings'.
     pub defaults: Option<Defaults>,
+    /// The description of the private network a server joins: the settings'.
+    pub network: Option<String>,
     /// The tailnet the apps' private addresses are under, when the settings are known.
     pub tailnet: Option<Hostname>,
     /// The vault holds the Cloudflare item: as the store's listing showed, or since the Cloudflare
@@ -236,15 +238,13 @@ pub enum Msg {
 /// What a pick list of the new-server or first-start form is read from Vultr for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wanted {
-    Regions,
+    /// `network` is the description of the settings' network, when known: each region is read
+    /// with whether it has one.
+    Regions { network: Option<String> },
     /// The regions for the first start's form; `list` counts the form's asks.
-    FirstRegions {
-        list: u64,
-    },
+    FirstRegions { list: u64 },
     /// The sizes sold in `region`, which is the Region field's text as it stood.
-    Sizes {
-        region: String,
-    },
+    Sizes { region: String },
 }
 
 /// What the caller does after a key.
@@ -652,7 +652,11 @@ impl Screen {
                     .filter(|volume| volume.server.is_none())
                     .cloned()
                     .collect();
-                self.page = Page::New(NewServer::new(self.home.defaults.clone(), free));
+                self.page = Page::New(NewServer::new(
+                    self.home.defaults.clone(),
+                    self.home.network.clone(),
+                    free,
+                ));
                 Step::Stay
             }
             (Some('a'), Selected::Server(server) | Selected::App(server, _)) => {

@@ -69,8 +69,8 @@ fn a_mistake_in_a_command_keeps_its_words_and_names_the_help_of_that_command() {
         ),
         // What follows an unknown flag may be its value, so it is not taken for a command.
         (
-            "storage --region sgp new data 50",
-            "unknown option --region\ndrydock storage new --help says more.",
+            "storage --domain sgp new data 50",
+            "unknown option --domain\ndrydock storage new --help says more.",
         ),
         (
             "server --domain example.com",

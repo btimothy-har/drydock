@@ -101,6 +101,8 @@ shellcheck -x -P SCRIPTDIR <each script: install.sh, dev/docs, and those under d
 
 `dev/check-crate-age.sh` needs jq and network access to crates.io. `dev/check-flake-age.sh` needs jq. `dev/docs` needs jq, and network access the first time, to download mdBook and lychee. `.github/workflows/docs.yml` runs the docs' four lines on every push and pull request (the deploy against the runner's own systemd and podman, `--here`), and on `main` keeps the site as a download of the run.
 
+`recipe/server/tests/lookup/run.sh` is not run by CI. It runs the real Vultr provider against a stand-in API in a container (podman or docker, with network), and shows what the mocked tests can't: a server that exists plans no change, and a server in each region joins its own network. Run it after a change of how `recipe/server/main.tf` looks the network up, or of the Vultr provider.
+
 Four checks run on changes to what they cover:
 
 - `.github/workflows/recipe.yml` runs `recipe/check.sh`, which validates and tests the OpenTofu recipes with mocked providers and checks the cloud-init template. It runs when `recipe/` changes. To run it yourself it needs `tofu`, `cloud-init` and `jq` on your `PATH`, and the public plugin registry.

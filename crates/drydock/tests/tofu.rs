@@ -112,6 +112,7 @@ impl World {
             size: "vc2-1c-1gb",
             image: "Ubuntu 24.04 LTS x64",
             network: "drydock",
+            network_by_region: true,
             tag: "tag:server",
         };
         let inputs = inputs(&machine, &self.item).unwrap();
@@ -349,6 +350,7 @@ fn the_machines_variables_are_arguments_and_its_credentials_the_environment_alon
             "-var=plan=vc2-1c-1gb",
             "-var=os_name=Ubuntu 24.04 LTS x64",
             "-var=network_description=drydock",
+            "-var=network_by_region=true",
             "-var=tailscale_tag=tag:server",
         ]
     );
@@ -376,6 +378,7 @@ fn an_operator_item_without_a_credential_is_refused_naming_the_field() {
         size: "s",
         image: "i",
         network: "n",
+        network_by_region: true,
         tag: "t",
     };
 
@@ -402,6 +405,7 @@ fn a_public_key_that_is_not_one_ed25519_line_is_refused_before_tofu_starts() {
         size: "s",
         image: "i",
         network: "n",
+        network_by_region: true,
         tag: "t",
     };
     for (case, value) in rows {

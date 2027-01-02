@@ -7,10 +7,11 @@ mod engine_rig;
 mod support;
 
 use drydock::engine::Action;
+use drydock::engine::VolumeAction;
 use drydock::engine::event::{Ending, Event};
 use drydock::engine::plan::{Account, StorageChoice, Verb};
 use drydock::model::VolumeFile;
-use drydock::store::{VolumeRow, VolumeWrite};
+use drydock::store::{VolumeRow, VolumeWrite, Want};
 use drydock_core::types::{NonEmpty, ServerName, VendorWord, VolumeKind, VolumeName};
 use engine_rig::volume::{
     attach_data_to, data, holding_data_on, new_data, with_half_made_orchard, with_orchard,
@@ -244,7 +245,7 @@ fn a_run_ends_with_the_volume_on_the_machine_and_mounted_by_the_server() {
 #[test]
 fn a_volume_that_cannot_go_with_the_server_is_refused_before_anything_is_made() {
     let long = "a-server-with-a-long-name-xyz";
-    let cases: [Refusal; 9] = [
+    let cases: [Refusal; 8] = [
         (
             "no volume by that name",
             World::in_memory,
@@ -261,16 +262,6 @@ fn a_volume_that_cannot_go_with_the_server_is_refused_before_anything_is_made() 
             },
             new_orchard(Some("ewr"), named("data")),
             "volume data is in sgp and orchard would be in ewr",
-        ),
-        (
-            "a new volume for a server in another region than the default",
-            || {
-                let world = World::in_memory();
-                world.vultr_lists();
-                world
-            },
-            new_orchard(Some("ewr"), forty_gb()),
-            "a new volume is made in sgp and orchard would be in ewr, and a volume attaches only to a server of its own region: leave --region out to make both in sgp",
         ),
         (
             "a server name too long for a volume name",
@@ -556,5 +547,58 @@ fn a_run_that_ends_before_the_volume_is_mounted_and_only_that_says_it_is_not_mou
             "{case}: {}",
             said(&ran.events)
         );
+    }
+}
+
+fn region_of(world: &World, volume: &str) -> String {
+    let name = VolumeName::try_from(volume.to_owned()).unwrap();
+    let snapshot = world.store().load(&Want::default()).unwrap();
+    snapshot.volumes[&name].record.region.to_string()
+}
+
+#[test]
+fn a_new_volume_made_with_a_server_is_made_in_the_servers_region_not_the_default() {
+    let world = world_making_inst_orchard();
+    world.vultr_lists();
+    let action = new_orchard(Some("ewr"), forty_gb());
+    let engine = world.engine();
+    let plan = engine.plan(&action).unwrap();
+
+    engine.run(&action, &plan, &mut |_| {}, &|| false).unwrap();
+
+    assert_eq!(region_of(&world, "orchard-data"), "ewr");
+}
+
+#[test]
+fn storage_new_makes_the_volume_in_the_region_given_and_else_in_the_settings_region() {
+    for (asked, region) in [(None, "sgp"), (Some("ewr"), "ewr")] {
+        let world = World::in_memory();
+        world.vultr_lists();
+
+        world.volume(&data_in(asked)).unwrap();
+
+        assert_eq!(region_of(&world, "data"), region);
+    }
+}
+
+#[test]
+fn storage_new_in_a_region_vultr_does_not_have_is_refused_in_the_plan() {
+    let world = World::in_memory();
+    world.vultr_lists();
+
+    let refused = world
+        .engine()
+        .plan_volume(&data_in(Some("xyz")))
+        .unwrap_err();
+
+    assert_eq!(refused.message, "Vultr has no region \"xyz\"");
+}
+
+fn data_in(region: Option<&str>) -> VolumeAction {
+    VolumeAction::New {
+        name: data(),
+        size_gb: 40,
+        kind: VolumeKind::Performance,
+        region: region.map(|r| VendorWord::try_from(r.to_owned()).unwrap()),
     }
 }

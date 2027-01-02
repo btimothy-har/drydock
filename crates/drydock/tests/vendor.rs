@@ -4,7 +4,7 @@
 mod common;
 
 use common::{FakeOp, first, runner_of};
-use drydock::vendor::{Check, Listed, VULTR_OS, Vendors, check_first_start};
+use drydock::vendor::{Check, Listed, Network, VULTR_OS, Vendors, check_first_start};
 use drydock_core::process::{Runner, Secret};
 use drydock_core::types::VendorWord;
 
@@ -100,7 +100,7 @@ fn the_networks_are_asked_with_the_key_on_standard_input_and_a_network_is_found_
 
     let found = Vendors::new(&runner).vultr_network(&secret("vk1"), "orchard-net", "ewr");
 
-    assert!(found.is_ok(), "{found:?}");
+    assert_eq!(found.unwrap(), Network::Here);
     assert_eq!(
         op.curl_run(1).unwrap(),
         (
@@ -120,60 +120,52 @@ fn a_network_is_missing_unless_a_description_is_exactly_the_one_asked() {
             "",
         );
 
-        let error = Vendors::new(&runner)
-            .vultr_network(&secret("vk1"), asked, "ewr")
-            .unwrap_err();
+        let found = Vendors::new(&runner).vultr_network(&secret("vk1"), asked, "ewr");
 
         assert_eq!(
-            mess(error),
-            (
-                1,
-                format!(
-                    "no network described \"{asked}\" in region ewr: make one there at Vultr, with that description and a NAT gateway"
-                )
-            )
+            found.unwrap(),
+            Network::Missing(format!(
+                "no network described \"{asked}\" in region ewr: make one there at Vultr, with that description and a NAT gateway"
+            ))
         );
     }
 }
 
 #[test]
-fn a_network_of_another_region_is_refused_with_both_regions_and_what_to_do() {
+fn a_network_of_one_description_is_found_in_its_own_region_and_missing_in_another_with_both_named()
+{
     let two = r#"{"vpcs":[{"id":"a1","description":"orchard-net","region":"sgp"},{"id":"b2","description":"orchard-net","region":"ams"}]}"#;
     let (_op, runner) = world(two, "", "", "");
     let vendors = Vendors::new(&runner);
-
-    let error = vendors
-        .vultr_network(&secret("vk1"), "orchard-net", "ewr")
-        .unwrap_err();
-
-    assert_eq!(
-        error.message,
-        "no network described \"orchard-net\" in region ewr (it is in ams, sgp): make one there at Vultr, with that description and a NAT gateway, or choose ams, sgp"
-    );
-    assert!(
+    let found = |region| {
         vendors
-            .vultr_network(&secret("vk1"), "orchard-net", "ams")
-            .is_ok()
+            .vultr_network(&secret("vk1"), "orchard-net", region)
+            .unwrap()
+    };
+
+    assert_eq!(found("sgp"), Network::Here);
+    assert_eq!(found("ams"), Network::Here);
+    assert_eq!(
+        found("ewr"),
+        Network::Missing("no network described \"orchard-net\" in region ewr (it is in ams, sgp): make one there at Vultr, with that description and a NAT gateway, or choose ams, sgp".to_owned())
     );
 }
 
 #[test]
-fn a_network_whose_region_the_answer_does_not_say_is_an_error_not_a_match() {
-    let (_op, runner) = world(
-        r#"{"vpcs":[{"id":"a1","description":"orchard-net"}]}"#,
-        "",
-        "",
-        "",
-    );
+fn a_network_that_says_no_region_is_neither_found_nor_missing_unless_another_is_in_the_region() {
+    let unsaid = r#"{"id":"a1","description":"orchard-net"}"#;
+    let here = r#"{"id":"b2","description":"orchard-net","region":"ewr"}"#;
+    for (networks, expected) in [
+        (unsaid.to_owned(), Network::Unsaid),
+        (format!("{unsaid},{here}"), Network::Here),
+    ] {
+        let body = format!(r#"{{"vpcs":[{networks}]}}"#);
+        let (_op, runner) = world(&body, "", "", "");
 
-    let error = Vendors::new(&runner)
-        .vultr_network(&secret("vk1"), "orchard-net", "ewr")
-        .unwrap_err();
+        let found = Vendors::new(&runner).vultr_network(&secret("vk1"), "orchard-net", "ewr");
 
-    assert_eq!(
-        error.message,
-        "Vultr's answer does not say which region the network is in"
-    );
+        assert_eq!(found.unwrap(), expected, "{networks}");
+    }
 }
 
 #[test]
@@ -335,7 +327,9 @@ fn without_curl_every_call_says_it_cannot_run_curl() {
     let (vendors, key) = (Vendors::new(&runner), secret("vk1"));
 
     let said: Vec<String> = [
-        vendors.vultr_network(&key, "orchard-net", "ewr"),
+        vendors
+            .vultr_network(&key, "orchard-net", "ewr")
+            .map(|_| ()),
         vendors.vultr_os(&key, VULTR_OS),
         vendors.tailnet("tsid", &key).map(|_| ()),
     ]
@@ -630,6 +624,7 @@ fn listed(rows: &[(&str, &str)]) -> Vec<Listed> {
             id: (*id).to_owned(),
             note: (*note).to_owned(),
             group: None,
+            warning: None,
         })
         .collect()
 }
@@ -641,6 +636,7 @@ fn grouped(rows: &[(&'static str, &str, &str)]) -> Vec<Listed> {
             id: (*id).to_owned(),
             note: (*note).to_owned(),
             group: Some(*group),
+            warning: None,
         })
         .collect()
 }
@@ -761,4 +757,21 @@ fn a_failed_read_of_regions_or_sizes_says_what_to_check_and_nothing_of_the_answe
         assert_eq!(mess(region), (1, regions.to_owned()), "{case}");
         assert_eq!(mess(size), (1, sizes.to_owned()), "{case}");
     }
+}
+
+#[test]
+fn the_first_start_refuses_a_network_that_says_no_region() {
+    let (_op, runner) = world(
+        r#"{"vpcs":[{"id":"a1","description":"orchard-net"}]}"#,
+        SYSTEMS,
+        TOKEN_ANSWER,
+        DEVICE_ANSWER,
+    );
+
+    let checked = check_first_start(&runner, &first());
+
+    assert_eq!(
+        checked.lines[0].outcome,
+        Err("Vultr's answer does not say which region the network is in".to_owned())
+    );
 }
