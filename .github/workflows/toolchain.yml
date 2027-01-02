@@ -1,8 +1,8 @@
 name: Toolchain
 
 # Evaluates the toolchain tree for every system with the values a machine could be given, and
-# builds it for x86_64 Linux with base alone and with every profile. It runs only when what it
-# proves changes.
+# builds it for x86_64 Linux with base alone and with every profile, and for a Mac with every
+# profile. It runs only when what it proves changes.
 on:
   push:
     branches: [main]
@@ -58,3 +58,32 @@ jobs:
       # Last: it deletes what nothing uses from the runner's own store.
       - name: A server's weekly clean-up, with real Nix and systemd
         run: sudo --preserve-env=CI dev/tests/toolchain/server-store.sh
+
+  # A Mac builds what nixpkgs' public cache doesn't have, so a package that no longer compiles there
+  # stops every Mac's toolchain. The time limit is for a build that downloads nearly everything: one
+  # that has to compile for hours fails too, as a person's Mac would have to do the same.
+  toolchain-mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Nix
+        run: |
+          version=$(jq -r '.[] | select(.name == "nix_installer") | .version' recipe/server/pins.json)
+          sha256=$(jq -r '.[] | select(.name == "nix_installer") | .sha256' recipe/server/pins.json)
+          curl -fsSL -o /tmp/nix-install "https://releases.nixos.org/nix/nix-$version/install"
+          echo "$sha256  /tmp/nix-install" | shasum -a 256 -c -
+          sh /tmp/nix-install --daemon --yes
+          echo "experimental-features = nix-command flakes" | sudo tee -a /etc/nix/nix.conf
+          echo /nix/var/nix/profiles/default/bin >>"$GITHUB_PATH"
+      # With an address for private, which does something only on a Mac. /private/tmp, as /tmp is a
+      # link on a Mac, which Nix refuses in a path.
+      - name: Build with every profile
+        run: |
+          cp -R toolchain /private/tmp/all
+          cat >/private/tmp/all/machine/values.json <<'EOF'
+          {"version":1,"user":"check","home":"/home/check","profiles":["base","development","desk","private","runtime","agents"],"packages":[],
+           "private":{"address":"192.0.2.1"}}
+          EOF
+          nix build --no-update-lock-file --print-build-logs --out-link /private/tmp/all-profiles \
+            "path:/private/tmp/all#homeConfigurations.\"toolchain@aarch64-darwin\".activationPackage"
