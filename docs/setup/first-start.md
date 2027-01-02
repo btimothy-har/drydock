@@ -27,4 +27,4 @@ To log in to your servers and apps with `ssh`, turn on [1Password's SSH agent](h
 
 ## Region and size
 
-New servers start with your default region and the size `vc2-1c-2gb`, and new volumes are made in that region. To change either, edit the item `settings` in your vault. Your servers share one [private network](accounts.md#vultr), so keep the region to the one that network is in.
+New servers and volumes start with your default region, and new servers with the size `vc2-1c-2gb`. You can [choose another for each](../servers/make.md). To change the defaults, edit the item `settings` in your vault.

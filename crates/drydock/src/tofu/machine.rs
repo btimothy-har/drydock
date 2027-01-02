@@ -23,6 +23,8 @@ pub struct Machine<'a> {
     pub size: &'a str,
     pub image: &'a str,
     pub network: &'a str,
+    /// Whether the recipe looks the network up by the region too.
+    pub network_by_region: bool,
     pub tag: &'a str,
 }
 
@@ -34,6 +36,7 @@ pub fn inputs<'a>(machine: &Machine, item: &'a Item) -> Result<Inputs<'a>> {
         ("plan", machine.size.to_owned()),
         ("os_name", machine.image.to_owned()),
         ("network_description", machine.network.to_owned()),
+        ("network_by_region", machine.network_by_region.to_string()),
         ("tailscale_tag", machine.tag.to_owned()),
     ];
     let mut secrets = CREDENTIALS

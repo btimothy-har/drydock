@@ -16,6 +16,7 @@ use super::volumes::{harbor, name, new_form, on_data1, tabbed};
 use super::*;
 
 const NEW_BAR: &str = "Tab next field   Enter review   Esc cancel";
+const NOTE: &str = "  On no server yet. Only a server in the same region can have it.";
 const KIND_BAR: &str = "Tab next field   Space/←/→ pick   Enter review   Esc cancel";
 
 // The new form with data2, a size of 60 and standard, and Enter pressed.
@@ -37,6 +38,7 @@ fn new_data2() -> VolumeAction {
         name: name("data2"),
         size_gb: 60,
         kind: Standard,
+        region: None,
     }
 }
 
@@ -56,7 +58,7 @@ fn new_plan() -> Plan {
 }
 
 #[test]
-fn n_on_a_volume_row_opens_the_new_volume_form_saying_the_region_it_is_made_in() {
+fn n_on_a_volume_row_opens_the_new_volume_form_with_the_settings_region_filled_in() {
     let rule = rule();
     let form = |below: &[&'static str]| {
         let mut top = vec![
@@ -73,7 +75,7 @@ fn n_on_a_volume_row_opens_the_new_volume_form_saying_the_region_it_is_made_in()
         (
             "settings known",
             harbor(),
-            form(&["", "  Made in region sgp, attached to nothing."]),
+            form(&["  Region    sgp", "", NOTE]),
         ),
         (
             "no settings",
@@ -81,7 +83,7 @@ fn n_on_a_volume_row_opens_the_new_volume_form_saying_the_region_it_is_made_in()
                 defaults: None,
                 ..harbor()
             },
-            form(&[]),
+            form(&["  Region", "", NOTE]),
         ),
     ];
     for (case, home, shows) in table {
@@ -116,6 +118,7 @@ fn space_and_the_arrows_switch_the_kind_between_performance_and_standard() {
     ];
     for (keys, kind) in table {
         let mut screen = new_form();
+        screen.key(key(KeyCode::BackTab));
         screen.key(key(KeyCode::BackTab));
 
         for key in &keys {
@@ -176,13 +179,13 @@ fn enter_refuses_a_bad_name_or_size_and_puts_the_focus_on_it() {
                 fields[0],
                 fields[1],
                 "  Kind      performance",
+                "  Region    sgp",
                 "",
-                "  Made in region sgp, attached to nothing.",
-                "",
+                NOTE,
             ],
             "{name} {size}"
         );
-        assert_eq!(shown[8], error, "{name} {size}");
+        assert_eq!(shown[9], error, "{name} {size}");
     }
 }
 
@@ -234,8 +237,9 @@ fn a_plan_refused_goes_back_to_the_form_with_what_was_filled_in_and_why() {
                 "  Name      data2",
                 "  Size      60 GB",
                 "  Kind      standard",
+                "  Region    sgp",
                 "",
-                "  Made in region sgp, attached to nothing.",
+                NOTE,
                 "",
                 &error,
             ],
@@ -373,4 +377,30 @@ fn ctrl_c_before_a_volume_run_prepares_asks_whether_to_stop_before_the_first_ste
         rows(&screen, 80, 24)[23],
         "  Stop before the first step?   y stop   n or Esc go on"
     );
+}
+
+// The new form with data2 and the Region row's text made `region`.
+fn with_region(region: &str) -> Screen {
+    let mut screen = new_form();
+    type_text(&mut screen, "data2");
+    tabbed(&mut screen, 3);
+    for _ in 0..3 {
+        screen.key(key(KeyCode::Backspace));
+    }
+    type_text(&mut screen, region);
+    screen
+}
+
+#[test]
+fn a_region_typed_in_its_row_is_asked_for_and_the_default_or_none_is_not() {
+    for (typed, asked) in [("ewr", Some("ewr")), ("sgp", None), ("", None)] {
+        let mut screen = with_region(typed);
+
+        let Step::PlanVolume(VolumeAction::New { region, .. }) = screen.key(key(KeyCode::Enter))
+        else {
+            panic!("expected a plan of a new volume");
+        };
+
+        assert_eq!(region.as_ref().map(|r| r.as_str()), asked, "{typed:?}");
+    }
 }

@@ -80,6 +80,7 @@ fn each_volume_action_does_its_rows_and_its_calls_and_leaves_its_record_in_1pass
                 name: VolumeName::try_from("data".to_owned()).unwrap(),
                 size_gb: 40,
                 kind: VolumeKind::Standard,
+                region: None,
             },
             vec![
                 (
@@ -534,6 +535,7 @@ fn a_storage_new_run_again_with_other_arguments_than_its_leftover_is_refused() {
                 name: VolumeName::try_from("data".to_owned()).unwrap(),
                 size_gb: 40,
                 kind: VolumeKind::Standard,
+                region: None,
             },
             None,
         ),

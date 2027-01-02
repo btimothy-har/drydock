@@ -21,7 +21,7 @@ use crate::remote::Remote;
 use crate::ssh::Login;
 use crate::store::Store;
 use crate::toolchain_pin::date;
-use crate::vendor::{Listed, Vendors};
+use crate::vendor::{Listed, Network, Vendors, network_in};
 
 use super::{
     AppRead, Cloudflare, HeldItem, Home, Msg, SERVICE_ACCOUNT_LINK, ServerAnswer, ServerLogin,
@@ -75,7 +75,19 @@ pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<
     let key = item.field("vultr api key")?;
     let vendors = Vendors::new(runner);
     match wanted {
-        Wanted::Regions | Wanted::FirstRegions { .. } => vendors.vultr_regions(key),
+        Wanted::Regions { network } => {
+            let mut regions = vendors.vultr_regions(key)?;
+            // With no word of the networks the list is read all the same: the plan says it.
+            if let (Some(network), Ok(networks)) = (network, vendors.vultr_networks(key)) {
+                for region in &mut regions {
+                    if let Network::Missing(why) = network_in(&networks, network, &region.id) {
+                        region.warning = Some(why);
+                    }
+                }
+            }
+            Ok(regions)
+        }
+        Wanted::FirstRegions { .. } => vendors.vultr_regions(key),
         Wanted::Sizes { region } => vendors.vultr_sizes(key, region),
     }
 }

@@ -47,7 +47,7 @@ use crate::tofu::address::Addresses;
 use crate::tofu::machine::{Machine, inputs};
 use crate::tofu::{self, Inputs, Mode, SERVER_OWN, Summary, Tofu};
 use crate::toolchain_pin::MainPin;
-use crate::vendor::Vendors;
+use crate::vendor::{Network, Vendors};
 use crate::workdir::{ASIDE, Lock, ServerDir, Workdir};
 pub use app::free_port;
 use destroy::{Removal, address_rows, any_public, connector_row, explain_the_refusal, machine_of};
@@ -791,6 +791,9 @@ impl<'a> Engine<'a> {
             size: p.record.size.as_str(),
             image: p.record.image.as_str(),
             network: p.settings.vultr.network.as_str(),
+            // Anything but no word of the region: the recipe then finds the network of the
+            // server's own region, or says there is none.
+            network_by_region: self.network_of(p)? != Network::Unsaid,
             tag: p.settings.tags.server.as_str(),
         };
         inputs(&machine, self.item)
@@ -863,7 +866,7 @@ impl<'a> Engine<'a> {
         }
         // A machine that is there already has its size, whatever Vultr sells now.
         if p.row.is_none() && !held {
-            self.refuse_an_id_vultr_lacks(action, &p.record)?;
+            self.refuse_an_id_vultr_lacks(action, p)?;
         }
         tofu.init()?;
         let mode = if destroy { Mode::Destroy } else { Mode::Apply };

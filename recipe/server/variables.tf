@@ -28,6 +28,12 @@ variable "network_description" {
   type        = string
 }
 
+variable "network_by_region" {
+  description = "Whether to take the network of this description in the server's region. drydock turns it off when Vultr does not say where its networks are."
+  type        = bool
+  default     = true
+}
+
 variable "admin_ssh_public_key" {
   description = "Public SSH key of the admin user on the server; set TF_VAR_admin_ssh_public_key from the environment."
   type        = string

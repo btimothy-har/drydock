@@ -28,10 +28,17 @@ pub(super) struct Chosen {
 
 enum How {
     // The volume does not exist yet: it is made before the server.
-    Make { size_gb: u32, kind: VolumeKind },
+    // `region` is the server's, when it is not the default.
+    Make {
+        size_gb: u32,
+        kind: VolumeKind,
+        region: Option<VendorWord>,
+    },
     // A free volume 1Password holds. Its record may have gone stale, so only Vultr's answer
     // decides: the volume is read before the server is made.
-    Read { size_gb: u32 },
+    Read {
+        size_gb: u32,
+    },
 }
 
 /// Settles which volume `action` asks for and refuses what cannot work, from what the store
@@ -78,16 +85,16 @@ pub(super) fn chosen_volume(
                 "1Password holds no volume named {name}: storage list shows the volumes, and --storage <GB> makes one"
             )));
         };
-        // A volume is made in the settings' default region, and attaches only to a server there.
-        if region != default_region {
-            return Err(Error::failure(format!(
-                "a new volume is made in {default_region} and {server} would be in {region}, and a volume attaches only to a server of its own region: leave --region out to make both in {default_region}"
-            )));
-        }
+        // It is made where the server is: a volume attaches only to a server of its region.
+        let region = Some(region.clone()).filter(|region| region != default_region);
         return Ok(Some(Chosen {
             server: server.clone(),
             name,
-            how: How::Make { size_gb, kind },
+            how: How::Make {
+                size_gb,
+                kind,
+                region,
+            },
         }));
     };
     if record.region != *region {
@@ -186,10 +193,15 @@ impl Chosen {
     fn first_action(&self) -> VolumeAction {
         let name = self.name.clone();
         match &self.how {
-            How::Make { size_gb, kind } => VolumeAction::New {
+            How::Make {
+                size_gb,
+                kind,
+                region,
+            } => VolumeAction::New {
                 name,
                 size_gb: *size_gb,
                 kind: *kind,
+                region: region.clone(),
             },
             How::Read { .. } => VolumeAction::Free { name },
         }
@@ -203,13 +215,21 @@ impl Chosen {
     fn left_behind(&self) -> String {
         let name = &self.name;
         let store = match &self.how {
-            How::Make { size_gb, kind } => {
+            How::Make {
+                size_gb,
+                kind,
+                region,
+            } => {
                 let standard = if *kind == VolumeKind::Standard {
                     " --standard"
                 } else {
                     ""
                 };
-                format!("storage new {name} {size_gb}{standard}")
+                let region = region
+                    .as_ref()
+                    .map(|region| format!(" --region {region}"))
+                    .unwrap_or_default();
+                format!("storage new {name} {size_gb}{standard}{region}")
             }
             How::Read { size_gb } => format!("storage grow {name} {size_gb}"),
         };

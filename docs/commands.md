@@ -160,14 +160,15 @@ drydock storage list
 Make a volume. See [volumes](storage/volumes.md).
 
 ```sh
-drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]
+drydock storage new <name> <GB> [--standard] [--region <region>] [--dry-run] [--yes] [--json]
 ```
 
-It is made in the region of your settings, on no server yet.
+It is made on no server yet.
 
 | Flag | What it does |
 |---|---|
 | `--standard` | Make it of the standard kind, not performance |
+| `--region <region>` | Where Vultr makes it. Without it, the one in your settings |
 
 ## storage attach
 

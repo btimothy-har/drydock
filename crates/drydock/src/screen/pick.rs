@@ -41,7 +41,7 @@ impl Pick {
     // The field of the form the list was opened from.
     pub fn field(&self) -> usize {
         match self.wanted {
-            Wanted::Regions => 1,
+            Wanted::Regions { .. } => 1,
             Wanted::FirstRegions { .. } => form::REGION,
             Wanted::Sizes { .. } => 2,
         }
@@ -66,7 +66,7 @@ impl Pick {
     /// What the list is of, as the pages say it.
     pub fn what(&self) -> String {
         match &self.wanted {
-            Wanted::Regions | Wanted::FirstRegions { .. } => "regions".to_owned(),
+            Wanted::Regions { .. } | Wanted::FirstRegions { .. } => "regions".to_owned(),
             Wanted::Sizes { region } => format!("sizes in region {region}"),
         }
     }
@@ -82,9 +82,14 @@ impl Pick {
         let rows = listed.map_err(|error| error.message)?;
         if rows.is_empty() {
             return Err(match &self.wanted {
-                Wanted::Regions | Wanted::FirstRegions { .. } => "Vultr lists no region".to_owned(),
+                Wanted::Regions { .. } | Wanted::FirstRegions { .. } => {
+                    "Vultr lists no region".to_owned()
+                }
                 Wanted::Sizes { region } => format!("Vultr lists no size in region {region}"),
             });
+        }
+        if let (Wanted::Regions { .. }, Behind::New(form)) = (&self.wanted, &mut self.form) {
+            form.heard(&rows);
         }
         let cursor = rows
             .iter()

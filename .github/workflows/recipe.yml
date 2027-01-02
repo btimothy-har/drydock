@@ -1,8 +1,9 @@
 name: Recipe
 
 # Runs recipe/check.sh: validates and tests the OpenTofu recipes with mocked providers, and checks
-# the cloud-init template. It runs only when the recipes change, so that a provider bump means
-# something when its pull request is green. It uses no secrets and calls no provider API.
+# the cloud-init template. Then recipe/server/tests/lookup/run.sh runs the real Vultr provider
+# against a stand-in for Vultr's API. It runs only when the recipes change, so that a provider bump
+# means something when its pull request is green. It uses no secrets and calls no real provider API.
 on:
   push:
     branches: [main]
@@ -36,3 +37,4 @@ jobs:
       - name: Install cloud-init
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cloud-init
       - run: recipe/check.sh
+      - run: recipe/server/tests/lookup/run.sh

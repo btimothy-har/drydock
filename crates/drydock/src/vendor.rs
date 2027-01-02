@@ -46,6 +46,52 @@ const DEVICES_REFUSED: &str = "Tailscale refused the device list or did not answ
 
 const UNSENDABLE: &str = "the client id or secret has a character the check cannot send";
 
+/// What the account's networks say of one region.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Network {
+    /// One of the description is in the region.
+    Here,
+    /// One of the description is there, and Vultr does not say in which region.
+    Unsaid,
+    /// None is in the region: the sentence that says what to make.
+    Missing(String),
+}
+
+/// The one look-up of a network, by description and region.
+pub fn network_in(networks: &[Value], description: &str, region: &str) -> Network {
+    let mut elsewhere = BTreeSet::new();
+    let mut unsaid = false;
+    for network in networks
+        .iter()
+        .filter(|network| network["description"].as_str() == Some(description))
+    {
+        // ASSUMPTION: each network names its `region` by id, as Vultr's own Go client and the
+        // OpenTofu provider read it. No real answer has been seen.
+        match network["region"].as_str().filter(|at| !at.is_empty()) {
+            Some(at) if at == region => return Network::Here,
+            Some(at) => {
+                elsewhere.insert(at);
+            }
+            None => unsaid = true,
+        }
+    }
+    if unsaid {
+        return Network::Unsaid;
+    }
+    let elsewhere = elsewhere.into_iter().collect::<Vec<_>>().join(", ");
+    let (found, or) = if elsewhere.is_empty() {
+        Default::default()
+    } else {
+        (
+            format!(" (it is in {elsewhere})"),
+            format!(", or choose {elsewhere}"),
+        )
+    };
+    Network::Missing(format!(
+        "no private network named \"{description}\" in region {region}{found}: make one there at Vultr, with that name and a NAT gateway{or}"
+    ))
+}
+
 /// One row of a pick list: an id the new-server form takes, and what tells a person which to pick.
 /// Rows of one `group` come together, and the page puts the group's name above the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +99,8 @@ pub struct Listed {
     pub id: String,
     pub note: String,
     pub group: Option<&'static str>,
+    /// Of a region of the new-server form: why no server can be made there.
+    pub warning: Option<String>,
 }
 
 pub struct Vendors<'a> {
@@ -94,37 +142,14 @@ impl<'a> Vendors<'a> {
             .ok_or_else(|| Error::failure(format!("Vultr's answer was not a list of {of}")))
     }
 
-    /// Ok when the account has a network described `description` in `region`; else what to do,
-    /// naming the regions that do have one.
-    pub fn vultr_network(&self, key: &Secret, description: &str, region: &str) -> Result<()> {
-        let networks = self.vultr_list(key, VPCS, "vpcs", "networks")?;
-        let mut elsewhere = BTreeSet::new();
-        for network in networks
-            .iter()
-            .filter(|network| network["description"].as_str() == Some(description))
-        {
-            // ASSUMPTION: each network names its `region` by id, as Vultr's own Go client reads
-            // it. No real answer has been seen.
-            let at = network["region"].as_str().ok_or_else(|| {
-                Error::failure("Vultr's answer does not say which region the network is in")
-            })?;
-            if at == region {
-                return Ok(());
-            }
-            elsewhere.insert(at);
-        }
-        let elsewhere = elsewhere.into_iter().collect::<Vec<_>>().join(", ");
-        let (found, or) = if elsewhere.is_empty() {
-            Default::default()
-        } else {
-            (
-                format!(" (it is in {elsewhere})"),
-                format!(", or choose {elsewhere}"),
-            )
-        };
-        Err(Error::failure(format!(
-            "no network described \"{description}\" in region {region}{found}: make one there at Vultr, with that description and a NAT gateway{or}"
-        )))
+    /// The account's private networks, as Vultr lists them.
+    pub fn vultr_networks(&self, key: &Secret) -> Result<Vec<Value>> {
+        self.vultr_list(key, VPCS, "vpcs", "networks")
+    }
+
+    /// Where the account has a network described `description`, as to `region`.
+    pub fn vultr_network(&self, key: &Secret, description: &str, region: &str) -> Result<Network> {
+        Ok(network_in(&self.vultr_networks(key)?, description, region))
     }
 
     /// The ids of the servers in the account labelled exactly `label`: the list is asked for the
@@ -345,6 +370,7 @@ fn listed(entry: &Value, note: String, group: Option<&'static str>) -> Option<Li
         id: id.to_owned(),
         note,
         group,
+        warning: None,
     })
 }
 
@@ -396,7 +422,16 @@ pub(crate) fn line(what: &'static str, result: Result<String>) -> Check {
 /// never stops the other checks.
 pub fn check_first_start(runner: &Runner, first: &FirstStart) -> Checked {
     let vendors = Vendors::new(runner);
-    let network = vendors.vultr_network(&first.vultr_api_key, &first.vultr_network, &first.region);
+    // Stricter than a server's plan: a network that says no region is refused here.
+    let network = vendors
+        .vultr_network(&first.vultr_api_key, &first.vultr_network, &first.region)
+        .and_then(|found| match found {
+            Network::Here => Ok(()),
+            Network::Unsaid => Err(Error::failure(
+                "Vultr's answer does not say which region the network is in",
+            )),
+            Network::Missing(why) => Err(Error::failure(why)),
+        });
     let os = vendors.vultr_os(&first.vultr_api_key, VULTR_OS);
     let tailnet = vendors.tailnet(&first.tailscale_client_id, &first.tailscale_client_secret);
     let mut lines = vec![

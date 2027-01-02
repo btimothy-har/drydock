@@ -20,6 +20,7 @@ fn listed(rows: &[(&str, &str)]) -> Vec<Listed> {
             id: (*id).to_owned(),
             note: (*note).to_owned(),
             group: None,
+            warning: None,
         })
         .collect()
 }
@@ -86,7 +87,10 @@ fn a_region_and_a_size_picked_from_the_lists_go_on_as_picked() {
     type_text(&mut screen, "orchard");
     screen.key(key(KeyCode::Tab));
     screen.key(press(' '));
-    screen.on(Msg::Listed(Wanted::Regions, Ok(regions())));
+    screen.on(Msg::Listed(
+        Wanted::Regions { network: None },
+        Ok(regions()),
+    ));
     screen.key(key(KeyCode::Up));
     screen.key(key(KeyCode::Enter));
     screen.key(key(KeyCode::Tab));
@@ -109,7 +113,10 @@ fn the_list_key_in_region_asks_for_the_regions_and_the_page_waits_for_them() {
 
     let step = screen.key(press(' '));
 
-    assert!(matches!(step, Step::List(Wanted::Regions)), "{step:?}");
+    assert!(
+        matches!(step, Step::List(Wanted::Regions { network: None })),
+        "{step:?}"
+    );
     assert_eq!(text(&screen), reading("region", "regions"));
 }
 
@@ -209,7 +216,10 @@ fn the_list_starts_on_the_row_of_the_fields_text_and_tags_that_row_and_the_defau
         let mut screen = region_form(typed);
         screen.key(press(' '));
 
-        screen.on(Msg::Listed(Wanted::Regions, Ok(regions())));
+        screen.on(Msg::Listed(
+            Wanted::Regions { network: None },
+            Ok(regions()),
+        ));
 
         assert_eq!(text(&screen), shown("region", "regions", &rows), "{case}");
     }
@@ -274,6 +284,7 @@ fn kinds() -> Vec<Listed> {
         id: id.to_owned(),
         note: note.to_owned(),
         group: Some(group),
+        warning: None,
     })
     .to_vec()
 }
@@ -381,6 +392,7 @@ fn an_id_longer_than_the_column_widens_the_column_of_its_group_only() {
         id: id.to_owned(),
         note: note.to_owned(),
         group: Some(group),
+        warning: None,
     });
     let mut screen = region_form("sgp");
     screen.key(key(KeyCode::Tab));
@@ -426,6 +438,7 @@ fn a_long_sizes_list_scrolls_with_its_headings_among_the_rows_and_stops_at_both_
             id: format!("s{i:02}"),
             note: "note".to_owned(),
             group: Some(groups[i / 20]),
+            warning: None,
         })
         .collect();
     let mut screen = region_form("sgp");
@@ -458,7 +471,7 @@ fn a_failed_read_goes_back_to_the_form_with_the_cause_and_typing_works() {
     screen.key(press(' '));
 
     screen.on(Msg::Listed(
-        Wanted::Regions,
+        Wanted::Regions { network: None },
         Err(Error::failure(VULTR_REFUSED)),
     ));
 
@@ -483,12 +496,12 @@ fn a_failed_read_goes_back_to_the_form_with_the_cause_and_typing_works() {
 #[test]
 fn a_read_that_lists_nothing_goes_back_to_the_form_and_says_so() {
     let table = [
-        (Wanted::Regions, "Vultr lists no region"),
+        (Wanted::Regions { network: None }, "Vultr lists no region"),
         (sizes_of("sgp"), "Vultr lists no size in region sgp"),
     ];
     for (wanted, message) in table {
         let mut screen = region_form("sgp");
-        if wanted != Wanted::Regions {
+        if wanted != (Wanted::Regions { network: None }) {
             screen.key(key(KeyCode::Tab));
         }
         screen.key(press(' '));
@@ -508,11 +521,12 @@ fn opened_with(n: usize) -> Screen {
             id: format!("r{i:02}"),
             note: "note".to_owned(),
             group: None,
+            warning: None,
         })
         .collect();
     let mut screen = region_form("r00");
     screen.key(press(' '));
-    screen.on(Msg::Listed(Wanted::Regions, Ok(many)));
+    screen.on(Msg::Listed(Wanted::Regions { network: None }, Ok(many)));
     screen
 }
 
@@ -562,6 +576,7 @@ fn the_sizes_list_uses_the_terminals_width_and_at_80_columns_cuts_a_notes_end_no
         id: id.to_owned(),
         note: note.to_owned(),
         group: Some(group),
+        warning: None,
     });
     let opened = |width: u16| {
         let mut screen = region_form("sgp");
@@ -605,9 +620,13 @@ fn a_row_longer_than_78_columns_loses_the_end_of_its_note_and_never_its_tag() {
         id: id.to_owned(),
         note: "n".repeat(100),
         group: None,
+        warning: None,
     });
 
-    screen.on(Msg::Listed(Wanted::Regions, Ok(long.to_vec())));
+    screen.on(Msg::Listed(
+        Wanted::Regions { network: None },
+        Ok(long.to_vec()),
+    ));
 
     let shown = rows(&screen, 80, 24);
     let cut = |arrow: &str, id: &str, tag: &str| {
@@ -626,7 +645,10 @@ fn ctrl_c_quits_from_the_waiting_and_the_shown_list() {
     waiting.key(press(' '));
     let mut on_show = region_form("sgp");
     on_show.key(press(' '));
-    on_show.on(Msg::Listed(Wanted::Regions, Ok(regions())));
+    on_show.on(Msg::Listed(
+        Wanted::Regions { network: None },
+        Ok(regions()),
+    ));
 
     for mut screen in [waiting, on_show] {
         assert!(is_quit(screen.key(ctrl('c'))));
@@ -639,7 +661,10 @@ fn keys_that_mean_nothing_to_the_waiting_or_the_shown_list_change_nothing() {
     waiting.key(press(' '));
     let mut on_show = region_form("sgp");
     on_show.key(press(' '));
-    on_show.on(Msg::Listed(Wanted::Regions, Ok(regions())));
+    on_show.on(Msg::Listed(
+        Wanted::Regions { network: None },
+        Ok(regions()),
+    ));
 
     for (case, mut screen, keys) in [
         (
@@ -711,9 +736,9 @@ fn the_lists_change_the_forms_values_only_by_enter_and_only_in_the_field_they_ca
         || pressed(key(KeyCode::Down)),
         || pressed(key(KeyCode::Enter)),
     );
-    let open = || opens(Wanted::Regions);
+    let open = || opens(Wanted::Regions { network: None });
     let open_sizes = |region: &str| opens(sizes_of(region));
-    let region_list = || answer(Wanted::Regions, regions());
+    let region_list = || answer(Wanted::Regions { network: None }, regions());
     let size_list = |region: &str| answer(sizes_of(region), sizes());
     let size = "vc2-1c-2gb";
     let orders: Vec<(&str, Vec<Event>, String)> = vec![
@@ -804,4 +829,36 @@ fn the_lists_change_the_forms_values_only_by_enter_and_only_in_the_field_they_ca
 
         assert_eq!(text(&screen), expected, "{case}");
     }
+}
+
+#[test]
+fn a_region_picked_that_has_no_network_says_so_on_the_form_keeps_it_and_the_form_goes_on() {
+    let why = "no private network named \"orchard-net\" in region ewr: make one there at Vultr, with that name and a NAT gateway";
+    let mut rows_read = regions();
+    rows_read[0].warning = Some(why.to_owned());
+    let mut screen = region_form("sgp");
+    let Step::List(wanted) = screen.key(press(' ')) else {
+        panic!("expected the list");
+    };
+    screen.on(Msg::Listed(wanted, Ok(rows_read)));
+    screen.key(key(KeyCode::Up));
+    screen.key(key(KeyCode::Enter));
+
+    let shown = text(&screen);
+    let said = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(shown.contains("> Region    ewr_"), "{shown}");
+    assert!(said.contains(why), "{shown}");
+
+    // The form is still filled in, and the warning stays while the region does.
+    screen.key(key(KeyCode::Tab));
+    let still = text(&screen);
+    assert!(still.contains("no private network named"), "{still}");
+
+    let mut other = region_form("sgp");
+    let Step::List(wanted) = other.key(press(' ')) else {
+        panic!("expected the list");
+    };
+    other.on(Msg::Listed(wanted, Ok(regions())));
+    other.key(key(KeyCode::Enter));
+    assert!(!text(&other).contains("no network"), "{}", text(&other));
 }

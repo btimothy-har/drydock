@@ -3,7 +3,7 @@
 //! Each ends in the `VolumeAction` the `drydock storage` command of that name takes.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use drydock_core::types::{ServerName, VolumeKind, VolumeName};
+use drydock_core::types::{ServerName, VendorWord, VolumeKind, VolumeName};
 
 use crate::engine::VolumeAction;
 
@@ -16,8 +16,10 @@ pub enum Shape {
         name: String,
         gb: String,
         kind: VolumeKind,
-        /// Where `storage new` makes it: the settings' default region, when known.
-        region: Option<String>,
+        /// The region as typed, filled with the settings' default when that is known.
+        region: String,
+        /// That default, which is not asked for.
+        default: Option<String>,
     },
     /// `servers` are those Home lists with no volume, never empty; `at` is the one shown.
     Attach {
@@ -53,6 +55,7 @@ pub struct VolumeForm {
 const NAME: usize = 0;
 pub(super) const SIZE: usize = 1;
 pub(super) const KIND: usize = 2;
+const REGION: usize = 3;
 
 impl Home {
     /// The volume row of `name`, when the mark is on a volume no server Home lists holds: a free
@@ -99,12 +102,13 @@ impl Home {
 }
 
 impl VolumeForm {
-    pub fn new_volume(region: Option<String>) -> VolumeForm {
+    pub fn new_volume(default: Option<String>) -> VolumeForm {
         VolumeForm::of(Shape::New {
             name: String::new(),
             gb: FIRST_GB.to_owned(),
             kind: VolumeKind::Performance,
-            region,
+            region: default.clone().unwrap_or_default(),
+            default,
         })
     }
 
@@ -146,10 +150,17 @@ impl VolumeForm {
     pub fn fields(&self) -> Vec<(&'static str, String)> {
         let cursor = |field: usize| if self.focus == field { "_" } else { "" };
         match &self.shape {
-            Shape::New { name, gb, kind, .. } => vec![
+            Shape::New {
+                name,
+                gb,
+                kind,
+                region,
+                ..
+            } => vec![
                 ("Name", format!("{name}{}", cursor(NAME))),
                 ("Size", format!("{gb}{} GB", cursor(SIZE))),
                 ("Kind", kind_word(*kind).to_owned()),
+                ("Region", format!("{region}{}", cursor(REGION))),
             ],
             Shape::Attach {
                 volume,
@@ -190,7 +201,7 @@ impl VolumeForm {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let fields = match self.shape {
-            Shape::New { .. } => 3,
+            Shape::New { .. } => 4,
             Shape::Attach { .. } | Shape::Grow { .. } | Shape::Move { .. } => 1,
         };
         let pick = matches!(
@@ -224,6 +235,14 @@ impl VolumeForm {
                     gb.push(c);
                 }
             }
+            (Shape::New { region, .. }, KeyCode::Backspace) if self.focus == REGION => {
+                region.pop();
+            }
+            (Shape::New { region, .. }, KeyCode::Char(c))
+                if self.focus == REGION && !held && !c.is_control() =>
+            {
+                region.push(c);
+            }
             (Shape::New { name, .. }, KeyCode::Backspace) if self.focus == NAME => {
                 name.pop();
             }
@@ -248,15 +267,32 @@ impl VolumeForm {
     // The first field the types refuse is named and given the focus.
     fn submit(&mut self) -> Option<VolumeAction> {
         let made = match &self.shape {
-            Shape::New { name, gb, kind, .. } => VolumeName::try_from(name.clone())
+            Shape::New {
+                name,
+                gb,
+                kind,
+                region,
+                default,
+            } => VolumeName::try_from(name.clone())
                 .map_err(|why| (NAME, format!("Name: {why}")))
                 .and_then(|name| match gb.parse::<u32>() {
-                    Ok(size_gb) if size_gb >= LEAST_GB => Ok(VolumeAction::New {
+                    Ok(size_gb) if size_gb >= LEAST_GB => Ok((name, size_gb)),
+                    _ => Err((SIZE, format!("Size: a new volume is {LEAST_GB} GB or more"))),
+                })
+                .and_then(|(name, size_gb)| {
+                    // The default, and a row left empty, go on as no region.
+                    let asked = Some(region)
+                        .filter(|typed| !typed.is_empty() && default.as_ref() != Some(*typed));
+                    let region = asked
+                        .map(|typed| VendorWord::try_from(typed.clone()))
+                        .transpose()
+                        .map_err(|why| (REGION, format!("Region: {why}")))?;
+                    Ok(VolumeAction::New {
                         name,
                         size_gb,
                         kind: *kind,
-                    }),
-                    _ => Err((SIZE, format!("Size: a new volume is {LEAST_GB} GB or more"))),
+                        region,
+                    })
                 }),
             Shape::Attach {
                 name, servers, at, ..

@@ -112,3 +112,30 @@ run "a_server_name_of_32_characters_is_refused" {
 
   expect_failures = [var.server_name]
 }
+
+run "the_network_is_the_one_of_the_description_in_the_servers_own_region" {
+  command = plan
+
+  assert {
+    condition = jsonencode({ for f in data.vultr_vpc.network.filter : f.name => f.values }) == jsonencode({
+      description = ["example-network"]
+      region      = ["example-region"]
+    })
+    error_message = "the network must be looked up by description and by the server's region"
+  }
+}
+
+# What a plan of a server that exists does with this lookup takes the real provider, which a
+# mocked one cannot show: lookup/run.sh.
+run "with_no_word_of_the_regions_the_network_is_looked_up_by_description_alone" {
+  command = plan
+
+  variables {
+    network_by_region = false
+  }
+
+  assert {
+    condition     = [for f in data.vultr_vpc.network.filter : f.name] == ["description"]
+    error_message = "no network would match a region filter"
+  }
+}

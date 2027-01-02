@@ -3,10 +3,20 @@ locals {
 }
 
 # The existing network is only looked up: no plan can change or destroy it, or its gateway.
+# Each region has its own, under the same description.
 data "vultr_vpc" "network" {
   filter {
     name   = "description"
     values = [var.network_description]
+  }
+  # Left out when Vultr's list does not say where its networks are: this filter would then
+  # match none.
+  dynamic "filter" {
+    for_each = var.network_by_region ? [var.region] : []
+    content {
+      name   = "region"
+      values = [filter.value]
+    }
   }
 }
 

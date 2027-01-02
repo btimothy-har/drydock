@@ -18,10 +18,9 @@ use engine_rig::World;
 use engine_rig::volume::{attach_data_to, new_data, with_orchard};
 
 const LIST: &str = "usage: drydock storage list";
-const NEW: &str =
-    "usage: drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]";
+const NEW: &str = "usage: drydock storage new <name> <GB> [--standard] [--region <region>] [--dry-run] [--yes] [--json]";
 const GROW: &str = "usage: drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]";
-const EVERY: &str = "usage: drydock storage list\n       drydock storage new <name> <GB> [--standard] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]";
+const EVERY: &str = "usage: drydock storage list\n       drydock storage new <name> <GB> [--standard] [--region <region>] [--dry-run] [--yes] [--json]\n       drydock storage attach <name> <server> [--dry-run] [--yes] [--json]\n       drydock storage grow <name> <GB> [--dry-run] [--yes] [--json]\n       drydock storage move <old> <new> [--dry-run] [--yes] [--json]\n       drydock storage destroy <name> [--dry-run] [--json]";
 
 fn words(line: &str) -> Vec<String> {
     line.split_whitespace().map(str::to_owned).collect()
@@ -74,6 +73,7 @@ fn a_new_volume_is_performance_unless_asked_standard() {
         name: VolumeName::try_from("data".to_owned()).unwrap(),
         size_gb: 40,
         kind: VolumeKind::Standard,
+        region: None,
     };
 
     assert!(matches!(
@@ -162,6 +162,7 @@ fn the_list_shows_each_volume_with_its_size_kind_and_server() {
             name: VolumeName::try_from("logs".to_owned()).unwrap(),
             size_gb: 10,
             kind: VolumeKind::Standard,
+            region: None,
         })
         .unwrap();
     // `logs` is grown after Vultr's console put it on an instance no server of drydock's has.
@@ -177,6 +178,7 @@ fn the_list_shows_each_volume_with_its_size_kind_and_server() {
             name: VolumeName::try_from("scratch".to_owned()).unwrap(),
             size_gb: 100,
             kind: VolumeKind::Standard,
+            region: None,
         })
         .unwrap();
 
