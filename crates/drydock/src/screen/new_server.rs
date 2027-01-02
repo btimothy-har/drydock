@@ -5,9 +5,9 @@ use drydock_core::types::{Profile, ServerName, VendorWord, VolumeKind, VolumeNam
 
 use crate::engine::Action;
 use crate::engine::plan::StorageChoice;
-use crate::engine::toolchain::words;
 use crate::model::Defaults;
 
+use super::check::profiles_words;
 use super::choice_list::Choice;
 use super::draw::{kind_word, right_aligned};
 use super::{Step, VolumeRow, Wanted};
@@ -48,7 +48,7 @@ pub struct NewServer {
     // The volumes no server holds, as Home listed them when the form opened.
     free: Vec<VolumeRow>,
     storage: Storage,
-    // The profiles chosen in the list besides those every server has; none until it is used.
+    // The profiles chosen in the list besides `base`; none until it is used.
     pub profiles: Option<Vec<Profile>>,
     // The size, in GB, of a new volume: what is typed, kept when its kind changes.
     gb: String,
@@ -141,11 +141,9 @@ impl NewServer {
         matches!(self.focus, STORAGE | PROFILES) && plain && key.code == KeyCode::Char(' ')
     }
 
-    /// The words of the Profiles row: those every server has, then the choice made.
+    /// The words of the Profiles row.
     pub fn profiles_shown(&self) -> String {
-        let chosen = self.profiles.as_deref().unwrap_or_default();
-        let held = [Profile::Base, Profile::Private];
-        words(held.iter().chain(chosen).map(|p| p.as_str()))
+        profiles_words(self.profiles.as_deref().unwrap_or_default())
     }
 
     pub fn key(&mut self, key: &KeyEvent) -> Step {

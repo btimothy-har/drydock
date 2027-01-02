@@ -25,7 +25,7 @@ rect{fill:#161b24;stroke:#5d6878}
 <text x="28.8" y="206.5" textLength="75.6" lengthAdjust="spacingAndGlyphs">TOOLCHAIN</text>
 <text x="180.0" y="206.5" textLength="184.8" lengthAdjust="spacingAndGlyphs">installed 23 Dec 15:27</text>
 <text x="28.8" y="226.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">profiles</text>
-<text x="180.0" y="226.5" textLength="159.6" lengthAdjust="spacingAndGlyphs">base, private, desk</text>
+<text x="180.0" y="226.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">base, desk</text>
 <text x="28.8" y="246.5" textLength="117.6" lengthAdjust="spacingAndGlyphs">extra packages</text>
 <text x="180.0" y="246.5" textLength="33.6" lengthAdjust="spacingAndGlyphs">none</text>
 <text x="28.8" y="266.5" textLength="67.2" lengthAdjust="spacingAndGlyphs">versions</text>

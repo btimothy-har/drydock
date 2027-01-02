@@ -416,10 +416,10 @@ const STEPS: [&str; 12] = [
     "  2  On 1password.com, choose Create a Service Account (o opens it):",
     "     https://start.1password.com/developer-tools/infrastructure-secrets/",
     "     serviceaccount/?source=dev-portal",
-    "     Set up your service account name it \"drydock test1 web\"",
-    "     Vault access                choose none",
-    "     Environment access          Choose environments: only \"drydock test1 web\"",
-    "     Save service account token  save it in 1Password, then copy it",
+    "     Set up your service account  name it \"drydock test1 web\"",
+    "     Vault access                 choose none",
+    "     Environment access           Choose environments: only \"drydock test1 web\"",
+    "     Save service account token   save it in 1Password, then copy it",
     "  3  Press t here and paste the token.",
 ];
 

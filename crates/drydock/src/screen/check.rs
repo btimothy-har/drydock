@@ -75,7 +75,7 @@ impl Toolchain {
         !matches!(self.lists, HeldLists::Invalid(_))
     }
 
-    /// The profiles the server was given besides `base` and `private`.
+    /// The profiles the server was given besides `base`.
     pub(super) fn held(&self) -> &[Profile] {
         match &self.lists {
             HeldLists::Recorded(lists) | HeldLists::Installed(lists) => &lists.profiles,
@@ -99,10 +99,9 @@ impl Toolchain {
     }
 }
 
-// `base` and `private` come first on every server; the read's lists leave them out.
-fn profiles_words(held: &[Profile]) -> String {
-    let first = [Profile::Base, Profile::Private];
-    words(first.iter().chain(held).map(|p| p.as_str()))
+/// A server's profiles in words: `base`, which every server has, then those it was given.
+pub(super) fn profiles_words(given: &[Profile]) -> String {
+    words([Profile::Base].iter().chain(given).map(|p| p.as_str()))
 }
 
 impl ServerRow {

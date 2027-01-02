@@ -9,7 +9,7 @@ Every server has the profile `base`. Choose others when you [make it](servers/ma
 1. In the Cloud tab, press Enter with the mark on the server, then `p`.
 2. Space turns a profile on or off.
 
-   ![The list of profiles for test1: base and private, which are always on, development and desk, which are turned on, and identity, runtime and agents, which are off](pictures/profiles.svg)
+   ![The list of profiles for test1: base, which is always on, development and desk, which are turned on, and identity, runtime and agents, which are off](pictures/profiles.svg)
 3. Press Enter for the plan, and `y` to do it. Your apps aren't touched.
 
 `development` takes a small server a long time and much disk.

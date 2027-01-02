@@ -3,7 +3,7 @@
 1. Run `drydock`. In the Cloud tab, with the mark `>` on a server or on `No servers yet.`, press `n`.
 2. Fill in the form. Tab goes to the next field, and Space opens a list to choose from.
 
-   ![The form "new server", filled in: Name test1, Region sgp, Size vc2-1c-2gb, Storage a new volume of 50 GB, Profiles base and private](../pictures/new-server.svg)
+   ![The form "new server", filled in: Name test1, Region sgp, Size vc2-1c-2gb, Storage a new volume of 50 GB, Profiles base](../pictures/new-server.svg)
 
    - **Region** and **Size** are where the server runs and how large it is. They start as your [defaults](../setup/first-start.md#region-and-size).
    - **Storage** is the [volume](../storage.md) for your apps' data. Choose a new one and type its size in GB, or take a free one that you have. **With `off`, all data on the server goes when the server does.** You can also [attach a volume](../storage/volumes.md) later.

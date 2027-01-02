@@ -19,7 +19,7 @@ rect{fill:#161b24;stroke:#5d6878}
 <text x="12.0" y="86.5" textLength="58.8" lengthAdjust="spacingAndGlyphs">&gt; test1</text>
 <text x="180.0" y="86.5" textLength="226.8" lengthAdjust="spacingAndGlyphs">region sgp, size vc2-1c-2gb</text>
 <text x="591.6" y="86.5" textLength="50.4" lengthAdjust="spacingAndGlyphs">online</text>
-<text x="180.0" y="106.5" textLength="159.6" lengthAdjust="spacingAndGlyphs">base, private, desk</text>
+<text x="180.0" y="106.5" textLength="84.0" lengthAdjust="spacingAndGlyphs">base, desk</text>
 <path d="M41.4 112V122M41.4 122H45.6"/>
 <text x="54.0" y="126.5" textLength="25.2" lengthAdjust="spacingAndGlyphs">web</text>
 <text x="180.0" y="126.5" textLength="50.4" lengthAdjust="spacingAndGlyphs">public</text>

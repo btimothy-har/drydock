@@ -98,7 +98,7 @@ fn the_line_under_a_server_says_what_its_check_read_of_its_profiles() {
     // (case, what the check read, the line under orchard)
     let table = [
         ("not answered", None, ""),
-        ("lists", Some(Ok(desk)), "base, private, desk"),
+        ("lists", Some(Ok(desk)), "base, desk"),
         ("no toolchain", Some(Ok(HeldLists::Absent)), "no toolchain"),
         (
             "a file that is not valid",
