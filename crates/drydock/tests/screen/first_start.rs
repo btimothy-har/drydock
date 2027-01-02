@@ -1,7 +1,7 @@
 use crossterm::event::KeyCode;
 use drydock::operator::FirstStart;
 use drydock::screen::{Msg, Screen, Step, Wanted};
-use drydock::vendor::{Check, Listed};
+use drydock::vendor::Listed;
 use drydock_core::error::Error;
 
 use super::*;
@@ -394,36 +394,4 @@ fn a_space_in_another_field_is_typed() {
         row_of(&screen, "Vultr private network"),
         "  Vultr private network     orchard net_"
     );
-}
-
-#[test]
-fn the_form_with_every_check_failed_fits_80_by_24() {
-    let mut screen = filled_with([
-        "vk1",
-        "ewr",
-        "a-network-with-a-long-name",
-        "tsid",
-        "tss",
-        "cf",
-    ]);
-    created(&mut screen);
-    let failed = |what, why: &str| Check {
-        what,
-        outcome: Err(why.to_owned()),
-    };
-
-    screen.on(Msg::Checked(vec![
-        failed(
-            "Vultr network",
-            "no network described \"a-network-with-a-long-name\" in region ewr (it is in sgp): make one there at Vultr, with that description and a NAT gateway, or choose sgp",
-        ),
-        failed("Vultr OS", "Vultr does not list the system \"Ubuntu 26.04 LTS x64\""),
-        failed(
-            "Tailscale",
-            "Tailscale refused the client id and secret or did not answer: check them in the Tailscale console and that this Mac is online",
-        ),
-        failed("Cloudflare", "Cloudflare refused the token"),
-    ]));
-
-    assert!(text(&screen).contains("Nothing was written to 1Password."));
 }

@@ -113,7 +113,7 @@ pub fn screen(screen: &Screen, frame: &mut Frame) {
         ),
         Page::First(form) => (
             " drydock ─ first start".to_owned(),
-            first_start_rows(form, &screen.home.vault),
+            first_start_rows(form, &screen.home.vault, usize::from(height)),
             "Tab next field   Ctrl-s create   Esc quit".to_owned(),
         ),
         Page::Creating(form) => (
@@ -228,7 +228,7 @@ fn unlock_rows(unlock: &Unlock) -> Vec<String> {
     rows
 }
 
-fn first_start_rows(form: &Form, vault: &str) -> Vec<String> {
+fn first_start_rows(form: &Form, vault: &str, height: usize) -> Vec<String> {
     let mut rows = vec![rule()];
     rows.extend([
         format!("  Not set up in vault \"{vault}\". Paste the values below."),
@@ -274,6 +274,14 @@ fn first_start_rows(form: &Form, vault: &str) -> Vec<String> {
                 .iter()
                 .map(|row| format!("  {row}")),
         );
+    }
+    // The header, the bottom rule and the key bar are not the body's. Where the checks' reasons
+    // leave too little room, the blank rows go, and then the line above the fields.
+    if rows.len() > height - 3 {
+        rows.retain(|row| !row.is_empty());
+    }
+    if rows.len() > height - 3 {
+        rows.remove(1);
     }
     rows
 }
