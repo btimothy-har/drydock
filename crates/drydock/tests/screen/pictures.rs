@@ -305,11 +305,18 @@ fn the_manual_s_pictures_are_what_the_screen_draws() {
     );
 }
 
+// Such as the .DS_Store that a Mac's Finder leaves in a folder.
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+}
+
 fn files_under(folder: &Path) -> Vec<PathBuf> {
     let paths = fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().path());
     paths
+        .filter(|path| !is_hidden(path))
         .flat_map(|path| match path.is_dir() {
             true => files_under(&path),
             false => vec![path],
