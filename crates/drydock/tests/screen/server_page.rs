@@ -211,7 +211,7 @@ fn enter_on_a_marked_server_opens_its_page_reading_and_asks_for_a_read_of_it() {
 
 #[test]
 fn the_toolchain_block_says_what_the_read_found() {
-    let profiles = "  profiles          base, private, runtime";
+    let profiles = "  profiles          base, runtime";
     let packages = "  extra packages    none";
     let apps = "  APPS              ADDRESS                               PORT";
     // (case, what the read answered, the block's rows and the one after them)
@@ -264,7 +264,7 @@ fn the_toolchain_block_says_what_the_read_found() {
             ),
             [
                 "  TOOLCHAIN         installed",
-                "  profiles          base, private, desk",
+                "  profiles          base, desk",
                 "  extra packages    git",
                 "  versions          29 Nov",
                 "",
@@ -418,7 +418,7 @@ fn the_page_says_what_the_machine_says_of_itself_and_fits_80_by_24_in_every_stat
     let toolchain = [
         "",
         "  TOOLCHAIN         installed 23 Dec 15:27",
-        "  profiles          base, private, runtime",
+        "  profiles          base, runtime",
         "  extra packages    none",
         "  versions          29 Nov",
         "",
@@ -728,14 +728,13 @@ fn t_does_nothing_on_the_page() {
     assert_eq!(text(&screen), before);
 }
 
-// The profile list of orchard, the cursor on `at`, with these marks in the order of `Profile::ALL`.
-fn profile_list(at: usize, on: [bool; 7]) -> String {
+// The profile list of orchard, the cursor on `at`, with these marks in the order of the list.
+fn profile_list(at: usize, on: [bool; 6]) -> String {
     let names = [
         "base          always on",
         "identity",
         "development",
         "desk",
-        "private       always on",
         "runtime",
         "agents",
     ];
@@ -758,28 +757,24 @@ fn profile_list(at: usize, on: [bool; 7]) -> String {
     page(&top, "Up/Down move   Space on/off   Enter plan   Esc back")
 }
 
-const RECORDED: [bool; 7] = [true, false, false, false, true, true, false];
+const RECORDED: [bool; 6] = [true, false, false, false, true, false];
 
 #[test]
-fn p_lists_the_profiles_the_server_holds_and_base_and_private_do_not_switch() {
+fn p_lists_the_profiles_the_server_holds_without_private_and_base_does_not_switch() {
     let mut screen = read_opened();
 
     assert!(is_stay(screen.key(press('p'))));
 
     assert_eq!(text(&screen), profile_list(0, RECORDED));
     screen.key(press(' '));
-    for _ in 0..4 {
-        screen.key(key(KeyCode::Down));
-    }
-    screen.key(press(' '));
-    assert_eq!(text(&screen), profile_list(4, RECORDED));
+    assert_eq!(text(&screen), profile_list(0, RECORDED));
 }
 
 #[test]
 fn enter_on_the_list_asks_the_plan_of_the_toolchain_with_exactly_the_marked_profiles() {
     let mut screen = read_opened();
     screen.key(press('p'));
-    for _ in 0..5 {
+    for _ in 0..4 {
         screen.key(key(KeyCode::Down));
     }
     screen.key(press(' '));

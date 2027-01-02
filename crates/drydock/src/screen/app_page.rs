@@ -832,7 +832,7 @@ fn token_steps(page: &AppPage, id: &EnvironmentId) -> Vec<String> {
             "save it in 1Password, then copy it".to_owned(),
         ),
     ] {
-        rows.extend(under(&format!("     {at:<28}"), &what));
+        rows.extend(under(&format!("     {at:<29}"), &what));
     }
     rows.extend(numbered(3, "Press t here and paste the token."));
     rows
@@ -844,7 +844,8 @@ fn numbered(number: usize, what: &str) -> Vec<String> {
 
 // `what` beside `lead`, its further lines set under its first.
 fn under(lead: &str, what: &str) -> Vec<String> {
-    let width = TEXT_WIDTH + 2 - chars(lead);
+    // As far to the right as the header goes.
+    let width = TEXT_WIDTH + 3 - chars(lead);
     super::draw::wrapped(&broken(what, width), width)
         .iter()
         .enumerate()

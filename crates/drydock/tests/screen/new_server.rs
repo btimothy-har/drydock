@@ -66,7 +66,7 @@ pub fn form_page(name: &str, region: &str, size: &str, tail: &[&str]) -> String 
         field("Region", region),
         field("Size", size),
         "  Storage   off".to_owned(),
-        "  Profiles  base, private".to_owned(),
+        "  Profiles  base".to_owned(),
     ];
     top.extend(tail.iter().map(|row| (*row).to_owned()));
     let top: Vec<&str> = top.iter().map(String::as_str).collect();
@@ -469,17 +469,17 @@ fn on_profiles_row() -> Screen {
 const CHOOSE_BAR: &str = "Tab next field   Space list   Enter review   Esc cancel";
 
 #[test]
-fn the_profiles_row_starts_as_base_and_private_and_its_bar_names_the_key() {
+fn the_profiles_row_starts_as_base_and_its_bar_names_the_key() {
     let screen = on_profiles_row();
 
     let shown = rows(&screen, 80, 24);
 
-    assert_eq!(shown[6], "> Profiles  base, private");
+    assert_eq!(shown[6], "> Profiles  base");
     assert_eq!(shown[23], format!("  {CHOOSE_BAR}"));
 }
 
 #[test]
-fn space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
+fn space_on_the_row_opens_the_list_with_base_fixed_on_and_no_private() {
     let mut screen = on_profiles_row();
 
     assert!(is_stay(screen.key(press(' '))));
@@ -491,7 +491,7 @@ fn space_on_the_row_opens_the_list_with_base_and_private_fixed_on() {
         "  Space turns a profile on or off; Enter keeps them for the new server."
     );
     assert_eq!(shown[4], "> [x] base          always on");
-    assert_eq!(shown[8], "  [x] private       always on");
+    assert!(!shown.join("\n").contains("private"), "{shown:?}");
     assert_eq!(
         shown[23],
         "  Up/Down move   Space on/off   Enter keep   Esc back"
@@ -527,7 +527,7 @@ fn enter_on_the_list_comes_back_to_the_form_with_the_row_showing_the_choice() {
 
     let shown = rows(&screen, 80, 24);
     assert_eq!(shown[0], " drydock ─ new server");
-    assert_eq!(shown[6], "> Profiles  base, private, desk");
+    assert_eq!(shown[6], "> Profiles  base, desk");
 }
 
 #[test]

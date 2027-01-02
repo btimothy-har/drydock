@@ -33,6 +33,8 @@ use crate::toolchain_tree;
 const VALUES: &str = "machine/values.json";
 
 /// The profiles the server's toolchain is switched to: `base` and `private`, then the lists'.
+/// `private` adds nothing on Linux. It stays in what a server is sent, so that an older drydock
+/// and this one find the same toolchain there unchanged; nothing a person reads names it.
 pub(super) fn switched_profiles(lists: &ServerLists) -> Vec<Profile> {
     unique(&[&[Profile::Base, Profile::Private][..], &lists.profiles].concat())
 }
@@ -74,6 +76,7 @@ pub(super) struct Switch {
 // What the toolchain is switched to: the profiles, the values and the pin of the tree, why the
 // pin is not main's when it is not, and the names the marker holds once the switch ended well.
 pub(super) struct Wanted {
+    /// Those a row names.
     profiles: Vec<Profile>,
     values_json: Vec<u8>,
     pin: Pin,
@@ -378,7 +381,9 @@ fn server_wanted(lists: &ServerLists, chosen: Chosen) -> Result<Wanted> {
         home: &home,
         private: None,
     };
-    wanted(switched_profiles(lists), &lists.packages, &admin, chosen)
+    let mut wanted = wanted(switched_profiles(lists), &lists.packages, &admin, chosen)?;
+    wanted.profiles.retain(|p| *p != Profile::Private);
+    Ok(wanted)
 }
 
 /// What a switch of `profiles` and `packages` with the `chosen` pin is given on `machine`.

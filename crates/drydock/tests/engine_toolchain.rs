@@ -112,17 +112,14 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
         first.steps,
         [
             record_lists(),
-            switch(
-                Verb::Install,
-                "toolchain: base, private · versions from 17 Dec"
-            )
+            switch(Verb::Install, "toolchain: base · versions from 17 Dec")
         ]
     );
     assert_eq!(
         again.steps,
         [switch(
             Verb::Check,
-            "toolchain: base, private · versions from 17 Dec (unchanged)"
+            "toolchain: base · versions from 17 Dec (unchanged)"
         )]
     );
     let [record, change] = changed.plan.steps.as_slice() else {
@@ -134,7 +131,7 @@ fn a_plan_says_whether_the_switch_installs_changes_or_leaves_the_toolchain() {
         switch(
             Verb::Change,
             &format!(
-                "toolchain: base, private, desk · versions from 17 Dec ({})",
+                "toolchain: base, desk · versions from 17 Dec ({})",
                 ids(&before, &apps.world.recorded("marker"))
             )
         )
@@ -198,10 +195,7 @@ fn a_server_switches_to_mains_pin_whichever_day_it_holds_and_keeps_its_own_when_
         };
         assert_eq!(
             went.plan.steps,
-            [switch(
-                verb,
-                &format!("toolchain: base, private · {target}")
-            )],
+            [switch(verb, &format!("toolchain: base · {target}"))],
             "{case}"
         );
         let sent = main_lock(main.unwrap_or(held));
@@ -319,13 +313,13 @@ fn a_plan_with_no_list_given_takes_the_servers_file_else_what_its_last_switch_wa
             "a file a person edited",
             Some(r#"{"profiles":["development"]}"#),
             vec![],
-            "Change toolchain: base, private, development · versions from 17 Dec ({ids})",
+            "Change toolchain: base, development · versions from 17 Dec ({ids})",
         ),
         (
             "no file",
             None,
             vec![record_lists()],
-            "Check toolchain: base, private, desk · versions from 17 Dec (unchanged)",
+            "Check toolchain: base, desk · versions from 17 Dec (unchanged)",
         ),
     ];
     for (case, file, first, switched_to) in cases {
@@ -409,9 +403,7 @@ fn a_switch_that_fails_says_why_and_the_next_plan_takes_the_lists_it_was_given()
             panic!("{case}: {:?}", next.steps);
         };
         assert!(
-            switched
-                .target
-                .starts_with("toolchain: base, private, desk · "),
+            switched.target.starts_with("toolchain: base, desk · "),
             "{case}: {switched:?}"
         );
     }
@@ -718,7 +710,7 @@ fn a_new_server_gets_its_lists_written_and_its_toolchain_switched_before_the_rec
         rows[rows.len() - 2],
         switch(
             Verb::Install,
-            "toolchain: base, private, desk · versions from 17 Dec"
+            "toolchain: base, desk · versions from 17 Dec"
         )
     );
     assert_eq!(on_server(&world), lists(&["desk"], &["jq"]));
@@ -739,12 +731,12 @@ fn a_new_run_again_on_a_server_that_holds_a_toolchain_leaves_it_as_it_is_and_say
         (
             "the toolchain it would switch to",
             &identity,
-            "toolchain: base, private, identity · versions from 17 Dec",
+            "toolchain: base, identity · versions from 17 Dec",
         ),
         (
             "other lists given",
             &other,
-            "toolchain: base, private, desk · versions from 17 Dec",
+            "toolchain: base, desk · versions from 17 Dec",
         ),
     ] {
         let world = World::in_memory();

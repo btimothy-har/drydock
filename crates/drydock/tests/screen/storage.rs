@@ -640,7 +640,7 @@ fn the_form_has_a_storage_row_after_size_that_starts_off() {
                 "  Region    sgp",
                 "  Size      vc2-1c-2gb",
                 "> Storage   off",
-                "  Profiles  base, private",
+                "  Profiles  base",
             ],
             "Tab next field   Space list   Enter review   Esc cancel",
         )

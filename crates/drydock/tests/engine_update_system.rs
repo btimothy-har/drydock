@@ -100,10 +100,7 @@ fn one_plan_and_one_run_bring_the_whole_server_up_to_date() {
             server(Verb::Change, "packages: 2 to update"),
             server(Verb::Change, "tailscale: 1.900.1 → 1.900.2"),
             server(Verb::Record, "lists: ~/.config/drydock/toolchain.json"),
-            server(
-                Verb::Install,
-                "toolchain: base, private · versions from 17 Dec"
-            ),
+            server(Verb::Install, "toolchain: base · versions from 17 Dec"),
             (
                 Account::Vultr,
                 Verb::Change,
@@ -139,7 +136,7 @@ fn one_plan_and_one_run_bring_the_whole_server_up_to_date() {
             server(Verb::Check, "tailscale: 1.900.2 (unchanged)"),
             server(
                 Verb::Check,
-                "toolchain: base, private · versions from 17 Dec (unchanged)"
+                "toolchain: base · versions from 17 Dec (unchanged)"
             ),
         ]
     );

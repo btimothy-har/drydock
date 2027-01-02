@@ -26,10 +26,10 @@ pub enum Purpose {
     New(Box<NewServer>),
 }
 
-/// The profiles of `Profile::ALL`, each on or off, and the one marked.
+/// The profiles to choose from, each on or off, and the one marked.
 pub struct Profiles {
     purpose: Purpose,
-    on: Vec<bool>,
+    list: Vec<(Profile, bool)>,
     at: usize,
 }
 
@@ -37,29 +37,24 @@ pub struct Profiles {
 enum Picked {
     Nothing,
     Back,
-    /// The marked profiles, but those that are always on.
+    /// The marked profiles, but `base`.
     Chosen(Vec<Profile>),
 }
 
 impl Profiles {
-    // `held` are the profiles the list opens with marked, besides those that are always on.
+    // `held` are the profiles the list opens with marked, besides `base`, which is always on.
+    // `private` is a Mac's only: it adds nothing on a server.
     pub fn new(purpose: Purpose, held: &[Profile]) -> Profiles {
-        let mut list = Profiles {
-            purpose,
-            on: Vec::new(),
-            at: 0,
-        };
-        let on = (Profile::ALL.iter())
-            .map(|p| list.fixed(*p) || held.contains(p))
+        let mac = matches!(purpose, Purpose::Mac(_));
+        let list = (Profile::ALL.into_iter())
+            .filter(|p| mac || *p != Profile::Private)
+            .map(|p| (p, p == Profile::Base || held.contains(&p)))
             .collect();
-        list.on = on;
-        list
-    }
-
-    // `base` is always on; so is `private`, on a server.
-    fn fixed(&self, profile: Profile) -> bool {
-        profile == Profile::Base
-            || (profile == Profile::Private && !matches!(self.purpose, Purpose::Mac(_)))
+        Profiles {
+            purpose,
+            list,
+            at: 0,
+        }
     }
 
     pub fn header(&self) -> String {
@@ -79,17 +74,18 @@ impl Profiles {
     }
 
     fn key(&mut self, code: KeyCode, letter: Option<char>) -> Picked {
-        let last = Profile::ALL.len() - 1;
+        let last = self.list.len() - 1;
         match (code, letter) {
             (KeyCode::Up, _) | (_, Some('k')) => self.at = self.at.saturating_sub(1),
             (KeyCode::Down, _) | (_, Some('j')) => self.at = (self.at + 1).min(last),
-            (_, Some(' ')) if !self.fixed(Profile::ALL[self.at]) => {
-                self.on[self.at] = !self.on[self.at];
+            (_, Some(' ')) => {
+                let (profile, on) = &mut self.list[self.at];
+                *on = !*on || *profile == Profile::Base;
             }
             (KeyCode::Esc, _) => return Picked::Back,
             (KeyCode::Enter, _) => {
-                let marked = (Profile::ALL.iter().zip(&self.on))
-                    .filter(|(p, on)| **on && !self.fixed(**p))
+                let marked = (self.list.iter())
+                    .filter(|(p, on)| *on && *p != Profile::Base)
                     .map(|(p, _)| *p)
                     .collect();
                 return Picked::Chosen(marked);
@@ -109,10 +105,10 @@ impl Profiles {
             format!("  Space turns a profile on or off; Enter {enter}."),
             String::new(),
         ];
-        for (i, (profile, on)) in Profile::ALL.iter().zip(&self.on).enumerate() {
+        for (i, (profile, on)) in self.list.iter().enumerate() {
             let lead = if i == self.at { ">" } else { " " };
             let mark = if *on { "x" } else { " " };
-            let note = if self.fixed(*profile) {
+            let note = if *profile == Profile::Base {
                 "always on"
             } else {
                 ""
