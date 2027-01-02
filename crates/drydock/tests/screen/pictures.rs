@@ -130,9 +130,15 @@ fn first_start() -> Screen {
         ..Home::default()
     });
     screen.on(Msg::Unlocked(Ok(None)));
-    for (i, value) in ["a-vultr-api-key", "servers", "client-id", "client-secret"]
-        .iter()
-        .enumerate()
+    for (i, value) in [
+        "a-vultr-api-key",
+        "sgp",
+        "servers",
+        "client-id",
+        "client-secret",
+    ]
+    .iter()
+    .enumerate()
     {
         if i > 0 {
             screen.key(key(KeyCode::Tab));

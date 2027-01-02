@@ -75,9 +75,14 @@ pub fn list_action(runner: &Runner, item: &Item, wanted: &Wanted) -> Result<Vec<
     let key = item.field("vultr api key")?;
     let vendors = Vendors::new(runner);
     match wanted {
-        Wanted::Regions => vendors.vultr_regions(key),
+        Wanted::Regions | Wanted::FirstRegions { .. } => vendors.vultr_regions(key),
         Wanted::Sizes { region } => vendors.vultr_sizes(key, region),
     }
+}
+
+/// Vultr's regions, read with the key typed at the first start.
+pub fn list_first_action(runner: &Runner, key: &Secret) -> Result<Vec<Listed>> {
+    Vendors::new(runner).vultr_regions(key)
 }
 
 /// Reads what an app's page waits for: the person's Environments, sent first, since a server that

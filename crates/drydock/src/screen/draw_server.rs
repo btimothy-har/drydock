@@ -3,9 +3,10 @@
 use super::addresses::LABEL_WIDTH;
 use super::draw::{VALUE_WIDTH, chars, clipped, right_aligned, rule};
 use super::draw_plan_run::indented;
+use super::form::LABELS as FIRST_LABELS;
 use super::new_app::{self, Fields};
 use super::new_server::{LABELS, NewServer, PROFILES, STORAGE};
-use super::pick::Pick;
+use super::pick::{Behind, Pick};
 use super::volume_form::{KIND, SIZE, Shape, VolumeForm};
 
 pub fn form_rows(form: &NewServer) -> Vec<String> {
@@ -160,10 +161,11 @@ pub fn volume_form_rows(form: &VolumeForm) -> Vec<String> {
 }
 
 pub fn pick_header(pick: &Pick) -> String {
-    format!(
-        " drydock ─ new server ─ {}",
-        LABELS[pick.field()].to_lowercase()
-    )
+    let (form, field) = match &pick.form {
+        Behind::New(_) => ("new server", LABELS[pick.field()]),
+        Behind::First(_) => ("first start", FIRST_LABELS[pick.field()]),
+    };
+    format!(" drydock ─ {form} ─ {}", field.to_lowercase())
 }
 
 pub fn pick_bar(pick: &Pick) -> &'static str {
@@ -188,9 +190,8 @@ pub fn pick_rows(pick: &Pick, width: usize) -> Vec<String> {
     };
     rows.push(format!("  Vultr's {}", pick.what()));
     rows.push(String::new());
-    let field = pick.field();
-    let now = &pick.form.values[field];
-    let default = pick.form.default_of(field);
+    let now = pick.value();
+    let default = pick.default_of();
     // Each group's id column is 16 wide, or two wider than the group's longest id (Dedicated CPU
     // ids are long, and must not push the other groups' notes to the right).
     let id_width_of = |group| {
@@ -218,7 +219,7 @@ pub fn pick_rows(pick: &Pick, width: usize) -> Vec<String> {
                 owners.push(group);
             }
         }
-        let tag = match (row.id == *now, default.as_deref() == Some(row.id.as_str())) {
+        let tag = match (row.id == now, default.as_deref() == Some(row.id.as_str())) {
             (true, true) => "  (now, default)",
             (true, false) => "  (now)",
             (false, true) => "  (default)",

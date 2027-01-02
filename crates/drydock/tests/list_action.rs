@@ -6,7 +6,8 @@ mod screen_rig;
 mod support;
 
 use common::runner_of;
-use drydock::screen::{Wanted, list_action};
+use drydock::screen::{Wanted, list_action, list_first_action};
+use drydock_core::process::Secret;
 use screen_rig::{operator_item_of, operator_op};
 
 #[test]
@@ -65,4 +66,23 @@ fn an_operator_item_without_the_vultr_key_fails_the_read_and_asks_vultr_nothing(
         "the item has no field \"vultr api key\""
     );
     assert!(op.curl_run(1).is_none());
+}
+
+#[test]
+fn at_the_first_start_the_regions_are_read_with_the_key_given_on_standard_input() {
+    let op = operator_op(&[]);
+    let curl = op.curl(&[(
+        "regions",
+        r#"{"regions":[{"id":"sgp","city":"Singapore","country":"SG"}]}"#,
+        0,
+    )]);
+    let runner = runner_of(&[("DRYDOCK_CURL", &curl)]);
+    let key = Secret::text("vk1".to_owned()).unwrap();
+
+    let listed = list_first_action(&runner, &key);
+
+    assert_eq!(listed.unwrap()[0].id, "sgp");
+    let (args, input) = op.curl_run(1).unwrap();
+    assert_eq!(input, "Authorization: Bearer vk1\n");
+    assert!(!args.iter().any(|arg| arg.contains("vk1")), "{args:?}");
 }

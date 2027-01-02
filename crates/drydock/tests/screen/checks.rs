@@ -12,7 +12,7 @@ const BAR: &str = "Tab next field   Ctrl-s create   Esc quit";
 const HEADER: &str = " drydock ─ first start";
 const REFUSED: &str = "Vultr refused the call or did not answer: check the API key and that this Mac's address is allowed in Vultr";
 
-// The first-start form with the four required fields typed and the focus on the last, then Ctrl-s.
+// The first-start form with the required fields typed and the focus on the last, then Ctrl-s.
 fn checking() -> Screen {
     checking_with("")
 }
@@ -21,7 +21,7 @@ fn checking() -> Screen {
 fn checking_with(token: &str) -> Screen {
     let mut screen = unlock();
     missing(&mut screen);
-    for value in ["vk1", "orchard-net", "tsid", "tss"] {
+    for value in ["vk1", "ewr", "orchard-net", "tsid", "tss"] {
         type_text(&mut screen, value);
         screen.key(key(KeyCode::Tab));
     }
@@ -47,7 +47,7 @@ fn bad(what: &'static str, why: &str) -> Check {
 
 fn all_ok() -> Vec<Check> {
     vec![
-        ok("Vultr network", "found in your account"),
+        ok("Vultr network", "found in region ewr"),
         ok("Vultr OS", "\"Ubuntu 26.04 LTS x64\" is listed"),
         ok("Tailscale", "tailnet example-tailnet.ts.net"),
     ]
@@ -64,7 +64,7 @@ fn one_failed() -> Vec<Check> {
     ]
 }
 
-// The form as typed with `below` under the five fields.
+// The form as typed with `below` under the six fields.
 fn form_page(below: &[&str]) -> String {
     let rule = rule();
     let mut top = vec![
@@ -73,6 +73,7 @@ fn form_page(below: &[&str]) -> String {
         "  Not set up in vault \"ops\". Paste the values below.",
         "",
         "  Vultr API key             •••",
+        "  Default region            ewr",
         "  Vultr private network     orchard-net",
         "  Tailscale client id       tsid",
         "  Tailscale client secret   •••_",
@@ -97,7 +98,7 @@ fn when_every_check_is_ok_the_page_shows_the_lines_and_goes_on_making_the_item()
             HEADER,
             &rule,
             "  Checking each credential, read-only:",
-            "   Vultr network  ok   found in your account",
+            "   Vultr network  ok   found in region ewr",
             "   Vultr OS       ok   \"Ubuntu 26.04 LTS x64\" is listed",
             "   Tailscale      ok   tailnet example-tailnet.ts.net",
             "",
@@ -107,7 +108,7 @@ fn when_every_check_is_ok_the_page_shows_the_lines_and_goes_on_making_the_item()
             "  in vault \"ops\".",
             "  1Password may ask once more.",
             "",
-            "  The settings are recorded with region sgp and server size vc2-1c-2gb;",
+            "  The settings are recorded with region ewr and server size vc2-1c-2gb;",
             "  change them in the settings item in 1Password.",
         ],
         "Ctrl-c quit",
@@ -143,8 +144,8 @@ fn the_first_key_after_failed_checks_clears_the_lines_and_keeps_what_was_typed()
     screen.key(press('x'));
 
     let rows = rows(&screen, 80, 24);
-    assert_eq!(rows[7], "  Tailscale client secret   ••••_");
-    assert!(rows[10..22].iter().all(|row| row.is_empty()), "{rows:?}");
+    assert_eq!(rows[8], "  Tailscale client secret   ••••_");
+    assert!(rows[11..22].iter().all(|row| row.is_empty()), "{rows:?}");
 }
 
 #[test]

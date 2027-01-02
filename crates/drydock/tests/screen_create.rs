@@ -11,16 +11,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{FakeOp, NO_WAIT, first, runner_of};
-use drydock::operator::{DEFAULT_REGION, DEFAULT_SIZE};
-use drydock::screen::{Msg, create_action, create_worker};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use drydock::operator::DEFAULT_SIZE;
+use drydock::screen::{Home, Msg, Screen, Step, create_action, create_worker};
 use drydock::store::{OnePasswordStore, Store};
 use drydock::vendor::Check;
 use drydock_core::process::{Cancel, Runner};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use screen_rig::CountingStore;
 use support::Scratch;
 use vault::VAULT_OP;
 
-const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net"}]}"#;
+const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net","region":"ewr"}]}"#;
 const SYSTEMS: &str = r#"{"os":[{"id":2,"name":"Ubuntu 26.04 LTS x64"}]}"#;
 const TOKEN: &str = r#"{"access_token":"tskey-api-tok123"}"#;
 const DEVICES: &str = r#"{"devices":[{"name":"mac.example-tailnet.ts.net"}]}"#;
@@ -167,7 +170,7 @@ fn a_first_start_sends_its_checks_and_then_the_home_read_from_the_settings_it_ma
     let defaults = home.defaults.as_ref().unwrap();
     assert_eq!(
         (defaults.region.as_str(), defaults.size.as_str()),
-        (DEFAULT_REGION, DEFAULT_SIZE)
+        ("ewr", DEFAULT_SIZE)
     );
     assert_eq!(rig.titles(), ["admin key", "operator", "settings"]);
     // The first start's own look, its settings, and the one load that makes the home.
@@ -337,4 +340,82 @@ fn a_first_start_that_is_cancelled_before_it_begins_writes_nothing() {
     );
     assert!(store.calls().is_empty(), "{:?}", store.calls());
     assert_eq!(rig.op.recorded("count"), None);
+}
+
+// The form filled as a person fills it, sent with Ctrl-s, and then shown what the checks of
+// that start found: the program's own sentences, at 80 by 24.
+fn form_after_checks(answers: &[(&str, &str, i32)], network: &str) -> String {
+    let rig = rig(NETWORKS);
+    rig.op.curl(answers);
+    let mut screen = Screen::new(Home {
+        vault: "drydock".to_owned(),
+        ..Home::default()
+    });
+    screen.on(Msg::Unlocked(Ok(None)));
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    for value in ["vk1", "ewr", network, "tsid", "tss", "cf_TOKEN-0123.abc"] {
+        for c in value.chars() {
+            screen.key(key(KeyCode::Char(c)));
+        }
+        screen.key(key(KeyCode::Tab));
+    }
+    let Step::Create(first) = screen.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+    else {
+        panic!("expected a create");
+    };
+    let store = rig.store();
+    create_action(&rig.runner(), &rig.op.child(), &store, &first, &mut |msg| {
+        screen.on(msg);
+    });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|frame| screen.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..24)
+        .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_form_with_the_programs_own_reasons_for_failed_checks_fits_80_by_24() {
+    let elsewhere =
+        r#"{"vpcs":[{"id":"b2","description":"orchard-production-network","region":"sgp"}]}"#;
+    let no_zone = r#"{"success":true,"result":[],"result_info":{"total_pages":1}}"#;
+    let rows = [
+        (
+            "every vendor refuses",
+            "orchard-net",
+            [
+                ("vpcs", "", 22),
+                ("os", "", 22),
+                ("token", "", 22),
+                ("devices", "", 22),
+                ("zones-1", "", 22),
+            ],
+        ),
+        (
+            "a network elsewhere, a missing scope and a token with no domain",
+            "orchard-production-network",
+            [
+                ("vpcs", elsewhere, 0),
+                ("os", SYSTEMS, 0),
+                ("token", TOKEN, 0),
+                ("devices", "", 22),
+                ("zones-1", no_zone, 0),
+            ],
+        ),
+    ];
+    for (case, network, answers) in rows {
+        let page = form_after_checks(&answers, network);
+
+        for shown in [
+            "Vultr API key",
+            "Default region",
+            "Cloudflare API token",
+            "Cloudflare     ✗",
+            "Nothing was written to 1Password. Fix what failed, then press Ctrl-s.",
+        ] {
+            assert!(page.contains(shown), "{case}: {shown}\n{page}");
+        }
+    }
 }

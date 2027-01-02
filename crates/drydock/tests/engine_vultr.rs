@@ -1,5 +1,5 @@
-//! What the engine of `server new` does that no other test of it holds: Vultr is asked only
-//! for what a person gave, and its answers refuse a plan in one sentence; what a killed run left
+//! What the engine of `server new` does that no other test of it holds: Vultr is asked about a
+//! region a person gave and about the server's size, and its answers refuse a plan in one sentence; what a killed run left
 //! is stored by a step of its own; what the apply says is reported, with no secret in it.
 
 mod common;
@@ -22,16 +22,16 @@ const HOLDS: &str =
     r#"{"instances":[{"id":"i-77","label":"orchard"},{"id":"i-78","label":"orchard-2"}]}"#;
 const HELD: &str = "Vultr already holds a server labelled orchard (id i-77), and no state, in 1Password or in the folder, holds it: it may be another vault's, left by a run, or made by hand. Choose another name, or remove it in Vultr if nothing uses it, then run again";
 
-// Vultr sells the regions sgp, ewr and ams (listed with no more than its id), and the sizes
-// vc2-1c-2gb (sgp, ewr), vc2-2c-4gb (ewr) and vhf-1c-1gb (sgp), a plan of another family.
+// Vultr sells the regions sgp, ewr, ams (listed with no more than its id) and hnd, and the sizes
+// vc2-1c-2gb (sgp, ewr, ams), vc2-2c-4gb (ewr) and vhf-1c-1gb (sgp), a plan of another family.
 fn vultr_sells(world: &World) {
     world.set(
         "curl-out.regions",
-        r#"{"regions":[{"id":"sgp"},{"id":"ewr"},{"id":"ams"}]}"#,
+        r#"{"regions":[{"id":"sgp"},{"id":"ewr"},{"id":"ams"},{"id":"hnd"}]}"#,
     );
     world.set(
         "curl-out.plans",
-        r#"{"plans":[{"id":"vc2-1c-2gb","locations":["sgp","ewr"]},{"id":"vc2-2c-4gb","locations":["ewr"]},{"id":"vhf-1c-1gb","locations":["sgp"]}]}"#,
+        r#"{"plans":[{"id":"vc2-1c-2gb","locations":["sgp","ewr","ams"]},{"id":"vc2-2c-4gb","locations":["ewr"]},{"id":"vhf-1c-1gb","locations":["sgp"]}]}"#,
     );
 }
 
@@ -68,6 +68,11 @@ fn a_region_or_size_vultr_does_not_sell_is_refused_in_the_plan_in_one_sentence_a
             "a size of another plan family not sold there",
             (Some("ewr"), Some("vhf-1c-1gb")),
             r#"Vultr has no size "vhf-1c-1gb" in region ewr"#,
+        ),
+        (
+            "the default size, not sold in the region given",
+            (Some("hnd"), None),
+            r#"Vultr has no size "vc2-1c-2gb" in region hnd"#,
         ),
         (
             "a region Vultr lists with no more than its id",
@@ -111,11 +116,16 @@ fn a_read_vultr_fails_or_answers_with_no_list_or_a_server_of_the_name_refuses_th
 }
 
 #[test]
-fn vultr_is_asked_for_a_region_or_size_only_when_one_was_given_and_for_the_servers_by_name() {
+fn vultr_is_asked_for_a_region_only_when_one_was_given_for_the_size_always_and_for_the_servers_by_name()
+ {
     // (what the person gave, the addresses asked)
     let rows = [
-        ("nothing", (None, None), vec![SERVERS]),
-        ("a region", (Some("ewr"), None), vec![SERVERS, REGIONS]),
+        ("nothing", (None, None), vec![SERVERS, PLANS]),
+        (
+            "a region",
+            (Some("ewr"), None),
+            vec![SERVERS, REGIONS, PLANS],
+        ),
         ("a size", (None, Some("vc2-1c-2gb")), vec![SERVERS, PLANS]),
     ];
     for (case, (region, size), asked) in rows {

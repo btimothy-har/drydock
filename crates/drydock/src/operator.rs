@@ -13,18 +13,18 @@ use crate::store::{Store, Want};
 use crate::tofu;
 use crate::vendor::{Check, VULTR_OS, check_first_start};
 
-/// What the first settings hold until a person changes them.
-pub const DEFAULT_REGION: &str = "sgp";
+/// The size the first settings hold until a person changes it. The region is asked for.
 pub const DEFAULT_SIZE: &str = "vc2-1c-2gb";
 const TAG_SERVER: &str = "tag:drydock-server";
 const TAG_APP: &str = "tag:drydock-app";
 
 /// The values the first start asks for. Vultr's key, Tailscale's secret and Cloudflare's token
-/// are secrets; the rest name things in the vendors' consoles. Without a Cloudflare token there
-/// is no Cloudflare.
+/// are secrets; the rest name things in the vendors' consoles, and `region` is Vultr's id of the
+/// default region. Without a Cloudflare token there is no Cloudflare.
 #[derive(Debug)]
 pub struct FirstStart {
     pub vultr_api_key: Secret,
+    pub region: String,
     pub vultr_network: String,
     pub tailscale_client_id: String,
     pub tailscale_client_secret: Secret,
@@ -52,7 +52,7 @@ pub fn first_start(
     let Some(tailnet) = checked.tailnet.filter(|_| ok) else {
         return Ok(None);
     };
-    let settings = first_settings(&tailnet, &first.vultr_network)?;
+    let settings = first_settings(&tailnet, &first.vultr_network, &first.region)?;
     let titles = items_of_a_vault_that_is_not_set_up(op)?;
     store.load(&Want::default())?;
     store.save_settings(&settings)?;
@@ -93,13 +93,13 @@ pub fn read_item(op: &OpClient) -> Result<Item> {
     })
 }
 
-fn first_settings(tailnet: &Hostname, network: &str) -> Result<Settings> {
+fn first_settings(tailnet: &Hostname, network: &str, region: &str) -> Result<Settings> {
     Settings::parse(
         &json!({
             "tailnet": tailnet.as_str(),
             "tags": {"server": TAG_SERVER, "app": TAG_APP},
             "vultr": {"network": network, "os": VULTR_OS},
-            "defaults": {"region": DEFAULT_REGION, "size": DEFAULT_SIZE},
+            "defaults": {"region": region, "size": DEFAULT_SIZE},
         })
         .to_string(),
     )

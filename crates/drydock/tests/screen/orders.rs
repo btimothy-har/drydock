@@ -581,7 +581,9 @@ fn check(events: &[Ev], was_run: &RunFacts) -> RunFacts {
             assert_ne!(was, Where::Running, "{events:?}: a run was quit");
         }
         Step::Stay => {}
-        Step::List(_) => unreachable!("these orders never press the list key"),
+        Step::List(_) | Step::ListFirst { .. } => {
+            unreachable!("these orders never press the list key")
+        }
         Step::KeepCloudflare(_) | Step::ReadCloudflare { .. } => {
             unreachable!("these orders never open the Cloudflare page or the add form")
         }

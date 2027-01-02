@@ -17,7 +17,7 @@ use drydock_core::process::{Runner, Secret};
 use serde_json::{Value, json};
 use vault::VAULT_OP;
 
-const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net"}]}"#;
+const NETWORKS: &str = r#"{"vpcs":[{"id":"b2","description":"orchard-net","region":"ewr"}]}"#;
 const SYSTEMS: &str = r#"{"os":[{"id":2,"name":"Ubuntu 26.04 LTS x64"}]}"#;
 const TOKEN: &str = r#"{"access_token":"tskey-api-tok123"}"#;
 const DEVICES: &str = r#"{"devices":[{"name":"mac.example-tailnet.ts.net"}]}"#;
@@ -28,7 +28,7 @@ const FIRST_SETTINGS: &str = r#"{
   "tailnet": "example-tailnet.ts.net",
   "tags": {"server": "tag:drydock-server", "app": "tag:drydock-app"},
   "vultr": {"network": "orchard-net", "os": "Ubuntu 26.04 LTS x64"},
-  "defaults": {"region": "sgp", "size": "vc2-1c-2gb"}
+  "defaults": {"region": "ewr", "size": "vc2-1c-2gb"}
 }"#;
 
 const OPERATOR_CREATE: &str = "item create --vault drydock";

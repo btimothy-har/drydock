@@ -1,11 +1,13 @@
 # First start
 
 1. Run `drydock`, in a terminal of at least 80 by 24 characters.
-2. Paste in the keys of your [accounts](accounts.md).
+2. Fill in the form with the keys of your [accounts](accounts.md). Tab goes to the next field.
 
-   ![The form "first start": Vultr API key, Vultr private network, Tailscale client id, Tailscale client secret, and Cloudflare API token, which is optional. Keys show as dots](../pictures/first-start.svg)
+   ![The form "first start": Vultr API key, Default region sgp, Vultr private network, Tailscale client id, Tailscale client secret, and Cloudflare API token, which is optional. Keys show as dots](../pictures/first-start.svg)
 
-   The name of the Vultr private network is the description you gave it. The Cloudflare token is for public apps, and you can add it later.
+   - **Default region** is where your servers and volumes are made. After the Vultr key, press Space to choose from Vultr's list.
+   - **Vultr private network** is the name you gave it. It has to be in that region.
+   - The **Cloudflare** token is for public apps, and you can add it later.
 3. Press Ctrl-s. drydock checks the values and keeps them in your vault. If one is wrong, it says which, and you correct it.
 
 ## The Cloud tab
@@ -25,6 +27,4 @@ To log in to your servers and apps with `ssh`, turn on [1Password's SSH agent](h
 
 ## Region and size
 
-New servers are made in Singapore (`sgp`) with the size `vc2-1c-2gb`, unless you say otherwise. To change that, edit the item `settings` in your vault after the first start. New volumes are always made in that region.
-
-Choose the region before you make your first server, and make your [private network](accounts.md#vultr) in that same region: all your servers share that one network.
+New servers start with your default region and the size `vc2-1c-2gb`, and new volumes are made in that region. To change either, edit the item `settings` in your vault. Your servers share one [private network](accounts.md#vultr), so keep the region to the one that network is in.

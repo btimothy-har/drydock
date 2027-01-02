@@ -861,7 +861,8 @@ impl<'a> Engine<'a> {
                 self.refuse_a_device_the_tailnet_holds(name, p.settings.tags.server.as_str())?;
             }
         }
-        if p.row.is_none() {
+        // A machine that is there already has its size, whatever Vultr sells now.
+        if p.row.is_none() && !held {
             self.refuse_an_id_vultr_lacks(action, &p.record)?;
         }
         tofu.init()?;

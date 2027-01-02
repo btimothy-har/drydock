@@ -490,6 +490,8 @@ impl World {
         };
         world.set("curl-out.token", TOKEN);
         world.set("curl-out.devices", ORCHARD_JOINED);
+        // Every new server's size is looked up before its plan.
+        world.set("curl-out.plans", PLANS);
         world.set("devices-before-apply", r#"{"devices":[]}"#);
         world.set("curl-out.lock", &main_lock(MAIN_DATE));
         world.set("curl-out.pins", &system::pins(system::PINNED, "2026-01-02"));

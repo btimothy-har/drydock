@@ -16,8 +16,7 @@ const PLANS: &str = "https://api.vultr.com/v2/plans?per_page=500";
 const TOKEN: &str = "https://api.tailscale.com/api/v2/oauth/token";
 const DEVICES: &str = "https://api.tailscale.com/api/v2/tailnet/-/devices";
 
-const NETWORKS: &str =
-    r#"{"vpcs":[{"id":"a1","description":"other-net"},{"id":"b2","description":"orchard-net"}]}"#;
+const NETWORKS: &str = r#"{"vpcs":[{"id":"a1","description":"other-net","region":"ewr"},{"id":"b2","description":"orchard-net","region":"ewr"}]}"#;
 const SYSTEMS: &str =
     r#"{"os":[{"id":1,"name":"Debian 12 x64"},{"id":2,"name":"Ubuntu 26.04 LTS x64"}]}"#;
 const REGION_ANSWER: &str = r#"{"regions":[
@@ -99,7 +98,7 @@ fn the_networks_are_asked_with_the_key_on_standard_input_and_a_network_is_found_
 {
     let (op, runner) = world(NETWORKS, "", "", "");
 
-    let found = Vendors::new(&runner).vultr_network(&secret("vk1"), "orchard-net");
+    let found = Vendors::new(&runner).vultr_network(&secret("vk1"), "orchard-net", "ewr");
 
     assert!(found.is_ok(), "{found:?}");
     assert_eq!(
@@ -115,24 +114,66 @@ fn the_networks_are_asked_with_the_key_on_standard_input_and_a_network_is_found_
 fn a_network_is_missing_unless_a_description_is_exactly_the_one_asked() {
     for asked in ["orchard", "Orchard-Net", "orchard-net-2"] {
         let (_op, runner) = world(
-            r#"{"vpcs":[{"id":"a1"},{"id":"b2","description":"orchard-net"}]}"#,
+            r#"{"vpcs":[{"id":"a1"},{"id":"b2","description":"orchard-net","region":"ewr"}]}"#,
             "",
             "",
             "",
         );
 
         let error = Vendors::new(&runner)
-            .vultr_network(&secret("vk1"), asked)
+            .vultr_network(&secret("vk1"), asked, "ewr")
             .unwrap_err();
 
         assert_eq!(
             mess(error),
             (
                 1,
-                format!("no network described \"{asked}\" in your Vultr account")
+                format!(
+                    "no network described \"{asked}\" in region ewr: make one there at Vultr, with that description and a NAT gateway"
+                )
             )
         );
     }
+}
+
+#[test]
+fn a_network_of_another_region_is_refused_with_both_regions_and_what_to_do() {
+    let two = r#"{"vpcs":[{"id":"a1","description":"orchard-net","region":"sgp"},{"id":"b2","description":"orchard-net","region":"ams"}]}"#;
+    let (_op, runner) = world(two, "", "", "");
+    let vendors = Vendors::new(&runner);
+
+    let error = vendors
+        .vultr_network(&secret("vk1"), "orchard-net", "ewr")
+        .unwrap_err();
+
+    assert_eq!(
+        error.message,
+        "no network described \"orchard-net\" in region ewr (it is in ams, sgp): make one there at Vultr, with that description and a NAT gateway, or choose ams, sgp"
+    );
+    assert!(
+        vendors
+            .vultr_network(&secret("vk1"), "orchard-net", "ams")
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_network_whose_region_the_answer_does_not_say_is_an_error_not_a_match() {
+    let (_op, runner) = world(
+        r#"{"vpcs":[{"id":"a1","description":"orchard-net"}]}"#,
+        "",
+        "",
+        "",
+    );
+
+    let error = Vendors::new(&runner)
+        .vultr_network(&secret("vk1"), "orchard-net", "ewr")
+        .unwrap_err();
+
+    assert_eq!(
+        error.message,
+        "Vultr's answer does not say which region the network is in"
+    );
 }
 
 #[test]
@@ -279,7 +320,7 @@ fn a_vultr_call_that_fails_or_is_not_answered_with_a_list_says_what_to_check_and
         let vendors = Vendors::new(&runner);
 
         let network = vendors
-            .vultr_network(&secret("vk1"), "orchard-net")
+            .vultr_network(&secret("vk1"), "orchard-net", "ewr")
             .unwrap_err();
         let system = vendors.vultr_os(&secret("vk1"), VULTR_OS).unwrap_err();
 
@@ -294,7 +335,7 @@ fn without_curl_every_call_says_it_cannot_run_curl() {
     let (vendors, key) = (Vendors::new(&runner), secret("vk1"));
 
     let said: Vec<String> = [
-        vendors.vultr_network(&key, "orchard-net"),
+        vendors.vultr_network(&key, "orchard-net", "ewr"),
         vendors.vultr_os(&key, VULTR_OS),
         vendors.tailnet("tsid", &key).map(|_| ()),
     ]
@@ -484,7 +525,7 @@ fn the_checks_make_four_curl_runs_and_three_lines_in_a_fixed_order_each_run_with
     assert_eq!(
         checked.lines,
         [
-            line("Vultr network", "found in your account"),
+            line("Vultr network", "found in region ewr"),
             line("Vultr OS", "\"Ubuntu 26.04 LTS x64\" is listed"),
             line("Tailscale", "tailnet example-tailnet.ts.net"),
         ]
@@ -518,7 +559,7 @@ fn a_failed_check_leaves_the_others_to_run_and_only_the_device_list_waits_for_th
         what,
         outcome: Err(why.to_owned()),
     };
-    let network_ok = line("Vultr network", "found in your account");
+    let network_ok = line("Vultr network", "found in region ewr");
     let os_ok = line("Vultr OS", "\"Ubuntu 26.04 LTS x64\" is listed");
     let tailnet_ok = line("Tailscale", "tailnet example-tailnet.ts.net");
     // (case, the four answers, the three lines, curl runs, whether a tailnet was read)
@@ -529,7 +570,7 @@ fn a_failed_check_leaves_the_others_to_run_and_only_the_device_list_waits_for_th
             [
                 bad(
                     "Vultr network",
-                    "no network described \"orchard-net\" in your Vultr account",
+                    "no network described \"orchard-net\" in region ewr: make one there at Vultr, with that description and a NAT gateway",
                 ),
                 os_ok.clone(),
                 tailnet_ok,
